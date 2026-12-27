@@ -1943,3 +1943,186 @@ extension BearyProfileAssetsSyncTests {
     }
 }
 
+
+
+final class BearyUICommentSendReceiptTests: XCTestCase {
+    private typealias Store = BearyProfileAssetsStore
+    private let row = BearyCommentSyncRecord(uuid: "send-identity", entryId: "entry-A",
+        content: "fixture", imageHash: "fixture-image", createdAt: 11, deleted: false)
+
+    func testLiveDraftVersionsDoNotEraseNewOrReenteredText() {
+        let submitted = BearyCommentInputVersions()
+        var next = submitted
+        XCTAssertTrue(submitted.clearsText(current: next, sameText: true, markedText: false, sameDraft: true))
+        next.text = UUID()
+        // Same literal after delete/retype is still different intent.
+        XCTAssertFalse(submitted.clearsText(current: next, sameText: true, markedText: false, sameDraft: true))
+        XCTAssertTrue(submitted.clearsImage(current: next))
+        XCTAssertFalse(submitted.clearsText(current: submitted, sameText: false, markedText: false, sameDraft: true))
+        XCTAssertFalse(submitted.clearsText(current: submitted, sameText: true, markedText: true, sameDraft: true))
+        XCTAssertFalse(submitted.clearsText(current: submitted, sameText: true, markedText: false, sameDraft: false))
+        next.image = UUID()
+        XCTAssertFalse(submitted.clearsImage(current: next))
+        next = submitted
+        next.anchor = UUID()
+        XCTAssertFalse(submitted.clearsImage(current: next))
+        XCTAssertFalse(submitted.clearsText(current: next, sameText: true, markedText: false, sameDraft: true))
+    }
+
+    func testBackgroundOnlyRetainsOrdinaryReceiptWithoutAuthorizingOldWrite() {
+        XCTAssertTrue(BearyCommentReceiptRetentionPolicy.retains(ordinary: true, ownerUnchanged: true,
+                                                                writeAuthorized: false))
+        XCTAssertFalse(BearyCommentReceiptRetentionPolicy.retains(ordinary: false, ownerUnchanged: true,
+                                                                 writeAuthorized: false))
+        XCTAssertFalse(BearyCommentReceiptRetentionPolicy.retains(ordinary: true, ownerUnchanged: false,
+                                                                 writeAuthorized: true))
+    }
+
+    func testConfirmedEmptyStampSupportsConsecutivePhotoAndDoesNotBorrowOtherPageDraft() {
+        let diskRevision = UUID()
+        let diskEmpty = BearyCommentDraftStamp(text: nil, revision: diskRevision.uuidString)
+        let retired = BearyCommentDraftStamp.afterRetirement(diskEmpty)
+        XCTAssertEqual(retired.stamp, diskEmpty)
+        XCTAssertEqual(retired.version, diskRevision)
+        var a = BearyCommentInputVersions()
+        a.text = diskRevision
+        var b = a
+        b.text = UUID()
+        b.image = UUID()
+        XCTAssertFalse(a.clearsImage(current: b))
+        XCTAssertFalse(a.clearsText(current: b, sameText: true, markedText: false, sameDraft: false))
+        let other = BearyCommentDraftStamp(text: "fixture B", revision: UUID().uuidString)
+        let fresh = UUID()
+        let isolated = BearyCommentDraftStamp.afterRetirement(other, fresh: fresh)
+        XCTAssertNotEqual(isolated.stamp, other)
+        XCTAssertEqual(isolated.version, fresh)
+        XCTAssertFalse(isolated.stamp.stillOwns(other, rawText: "", version: fresh))
+        b.anchor = UUID()
+        XCTAssertFalse(a.clearsImage(current: b))
+    }
+
+    func testDraftStampPreservesBOnAReceiptAndReopenEvenWhenLiteralMatches() {
+        let a = BearyCommentInputVersions()
+        let stampA = BearyCommentDraftStamp(text: "message A", revision: a.text.uuidString)
+        var b = a
+        b.text = UUID()
+        let stampB = BearyCommentDraftStamp(text: "message A", revision: b.text.uuidString)
+        XCTAssertFalse(stampA.stillOwns(stampB, rawText: "message A", version: a.text))
+        XCTAssertTrue(stampB.stillOwns(stampB, rawText: "message A", version: b.text))
+        XCTAssertFalse(a.clearsText(current: b, sameText: true, markedText: false, sameDraft: false))
+        let reopenedB = BearyCommentDraftStamp(text: stampB.text, revision: stampB.revision)
+        XCTAssertFalse(stampA.stillOwns(reopenedB, rawText: "message A", version: a.text))
+        XCTAssertTrue(stampB.stillOwns(reopenedB, rawText: "message A", version: b.text))
+        let cleared = BearyCommentDraftStamp(text: nil, revision: UUID().uuidString)
+        XCTAssertFalse(stampA.stillOwns(cleared, rawText: "message A", version: a.text))
+    }
+
+    func testVerifiedImageHashIsRetainedOnlyForItsAttempt() throws {
+        let a = BearyCommentInputVersions()
+        let page = UUID()
+        let identity = BearyCommentRetryIdentity(page: page, versions: a, uuid: row.uuid, createdAt: row.createdAt)
+        let frozen = try XCTUnwrap(identity.retainingPreparedHash("hash-A", page: page, versions: a))
+        XCTAssertEqual(frozen.preparedImageHash, "hash-A")
+        XCTAssertEqual(frozen.uuid, row.uuid)
+        XCTAssertEqual(frozen.retainingPreparedHash(nil, page: page, versions: a)?.preparedImageHash, "hash-A")
+        XCTAssertNil(frozen.retainingPreparedHash("hash-B", page: page, versions: a))
+        XCTAssertNil(frozen.retainingPreparedHash("hash-A", page: UUID(), versions: a))
+        var b = a
+        b.image = UUID()
+        XCTAssertNil(frozen.retainingPreparedHash("hash-A", page: page, versions: b))
+    }
+
+    func testExactPrimaryPartialSaveCanRepairOnlyTruePredecessor() throws {
+        var other = row
+        other.uuid = "prior"
+        let before = BearyProfileAssetsSet(avatar: .empty, comments: [other])
+        let after = BearyProfileAssetsSet(avatar: .empty, comments: [other, row])
+        XCTAssertTrue(Store.isExactUICommentPredecessor(before, of: after, added: row))
+        var tombstone = row
+        tombstone.deleted = true
+        var incompatible = before
+        incompatible.comments.append(tombstone)
+        XCTAssertFalse(Store.isExactUICommentPredecessor(incompatible, of: after, added: row))
+        incompatible = before
+        incompatible.comments[0].content = "different"
+        XCTAssertFalse(Store.isExactUICommentPredecessor(incompatible, of: after, added: row))
+        var replica = before
+        var writes = 0
+        XCTAssertEqual(Store.applyConfirmedUIComment(row, current: after, isAuthorized: { true },
+            write: { proposed in writes += 1; replica = proposed; return true },
+            confirms: { $0 == replica },
+            canRepairReplica: { Store.isExactUICommentPredecessor(replica, of: $0, added: row) }), row)
+        XCTAssertEqual(replica, after)
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(Store.applyConfirmedUIComment(row, current: after, isAuthorized: { true },
+            write: { _ in XCTFail("Duplicate ACK rewrote"); return false },
+            confirms: { $0 == replica }), row)
+        XCTAssertNil(Store.applyConfirmedUIComment(row, current: after, isAuthorized: { true },
+            write: { _ in XCTFail("Unknown replica was rewritten"); return false },
+            confirms: { _ in false }, canRepairReplica: { _ in false }))
+    }
+
+    func testActualUICommitRecoversPrimaryAndRepairsReplicaWithoutInventingEmpty() throws {
+        let defaults = UserDefaults.standard
+        let key = Store.key(accountId: -1)
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        func purge() {
+            for candidate in defaults.dictionaryRepresentation().keys where candidate == key || candidate.hasPrefix(key + ".") {
+                defaults.removeObject(forKey: candidate)
+            }
+        }
+        purge()
+        defer { purge() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let empty = BearyProfileAssetsSet(avatar: .empty, comments: [])
+        let before = try XCTUnwrap(BearyStoreSchema.encodeObject(empty, encoder: JSONEncoder()))
+        let after = BearyProfileAssetsSet(avatar: .empty, comments: [row])
+        let committed = try XCTUnwrap(BearyStoreSchema.encodeObject(after, encoder: JSONEncoder()))
+        defaults.set(before, forKey: backup)
+        XCTAssertNil(Store.commitConfirmedUIComment(row, accountId: -1, clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertEqual(defaults.data(forKey: backup), before)
+        defaults.set(Data("{broken".utf8), forKey: key)
+        XCTAssertEqual(Store.commitConfirmedUIComment(row, accountId: -1, clearTicket: ticket, isAuthorized: { true }), row)
+        XCTAssertTrue(Store.matchesCommentSave(after, primary: defaults.data(forKey: key), lastGood: defaults.data(forKey: backup)))
+        purge()
+        defaults.set(committed, forKey: key)
+        defaults.set(before, forKey: backup)
+        XCTAssertEqual(Store.commitConfirmedUIComment(row, accountId: -1, clearTicket: ticket, isAuthorized: { true }), row)
+        XCTAssertTrue(Store.matchesCommentSave(after, primary: defaults.data(forKey: key), lastGood: defaults.data(forKey: backup)))
+        defaults.set(Data("{broken".utf8), forKey: backup)
+        let actualPrimary = defaults.data(forKey: key)
+        XCTAssertNil(Store.commitConfirmedUIComment(row, accountId: -1, clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(defaults.data(forKey: key), actualPrimary)
+        XCTAssertEqual(defaults.data(forKey: backup), Data("{broken".utf8))
+    }
+
+    func testFailureAndUnconfirmedReadbackLeaveNoReceipt() {
+        let original = BearyProfileAssetsSet(avatar: .empty, comments: [])
+        for saved in [false, true] {
+            XCTAssertNil(Store.applyConfirmedUIComment(row, current: original, isAuthorized: { true },
+                write: { _ in saved }, confirms: { _ in false }))
+        }
+        XCTAssertNil(Store.applyConfirmedUIComment(row, current: original, isAuthorized: { false },
+            write: { _ in XCTFail("Retired attempt wrote"); return true }, confirms: { _ in true }))
+    }
+
+    func testExactRetryIsIdempotentAndCannotResurrectDeletedOrReplaceDifferentRecord() {
+        let original = BearyProfileAssetsSet(avatar: .empty, comments: [])
+        var saved = original
+        XCTAssertEqual(Store.applyConfirmedUIComment(row, current: original, isAuthorized: { true },
+            write: { saved = $0; return true }, confirms: { $0 == saved }), row)
+        XCTAssertEqual(saved.comments, [row])
+        XCTAssertEqual(Store.applyConfirmedUIComment(row, current: saved, isAuthorized: { true },
+            write: { _ in XCTFail("Retry wrote duplicate"); return false }, confirms: { $0 == saved }), row)
+        var tombstone = row
+        tombstone.deleted = true
+        var other = row
+        other.content = "different"
+        for conflict in [[tombstone], [other], [row, row]] {
+            let table = BearyProfileAssetsSet(avatar: .empty, comments: conflict)
+            XCTAssertNil(Store.applyConfirmedUIComment(row, current: table, isAuthorized: { true },
+                write: { _ in XCTFail("Conflict wrote"); return true }, confirms: { _ in true }))
+        }
+    }
+}

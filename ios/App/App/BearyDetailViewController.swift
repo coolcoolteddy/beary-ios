@@ -334,7 +334,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let annotationLineOverlay = BearyAnnotationLineView()
     /// 选字点「批注」后待发送的锚点；发送或放弃即清。
     var pendingAnnotationAnchor: BearyAnnotationAnchor? {
-        didSet { commentInputRevision = UUID(); cancelCommentPicker() }
+        didSet { commentInputVersions.anchor = UUID(); cancelCommentPicker() }
     }
     /// 段下批注版面凭据与已插入批注行范围（最终串坐标）。
     var annotationLayoutItems: [BearyAnnotationLayoutItem] = []
@@ -560,9 +560,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentImageRemoveButton = BearyHit44Button(type: .custom)
     /// 待发送的配图原图（选完先存本地，点发送时压缩落盘再建评论）。
     var commentPendingImage: UIImage? {
-        didSet { commentInputRevision = UUID(); cancelCommentPicker() }
+        didSet { commentInputVersions.image = UUID(); cancelCommentPicker() }
     }
-    var commentInputRevision = UUID()
+    var commentInputVersions = BearyCommentInputVersions()
+    let commentDraftClearTicket = BearyLocalClearDurableState.captureLocalMutation()
+    var commentSendAttempt: BearyCommentSendAttempt?
+    var commentDraftStamp: BearyCommentDraftStamp?
+    var commentDraftContextReady = true
+    var commentApplyingSendReceipt = false
     var commentPresentation = UUID()
     weak var activeCommentPicker: UIViewController?
     var commentPickerAccess: BearyDiaryLock.CommentAccess?
@@ -576,6 +581,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     func retireCommentWork() {
         commentPresentation = UUID()
         cancelCommentPicker()
+        if let attempt = commentSendAttempt {
+            attempt.access.cancel()
+            commentSendAttempt = nil
+            commentSending = false
+            if isViewLoaded { updateCommentSendButton() }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -818,6 +829,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        registerCommentDraftPresentation()
+        updateCommentSendButton()
         if let editPaper, !editPaper.finishReturn() { return }
         // 内联 GIF：入页即播（覆盖层按页显隐，不跟滚动）。
         bodyGIFOverlay.setVisible(true)

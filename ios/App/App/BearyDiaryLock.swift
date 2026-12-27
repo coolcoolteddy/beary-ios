@@ -230,7 +230,10 @@ enum BearyDiaryLock {
             guard active else { return nil }
         }
 
-        var active: Bool {
+        // Receipt retention never authorizes a mutation or reveal. Only
+        // ordinary comment retry metadata may use the owner/clear predicate
+        // across background; all existing writers still use active.
+        var retainsLocalCommentReceipt: Bool {
             let manager = SessionManager.shared
             let matches = accountId == SessionManager.localAccountId
                 ? manager.isConfirmedLocalGuest : accountId > 0 && manager.currentUser?.id == accountId
@@ -239,8 +242,11 @@ enum BearyDiaryLock {
                 && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge
                 && BearyCloudKitCheckpointStore.currentClearEpoch == cloud
                 && BearyLocalClearDurableState.acceptsLocalMutation(clear)
-                && revealLock.withLock { backgroundGeneration == background }
                 && BearyPeoplePublicationFence.shared.rowOwnerGeneration == ownerGeneration
+        }
+
+        var active: Bool {
+            retainsLocalCommentReceipt && revealLock.withLock { backgroundGeneration == background }
         }
     }
 

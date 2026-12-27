@@ -3,6 +3,127 @@ import PhotosUI
 
 // O-2 拆分：评论区搭建＋加载/渲染/发送/键盘（自 BearyDetailViewController.swift 纯搬移，零行为变化）
 
+/// Process-lifetime receipts make a retired controller unable to start
+/// the same durable text intent again on a newly opened detail page.
+private enum BearyCommentProcessSends {
+    enum State: Equatable { case sending, failed, confirmed }
+    struct Receipt {
+        let owner: BearyDiaryLock.MutationIdentity
+        var identity: BearyCommentRetryIdentity
+        let hadImage: Bool
+        let hadAnchor: Bool
+        let ordinary: Bool
+        var retained: Bool {
+            BearyCommentReceiptRetentionPolicy.retains(ordinary: ordinary,
+                ownerUnchanged: owner.retainsLocalCommentReceipt, writeAuthorized: owner.active)
+        }
+        var state: State
+        var token: UUID
+        var pending: BearyCommentSendAttempt?
+    }
+    static var receipts: [String: Receipt] = [:]
+    final class WeakPage {
+        weak var value: BearyDetailViewController?
+        init(_ value: BearyDetailViewController) { self.value = value }
+    }
+    static var pages: [String: WeakPage] = [:]
+
+    static func register(_ page: BearyDetailViewController) {
+        guard let entryID = page.entry.id else { return }
+        pages = pages.filter { $0.value.value != nil }
+        pages[entryID] = WeakPage(page)
+        retireOrdinaryPendingIfProtected(page.entry)
+    }
+    private static let cleanupObservers: [NSObjectProtocol] = {
+        let center = NotificationCenter.default
+        return [center.addObserver(forName: BearyLocalClearDurableState.didBeginNotification, object: nil, queue: .main) { _ in
+                    receipts.removeAll()
+                },
+                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+                    // Sensitive receipts retire even before the reveal observer.
+                    receipts = receipts.filter { _, value in value.ordinary && value.retained }
+                },
+                center.addObserver(forName: BearyAPI.authEpochDidChange, object: nil, queue: .main) { _ in
+                    receipts.removeAll()
+                },
+                center.addObserver(forName: BearyDiaryLock.revealClearedNotification, object: nil, queue: .main) { _ in
+                    receipts = receipts.filter { _, value in value.ordinary && value.retained }
+                }]
+    }()
+
+    static func prune() {
+        _ = cleanupObservers
+    }
+
+    static func retireOrdinaryPendingIfProtected(_ entry: Entry) {
+        guard let id = entry.id, entry.isFaceLocked || entry.isArchived else { return }
+        receipts = receipts.filter { _, value in
+            !(value.ordinary && value.pending?.entryID == id)
+        }
+    }
+
+    static func failed(entryID: String) -> Receipt? {
+        prune()
+        return receipts.values.filter { $0.state == .failed && $0.pending?.entryID == entryID && $0.retained }
+            .min { $0.identity.createdAt < $1.identity.createdAt }
+    }
+
+    static func key(entryID: String, stamp: BearyCommentDraftStamp) -> String {
+        BearyCrypto.sha256Hex(entryID + "\u{0}" + (stamp.revision ?? "legacy")
+            + "\u{0}" + (stamp.text ?? ""))
+    }
+
+    static func lookup(_ key: String) -> Receipt? {
+        prune()
+        guard let receipt = receipts[key] else { return nil }
+        guard receipt.retained else { receipts.removeValue(forKey: key); return nil }
+        return receipt
+    }
+
+    static func finish(_ attempt: BearyCommentSendAttempt, confirmed: Bool, verifiedHash: String?) -> Bool {
+        guard var receipt = lookup(attempt.processKey), receipt.token == attempt.token,
+              receipt.state == .sending else { return false }
+        receipt.state = confirmed ? .confirmed : .failed
+        if confirmed { receipt.pending = nil }
+        receipt.identity = receipt.identity.retainingPreparedHash(verifiedHash, page: attempt.page,
+            versions: attempt.versions) ?? receipt.identity
+        receipts[attempt.processKey] = receipt
+        return true
+    }
+}
+
+final class BearyCommentSendAttempt {
+    let access: BearyDiaryLock.CommentAccess
+    let sourceEntry: Entry
+    let token = UUID()
+    let processKey: String
+    let page: UUID
+    let versions: BearyCommentInputVersions
+    let entryID: String
+    let rawText: String
+    let image: UIImage?
+    let anchor: BearyAnnotationAnchor?
+    let draftStamp: BearyCommentDraftStamp
+    let identity: BearyCommentRetryIdentity
+
+    init(access: BearyDiaryLock.CommentAccess, page: UUID, versions: BearyCommentInputVersions,
+         entryID: String, rawText: String, image: UIImage?, anchor: BearyAnnotationAnchor?,
+         draftText: String?, draftRevision: String?, identity: BearyCommentRetryIdentity, sourceEntry: Entry? = nil) {
+        self.access = access
+        self.sourceEntry = sourceEntry ?? access.original
+        self.page = page
+        self.versions = versions
+        self.entryID = entryID
+        self.rawText = rawText
+        self.image = image
+        self.anchor = anchor
+        let stamp = BearyCommentDraftStamp(text: draftText, revision: draftRevision)
+        self.draftStamp = stamp
+        self.processKey = BearyCommentProcessSends.key(entryID: entryID, stamp: stamp)
+        self.identity = identity
+    }
+}
+
 /// 评论配图无障碍元素：与图内重试钮并列暴露（图本身作元素会把重试钮
 /// 吞掉）；激活与点按手势走同一开灯箱入口。
 private final class BearyCommentImageAccessibilityElement: UIAccessibilityElement {
@@ -491,21 +612,115 @@ extension BearyDetailViewController {
         return "beary.commentDraft." + entryId
     }
 
-    /// 输入变化即存本机（按篇）；清空即删存档，发送成功不复活。
+    private var commentDraftRevisionKey: String? {
+        entry.id.map { "beary.commentInputReceipt.revision." + BearyCrypto.sha256Hex($0) }
+    }
+
+    /// Preserve the existing draft string format. Its companion revision
+    /// protects same-text edits by a different presentation from an old ACK.
     func persistCommentDraft() {
-        guard let key = commentDraftKey else { return }
+        commentDraftContextReady = false
+        guard let key = commentDraftKey, let revisionKey = commentDraftRevisionKey,
+              bookmarkEntryOwner == BearyBookmarkStore.currentOwner(), isAuthor else { return }
         let text = commentInputTextView.text ?? ""
-        if text.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            UserDefaults.standard.set(text, forKey: key)
+        BearyLocalClearDurableState.withLocalMutation(commentDraftClearTicket) {
+            let defaults = UserDefaults.standard
+            if text.isEmpty {
+                defaults.removeObject(forKey: key)
+            } else {
+                defaults.set(text, forKey: key)
+            }
+            defaults.set(commentInputVersions.text.uuidString, forKey: revisionKey)
+            commentDraftStamp = BearyCommentDraftStamp(text: text.isEmpty ? nil : text,
+                                                       revision: commentInputVersions.text.uuidString)
+            commentDraftContextReady = defaults.string(forKey: key) == commentDraftStamp?.text
+                && defaults.string(forKey: revisionKey) == commentDraftStamp?.revision
         }
     }
 
+    func registerCommentDraftPresentation() { BearyCommentProcessSends.register(self) }
+
     private func restoreCommentDraft() {
-        guard let key = commentDraftKey,
-              let draft = UserDefaults.standard.string(forKey: key), !draft.isEmpty else { return }
-        commentInputTextView.text = draft
+        guard let key = commentDraftKey else { return }
+        registerCommentDraftPresentation()
+        let defaults = UserDefaults.standard
+        let stamp = BearyCommentDraftStamp(text: defaults.string(forKey: key),
+            revision: commentDraftRevisionKey.flatMap { defaults.string(forKey: $0) })
+        commentDraftStamp = stamp
+        commentDraftContextReady = true
+        if let draft = stamp.text, !draft.isEmpty { commentInputTextView.text = draft }
+        if let revision = stamp.revision,
+           let version = UUID(uuidString: revision) {
+            commentInputVersions.text = version
+        }
+    }
+
+    func markCommentDraftContextChanged() {
+        guard !commentApplyingSendReceipt, let key = commentDraftKey,
+              let revisionKey = commentDraftRevisionKey else { return }
+        let defaults = UserDefaults.standard
+        let current = BearyCommentDraftStamp(text: defaults.string(forKey: key), revision: defaults.string(forKey: revisionKey))
+        // Every changed photo/anchor gets an independent intent, even if
+        // an old page cannot overwrite another page's current text.
+        let previous = commentDraftStamp
+        commentInputVersions.text = UUID()
+        let raw = commentInputTextView.text ?? ""
+        let fresh = BearyCommentDraftStamp(text: raw.isEmpty ? nil : raw,
+                                          revision: commentInputVersions.text.uuidString)
+        commentDraftContextReady = false
+        guard previous == current else {
+            commentDraftStamp = fresh
+            return
+        }
+        persistCommentDraft()
+    }
+
+    private func promptCommentDraftRefresh() {
+        let entryID = entry.id
+        let page = commentPresentation
+        BearyToast.show(in: view, message: NSLocalizedString("detail.comments.draft_changed", comment: ""),
+                       actionTitle: NSLocalizedString("detail.comments.refresh_draft", comment: "")) { [weak self] in
+            guard let self, self.entry.id == entryID, self.commentPresentation == page,
+                  self.bookmarkEntryOwner == BearyBookmarkStore.currentOwner(), self.isAuthor,
+                  self.commentInputTextView.markedTextRange == nil,
+                  BearyLocalClearDurableState.acceptsLocalMutation(self.commentDraftClearTicket),
+                  BearyDiaryLock.CommentAccess(self.entry) != nil,
+                  let key = self.commentDraftKey, let revisionKey = self.commentDraftRevisionKey else { return }
+            let defaults = UserDefaults.standard
+            self.commentDraftStamp = BearyCommentDraftStamp(text: defaults.string(forKey: key),
+                                                             revision: defaults.string(forKey: revisionKey))
+            self.commentInputTextView.text = self.commentDraftStamp?.text ?? ""
+            // Explicit reload preserves the selected photo/anchor and creates
+            // a new combined draft intent.
+            self.markCommentDraftContextChanged()
+            self.updateCommentInputHeight()
+            self.updateCommentSendButton()
+        }
+    }
+
+    private static func retireConfirmedCommentDraft(_ attempt: BearyCommentSendAttempt) -> Bool {
+        retireConfirmedCommentDraft(entryID: attempt.entryID, rawText: attempt.rawText, stamp: attempt.draftStamp,
+                                   version: attempt.versions.text, owner: attempt.access.owner)
+    }
+
+    private static func retireConfirmedCommentDraft(entryID: String, rawText: String, stamp: BearyCommentDraftStamp,
+                                                    version: UUID, owner: BearyDiaryLock.MutationIdentity) -> Bool {
+        guard owner.active else { return false }
+        if let live = BearyCommentProcessSends.pages[entryID]?.value,
+           live.viewIfLoaded?.window != nil,
+           live.commentDraftStamp == stamp,
+           live.commentInputTextView.markedTextRange != nil { return false }
+        return BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+            guard owner.active else { return false }
+            let defaults = UserDefaults.standard
+            let key = "beary.commentDraft." + entryID
+            let revisionKey = "beary.commentInputReceipt.revision." + BearyCrypto.sha256Hex(entryID)
+            let current = BearyCommentDraftStamp(text: defaults.string(forKey: key), revision: defaults.string(forKey: revisionKey))
+            guard stamp.stillOwns(current, rawText: rawText, version: version) else { return false }
+            defaults.removeObject(forKey: key)
+            defaults.set(UUID().uuidString, forKey: revisionKey)
+            return true
+        } ?? false
     }
 
     /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
@@ -1114,7 +1329,9 @@ extension BearyDetailViewController {
     func updateCommentSendButton() {
         let hasText = !(commentInputTextView.text ?? "").trimmed.isEmpty
         let hasImage = commentPendingImage != nil
-        let canSend = hasText || hasImage
+        BearyCommentProcessSends.retireOrdinaryPendingIfProtected(entry)
+        let pending = entry.id.flatMap { BearyCommentProcessSends.failed(entryID: $0) }
+        let canSend = hasText || hasImage || (pending.map { !$0.ordinary || entry.isContentExposable } ?? false)
         let sendVisibilityChanged = commentSendButton.isHidden == canSend
         // opt-A13：带图上传在途时发送钮禁用降透明，忙碌态可见、连点无效。
         // 忙碌透明度并入 setHidden 的 baseAlpha 单写手：显隐淡化与忙碌
@@ -1203,82 +1420,262 @@ extension BearyDetailViewController {
     }
 
     @objc func commentSendTapped() {
-        sendComment()
+        guard !commentSending else { return }
+        guard let entryId = entry.id, let failed = BearyCommentProcessSends.failed(entryID: entryId),
+              let pending = failed.pending else { sendComment(); return }
+        guard isAuthor, bookmarkEntryOwner == BearyBookmarkStore.currentOwner(),
+              failed.retained, (!failed.ordinary || entry.isContentExposable),
+              BearyDiaryLock.CommentAccess(entry) != nil else { return }
+        let currentKey = commentDraftStamp.map { BearyCommentProcessSends.key(entryID: entryId, stamp: $0) }
+        let hasCurrent = (!(commentInputTextView.text ?? "").trimmed.isEmpty || commentPendingImage != nil)
+            && currentKey != pending.processKey
+        // Present the same native sheet only for genuine failed sends.
+        var actions: [BearyConfirmSheet.Action] = [
+            .init(title: NSLocalizedString("detail.comments.retry_previous", comment: ""), handler: { [weak self] in
+                self?.retryFailedComment(pending)
+            })
+        ]
+        if hasCurrent {
+            actions.append(.init(title: NSLocalizedString("detail.comments.send", comment: ""), handler: { [weak self] in
+                guard let self, failed.retained, (!failed.ordinary || self.entry.isContentExposable), self.entry.id == entryId,
+                      self.viewIfLoaded?.window != nil else { return }
+                self.sendComment()
+            }))
+        }
+        actions.append(.init(title: NSLocalizedString("detail.comments.discard_pending", comment: ""), style: .destructive, handler: { [weak self] in
+            guard failed.retained, let receipt = BearyCommentProcessSends.lookup(pending.processKey),
+                  receipt.token == pending.token, receipt.state == .failed else { return }
+            BearyCommentProcessSends.receipts.removeValue(forKey: pending.processKey)
+            self?.updateCommentSendButton()
+        }))
+        actions.append(.init(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("detail.comments.pending_title", comment: ""),
+                               message: nil, actions: actions)
+    }
+
+    private func retryFailedComment(_ pending: BearyCommentSendAttempt) {
+        guard !commentSending, entry.id == pending.entryID, isAuthor,
+              bookmarkEntryOwner == BearyBookmarkStore.currentOwner(), viewIfLoaded?.window != nil,
+              let failed = BearyCommentProcessSends.lookup(pending.processKey),
+              failed.token == pending.token, failed.state == .failed,
+              (!failed.ordinary || entry.isContentExposable),
+              let access = BearyDiaryLock.CommentAccess(entry),
+              pending.anchor == nil || access.original.updatedAt == pending.access.original.updatedAt else { return }
+        let identity = BearyCommentRetryIdentity(page: commentPresentation, versions: pending.versions,
+            uuid: failed.identity.uuid, createdAt: failed.identity.createdAt,
+            preparedImageHash: failed.identity.preparedImageHash)
+        let attempt = BearyCommentSendAttempt(access: access, page: commentPresentation, versions: pending.versions,
+            entryID: pending.entryID, rawText: pending.rawText, image: pending.image, anchor: pending.anchor,
+            draftText: pending.draftStamp.text, draftRevision: pending.draftStamp.revision, identity: identity,
+            sourceEntry: pending.sourceEntry)
+        startCommentSend(attempt)
     }
 
     /// 发送（切片 3 本地化）：有图时沿现行压缩口径（长边 1600
     /// JPEG）压图、字节先落持久目录验哈希、后建本地记录；落盘
-    /// 失败只 toast、文字与待发图都留在条里可重试。无图直建。
+    /// 失败只 toast、文字与待发图都留在条里可重试。
     /// 纯图评论（没写字只有图）也放行，content 为空串。游客与
     /// 只留本机篇同样本地可发（只留本机外发时过滤，不出本机）。
     func sendComment() {
-        guard !commentSending, let entryId = entry.id, !entryId.isEmpty else { return }
-        let text = (commentInputTextView.text ?? "").trimmed
-        let pendingImage = commentPendingImage
-        guard !text.isEmpty || pendingImage != nil else { return }
+        guard !commentSending, isAuthor, bookmarkEntryOwner == BearyBookmarkStore.currentOwner(),
+              let entryId = entry.id, !entryId.isEmpty, commentInputTextView.markedTextRange == nil,
+              let access = BearyDiaryLock.CommentAccess(entry) else { return }
+        guard commentDraftContextReady else { promptCommentDraftRefresh(); return }
+        let rawText = commentInputTextView.text ?? ""
+        let text = rawText.trimmed
+        guard !text.isEmpty || commentPendingImage != nil else { return }
         cancelCommentPicker()
-        // 反馈当场给，不等压图/落盘/发送动效（2026-12-16 Li 报太慢）。
-        BearyHaptics.publishSuccess()
-        BearySoundPlayer.play(.publishSuccess)
-        guard let image = pendingImage else {
-            postComment(entryId: entryId, text: text, imageHash: nil,
-                        localImage: nil, anchor: pendingAnnotationAnchor)
+        let versions = commentInputVersions
+        let page = commentPresentation
+        let defaults = UserDefaults.standard
+        let currentStamp = BearyCommentDraftStamp(text: commentDraftKey.flatMap { defaults.string(forKey: $0) },
+            revision: commentDraftRevisionKey.flatMap { defaults.string(forKey: $0) })
+        let stamp = commentDraftStamp ?? currentStamp
+        let processKey = BearyCommentProcessSends.key(entryID: entryId, stamp: stamp)
+        let prior = BearyCommentProcessSends.lookup(processKey)
+        let identity = BearyCommentRetryIdentity(page: page, versions: versions,
+                                                uuid: UUID().uuidString, createdAt: Int64(Date.nowMs))
+        if let prior {
+            guard !prior.ordinary || entry.isContentExposable else { return }
+            if prior.state == .sending { return }
+            if prior.state == .confirmed {
+                let newImage = commentPendingImage != nil
+                    && (prior.identity.page != page || prior.identity.versions.image != versions.image || !prior.hadImage)
+                let newAnchor = pendingAnnotationAnchor != nil
+                    && (prior.identity.page != page || prior.identity.versions.anchor != versions.anchor || !prior.hadAnchor)
+                if newImage || newAnchor {
+                    markCommentDraftContextChanged()
+                    promptCommentDraftRefresh()
+                    return
+                }
+                // A detail page restored this exact intent before the old ACK
+                // retired its disk stamp. Do not send it again.
+                if stamp.stillOwns(stamp, rawText: rawText, version: versions.text),
+                   currentStamp != stamp || Self.retireConfirmedCommentDraft(entryID: entryId,
+                    rawText: rawText, stamp: stamp, version: versions.text, owner: access.owner) {
+                    commentInputTextView.text = ""
+                    let freshDisk = BearyCommentDraftStamp(text: commentDraftKey.flatMap { defaults.string(forKey: $0) },
+                       revision: commentDraftRevisionKey.flatMap { defaults.string(forKey: $0) })
+                    let empty = BearyCommentDraftStamp.afterRetirement(freshDisk)
+                    commentInputVersions.text = empty.version
+                    commentDraftContextReady = empty.stamp == freshDisk
+                    commentApplyingSendReceipt = true
+                    if prior.identity.page == page && prior.identity.versions.image == versions.image {
+                        commentPendingImage = nil
+                    }
+                    if pendingAnnotationAnchor != nil, prior.identity.page == page,
+                       prior.identity.versions.anchor == versions.anchor { clearPendingAnnotation() }
+                    commentApplyingSendReceipt = false
+                    commentDraftStamp = empty.stamp
+                    updateCommentImagePreview()
+                    updateCommentSendButton()
+                    updateCommentInputHeight()
+                }
+                return
+            }
+            // An existing failed UUID belongs only to its frozen A.
+            // Retry is handled by the previous-send action, never by
+            // combining that UUID/hash with the current B components.
+            if let pending = prior.pending {
+                BearyToast.show(in: view, message: NSLocalizedString("detail.comments.pending_title", comment: ""),
+                                actionTitle: NSLocalizedString("detail.comments.retry_previous", comment: "")) { [weak self] in
+                    self?.retryFailedComment(pending)
+                }
+            }
             return
         }
+        let attempt = BearyCommentSendAttempt(access: access, page: page, versions: versions,
+            entryID: entryId, rawText: rawText, image: commentPendingImage, anchor: pendingAnnotationAnchor,
+            draftText: stamp.text, draftRevision: stamp.revision, identity: identity)
+        startCommentSend(attempt)
+    }
+
+    private func startCommentSend(_ attempt: BearyCommentSendAttempt) {
+        guard !commentSending, attempt.access.current, entry.id == attempt.entryID else { return }
+        let access = attempt.access
+        let frozenIdentity = attempt.identity
+        let entryId = attempt.entryID
+        let text = attempt.rawText.trimmed
+        BearyCommentProcessSends.receipts[attempt.processKey] = .init(owner: access.owner, identity: frozenIdentity,
+            hadImage: attempt.image != nil || frozenIdentity.preparedImageHash != nil, hadAnchor: attempt.anchor != nil,
+            ordinary: attempt.sourceEntry.isContentExposable, state: .sending, token: attempt.token, pending: attempt)
+        commentSendAttempt = attempt
         commentSending = true
         updateCommentSendButton()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let hash = BearyImagePrep.jpegData(image)
-                .flatMap { BearyProfileAssetsStore.storeAssetData($0.data) }
+            let sourceCurrent = access.current && BearyEntrySyncStore.matchesCommentSource(attempt.sourceEntry,
+                accountId: access.owner.accountId, source: access.source)
+            var imageHash: String?
+            var imageFailed = false
+            if sourceCurrent, (attempt.image != nil || frozenIdentity.preparedImageHash != nil), access.current {
+                if let preparedHash = frozenIdentity.preparedImageHash {
+                    // Reuse the already verified bytes. A fresh JPEG encode
+                    // is not guaranteed byte-identical for the same image.
+                    imageHash = BearyLocalClearDurableState.withLocalMutation(access.owner.clear) { () -> String? in
+                        guard access.current, let data = BearyProfileAssetsStore.assetData(forHash: preparedHash),
+                              access.current,
+                              BearyProfileAssetsStore.storeAssetData(data, expectedHash: preparedHash)
+                        else { return nil }
+                        return preparedHash
+                    } ?? nil
+                } else if let image = attempt.image {
+                    imageHash = BearyImagePrep.jpegData(image).flatMap { data in
+                        BearyLocalClearDurableState.withLocalMutation(access.owner.clear) { () -> String? in
+                            guard access.current else { return nil }
+                            return BearyProfileAssetsStore.storeAssetData(data.data)
+                        } ?? nil
+                    }
+                }
+                imageFailed = imageHash == nil
+            }
+            var record: BearyCommentSyncRecord?
+            if sourceCurrent, !imageFailed, access.current,
+               BearyEntrySyncStore.matchesCommentSource(attempt.sourceEntry, accountId: access.owner.accountId,
+                                                        source: access.source) {
+                let expected = BearyCommentSyncRecord(uuid: frozenIdentity.uuid, entryId: entryId, content: text,
+                    imageHash: imageHash, createdAt: frozenIdentity.createdAt, deleted: false, anchor: attempt.anchor)
+                record = BearyProfileAssetsStore.commitConfirmedUIComment(expected, accountId: access.owner.accountId,
+                    clearTicket: access.owner.clear, isAuthorized: { access.current })
+            }
+            let confirmed = record
+            let failedImage = imageFailed
+            let verifiedHash = imageHash
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.commentSending = false
-                if let hash {
-                    self.postComment(entryId: entryId, text: text, imageHash: hash,
-                                     localImage: image, anchor: self.pendingAnnotationAnchor)
-                } else {
-                    self.updateCommentSendButton()
-                    BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_upload_failed", comment: ""))
+                let ownsResult = BearyCommentProcessSends.finish(attempt, confirmed: confirmed != nil, verifiedHash: verifiedHash)
+                // No late callback can clear a different disk stamp; IME on
+                // the still-live original page must also retain its input.
+                let composing = self?.commentSendAttempt === attempt
+                    && self?.commentInputTextView.markedTextRange != nil
+                let retired = ownsResult && confirmed != nil && !composing
+                    && Self.retireConfirmedCommentDraft(attempt)
+                self?.finishCommentSend(attempt, record: confirmed, imageFailed: failedImage, draftRetired: retired)
+                if ownsResult, let live = BearyCommentProcessSends.pages[entryId]?.value, live !== self,
+                   live.viewIfLoaded?.window != nil, live.isAuthor,
+                   live.bookmarkEntryOwner == BearyBookmarkStore.currentOwner(),
+                   BearyDiaryLock.CommentAccess(live.entry) != nil {
+                    live.updateCommentSendButton()
+                }
+                if ownsResult, confirmed != nil, access.owner.active, !attempt.sourceEntry.isDeviceOnly {
+                    BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
                 }
             }
         }
     }
 
-    /// 建本地评论：先清条（文字＋待发图＋预览），再乐观落行；
-    /// 本地建记录失败回滚输入条＋toast（与旧服务端失败同体验）。
-    /// 成功即踢 profile-assets 腿同步（只留本机篇不踢，记录本就
-    /// 不外发；游客走局域网腿口径）。
-    func postComment(entryId: String, text: String, imageHash: String?,
-                     localImage: UIImage?, anchor: BearyAnnotationAnchor? = nil) {
-        // 发送动效起点：清空前胶囊在页面上的位置（文末评论才飞，批注不动）。
-        let flightStartFrame = anchor == nil
+    /// An ACK retires only its own presentation. Never restore captured
+    /// input over live text, and clear only components still owned by it.
+    private func finishCommentSend(_ attempt: BearyCommentSendAttempt,
+                                   record: BearyCommentSyncRecord?, imageFailed: Bool, draftRetired: Bool) {
+        guard commentSendAttempt === attempt else { return }
+        commentSendAttempt = nil
+        commentSending = false
+        updateCommentSendButton()
+        guard commentPresentation == attempt.page, entry.id == attempt.entryID,
+              bookmarkEntryOwner == BearyBookmarkStore.currentOwner(), isAuthor,
+              attempt.access.current, viewIfLoaded?.window != nil else { return }
+        guard let record else {
+            BearyToast.show(in: view, message: imageFailed
+                ? NSLocalizedString("detail.comments.image_upload_failed", comment: "")
+                : NSLocalizedString("common.operation_failed_retry", comment: ""),
+                actionTitle: NSLocalizedString("detail.comments.retry_previous", comment: "")) { [weak self] in
+                    self?.retryFailedComment(attempt)
+                }
+            updateCommentSendButton()
+            return
+        }
+        let text = attempt.rawText.trimmed
+        let localImage = attempt.image
+        let anchor = attempt.anchor
+        let entryId = attempt.entryID
+        let versions = commentInputVersions
+        let defaults = UserDefaults.standard
+        let currentStamp = BearyCommentDraftStamp(text: commentDraftKey.flatMap { defaults.string(forKey: $0) },
+            revision: commentDraftRevisionKey.flatMap { defaults.string(forKey: $0) })
+        let sameDraft = draftRetired
+        let clearText = attempt.versions.clearsText(current: versions,
+            sameText: (commentInputTextView.text ?? "") == attempt.rawText,
+            markedText: commentInputTextView.markedTextRange != nil, sameDraft: sameDraft)
+        let clearImage = attempt.versions.clearsImage(current: versions)
+            && commentPendingImage === attempt.image && pendingAnnotationAnchor == attempt.anchor
+        let flightStartFrame = anchor == nil && clearText && clearImage
             ? commentCapsuleBackgroundView.convert(commentCapsuleBackgroundView.bounds, to: view)
             : .zero
-        commentInputTextView.text = ""
-        persistCommentDraft()
-        commentPendingImage = nil
+        if clearText {
+            commentInputTextView.text = ""
+            let empty = BearyCommentDraftStamp.afterRetirement(currentStamp)
+            commentInputVersions.text = empty.version
+            commentDraftStamp = empty.stamp
+            commentDraftContextReady = empty.stamp == currentStamp
+        }
+        commentApplyingSendReceipt = true
+        if clearImage { commentPendingImage = nil }
+        if clearText && anchor != nil && versions.anchor == attempt.versions.anchor && pendingAnnotationAnchor == anchor { clearPendingAnnotation() }
+        commentApplyingSendReceipt = false
         updateCommentImagePreview()
         updateCommentSendButton()
         updateCommentInputHeight()
-        // polish-p2-16：发送不收键盘、保持焦点可连写（Threads 同款），
-        // 新行落下后滚到回复条上方可见（见下方 scrollCommentsToBottom）。
-        let accountId = BearyCommentLocal.accountId
-        guard let record = BearyProfileAssetsStore.addComment(
-            entryId: entryId, content: text, imageHash: imageHash,
-            accountId: accountId, anchor: anchor) else {
-            if (commentInputTextView.text ?? "").trimmed.isEmpty {
-                commentInputTextView.text = text
-                persistCommentDraft()
-            }
-            if commentPendingImage == nil, let localImage {
-                commentPendingImage = localImage
-                updateCommentImagePreview()
-            }
-            updateCommentSendButton()
-            updateCommentInputHeight()
-            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-            return
-        }
+        BearyHaptics.publishSuccess()
+        BearySoundPlayer.play(.publishSuccess)
         if let localImage {
             commentLocalImages[record.uuid] = localImage
             // 本地图只供乐观行首帧：下一轮渲染起改走哈希伪 URL
@@ -1287,13 +1684,12 @@ extension BearyDetailViewController {
                 self?.commentLocalImages.removeValue(forKey: record.uuid)
             }
         }
-        if anchor != nil { clearPendingAnnotation() }
         reloadLocalComments(entryId: entryId)
         renderComments()
         // 段下批注留在锚定段落处看线落下；文末直写走发送动效：
         // 文字+小图收成卡片从胶囊升到评论区末尾落定，页面同步上滚；
         // 减动效/找不到新行时退回整行淡入＋滚到底。
-        if anchor == nil {
+        if anchor == nil && clearText && clearImage {
             let row = commentsListStack.arrangedSubviews
                 .compactMap { $0 as? BearyCommentRowView }
                 .first { $0.commentKey == record.uuid }
@@ -1304,9 +1700,6 @@ extension BearyDetailViewController {
             } else {
                 scrollCommentsToBottom()
             }
-        }
-        if !entry.isDeviceOnly {
-            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
         }
     }
 
@@ -1330,6 +1723,7 @@ extension BearyDetailViewController {
     @objc func commentImageRemoveTapped() {
         guard !commentSending else { return }
         commentPendingImage = nil
+        markCommentDraftContextChanged()
         updateCommentImagePreview()
         updateCommentSendButton()
     }
@@ -2057,6 +2451,7 @@ extension BearyDetailViewController {
         // 一条输入栏共用：直写是文末评论、选字后写是段下批注。
         // 批注只写一句文字，待发配图先撤下、发图钮暂禁用。
         commentPendingImage = nil
+        markCommentDraftContextChanged()
         updateCommentImagePreview()
         updateCommentSendButton()
         commentImageButton.isEnabled = false
@@ -2074,6 +2469,7 @@ extension BearyDetailViewController {
     /// 待批注锚点清除（发送完成／键盘收起且没写字）：占位回「写一句……」。
     func clearPendingAnnotation() {
         pendingAnnotationAnchor = nil
+        markCommentDraftContextChanged()
         commentImageButton.isEnabled = true
         commentImageButton.alpha = 1
         commentPlaceholderLabel.text = NSLocalizedString(
@@ -2181,6 +2577,7 @@ extension BearyDetailViewController: PHPickerViewControllerDelegate {
                         return
                     }
                     self.commentPendingImage = image
+                    self.markCommentDraftContextChanged()
                     self.updateCommentImagePreview()
                     self.updateCommentSendButton()
                 }
