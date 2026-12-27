@@ -18,6 +18,48 @@ class RevealContracts(unittest.TestCase):
                 self.assertNotIn('dissolveFoamIfVisible', text)
         self.assertIn('evaluatePolicy(.deviceOwnerAuthentication', source('AppLock'))
 
+    def test_local_bucket_is_not_reveal_identity(self):
+        code = source('DiaryLock')
+        gate = code.split('private static func revealKey(entry: Entry)')[1].split('// A controller')[0]
+        self.assertIn('currentAccountId = SessionManager.localAccountId', source('DraftStoreMigration'))
+        self.assertNotIn('BearyDraftStore.currentAccountId == account', gate)
+        for token in ('Thread.isMainThread', 'uid > 0', 'manager.isConfirmedLocalGuest',
+                      'manager.handoffLocalOwner() == account', 'manager.currentSessionToken() == token',
+                      'BearyDraftStore.currentAccountId == SessionManager.localAccountId',
+                      'credential: credential', 'ownerGeneration: ownerGeneration',
+                      'manager.currentSessionGeneration == session', 'manager.currentAuthEpoch == auth',
+                      'rowOwnerGeneration == ownerGeneration', 'purgeGeneration(forAccountId: account)',
+                      'currentClearEpoch', 'backgroundGeneration'):
+            self.assertIn(token, gate)
+        keys = code.split('private struct RevealKey: Hashable')[1].split('private static let revealLock')[0]
+        self.assertIn('let credential: String?', keys)
+        self.assertIn('let ownerGeneration: UInt64', keys)
+
+        # Independent fake device identity model: a valid positive UID and
+        # confirmed guest share a -1 physical bucket, but never a reveal key.
+        def capture(uid=None, guest=False, token=None, bound=None, bucket=-1,
+                    session=1, auth=3, generation=7, clear=2, purge=4,
+                    background=0, lock=10, entry='A'):
+            account = uid if uid is not None and uid > 0 else (-1 if guest else None)
+            if account is None or bucket != -1 or (token is not None and bound != account):
+                return None
+            return (entry, lock, account, token, generation, session, auth, clear, purge, background)
+        signed = dict(uid=42, token='fictional-credential', bound=42)
+        key = capture(**signed)
+        self.assertIsNotNone(key)
+        self.assertIsNotNone(capture(uid=42))  # local offline restored profile
+        self.assertIsNotNone(capture(guest=True))
+        self.assertNotEqual(key, capture(guest=True))
+        self.assertIsNone(capture())  # identity unknown, not a confirmed guest
+        self.assertIsNone(capture(uid=42, token='replacement', bound=99))
+        self.assertIsNone(capture(uid=42, token='replacement', bound=None))
+        self.assertIsNone(capture(**signed, bucket=42))
+        for changes in ({'uid': 99, 'bound': 99}, {'token': 'replacement'},
+                        {'session': 2}, {'auth': 4}, {'generation': 8},
+                        {'clear': 3}, {'purge': 5}, {'background': 1},
+                        {'lock': 11}, {'entry': 'B'}):
+            self.assertNotEqual(key, capture(**(signed | changes)))
+
     def test_auth_is_not_visual_commit(self):
         code = source('DiaryLock').split('static func openAfterVerification')[-1].split('// MARK: - 泡沫')[0]
         for token in ('pendingOpen', 'revealOnSuccess: false', 'revealKey(entry: entry) == key',

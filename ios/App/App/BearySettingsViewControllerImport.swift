@@ -887,7 +887,7 @@ final class BearyDiaryImportRecognizingViewController: UIViewController {
         // 多余段与附件只计数提示）。
         let items: [(icon: String, key: String)] = [
             ("icon_calendar", "settings.import.manual_role_date"),
-            ("icon_diary", "settings.import.recognizing_item_title_body"),
+            ("icon_file_text", "settings.import.recognizing_item_title_body"),
             ("icon_tag", "settings.import.manual_role_tags"),
             ("icon_location", "settings.import.manual_role_location"),
             ("icon_image", "settings.import.recognizing_item_photos"),

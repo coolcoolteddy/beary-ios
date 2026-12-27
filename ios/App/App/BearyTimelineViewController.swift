@@ -1037,6 +1037,11 @@ class BearyTimelineViewController: UIViewController {
         consumeDeferredWelcomeBack()
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        BearyShareImageOptionsViewController.hostDidDisappear(self)
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         syncRefreshAppearanceSuspended = true
@@ -1151,6 +1156,7 @@ class BearyTimelineViewController: UIViewController {
 
     func pageDidLeave() {
         setSyncRefreshPageVisible(false)
+        BearyShareImageOptionsViewController.retireHost(self)
         responsePicker.leave()
         lockMenu.leave()
         // 离页即收掉飘落，回来按判定重新决定（开发者指定会再飘，

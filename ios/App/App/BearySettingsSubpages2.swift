@@ -207,11 +207,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         topStack.axis = .vertical
         topStack.spacing = BearySpace.md
         topStack.alignment = .fill
-        let topCard = UIView()
-        topCard.translatesAutoresizingMaskIntoConstraints = false
-        topCard.backgroundColor = BearyColors.surface1
-        topCard.layer.cornerRadius = BearyCorners.single
-        topCard.clipsToBounds = true
+        let topCard = BearySettingsUI.makeGroupedCardView()
         topCard.addSubview(topStack)
         NSLayoutConstraint.activate([
             topStack.topAnchor.constraint(equalTo: topCard.topAnchor, constant: 16),

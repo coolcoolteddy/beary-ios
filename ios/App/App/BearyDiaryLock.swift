@@ -188,6 +188,8 @@ enum BearyDiaryLock {
         let entryId: String
         let lockRevision: Int?
         let accountId: Int
+        let credential: String?
+        let ownerGeneration: UInt64
         let auth: Int
         let session: Int
         let clear: Int
@@ -299,13 +301,34 @@ enum BearyDiaryLock {
     }
 
     private static func revealKey(entry: Entry) -> RevealKey? {
-        guard let id = entry.id, !id.isEmpty,
-              let account = SessionManager.shared.currentUser?.id
-                  ?? (SessionManager.shared.isConfirmedLocalGuest ? SessionManager.localAccountId : nil),
-              BearyDraftStore.currentAccountId == account else { return nil }
+        guard Thread.isMainThread, let id = entry.id, !id.isEmpty else { return nil }
+        let manager = SessionManager.shared
+        let ownerGeneration = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let auth = manager.currentAuthEpoch
+        let session = manager.currentSessionGeneration
+        // DraftStore is a single physical local bucket, NOT the current identity.
+        // A logged-in account has a positive UID even though the bucket is -1.
+        // Like MutationIdentity, keep offline local profiles usable and never
+        // let a replacement cookie borrow the previous profile's authority.
+        let account: Int
+        if let uid = manager.currentUser?.id, uid > 0 {
+            account = uid
+        } else if manager.isConfirmedLocalGuest {
+            account = SessionManager.localAccountId
+        } else {
+            return nil
+        }
+        let token = manager.currentSessionToken()
+        guard token == nil || manager.handoffLocalOwner() == account,
+              manager.currentSessionToken() == token,
+              manager.currentAuthEpoch == auth, manager.currentSessionGeneration == session,
+              BearyPeoplePublicationFence.shared.rowOwnerGeneration == ownerGeneration,
+              BearyDraftStore.currentAccountId == SessionManager.localAccountId else { return nil }
+        let credential = token.map { BearyCrypto.sha256Hex($0) }
         return revealLock.withLock {
             RevealKey(entryId: id, lockRevision: entry.faceLockedAt, accountId: account,
-                auth: SessionManager.shared.currentAuthEpoch, session: SessionManager.shared.currentSessionGeneration,
+                credential: credential, ownerGeneration: ownerGeneration,
+                auth: auth, session: session,
                 clear: BearyCloudKitCheckpointStore.currentClearEpoch,
                 purge: BearyEntrySync.shared.purgeGeneration(forAccountId: account),
                 background: backgroundGeneration)

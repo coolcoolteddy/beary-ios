@@ -46,7 +46,7 @@ enum BearyPlusBenefitsProjection {
         Spec(id: "diary_books", icon: "icon_diary", order: 10),
         Spec(id: "mcp", icon: "icon_link", order: 11),
         Spec(id: "support", icon: "icon_heart", order: 12),
-        Spec(id: "transcribe", icon: "icon_mic", order: 13),
+        Spec(id: "transcribe", icon: "icon_voice_transcribe", order: 13),
         Spec(id: "app_icon", icon: "icon_app_icon_custom", order: 14),
         Spec(id: "widget", icon: "icon_widget_panel", order: 15),
     ]

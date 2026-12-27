@@ -38,7 +38,7 @@ extension BearySettingsViewController {
     }
 
     func makeDisclosureCard(title: String, rows: [UIView]) -> SettingsDisclosure {
-        let card = makeCardView()
+        let card = BearySettingsUI.makeGroupedCardView()
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
