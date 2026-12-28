@@ -432,16 +432,50 @@ enum BearyQuoteLocalResolver {
         case missing
     }
 
-    private static var cache: [String: Entry] = [:]
+    // Keep only recently used positive hits. The existing main-thread owner
+    // also owns recency; no new queue, expiry, or negative-cache policy.
+    private struct PositiveCache {
+        private static let capacity = 48
+        private var entries: [String: Entry] = [:]
+        private var recency: [String] = []
+
+        mutating func entry(for id: String) -> Entry? {
+            guard let entry = entries[id] else { return nil }
+            touch(id)
+            return entry
+        }
+
+        mutating func insert(_ entry: Entry, for id: String) {
+            remove(id)
+            if recency.count == Self.capacity {
+                entries.removeValue(forKey: recency.removeFirst())
+            }
+            entries[id] = entry
+            recency.append(id)
+        }
+
+        mutating func remove(_ id: String) {
+            entries.removeValue(forKey: id)
+            recency.removeAll { $0 == id }
+        }
+
+        private mutating func touch(_ id: String) {
+            guard recency.last != id else { return }
+            recency.removeAll { $0 == id }
+            recency.append(id)
+        }
+    }
+
+    private static var cache = PositiveCache()
     private static var inFlight: [String: [(Result) -> Void]] = [:]
 
     /// 同步读缓存（渲染首帧用，命中直接落卡不闪占位）。
     static func cachedEntry(for quoteId: String) -> Entry? {
-        cache[quoteId]
+        cache.entry(for: quoteId)
     }
 
     static func resolve(quoteId: String, completion: @escaping (Result) -> Void) {
-        if let cached = cache[quoteId] {
+        if let cached = cache.entry(for: quoteId) {
             completion(.found(cached))
             return
         }
@@ -459,7 +493,7 @@ enum BearyQuoteLocalResolver {
                 let result: Result
                 if let local = local {
                     if local.isContentVisible {
-                        cache[quoteId] = local
+                        cache.insert(local, for: quoteId)
                         result = .found(local)
                     } else {
                         result = .hidden
@@ -474,11 +508,11 @@ enum BearyQuoteLocalResolver {
 
     /// 被引篇删除／转非公开／编辑时定向失效（卡片引用缓存失效入口同调）。
     static func invalidate(quoteId: String) {
-        cache.removeValue(forKey: quoteId)
+        cache.remove(quoteId)
     }
 
     static func invalidateAll() {
-        cache = [:]
+        cache = PositiveCache()
     }
 }
 
