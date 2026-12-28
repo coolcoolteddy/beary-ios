@@ -127,10 +127,9 @@ extension BearyProfileViewController {
         return true
     }
 
-    /// 模块卡高度变化后重算表头与脚部（内含输入焦点保护）：
-    /// 卡住在脚部容器内，只重算表头会让旧脚部高度钉住。
+    /// The former header is now part of the same footer layout. Keep one
+    /// focus-preserving pass; an unprotected alias call would lay out twice.
     func refreshModulesLayoutPreservingInputFocus() {
-        if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
         refreshFooterPreservingInputFocus()
     }
 

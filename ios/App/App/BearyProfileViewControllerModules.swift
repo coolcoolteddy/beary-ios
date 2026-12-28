@@ -566,9 +566,6 @@ extension BearyProfileViewController {
             // 容器落终值不淡入，内卡／重试行淡入为唯一一层（防嵌套相乘）。
             BearyMotion.setHidden(false, on: modulesContainer, withAnimation: false)
             modulesHeightConstraint.isActive = false
-            if headerWidthValue > 0 {
-                layoutHeaderForced(widthValue: headerWidthValue)
-            }
             refreshFooter()
             return
         }
@@ -589,9 +586,6 @@ extension BearyProfileViewController {
             // 容器落终值不淡入，加载行淡入为唯一一层（防嵌套相乘）。
             BearyMotion.setHidden(false, on: modulesContainer, withAnimation: false)
             modulesHeightConstraint.isActive = false
-            if headerWidthValue > 0 {
-                layoutHeaderForced(widthValue: headerWidthValue)
-            }
             refreshFooter()
             return
         }
@@ -617,12 +611,8 @@ extension BearyProfileViewController {
         let modulesShouldHide = showEmptyState || !anyVisible
         BearyMotion.setHidden(modulesShouldHide, on: modulesContainer, withAnimation: modulesShouldHide)
         modulesHeightConstraint.isActive = !anyVisible
-        if headerWidthValue > 0 {
-            layoutHeaderForced(widthValue: headerWidthValue)
-        }
-        // 模块组住在脚部（不在 header）：显隐变化时脚部也要重算，
-        // 否则语料到齐后模块仍不出现在表格行下方。refreshFooter
-        // 不回调 renderModules，无递归。
+        // One footer pass installs the final module visibility and geometry.
+        // The old header helper is only an alias of refreshFooter.
         refreshFooter()
         if showEmptyState {
             modulesEmptyStateView.replayMoodAnimationIfNeeded()

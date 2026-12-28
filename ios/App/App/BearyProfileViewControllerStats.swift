@@ -145,9 +145,6 @@ extension BearyProfileViewController {
         if anyVisible, modulesContainer.isHidden {
             modulesContainer.isHidden = false
             modulesHeightConstraint.isActive = false
-            if headerWidthValue > 0 {
-                layoutHeaderForced(widthValue: headerWidthValue)
-            }
             refreshFooter()
             fadeInViewIfAppearing(modulesContainer, wasHidden: true)
         } else if !anyVisible, !modulesContainer.isHidden {

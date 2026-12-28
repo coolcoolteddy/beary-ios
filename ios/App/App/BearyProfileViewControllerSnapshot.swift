@@ -68,9 +68,6 @@ extension BearyProfileViewController {
         let modulesWasHidden = modulesContainer.isHidden
         modulesContainer.isHidden = !anyVisible
         modulesHeightConstraint.isActive = !anyVisible
-        if headerWidthValue > 0 {
-            layoutHeaderForced(widthValue: headerWidthValue)
-        }
         refreshFooter()
         fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
     }
@@ -135,9 +132,6 @@ extension BearyProfileViewController {
         if modulesCorpusComplete && !modulesLoadFailed && !modulesCorpusPartial {
             syncModulesContainerVisibilityAfterAsyncStats()
         } else {
-            if headerWidthValue > 0 {
-                layoutHeaderForced(widthValue: headerWidthValue)
-            }
             refreshFooter()
         }
     }
