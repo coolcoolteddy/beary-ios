@@ -1864,6 +1864,12 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 /// 视觉按 Beary 的干净版来：轻底圆＋墨色官方手绘图标，深浅两档都对比正确；行底 surface2、墨色字、系统字体。
 /// 圆与波形自绘，不走 backgroundColor＋999 圆角（真机 143 不渲染）。
 final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
+    static let minimumHeight: CGFloat = 56
+
+    static func hasCandidate(_ entry: Entry) -> Bool {
+        entry.voiceKey?.isEmpty == false || entry.voiceDuration != nil || entry.voiceFileExtension?.isEmpty == false
+    }
+
     // .custom 承接点按；圆与图标是子视图自绘（旧 .system 配置自绘
     // 与 999 圆角背景在真机都不渲染，2026-12-13/14 两次实证）。
     private let playButton = UIButton(type: .custom)
@@ -2075,7 +2081,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             // 播放条同口径最小 56，时间行大字号时随字长高。
             track.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
             track.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumHeight),
         ])
         isAccessibilityElement = false
         playButton.isAccessibilityElement = true
@@ -2701,9 +2707,7 @@ func bearyRenderVoice(entry: Entry, into view: BearyVoicePlayerView) {
         view.clear()
         return
     }
-    guard entry.voiceKey?.isEmpty == false
-            || entry.voiceDuration != nil
-            || entry.voiceFileExtension?.isEmpty == false,
+    guard BearyVoicePlayerView.hasCandidate(entry),
           let url = BearyVoiceStore.audioURL(for: entry, accountId: BearyDraftStore.currentAccountId) else {
         view.clear()
         return

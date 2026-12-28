@@ -138,6 +138,10 @@ enum BearyBookmarkStore {
         let privacy: CardPrivacyProof
         let assetSource: BearyProfileAssetsStore.CardCountSnapshot?
 
+        // Populated only for exact live copies in an already verified batch.
+        // An empty/failing projection and a display fallback are not evidence.
+        let verifiedZeros: Set<CardRowSource>
+
         func sourcesCurrent() -> Bool {
             privacy.isCurrent() && (assetSource?.isCurrent() ?? counts.isEmpty) && privacy.isCurrent()
         }
@@ -158,7 +162,7 @@ enum BearyBookmarkStore {
                                       privacy: CardPrivacyProof) -> CardCommentProjection {
         func empty() -> CardCommentProjection {
             CardCommentProjection(owner: owner, counts: [:], entryDays: [:],
-                dayFingerprints: [:], privacy: privacy, assetSource: nil)
+                dayFingerprints: [:], privacy: privacy, assetSource: nil, verifiedZeros: [])
         }
         let candidates = Set(entries.compactMap { $0.isContentExposable ? $0.id : nil })
         guard privacy.isCurrent(),
@@ -170,8 +174,10 @@ enum BearyBookmarkStore {
               let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: owner.accountId) else { return empty() }
         let counts = assetSource.counts
         let blockedIDs = trash.union(blocked)
-        let targetIDs = Set(counts.keys).subtracting(blockedIDs)
-        guard !targetIDs.isEmpty else { return empty() }
+        // Preserve the no-comments fast path: never open more day files for
+        // geometry. Only an existing positive batch can prove its zero peers.
+        guard counts.keys.contains(where: { !blockedIDs.contains($0) }) else { return empty() }
+        let targetIDs = candidates.subtracting(blockedIDs)
         let days = Set(entries.compactMap { entry -> String? in
             guard let createdAt = entry.createdAt else { return nil }
             return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
@@ -202,17 +208,22 @@ enum BearyBookmarkStore {
         let authorized = BearyProfileAssetsSet.verifiedCardCommentIDs(requested: targetIDs, liveEntries: raw)
         var actualCounts: [String: Int] = [:]
         var entryDays: [String: String] = [:]
+        var verifiedZeros = Set<CardRowSource>()
         for entry in raw {
-            guard let id = entry.id, authorized.contains(id), let count = counts[id],
+            guard let id = entry.id, authorized.contains(id),
                   let createdAt = entry.createdAt,
                   let day = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
                   fileDayByID[id] == day else { continue }
-            actualCounts[id] = count
-            entryDays[id] = day
+            if let count = counts[id] {
+                actualCounts[id] = count
+                entryDays[id] = day
+            } else if let source = CardRowSource(entry) {
+                verifiedZeros.insert(source)
+            }
         }
         return CardCommentProjection(owner: owner, counts: actualCounts,
             entryDays: entryDays, dayFingerprints: dayFingerprints,
-            privacy: privacy, assetSource: assetSource)
+            privacy: privacy, assetSource: assetSource, verifiedZeros: verifiedZeros)
     }
 
     /// Local bookmark action shared by the menu and the detail marker.

@@ -73,14 +73,16 @@ final class BearyDiaryCardDashedAddButton: BearyHit44Button {
     /// 34 虚线圆、icon_plus 24、灰色、无障碍名「贴一只小熊」、34×34、
     /// 按压反馈（同收藏钮，通用按压缩 .84 + .light）。target 由调用方挂
     ///（各处 emoteAddTapped 分属不同类）。
+    static let responseSide: CGFloat = 34
+
     static func makeEmoteAddButton() -> BearyDiaryCardDashedAddButton {
         let made = BearyDiaryCardDashedAddButton(frame: .zero)
         made.translatesAutoresizingMaskIntoConstraints = false
         made.setImage(BearyFeedIconCache.image(named: "icon_plus", pointSize: 24), for: .normal)
         made.tintColor = BearyColors.gray
         made.accessibilityLabel = NSLocalizedString("emote_picker.sticker_title", comment: "")
-        made.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        made.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        made.widthAnchor.constraint(equalToConstant: responseSide).isActive = true
+        made.heightAnchor.constraint(equalToConstant: responseSide).isActive = true
         made.bearyAddPressFeedback()
         return made
     }

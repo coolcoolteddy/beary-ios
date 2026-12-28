@@ -121,7 +121,77 @@ final class BearyTimelineCell: UITableViewCell {
         lock: lockIconView, bookmark: bookmarkIconView, menu: moreButton)
     enum DatePosition: Equatable {
         case day(String), pinned(first: Bool), panelFirst(String, String), timeOnly
+
+        var topInset: CGFloat { self == .timeOnly || self == .pinned(first: false) ? 6 : 0 }
     }
+
+    // Transient inputs shared by rendering and cold sizing. Never put them in the height cache.
+    @MainActor struct Geometry {
+        static let inset: CGFloat = 16
+        static let bottom: CGFloat = 4
+        static let textGap: CGFloat = 14
+        static let pinGap: CGFloat = 10
+        static let tagMinimum: CGFloat = 28
+        static let titleLines = 2
+        static let titleSpacing: CGFloat = 0.24
+        let title: String
+        let imageKeys: [String]
+        let layout: BearyImageLayout
+        let weatherKey: String?
+        let weatherText: String?
+        let tags: [String]
+
+        init(_ entry: Entry) {
+            title = (entry.title ?? "").trimmed
+            imageKeys = Array((entry.images ?? []).filter {
+                $0.nonBlank != nil && !BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "")
+            }.prefix(9))
+            layout = BearyImageLayout.current
+            let key = entry.weather.nonBlank
+            weatherKey = key
+            weatherText = BearyText.validatedTemperatureC(entry.temperatureC).map { "\($0)°" }
+                ?? key.flatMap { BearyText.weatherNames[BearyText.weatherStaticKey(for: $0)] }
+            tags = entry.tags?.normalizedTags ?? []
+        }
+
+        var grid: Bool { layout == .grid && imageKeys.count > 1 }
+        var carousel: Bool { layout == .carousel && imageKeys.count > 1 }
+        var single: Bool { layout != .row && imageKeys.count == 1 }
+        var bleedSingle: Bool { single && layout == .carousel }
+
+        func stripHeight(pageWidth: CGFloat) -> CGFloat {
+            guard !grid, !imageKeys.isEmpty else { return 0 }
+            return carousel || single ? BearyImageStrip.carouselHeight(pageWidth: pageWidth) : BearyImageStrip.height
+        }
+    }
+
+    struct HeightRecorder {
+        let row: BearyTimelineHeights.Row
+        let record: (CGFloat, CGFloat) -> Void
+    }
+
+    var onMeasuredHeight: HeightRecorder? {
+        willSet { onMeasuredHeight?.row.finish() }
+        didSet {
+            // Installed after configure. Use the actual footer, without another
+            // song-store read. Artwork can change intrinsic size at any time.
+            guard let recorder = onMeasuredHeight else { return }
+            // Fitting the table width does not settle child bounds. Single
+            // images also use the carousel. Keep these rows on Geometry.
+            if isLockFoamActive || imageCarousel.isActive || !inlineGridView.isHidden ||
+                commentCountStack.superview === footStack ||
+                footStack.arrangedSubviews.contains(where: { $0 is BearySongPlaybackButton }) {
+                recorder.row.revoke()
+                onMeasuredHeight = nil
+            }
+        }
+    }
+
+    private func revokeMeasuredHeight() {
+        onMeasuredHeight?.row.revoke()
+        onMeasuredHeight = nil
+    }
+
     private var datePosition: DatePosition = .timeOnly
     private let timeLabel = BearyActivateLabel()
     private let weatherLabel = UILabel()
@@ -165,7 +235,7 @@ final class BearyTimelineCell: UITableViewCell {
         lb.font = BearyDynamicType.cardTitleFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.ink
-        lb.numberOfLines = 2
+        lb.numberOfLines = Geometry.titleLines
         lb.lineBreakMode = .byTruncatingTail
         lb.isHidden = true
         return lb
@@ -220,7 +290,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
     /// 让 cardStack 把隐藏的整行压为 0（与卡片同款口径）。
     private lazy var timelineTagsScrollViewHeightConstraint: NSLayoutConstraint = {
-        timelineTagsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
+        timelineTagsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: Geometry.tagMinimum)
     }()
     private lazy var timelineTagsScrollView: BearyTimelineTagsScrollView = {
         let sv = BearyTimelineTagsScrollView()
@@ -233,7 +303,7 @@ final class BearyTimelineCell: UITableViewCell {
             timelineTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
             timelineTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
             timelineTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
-            timelineTagsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            timelineTagsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: Geometry.tagMinimum),
             sv.heightAnchor.constraint(equalTo: timelineTagsStack.heightAnchor).withPriority(.defaultHigh),
         ])
         return sv
@@ -373,6 +443,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// 九宫格入口 pill 已随设置里的图片排版行删掉（2026-12-07 Li 定）。
     private lazy var inlineGridView: BearyInlineImageGridView = {
         let view = BearyInlineImageGridView()
+        view.onHeightWillChange = { [weak self] in self?.revokeMeasuredHeight() }
         view.isHidden = true
         view.onCellTapped = { [weak self] index, frame, thumbnail in
             guard let self = self, let entry = self.currentEntry, !self.isLockFoamActive else { return }
@@ -530,21 +601,21 @@ final class BearyTimelineCell: UITableViewCell {
         // 时间行→正文 0：28pt 高的时间行已把 13pt 时间字垂直居中，时间字下方
         // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
         // 时间行→正文空白三段之一。
-        cardStack.setCustomSpacing(10, after: pinRow) // 规范 §3 置顶行→下一行 10
+        cardStack.setCustomSpacing(Geometry.pinGap, after: pinRow) // 规范 §3 置顶行→下一行 10
         cardStack.setCustomSpacing(0, after: dateRow)
         // 标题→正文 12（2026-12-10 Li 定：标题与正文的空须大于正文行间空；
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
         cardStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
-        cardStack.setCustomSpacing(14, after: contentLabel)
+        cardStack.setCustomSpacing(Geometry.textGap, after: contentLabel)
         // 视频区隐藏时 configure 把其后间距归零（栈会算隐藏行后间距）。
         cardStack.setCustomSpacing(0, after: videoPlayerView)
         cardStack.setCustomSpacing(0, after: voicePlayerView)
-        cardStack.setCustomSpacing(12, after: thumbsPlaceholder)
-        cardStack.setCustomSpacing(12, after: carouselDotsView)
+        cardStack.setCustomSpacing(BearySpace.md, after: thumbsPlaceholder)
+        cardStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
-        cardStack.setCustomSpacing(12, after: inlineGridView)
-        cardStack.setCustomSpacing(12, after: quoteCard)
-        cardStack.setCustomSpacing(14, after: timelineLocationStack)
+        cardStack.setCustomSpacing(BearySpace.md, after: inlineGridView)
+        cardStack.setCustomSpacing(BearySpace.md, after: quoteCard)
+        cardStack.setCustomSpacing(Geometry.textGap, after: timelineLocationStack)
         cardStack.setCustomSpacing(12, after: footStack)
         cardStackReference = cardStack
         cardView.addSubview(cardStack)
@@ -571,12 +642,12 @@ final class BearyTimelineCell: UITableViewCell {
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 0),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom),
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
-            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
+            cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Geometry.inset),
+            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -Geometry.inset),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
@@ -620,9 +691,13 @@ final class BearyTimelineCell: UITableViewCell {
     override func systemLayoutSizeFitting(_ targetSize: CGSize,
                                           withHorizontalFittingPriority horizontal: UILayoutPriority,
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
-        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 32) }
-        return super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
-                                             verticalFittingPriority: vertical)
+        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 2 * Geometry.inset) }
+        let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
+                                                 verticalFittingPriority: vertical)
+        if horizontal == .required, vertical == .fittingSizeLevel, onMeasuredHeight != nil, !isLockFoamActive {
+            onMeasuredHeight?.record(targetSize.width, size.height)
+        }
+        return size
     }
 
     override func layoutSubviews() {
@@ -765,6 +840,7 @@ final class BearyTimelineCell: UITableViewCell {
     // 插入、删除或置顶后，留在屏上的原首篇可能变成后续篇，反之亦然。
     func updateDatePosition(_ position: DatePosition) {
         guard position != datePosition, let entry = currentEntry else { return }
+        revokeMeasuredHeight()
         datePosition = position
         renderDateRow(entry, sealed: isLockFoamActive)
         applyLockAppearance(entry: entry)
@@ -773,8 +849,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func renderDateRow(_ entry: Entry, sealed: Bool) {
         // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
-        let continuation = datePosition == .timeOnly || datePosition == .pinned(first: false)
-        cardTopConstraint?.constant = continuation ? 6 : 0
+        cardTopConstraint?.constant = datePosition.topInset
         cardStackTopConstraint?.constant = BearySpace.sm
         var day: String?
         var weekday: String?
@@ -828,6 +903,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     override func prepareForReuse() {
+        onMeasuredHeight = nil
         BearyBatchOperations.invalidateRowPresentation(self)
         super.prepareForReuse()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
@@ -953,12 +1029,12 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 标签行刷新（卡片 refreshTagsRow 同款口径）：无标签（nil 或空组）时
     /// 整行隐藏、不占位；有标签时每枚 chip 显示“#标签”，点按走 onTagTapped。
-    private func refreshTagsRow(entry: Entry) {
+    private func refreshTagsRow(tags: [String]) {
         for view in timelineTagsStack.arrangedSubviews {
             timelineTagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        guard let tags = entry.tags?.normalizedTags, !tags.isEmpty else {
+        guard !tags.isEmpty else {
             timelineTagsScrollView.isHidden = true
             timelineTagsScrollViewHeightConstraint.isActive = false
             cardStackReference?.setCustomSpacing(0, after: timelineTagsScrollView)
@@ -966,7 +1042,7 @@ final class BearyTimelineCell: UITableViewCell {
         }
         // 视觉高 28 不动；chip 走 BearyHit44Button 把命中扩到 44，扩区上下
         // 各 8 由 BearyTimelineTagsScrollView 透传，不被 28 高容器截掉。
-        let chipHeight: CGFloat = 28
+        let chipHeight = Geometry.tagMinimum
         for tag in tags {
             let chip = BearyTagChip.make(
                 tag: tag,
@@ -982,7 +1058,7 @@ final class BearyTimelineCell: UITableViewCell {
         }
         timelineTagsScrollView.isHidden = false
         timelineTagsScrollViewHeightConstraint.isActive = true
-        cardStackReference?.setCustomSpacing(14, after: timelineTagsScrollView)
+        cardStackReference?.setCustomSpacing(Geometry.textGap, after: timelineTagsScrollView)
     }
 
     @objc private func timelineTagChipTapped(_ sender: UIButton) {
@@ -1055,6 +1131,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     func configure(entry: Entry, datePosition: DatePosition = .timeOnly,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        revokeMeasuredHeight()
         BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         weatherIconView = nil
@@ -1076,6 +1153,7 @@ final class BearyTimelineCell: UITableViewCell {
             clearPhotoStrip()
             inlineGridView.configure(imageKeys: [])
         }
+        let geometry = Geometry(entry)
         pinRow.isHidden = !entry.isPinned
         // 图钉偏角：FNV 稳定哈希（hashValue 每进程随机不用），同篇恒同角。
         pinIconView.layer.removeAnimation(forKey: "pinTwist")
@@ -1102,14 +1180,10 @@ final class BearyTimelineCell: UITableViewCell {
             // rain/snow/cloudy 再查名、取图，整组不因原 key 查不到名消失。
             // 显隐以归一化后的图标／天气名为准；只有气温（无天气 key 或
             // 图标取不到）时气温单独显，图标藏起不占宽。
-            let weatherKey = entry.weather.nonBlank
-            let weatherName = weatherKey.flatMap {
-                BearyText.weatherNames[BearyText.weatherStaticKey(for: $0)]
-            }
-            let weatherImage = weatherKey.flatMap {
+            let weatherImage = geometry.weatherKey.flatMap {
                 BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: $0))", pointSize: 14)
             }
-            weatherLabel.text = BearyText.validatedTemperatureC(entry.temperatureC).map { "\($0)°" } ?? weatherName
+            weatherLabel.text = geometry.weatherText
             weatherLabel.isHidden = weatherLabel.text == nil
             metaWeatherIconView.image = weatherImage
             metaWeatherIconView.isHidden = weatherImage == nil
@@ -1135,10 +1209,10 @@ final class BearyTimelineCell: UITableViewCell {
         // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
         paragraph.lineBreakStrategy = .pushOut
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
-        let trimmedTitle = (entry.title ?? "").trimmed
+        let trimmedTitle = geometry.title
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * Geometry.titleSpacing
         titleParagraph.lineBreakMode = .byTruncatingTail
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil
             : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
@@ -1171,27 +1245,27 @@ final class BearyTimelineCell: UITableViewCell {
         if !videoPlayerView.isHidden {
             videoPlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
         }
-        cardStackReference?.setCustomSpacing(videoPlayerView.isHidden ? 0 : 12, after: videoPlayerView)
+        cardStackReference?.setCustomSpacing(videoPlayerView.isHidden ? 0 : BearySpace.md, after: videoPlayerView)
         // 录音区：共用渲染（上锁整区清、多选态点按只点选不播放）。
         bearyRenderVoice(entry: entry, into: voicePlayerView)
         if !voicePlayerView.isHidden {
             voicePlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
         }
-        cardStackReference?.setCustomSpacing(voicePlayerView.isHidden ? 0 : 12, after: voicePlayerView)
+        cardStackReference?.setCustomSpacing(voicePlayerView.isHidden ? 0 : BearySpace.md, after: voicePlayerView)
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
-        let imageKeys = Array((entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }.prefix(9))
+        let imageKeys = geometry.imageKeys
         resetImageStripPinch()
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
-        let useGrid = !locked && BearyImageLayout.current == .grid && imageKeys.count > 1
-        let useCarousel = !locked && BearyImageLayout.current == .carousel && imageKeys.count > 1
+        let useGrid = !locked && geometry.grid
+        let useCarousel = !locked && geometry.carousel
         // 单图跟版式（2026-12-21 Li 反馈旧日记不跟）：九宫格／轮播档单图
         // 完整显示（fit＋暖底＋统一高，与详情同口径），轮播单图撑满出血、
         // 九宫格单图列宽圆角；不出圆点、不分页。横列单图仍图片条。
-        let fitSingle = !locked && imageKeys.count == 1 && BearyImageLayout.current != .row
-        let bleedSingle = fitSingle && BearyImageLayout.current == .carousel
+        let fitSingle = !locked && geometry.single
+        let bleedSingle = !locked && geometry.bleedSingle
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         thumbsPlaceholder.isHidden = thumbsScrollView.isHidden
@@ -1200,12 +1274,11 @@ final class BearyTimelineCell: UITableViewCell {
         // 所有页同高滑动不跳；横列／单图仍 216。轮播出血贴
         // cardView 两缘（窄屏屏宽、宽屏 600 列宽），页宽即条宽。
         let carouselPageWidth = thumbsScrollView.bounds.width
-        let stripHeight = (useGrid || imageKeys.isEmpty) ? 0
-            : ((useCarousel || fitSingle) ? BearyImageStrip.carouselHeight(pageWidth: carouselPageWidth) : BearyImageStrip.height)
+        let stripHeight = geometry.stripHeight(pageWidth: carouselPageWidth)
         thumbsHeightConstraint?.constant = stripHeight
         thumbsStackHeightConstraint?.constant = max(stripHeight, BearyImageStrip.height)
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
-        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsPlaceholder)
+        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : BearySpace.md), after: thumbsPlaceholder)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
             let imageView = BearyTimelineThumbImageView()
@@ -1310,6 +1383,7 @@ final class BearyTimelineCell: UITableViewCell {
             thumbsStack.spacing = 0
             imageCarousel.activate(scrollView: thumbsScrollView, pageCount: imageKeys.count, dotsView: carouselDotsView, showDots: useCarousel) { [weak self] width in
                 guard let self = self else { return }
+                self.revokeMeasuredHeight()
                 for constraint in self.thumbWidthConstraints { constraint.constant = width }
                 let height = BearyImageStrip.carouselHeight(pageWidth: width)
                 self.thumbsHeightConstraint?.constant = height
@@ -1329,7 +1403,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 与首页/个人页卡片、详情同一函数，时间线本只列本人日记，故实效为
         // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
         refreshTimelineLocationRow(entry: entry)
-        refreshTagsRow(entry: entry)
+        refreshTagsRow(tags: geometry.tags)
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -1397,6 +1471,12 @@ final class BearyTimelineCell: UITableViewCell {
     /// In-place numeric reconciliation; preserve the right-end stack,
     /// layout tokens and accessibility text. Zero has no reserved space.
     func applyCommentCount(_ count: Int) {
+        // A direct zero is a reset (configure, lock, failure or withdrawal).
+        revokeMeasuredHeight()
+        renderCommentCount(count)
+    }
+
+    private func renderCommentCount(_ count: Int) {
         let attached = commentCountStack.superview === footStack
         if count > 0 {
             let text = String(format: NSLocalizedString("timeline.comments.count", comment: ""), count)
@@ -1422,8 +1502,19 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     func refreshCardCommentProjection(_ projection: BearyBookmarkStore.CardCommentProjection,
-                                      currentDays: Set<String>) {
+                                      currentDays: Set<String>, generation: Int) {
         guard !isLockFoamActive else { applyCommentCount(0); return }
+        if let entry = currentEntry, footerRenderedOwner == projection.owner,
+           let source = BearyBookmarkStore.CardRowSource(entry),
+           projection.assetSource?.accountId == projection.owner.accountId,
+           projection.verifiedZeros.contains(source), entry.isContentExposable,
+           let createdAt = entry.createdAt,
+           let day = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
+           currentDays.contains(day), commentCountStack.superview !== footStack {
+            renderCommentCount(0)
+            onMeasuredHeight?.row.confirmZero(generation)
+            return
+        }
         guard let entry = currentEntry, footerRenderedOwner == projection.owner,
               let id = entry.id, let day = projection.entryDays[id],
               currentDays.contains(day) else {
@@ -1438,6 +1529,7 @@ final class BearyTimelineCell: UITableViewCell {
         guard !isLockFoamActive else { return }
         let marked = projection.contains(currentEntry?.id)
         guard marked != bookmarkIconView.marked else { return }
+        revokeMeasuredHeight()
         bookmarkIconView.setMarked(marked)
         dateRow.setMarked(marked)
         contentView.invalidateIntrinsicContentSize()

@@ -1,5 +1,178 @@
 import UIKit
 
+// Scope a row to one immutable sections snapshot. IndexPath distinguishes even
+// identical IDs repeated within one day or across pinned / panel / ordinary rows.
+// No Entry, ID, journal text, attributed string, image key or cell survives here.
+struct BearyTimelineHeights {
+    struct Scope: Equatable {
+        let owner: BearyBookmarkProjection.Owner
+        let publication: Int
+        let rowOwner: UInt64
+        let purge: Int
+        let cloudClear: Int
+        let localClear: BearyLocalClearDurableState.LocalMutationTicket
+        let songRevision: UInt64
+        let width: CGFloat
+        let scale: CGFloat
+        let category: UIContentSizeCategory
+        let weight: UILegibilityWeight
+        let style: UIUserInterfaceStyle
+        let direction: UIUserInterfaceLayoutDirection
+        let theme: String
+        let locale: String
+        let language: BearyAppLanguage.Mode
+        let layout: BearyImageLayout
+    }
+
+    private(set) var revision: UInt64 = 0
+    private var scope: Scope?
+    // One lease per configured occurrence, even when two cells overlap at the
+    // same path during reuse. A detached lease cannot alter its successor.
+    final class Row {
+        private let assets: BearyProfileAssetsStore.CardRevision
+        private var active = true
+        private var request: Int?
+        private var confirmed = false
+        private var fit: CGFloat?
+
+        fileprivate init?() {
+            guard let assets = BearyProfileAssetsStore.cardRevision() else { return nil }
+            self.assets = assets
+        }
+
+        // A fitting pass may precede the asynchronous footer projection.
+        // Neither a placeholder nor a pending/failed request is a cache hit.
+        var height: CGFloat? {
+            guard confirmed, let fit, BearyProfileAssetsStore.cardRevision() == assets else { return nil }
+            return fit
+        }
+
+        func awaitFooter(_ generation: Int) {
+            guard active else { return }
+            confirmed = false
+            request = generation
+        }
+
+        func confirmZero(_ generation: Int) {
+            guard active, request == generation,
+                  BearyProfileAssetsStore.cardRevision() == assets else { return }
+            request = nil
+            confirmed = true
+        }
+
+        func finish() {
+            active = false
+            request = nil
+            if !confirmed { fit = nil }
+        }
+
+        func revoke() {
+            confirmed = false
+            finish()
+        }
+
+        fileprivate func accept(_ value: CGFloat) {
+            if active { fit = value }
+        }
+    }
+
+    private var values: [IndexPath: Row] = [:]
+    private var order: [IndexPath] = []
+    private var cursor = 0
+    static let capacity = 256
+
+    mutating func invalidate() {
+        revision &+= 1
+        scope = nil
+        values.removeAll(keepingCapacity: true)
+        order.removeAll(keepingCapacity: true)
+        cursor = 0
+    }
+
+    mutating func bind(_ current: Scope?) -> UInt64? {
+        if scope != current {
+            invalidate()
+            scope = current
+        }
+        return current == nil ? nil : revision
+    }
+
+    func contains(_ path: IndexPath) -> Bool { values[path]?.height != nil }
+
+    func height(at path: IndexPath, revision token: UInt64) -> CGFloat? {
+        guard scope != nil, token == revision else { return nil }
+        return values[path]?.height
+    }
+
+    mutating func begin(at path: IndexPath, revision token: UInt64) -> Row? {
+        guard scope != nil, token == revision, let row = Row() else { return nil }
+        if values[path] == nil {
+            if order.count < Self.capacity {
+                order.append(path)
+            } else {
+                values.removeValue(forKey: order[cursor])
+                order[cursor] = path
+                cursor = (cursor + 1) % Self.capacity
+            }
+        }
+        values[path] = row
+        return row
+    }
+
+    func record(_ height: CGFloat, width: CGFloat, at path: IndexPath, revision token: UInt64, row: Row) {
+        guard token == revision, scope?.width == width, values[path] === row,
+              height.isFinite, height > 0 else { return }
+        row.accept(height)
+    }
+}
+
+extension BearyTimelineViewController {
+    @objc func invalidateTimelineHeights() {
+        timelineHeights.invalidate()
+    }
+
+    // Do not infer an account from a stale row. Re-prove the registered source
+    // and all mutable fences both at lookup and after UIKit actually fits it.
+    func heightRevision(for entry: Entry, table: UITableView) -> UInt64? {
+        // Media availability and expanded quotes can change outside the snapshot.
+        guard !entry.isFaceLocked, !entry.isArchived, entry.quote == nil,
+              entry.quoteId?.isEmpty != false, BearyVideoPlayerView.candidateKey(entry) == nil,
+              !BearyVoicePlayerView.hasCandidate(entry) else { return nil }
+        guard table.bounds.width > 0, batchSelect?.isActive != true, !BearyBatchSelectController.isAnyActive,
+              let owner = footerCorpusOwner(for: entry),
+              let publication = BearyPeoplePublicationFence.shared.current(),
+              let local = BearyLocalClearDurableState.captureLocalMutation(),
+              !BearyLocalClearDurableState.hasUnresolved else { return timelineHeights.bind(nil) }
+        // A song may have been attached while a previously plain row was
+        // offscreen. Do not wait for its store, or decode it on the estimate path.
+        guard let songRevision = BearyPublishedSongStore.presentationRevision() else { return nil }
+        let traits = table.traitCollection
+        let scope = BearyTimelineHeights.Scope(
+            owner: owner, publication: publication, rowOwner: BearyPeoplePublicationFence.shared.rowOwnerGeneration,
+            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: owner.accountId),
+            cloudClear: BearyCloudKitCheckpointStore.currentClearEpoch, localClear: local,
+            songRevision: songRevision, width: table.bounds.width, scale: traits.displayScale,
+            category: traits.preferredContentSizeCategory,
+            weight: traits.legibilityWeight, style: traits.userInterfaceStyle,
+            direction: table.effectiveUserInterfaceLayoutDirection, theme: BearyTheme.mode,
+            locale: Locale.current.identifier, language: BearyAppLanguage.mode, layout: BearyImageLayout.current)
+        return timelineHeights.bind(scope)
+    }
+
+    func heightRecorder(at path: IndexPath, entry: Entry, table: UITableView) -> BearyTimelineCell.HeightRecorder? {
+        guard let token = heightRevision(for: entry, table: table),
+              let measurement = timelineHeights.begin(at: path, revision: token) else { return nil }
+        return BearyTimelineCell.HeightRecorder(row: measurement) { [weak self, weak table] width, height in
+            guard let self, let table, token == self.timelineHeights.revision,
+                  let sections = self.cachedSections, sections.indices.contains(path.section),
+                  let row = self.entryRow(forTableRow: path.row, section: path.section),
+                  sections[path.section].entries.indices.contains(row),
+                  self.heightRevision(for: sections[path.section].entries[row], table: table) == token else { return }
+            self.timelineHeights.record(height, width: width, at: path, revision: token, row: measurement)
+        }
+    }
+}
+
 // O-2 拆分：时间线 UITableViewDataSource／Delegate（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
 
 // MARK: - UITableViewDataSource / UITableViewDelegate
@@ -7,6 +180,7 @@ import UIKit
 extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegate, UITableViewDataSourcePrefetching {
     /// 图片排版切档：重载各行，configure 按新档排版图片区（行高自动重算）。
     @objc func handleImageLayoutChanged() {
+        invalidateTimelineHeights()
         tableView.reloadData()
     }
 
@@ -20,51 +194,107 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return sections[section].entries.count
     }
 
-    /// 时间线行高估算（正文行距 pitch = 字号×1.41、lineSpacing 口径，不折叠，与卡片
-    /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：左 16 + 右 16，共 32。
-    /// 引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
-    func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
-        let contentWidth = max(0, tableWidth - 32)
-        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            return BearyDiaryLock.maskedHeight(for: entry, contentWidth: contentWidth)
+    // No offscreen cells, media I/O, attributed-text cache or extra layout pass.
+    // Inline attachments and unavailable media remain estimates until actual fitting.
+    func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat,
+                                     position: BearyTimelineCell.DatePosition = .timeOnly) -> CGFloat {
+        typealias Geometry = BearyTimelineCell.Geometry
+        let width = max(1, tableWidth - 2 * Geometry.inset)
+        let sealed = BearyDiaryLock.isLockedUnrevealed(entry: entry)
+        let secondary = BearyDynamicType.secondaryFont()
+        let showsDay: Bool
+        switch position {
+        case .timeOnly: showsDay = false
+        case .panelFirst: showsDay = true
+        case .pinned: showsDay = (sealed || entry.isPinned) && entry.createdAt != nil
+        case .day(let day): showsDay = !day.isEmpty && entry.createdAt != nil
         }
-        let text = entry.content ?? ""
-        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)
-        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: bodyFont), font: bodyFont)
-        let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
-        let hasImages = !imageKeys.isEmpty
-        let hasTitle = !(entry.title ?? "").trimmed.isEmpty
-        let hasQuote = entry.quote != nil || entry.quoteId != nil
-        let hasLocation = !(entry.locationName ?? "").isEmpty || !(entry.locationDistrict ?? "").isEmpty
-        let hasWeather = (entry.weather).flatMap { BearyText.weatherNames[$0] } != nil
+        let dayHeight = ceil(max(secondary.lineHeight, BearyDynamicType.secondarySemiboldFont().lineHeight))
+        let clock = BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular))
+        let stamp = entry.createdAt == nil ? CGSize.zero : ("00:00" as NSString).size(withAttributes: [.font: clock])
+        let insets = position.topInset + BearySpace.sm + BearySpace.tightGap + Geometry.bottom
+        let day = CGSize(width: width, height: showsDay ? dayHeight : 0)
+        let time = CGSize(width: stamp.width, height: ceil(stamp.height))
+        if sealed {
+            // configureSealedCard only installs the date, its spacing and the public seal slot.
+            let date = BearyTimelineDateRow.Layout(width: width, dateSize: day, stampSize: time,
+                                                   weatherSize: .zero, locked: true, marked: false)
+            let slot = entry.hasSealedMediaSlot
+                ? BearySealArtwork.mediaFrame(width: width).maxY : BearySealArtwork.textHeight
+            return ceil(insets + date.height + BearySpace.sm + slot)
+        }
+        let geometry = Geometry(entry)
+        var weather = ((geometry.weatherText ?? "") as NSString).size(withAttributes: [.font: secondary])
+        if geometry.weatherKey != nil {
+            weather.width += 14 + (weather.width > 0 ? BearySpace.xs : 0)
+            weather.height = max(14, weather.height)
+        }
+        // A bookmark is projected at display time. Never load the bookmark store per estimate.
+        let date = BearyTimelineDateRow.Layout(
+            width: width, dateSize: day, stampSize: time,
+            weatherSize: CGSize(width: weather.width, height: ceil(weather.height)),
+            locked: entry.isFaceLocked, marked: false)
+        var height = insets + date.height
+        if entry.isPinned {
+            height += max(15, ceil(BearyDynamicType.captionSemiboldFont().lineHeight)) + Geometry.pinGap
+        }
 
-        var height: CGFloat = 6 + 14  // 列顶 + 栈顶
-        height += 28   // meta 行（⋯钮 28）
-        height += 12   // meta→正文
-        if hasTitle { height += BearyDynamicType.cardTitleFont().lineHeight * 1.24 * 2 + BearySpace.sm }  // 标题行（最多 2 行，G1-10；行 pitch 1.36，2026-12-10 Li 定）+ 标题→正文 12
-        height += textHeight
-        height += 14   // 正文→下行
-        if hasImages {
-            if BearyImageLayout.current == .grid && imageKeys.count > 1 {
-                // 九宫格档：网格高（与内联视图同一公式，宽取内容列宽）+ 间距；单图仍走图片条。
-                height += BearyInlineImageGridView.height(forWidth: contentWidth, count: imageKeys.count) + 12
-            } else if BearyImageLayout.current == .carousel && imageKeys.count > 1 {
-                // 轮播档：统一容器高（出血页宽＝表宽 3:4 夹 [216,340]）＋条→圆点 8
-                // ＋圆点行 16＋圆点→下行 12。
-                height += BearyImageStrip.carouselHeight(pageWidth: tableWidth) + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md
-            } else if BearyImageLayout.current != .row && imageKeys.count == 1 {
-                // 单图跟版式：完整显示统一高（轮播出血按表宽、九宫格列宽）＋间距，无圆点行。
-                height += BearyImageStrip.carouselHeight(pageWidth: BearyImageLayout.current == .carousel ? tableWidth : contentWidth) + 12
-            } else {
-                height += BearyImageStrip.height + 12                           // 图片条 + 间距
+        func textHeight(_ text: String, font: UIFont, spacing: CGFloat, lines: Int? = nil) -> CGFloat {
+            guard !text.isEmpty else { return 0 }
+            let style = NSMutableParagraphStyle()
+            style.lineSpacing = spacing
+            style.lineBreakMode = .byWordWrapping
+            if lines == nil { style.lineBreakStrategy = .pushOut }
+            let limit = lines.map { ceil(CGFloat($0) * font.lineHeight + CGFloat($0 - 1) * spacing) }
+                ?? CGFloat.greatestFiniteMagnitude
+            let rect = (text as NSString).boundingRect(
+                with: CGSize(width: width, height: limit), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font, .paragraphStyle: style], context: nil)
+            return min(limit, ceil(rect.height))
+        }
+        if !geometry.title.isEmpty {
+            let font = BearyDynamicType.cardTitleFont()
+            height += textHeight(geometry.title, font: font, spacing: font.lineHeight * Geometry.titleSpacing,
+                                 lines: Geometry.titleLines) + BearySpace.sm
+        }
+        let body = entry.content ?? ""
+        let font = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
+        height += textHeight(body, font: font, spacing: BearyDynamicType.bodyLineSpacing(for: font)) + Geometry.textGap
+
+        if BearyVideoPlayerView.candidateKey(entry) != nil {
+            height += width / BearyVideoPlayerView.posterAspect(bearyPosterSize(entry: entry)) + BearySpace.md
+        }
+        if BearyVoicePlayerView.hasCandidate(entry) {
+            let timeHeight = ceil(BearyDynamicType.tabularDigitsFont(ofSize: 13).lineHeight)
+            let track = 24 + BearySpace.xs + timeHeight + 2 * BearySpace.tightGap
+            height += max(BearyVoicePlayerView.minimumHeight, track) + BearySpace.md
+        }
+        if geometry.grid {
+            height += BearyInlineImageGridView.height(forWidth: width, count: geometry.imageKeys.count) + BearySpace.md
+        } else if !geometry.imageKeys.isEmpty {
+            let page = geometry.carousel || geometry.bleedSingle ? tableWidth : width
+            height += geometry.stripHeight(pageWidth: page) + BearySpace.md
+            if geometry.carousel {
+                height += BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight
             }
         }
-        if hasQuote { height += 72 + 12 }                             // 引用卡（近似）+ 间距
-        if hasLocation || hasWeather { height += 18 + 14 }             // 底行（位置左＋天气右，G1-06）+ 间距
-        if entry.isMine == true { height += 17 }                      // 编辑行
-        if entry.isPinned { height += 17 + 6 }                       // 置顶标识行 + 间距
-        height += 6 + 8  // 栈底 + 列底
-        return height
+        if entry.quote != nil || entry.quoteId?.isEmpty == false {
+            // The local lock override requires I/O. Never inspect quote text or
+            // thumbnails here. Reserve a loading line or a compact source + body.
+            var card = 12 + ceil(BearyDynamicType.quoteBodyFont().lineHeight)
+            if entry.quote != nil {
+                card += ceil(BearyDynamicType.quoteSourceFont().lineHeight) + BearySpace.sm
+            }
+            height += card + BearySpace.md
+        }
+        if BearyLocationDisplay.display(entry: entry) != nil || DiaryLocation(entry: entry).hasCoordinates {
+            height += max(13, ceil(secondary.lineHeight)) + Geometry.textGap
+        }
+        if !geometry.tags.isEmpty {
+            height += max(Geometry.tagMinimum, ceil(secondary.lineHeight) + 10) + Geometry.textGap
+        }
+        // Both the add control and bear chip occupy the last row; no trailing stack spacing.
+        return ceil(height + BearyDiaryCardDashedAddButton.responseSide)
     }
 
     /// 估算用表宽：布局前 bounds 仍为 0 时按 view 宽、再按窗口宽／trait 默认列宽回落。
@@ -81,7 +311,11 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         guard indexPath.section < sections.count,
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
               entryRow < sections[indexPath.section].entries.count else { return 180 }
-        return estimatedTimelineRowHeight(for: sections[indexPath.section].entries[entryRow], tableWidth: estimationTableWidth(using: tableView))
+        let entry = sections[indexPath.section].entries[entryRow]
+        if timelineHeights.contains(indexPath), let token = heightRevision(for: entry, table: tableView),
+           let measured = timelineHeights.height(at: indexPath, revision: token) { return measured }
+        return estimatedTimelineRowHeight(for: entry, tableWidth: estimationTableWidth(using: tableView),
+                                          position: datePosition(section: indexPath.section, row: entryRow, in: sections))
     }
 
     // MARK: - E-P1-9·离屏 300px 预加载（与 BearyFeedViewController :3356 同口径）
@@ -123,15 +357,17 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             return UITableViewCell()
         }
         cell.onFooterNeedsProjection = { [weak self] in self?.scheduleCardFooterProjection() }
-        cell.configure(entry: sections[indexPath.section].entries[entryRow],
+        let configured = sections[indexPath.section].entries[entryRow]
+        let recorder = heightRecorder(at: indexPath, entry: configured, table: tableView)
+        cell.configure(entry: configured,
                        datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
-                       footerSourceOwner: footerCorpusOwner(for: sections[indexPath.section].entries[entryRow]))
+                       footerSourceOwner: footerCorpusOwner(for: configured))
+        cell.onMeasuredHeight = recorder
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
         let sectionDay = sections[indexPath.section].dayKey
-        let configured = sections[indexPath.section].entries[entryRow]
         let wasLocked = configured.isFaceLocked
         let proof = BearyEntrySyncStore.LockCardProof(configured, binding: configured.cardCallbackBinding,
                                                        row: entryRow, generation: cell.lockBlurView.menuGeneration)

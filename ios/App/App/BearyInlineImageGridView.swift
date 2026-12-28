@@ -40,6 +40,7 @@ final class BearyInlineImageGridView: UIView {
         return view
     }()
 
+    var onHeightWillChange: (() -> Void)?
     private var heightConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
@@ -102,17 +103,19 @@ final class BearyInlineImageGridView: UIView {
     private func updateHeight() {
         // 空图恒 0（cell 复用清空不残留占位高）。
         guard imageKeys.isEmpty == false else {
-            if heightConstraint?.constant != 0 {
-                heightConstraint?.constant = 0
-            }
+            setGridHeight(0)
             return
         }
         let width = bounds.width > 0 ? bounds.width : estimatedWidth()
         guard width > 0 else { return }
         let target = BearyInlineImageGridView.height(forWidth: width, count: imageKeys.count)
-        if heightConstraint?.constant != target {
-            heightConstraint?.constant = target
-        }
+        setGridHeight(target)
+    }
+
+    private func setGridHeight(_ target: CGFloat) {
+        guard let heightConstraint, heightConstraint.constant != target else { return }
+        onHeightWillChange?()
+        heightConstraint.constant = target
     }
 
     /// 首帧估宽：沿祖先链找最近有宽者——栈（fill 对齐）宽即网格宽；
