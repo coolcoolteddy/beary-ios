@@ -58,8 +58,6 @@ class LocalPreview(unittest.TestCase):
         self.assertIn('.bearyPeoplePrivacySourcesDidChange',VC)
         self.assertIn('controller?.player?.pause()',MEDIA)
         self.assertIn('allowTemporaryLink: false',PLAY)
-        self.assertIn('guard allowTemporaryLink else',VIDEO)
-        self.assertLess(VIDEO.index('guard allowTemporaryLink else'),VIDEO.index('linkItem(at: url'))
         self.assertNotIn('linkItem(', PLAY)
         self.assertNotIn('copyItem(', PLAY)
         self.assertIn('asset.url == url',PLAY)
@@ -92,6 +90,22 @@ class LocalPreview(unittest.TestCase):
                dict(blocked=True),dict(valid_session=False),dict(key=None),dict(duplicates=2),dict(current=None)]
         for case in cases: self.assertIsNone(permit_saved(**dict(args,**case)))
         self.assertEqual(permit_saved(**dict(args,local_file='missing.mov')),'draft')
+
+    def test_diary_and_composer_use_original_video_paths(self):
+        asset=VIDEO.split('static func playableAsset(',1)[1].split('@objc private func didTapPlay',1)[0]
+        self.assertIn('allowTemporaryLink _: Bool = false',asset)
+        self.assertIn('AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mime])',asset)
+        self.assertIn('guard url.isFileURL, url.pathExtension.isEmpty else',asset)
+        self.assertIn('isQuickTime ? "video/quicktime" : "video/mp4"',asset)
+        for operation in ('linkItem(', 'copyItem(', 'removeItem(', 'BearyPaths.temporary', 'beary-play-'):
+            self.assertNotIn(operation,asset)
+        playback=VIDEO.split('@objc private func didTapPlay()',1)[1]
+        self.assertIn('AVPlayerItem(asset: Self.playableAsset(for: url))',playback)
+        self.assertIn('self.presentedPlayerVC === playerVC',playback)
+        self.assertIn('self.player?.currentItem === item',playback)
+        self.assertIn('current?.replaceCurrentItem(with: nil)',playback)
+        self.assertIn('presentedPlayerVC?.player = nil',playback)
+        self.assertIn('func clear() {\n        stopPlayback()',playback)
 
     def test_synthetic_hash_and_no_crash_residual(self):
         with tempfile.TemporaryDirectory() as path:

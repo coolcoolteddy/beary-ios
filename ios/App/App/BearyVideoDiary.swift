@@ -527,13 +527,9 @@ final class BearyVideoPlayerView: UIView {
         return true
     }
 
-    /// 本地视频字节按内容哈希／sha256 定址、文件名无扩展名，
-    /// AVPlayerItem(url:) 认不出容器直接失败（黑屏斜杠播放钮）。
-    /// 播放前按 ftyp 品牌嗅 mov/mp4，在 tmp 硬链接一份带扩展名
-    /// 的同字节文件（同卷零拷贝；源文件被替换后每次重链不吃旧
-    /// inode），并以 MIME 覆盖双保险；硬链接失败回落原文件＋
-    /// MIME 覆盖。远程签名链接有服务端 Content-Type，不动。
-    static func playableAsset(for url: URL, allowTemporaryLink: Bool = true) -> AVURLAsset {
+    /// 无扩展名的内容寻址视频沿用 Composer 的 MIME 覆盖。保留旧参数标签，
+    /// 所有调用都只读原 URL，避免临时硬链接延长文件寿命或串用同名视频。
+    static func playableAsset(for url: URL, allowTemporaryLink _: Bool = false) -> AVURLAsset {
         guard url.isFileURL, url.pathExtension.isEmpty else {
             return AVURLAsset(url: url)
         }
@@ -545,20 +541,8 @@ final class BearyVideoPlayerView: UIView {
                 isQuickTime = head[8..<12] == Data("qt  ".utf8)
             }
         }
-        let ext = isQuickTime ? "mov" : "mp4"
         let mime = isQuickTime ? "video/quicktime" : "video/mp4"
-        // Composer preview must not create an independently readable inode
-        // alias that could survive a crash or local data deletion. Use the
-        // existing MIME fallback directly; native playback failure is reported.
-        guard allowTemporaryLink else {
-            return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mime])
-        }
-        let link = BearyPaths.temporary
-            .appendingPathComponent("beary-play-" + url.lastPathComponent)
-            .appendingPathExtension(ext)
-        try? FileManager.default.removeItem(at: link)
-        let playURL = (try? FileManager.default.linkItem(at: url, to: link)) != nil ? link : url
-        return AVURLAsset(url: playURL, options: [AVURLAssetOverrideMIMETypeKey: mime])
+        return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mime])
     }
 
     @objc private func didTapPlay() {
@@ -571,24 +555,34 @@ final class BearyVideoPlayerView: UIView {
         stopPlayback()
         let item = AVPlayerItem(asset: Self.playableAsset(for: url))
         let player = AVPlayer(playerItem: item)
-        self.player = player
+        let playerVC = AVPlayerViewController()
+        playerVC.player = player
+        presentedPlayerVC = playerVC
         // 本地化批4支17：远程签名链接过期时播放项失败——回调调用方
         // 重拉条目只换新签名（已落盘的走本地文件、根本不进这里）。
         if !url.isFileURL {
+            // 仅签名刷新流程保留远端播放器。本地播放生命周期交给系统控制器。
+            self.player = player
             itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
                 guard item.status == .failed else { return }
                 DispatchQueue.main.async {
-                    guard let self = self, !self.signedRefreshAttempted else { return }
+                    guard let self, self.player?.currentItem === item,
+                          let controller = self.presentedPlayerVC, !controller.isBeingDismissed,
+                          controller.presentingViewController != nil,
+                          !self.signedRefreshAttempted, self.shouldPlay?() ?? true else { return }
                     self.signedRefreshAttempted = true
                     self.onSignedURLExpired?()
                 }
             }
         }
-        let playerVC = AVPlayerViewController()
-        playerVC.player = player
-        presentedPlayerVC = playerVC
-        viewController.present(playerVC, animated: BearyMotion.animated(true)) {
-            player.play()
+        viewController.present(playerVC, animated: BearyMotion.animated(true)) { [weak self, weak playerVC] in
+            guard let self, let playerVC, self.presentedPlayerVC === playerVC,
+                  playerVC.presentingViewController != nil, !playerVC.isBeingDismissed else { return }
+            guard self.shouldPlay?() ?? true else {
+                self.stopPlayback()
+                return
+            }
+            playerVC.player?.play()
         }
     }
 
@@ -596,8 +590,11 @@ final class BearyVideoPlayerView: UIView {
     func stopPlayback() {
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
-        player?.pause()
+        let current = presentedPlayerVC?.player ?? player
         player = nil
+        current?.pause()
+        current?.replaceCurrentItem(with: nil)
+        presentedPlayerVC?.player = nil
         if let presented = presentedPlayerVC, presented.presentingViewController != nil {
             presented.dismiss(animated: false)
         }
