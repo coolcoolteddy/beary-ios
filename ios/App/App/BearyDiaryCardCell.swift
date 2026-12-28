@@ -703,7 +703,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// （文字前景 token，浅色为深橙 #C2410C、深色为预览橙 #ff9500）；非置顶整组隐藏，不留空行。
     /// 2026-11-03 Li 再纠正：置顶标识仅限个人页，广场不画（pinRow 按 cardMode 隐藏）。
     let pinIconView: UIImageView = BearyIconImageView.make(
-        image: BearyFeedIconCache.image(named: "icon_pin", pointSize: 15),
+        image: BearyFeedIconCache.image(named: "icon_diary_pin_15", pointSize: 15),
         tintColor: BearyColors.deepOrangeText)
 
     let pinLabel: UILabel = {

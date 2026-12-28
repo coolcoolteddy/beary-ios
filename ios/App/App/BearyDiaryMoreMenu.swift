@@ -60,7 +60,7 @@ enum BearyDiaryMoreMenu {
         }
         var stateGroup: [BearyConfirmSheet.Action] = []
         if let onPinToggle = config.onPinToggle {
-            stateGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin", iconTintColor: entry.isPinned ? BearyColors.deepOrangeText : nil))
+            stateGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_diary_pin_21", iconTintColor: entry.isPinned ? BearyColors.deepOrangeText : nil))
         }
         stateGroup.append(BearyBookmarkStore.menuAction(for: entry, in: viewController, expectedOwner: config.bookmarkOwner))
         var exportGroup: [BearyConfirmSheet.Action] = []
