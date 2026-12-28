@@ -7,10 +7,31 @@ extension BearyProfileViewController {
         reviewMoment.more.addTarget(self, action: #selector(showReviewDay), for: .touchUpInside)
         reviewMoment.more.bearyAddPressFeedback()
         reviewMoment.place.addTarget(self, action: #selector(openReviewPlace), for: .touchUpInside)
-        NotificationCenter.default.addObserver(self, selector: #selector(withdrawReviewWeek),
+        NotificationCenter.default.addObserver(self, selector: #selector(reviewWillResignActive),
                                                name: UIApplication.willResignActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshReviewWeek),
-                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func reviewWillResignActive() {
+        #if DEBUG
+        reviewForegroundProbe?.captureViewport()
+        #endif
+        let hadSheet = reviewDaySheet != nil || presentedViewController != nil || parent?.presentedViewController != nil
+        reviewDeferredShield = nil
+        reviewActivationHandled = false
+        reviewForegroundLayoutDeferred = false
+        reviewInactiveSource = photoSourceIsCurrent ? photoSource : nil
+        withdrawReviewWeek()
+        if hadSheet { reviewInactiveSource = nil }
+        #if DEBUG
+        reviewForegroundProbe?.resigns += 1
+        if let probe = reviewForegroundProbe, BearyScreenshotSeed.retireReviewSeedTicketIfRequested() {
+            photoAuthorityChanged()
+            if photoSource == nil, reviewInactiveSource == nil, reviewDeferredShield == nil,
+               reviewWeek == nil, reviewMoment.isHidden, reviewMoment.read.accessibilityLabel == nil {
+                probe.clears += 1
+            }
+        }
+        #endif
     }
 
     /// Reuse the existing verified local projection. No second read, list of bodies or URL cache.

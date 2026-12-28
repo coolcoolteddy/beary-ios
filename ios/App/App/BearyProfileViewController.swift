@@ -47,6 +47,14 @@ import MapKit
 /// 用裸 UIScrollView，现恢复并只对 UIControl 放行取消（slider 类需拖拽
 /// 的控件本页没有；非控件走系统默认，不误伤）。
 final class BearyProfileModuleScrollView: UIScrollView {
+    #if DEBUG
+    weak var viewportProbe: BearyReviewForegroundProbe?
+    override var accessibilityValue: String? {
+        get { viewportProbe?.viewportValue ?? super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+    #endif
+
     override func touchesShouldCancel(in view: UIView) -> Bool {
         var current: UIView? = view
         while let candidate = current, candidate !== self {
@@ -190,8 +198,15 @@ class BearyProfileViewController: UIViewController {
     var isGuestProfile: Bool { viewerUserIdValue == BearySampleDiaries.guestAccountId }
 
     /// 回顾页标题（2026-12-13 Li 定：个人资料块去掉，顶部放标题）。
+    #if DEBUG
+    var reviewForegroundProbe: BearyReviewForegroundProbe? { reviewTitleLabel as? BearyReviewForegroundProbe }
+    #endif
     let reviewTitleLabel: UILabel = {
+        #if DEBUG
+        let labelValue: UILabel = BearyScreenshotSeed.isReviewForegroundProbe ? BearyReviewForegroundProbe() : UILabel()
+        #else
         let labelValue = UILabel()
+        #endif
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.text = NSLocalizedString("memory.tab.review", comment: "")
         labelValue.font = BearyDynamicType.largeTitleFont()
@@ -223,6 +238,13 @@ class BearyProfileViewController: UIViewController {
     var reviewWeek: BearyReviewWeek?
     var reviewSlot = 0
     var reviewWeekRequest = 0
+    var reviewActivationHandled = false
+    var reviewForegroundLayoutDeferred = false
+    weak var reviewInactiveSource: BearyProfilePhotoSource?
+    private var reviewDeferredConnection: UUID?
+    weak var reviewDeferredShield: UIView? {
+        didSet { if reviewDeferredShield == nil { reviewDeferredConnection = nil } }
+    }
     var reviewRetainedDate: Date?
     var reviewRetainedOwner: BearyBookmarkProjection.Owner?
     weak var reviewDaySheet: BearyReviewDayViewController?
@@ -255,6 +277,8 @@ class BearyProfileViewController: UIViewController {
 
     func retireReviewProjection() {
         statsSnapshotWrite?.cancel()
+        reviewInactiveSource = nil
+        reviewDeferredShield = nil
         reviewPeopleMedia.withdraw()
         reviewPeopleDetail?.withdrawReviewPrints()
         for map in mapSource.maps.allObjects { map.withdrawReviewMapPrints() }
@@ -803,6 +827,17 @@ class BearyProfileViewController: UIViewController {
         view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
         installReviewWeek()
+        #if DEBUG
+        reviewForegroundProbe?.owner = self
+        reviewForegroundProbe?.accessibilityIdentifier = "beary.review.foreground"
+        if reviewForegroundProbe != nil { reviewMoment.more.accessibilityIdentifier = "beary.review.more" }
+        if let probe = reviewForegroundProbe, ProcessInfo.processInfo.arguments.contains("-BearyReviewViewportProbe"),
+           let scroll = moduleScrollView as? BearyProfileModuleScrollView {
+            probe.tracksViewport = true
+            scroll.viewportProbe = probe
+            scroll.accessibilityIdentifier = "beary.review.viewport"
+        }
+        #endif
         installReviewLeaves()
         for name in BearyProfilePhotoSource.invalidations {
             NotificationCenter.default.addObserver(self, selector: #selector(photoAuthorityChanged), name: name, object: nil)
@@ -823,7 +858,7 @@ class BearyProfileViewController: UIViewController {
             name: .bearyPeopleGroupsDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshRandomPersonMemory),
             name: .bearyPeopleNamesDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshRandomPersonMemory),
+        NotificationCenter.default.addObserver(self, selector: #selector(reviewDidBecomeActive),
             name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(clearRandomPersonMemory),
             name: UIApplication.willResignActiveNotification, object: nil)
@@ -833,8 +868,6 @@ class BearyProfileViewController: UIViewController {
             name: .bearyLocalEntriesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(clearRandomPersonMemory),
             name: BearyLocalClearDurableState.didBeginNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(startPeopleRecognitionIfNeeded),
-            name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(resetPeopleRecognitionVisit),
             name: UIApplication.willResignActiveNotification, object: nil)
         // 清除本机数据：语料两源清掉并重拉，回顾立即空态。
@@ -886,11 +919,107 @@ class BearyProfileViewController: UIViewController {
         randomBodyGIFOverlay.update()
     }
 
-    @objc private func handlePeopleExposureChanged() {
+    private func isCurrentReview(on window: UIWindow) -> Bool {
+        guard let chrome = window.rootViewController as? BearyChromeViewController,
+              chrome.currentPage == .me, chrome.profileVC === self, parent === chrome,
+              chrome.presentedViewController == nil, presentedViewController == nil, reviewDaySheet == nil,
+              chrome.splitDetailVC == nil, chrome.splitComposerVC == nil,
+              yearReviewPageActive, isOwnProfile, viewIfLoaded?.window === window, !view.isHidden,
+              reviewTitleLabel.superview === moduleContentView, moduleContentView.window === window,
+              moduleScrollView.bounds.width > 0 else { return false }
+        return true
+    }
+
+    // Synchronous, with the original shield still on top. Never grant exposure here.
+    func drainReviewBeforeUncover(on window: UIWindow, connection: UUID) {
+        #if DEBUG
+        reviewForegroundProbe?.uncovers += 1
+        #endif
+        guard reviewForegroundLayoutDeferred, !reviewActivationHandled, reviewDeferredConnection == connection,
+              let shield = reviewDeferredShield, window.subviews.last === shield,
+              BearyAppLockScene.hasInstalledShield(on: window),
+              let source = reviewInactiveSource, source === photoSource else { return }
+        guard photoSourceIsCurrent else {
+            withdrawProfilePhotos()
+            return
+        }
+        guard isCurrentReview(on: window), reviewWeek == nil, reviewMoment.isHidden else { return }
+        reviewDeferredShield = nil
+        reviewForegroundLayoutDeferred = false
+        let photos = cachedPhotosFooterView.flatMap { $0.superview === moduleContentView && !$0.isHidden ? $0 : nil }
+        UIView.performWithoutAnimation {
+            layoutModuleLayer(photosView: photos, footerWidth: moduleScrollView.bounds.width, withdrawalOnly: true)
+            moduleContentView.layoutIfNeeded()
+        }
+        #if DEBUG
+        reviewForegroundProbe?.didDrainViewport(on: window, shield: shield, connection: connection)
+        #endif
+    }
+
+    private var canDeferReviewLayout: Bool {
+        guard let window = viewIfLoaded?.window, let scene = window.windowScene,
+              scene.activationState == .foregroundInactive || scene.activationState == .background,
+              let delegate = scene.delegate as? SceneDelegate, delegate.window === window, delegate.ownsHandoffRoute,
+              BearyAppLockScene.hasInstalledShield(on: window), isCurrentReview(on: window),
+              let source = reviewInactiveSource, source === photoSource, photoSourceIsCurrent else { return false }
+        return true
+    }
+
+    @objc private func handlePeopleExposureChanged(_ notification: Notification) {
         guard isViewLoaded else { return }
+        let exposureChanged = notification.name == .bearyPeopleExposureDidChange
+        if UIApplication.shared.applicationState != .active {
+            #if DEBUG
+            reviewForegroundProbe?.beginInactiveEvent()
+            defer { reviewForegroundProbe?.endInactiveEvent(exposureChanged: exposureChanged) }
+            #endif
+            // Revoke synchronously even when the window is completely covered.
+            withdrawReviewWeek()
+            clearRandomPersonMemory()
+            if exposureChanged { withdrawReviewLeaves() }
+            reviewForegroundLayoutDeferred = true
+            reviewDeferredShield = nil
+            guard canDeferReviewLayout else {
+                refreshFooter()
+                return
+            }
+            let window = viewIfLoaded?.window
+            reviewDeferredShield = window?.subviews.last
+            reviewDeferredConnection = (window?.windowScene?.delegate as? SceneDelegate)?.reviewConnection
+            #if DEBUG
+            reviewForegroundProbe?.deferrals += 1
+            #endif
+            BearyPeopleStore.requestExposure()
+            return
+        }
+        // The new proof can arrive before our didBecomeActive observer.
+        if !reviewActivationHandled {
+            reviewForegroundLayoutDeferred = true
+            reviewDidBecomeActive()
+            return
+        }
+        if exposureChanged { reconcileReviewLeaves(layout: false) }
         refreshReviewWeek()
         refreshRandomPersonMemory()
         refreshFooter()
+        startPeopleRecognitionIfNeeded()
+    }
+
+    @objc private func reviewDidBecomeActive() {
+        guard UIApplication.shared.applicationState == .active, !reviewActivationHandled else { return }
+        reviewActivationHandled = true
+        reviewInactiveSource = nil
+        let deferred = reviewForegroundLayoutDeferred
+        reviewForegroundLayoutDeferred = false
+        #if DEBUG
+        reviewForegroundProbe?.activations += 1
+        if reviewDeferredShield != nil { reviewForegroundProbe?.activeFirst += 1 }
+        #endif
+        reviewDeferredShield = nil
+        reconcileReviewLeaves(layout: !deferred)
+        refreshReviewWeek()
+        refreshRandomPersonMemory()
+        if deferred { refreshFooter() }
         startPeopleRecognitionIfNeeded()
     }
 

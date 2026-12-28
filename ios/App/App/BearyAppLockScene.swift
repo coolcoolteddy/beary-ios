@@ -110,7 +110,24 @@ final class BearyAppLockScene {
     }
 
     // A departing window keeps its own shield through the switcher snapshot.
-    private final class Shield: UIView {}
+    private final class Shield: UIView {
+        #if DEBUG
+        var didUncover: (@MainActor () -> Void)?
+        #endif
+    }
+
+    #if DEBUG
+    static func observeReviewUncover(on window: UIWindow, shield: UIView, _ completion: @escaping @MainActor () -> Void) {
+        guard let original = shield as? Shield, window.subviews.last === original, hasInstalledShield(on: window) else { return }
+        original.didUncover = completion
+    }
+    #endif
+
+    static func hasInstalledShield(on window: UIWindow) -> Bool {
+        guard let shield = window.subviews.last as? Shield, shield.window === window else { return false }
+        return !shield.isHidden && shield.alpha >= 0.99 && shield.frame.contains(window.bounds)
+            && shield.isUserInteractionEnabled && shield.accessibilityViewIsModal
+    }
 
     @discardableResult
     static func shield(on window: UIWindow, configure: (UIView) -> Void = { _ in }) -> UIView {
@@ -128,10 +145,27 @@ final class BearyAppLockScene {
 
     // Resolve the lock before removing the shield, including on active-only returns.
     func enterForeground(on window: UIWindow, resolveLock: () -> Void) {
+        enterForeground(on: window, resolveLock: resolveLock, beforeUncover: {})
+    }
+
+    func enterForeground(on window: UIWindow, resolveLock: () -> Void, beforeUncover: () -> Void) {
         guard self.window === window, let id = connection else { return }
+        let original = window.subviews.first { $0 is Shield }
         resolveLock()
-        guard self.window === window, connection == id else { return }
-        window.subviews.first(where: { $0 is Shield })?.removeFromSuperview()
+        guard self.window === window, connection == id, let original, original.superview === window else { return }
+        // A lock overlay or a replacement shield must never authorize Review work.
+        if window.subviews.last === original, Self.hasInstalledShield(on: window) {
+            beforeUncover()
+        }
+        guard self.window === window, connection == id, original.superview === window else { return }
+        original.removeFromSuperview()
+        #if DEBUG
+        if let removed = original as? Shield, removed.superview == nil {
+            let completion = removed.didUncover
+            removed.didUncover = nil
+            completion?()
+        }
+        #endif
     }
 }
 
@@ -239,9 +273,9 @@ final class BearyAppLockManager {
     }
 
     @MainActor
-    func activate(on window: UIWindow) {
+    func activate(on window: UIWindow, beforeUncover: () -> Void = {}) {
         let connection = scene.connection
-        enterForeground(on: window)
+        enterForeground(on: window, beforeUncover: beforeUncover)
         guard scene.connection == connection, scene.window === window, ownsConnection?() == true else { return }
         checkingReconnect = false
         scene.activate()
@@ -259,7 +293,7 @@ final class BearyAppLockManager {
     }
 
     @MainActor
-    func enterForeground(on window: UIWindow) {
+    func enterForeground(on window: UIWindow, beforeUncover: () -> Void = {}) {
         guard ownsConnection?() == true else { return }
         scene.enterForeground(on: window) {
             let returning = checkingReconnect || backgroundedAt != nil
@@ -273,6 +307,9 @@ final class BearyAppLockManager {
             } else if due {
                 installLockIfNeeded(on: window, isColdStart: false)
             }
+        } beforeUncover: {
+            guard ownsConnection?() == true else { return }
+            beforeUncover()
         }
     }
 
