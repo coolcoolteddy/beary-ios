@@ -44,12 +44,84 @@ class IconBatch3Contract(unittest.TestCase):
         self.assertIn('archived: true, host: host', batch)
 
     def test_save_image_not_add_media(self):
+        # Selected 01 imageB, 24 pt. Pin each scale to the approved PNG, not just its name.
+        key = "ink_form_composer_add_image"
+        folder = CATALOG / (key + ".imageset")
+        contents = json.loads((folder / "Contents.json").read_text(encoding="utf8"))
+        self.assertEqual(contents["properties"]["template-rendering-intent"], "template")
+        expected = {
+            "1x": ("ink_imageB.png", "5de68cdda74efc54409bdf13b560d0e2395890e8d69abe63a06dc7fd9226e43c"),
+            "2x": ("ink_imageB@2x.png", "001c45b82679da505b061fd9c55421d7114ec1f41d8e52d51a37820fc7665036"),
+            "3x": ("ink_imageB@3x.png", "40a174a7cf7b9ff5defaf6e967e89d2ebce9b6ff584d2a048b2e861aca90cdbc"),
+        }
+        self.assertCountEqual(contents["images"], [
+            {"idiom": "universal", "scale": scale, "filename": filename}
+            for scale, (filename, _) in expected.items()
+        ])
+        for scale, (filename, digest) in expected.items():
+            data = (folder / filename).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), digest, scale)
+
+        toolbar = self.src("BearyComposerToolbar.swift")
+        row = toolbar.split("func buildToolbarRow() {", 1)[1].split("\n    }", 1)[0]
+        lines = [line.strip() for line in row.splitlines()]
+        for button, icon, label, selector in [
+            ("imageToolButton", key, "timeline.composer.add_image", "didTapAddImage"),
+            ("fileToolButton", "icon_attachment", "attachment.add", "didTapAddFile"),
+            ("voiceToolButton", "icon_mic", "composer.voice.add", "didTapVoice"),
+        ]:
+            prefix = f"configureToolButton(button: {button},"
+            call = (f'{prefix} icon: BearyIconImages.image(named: "{icon}", pointSize: 24), '
+                    f'label: NSLocalizedString("{label}", comment: ""), action: #selector({selector}))')
+            self.assertEqual([line for line in lines if line.startswith(prefix)], [call])
+        uses = {}
+        for path in ROOT.parent.rglob("*.swift"):
+            count = path.read_bytes().count(key.encode())
+            if count:
+                uses[path] = count
+        self.assertEqual(uses, {ROOT / "BearyComposerToolbar.swift": 1})
+        self.assertNotIn('"icon_save_as_image"', toolbar)
+
+        # Saving uses the system share sheet. Adding media and files uses separate pickers.
+        for name, action, picker in [
+            ("BearyComposerCrop.swift", "didTapAddImage", "PHPickerViewController(configuration: config)"),
+            ("BearyComposerMedia.swift", "didTapAddFile", "UIDocumentPickerViewController(forOpeningContentTypes:"),
+        ]:
+            method = f"@objc func {action}() {{"
+            source = self.src(name)
+            self.assertIn(method, source)
+            self.assertIn("let picker = " + picker, source.split(method, 1)[1].split("\n    }", 1)[0])
+
         more = self.src("BearyDiaryMoreMenu.swift")
-        self.assertIn('if let onSaveAsImage = config.onSaveAsImage', more)
-        self.assertIn('handler: onSaveAsImage, iconName: "icon_save_as_image"', more)
-        self.assertIn('"icon_image"', self.src("BearyComposerToolbar.swift"))
-        self.assertIn('"icon_image"', self.src("BearyDetailViewControllerComments.swift"))
+        self.assertIn('if let onSaveAsImage = config.onSaveAsImage {\n'
+                      '            exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString('
+                      '"diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, '
+                      'iconName: "icon_save_as_image"))', more)
+        for name in ("BearyDetailViewControllerActions.swift", "BearyDiaryBookEntriesViewController.swift",
+                     "BearyTagEntriesViewController.swift", "BearyTimelineSections.swift"):
+            source = self.src(name)
+            self.assertIn("onSaveAsImage:", source)
+            callback = source.split("onSaveAsImage:", 1)[1].split("},", 1)[0]
+            show = "BearyShareImageOptionsViewController.show(from: self, entry: entry)"
+            if name == "BearyDetailViewControllerActions.swift":
+                self.assertIn("self.presentShareImageOptions()", callback)
+                self.assertIn("func presentShareImageOptions() {\n        " + show, source)
+            else:
+                self.assertIn(show, callback)
+        share = self.src("BearyShareImage.swift")
+        self.assertIn("let source = BearyShareImageActivitySource(image: image, scope: scope, entry: verified)", share)
+        self.assertIn("UIActivityViewController(activityItems: [source], applicationActivities: nil)", share)
+        comments = self.src("BearyDetailViewControllerComments.swift")
+        self.assertIn('commentImageButton.setImage(BearyFeedIconCache.image(named: "icon_image", pointSize: 24), '
+                      'for: .normal)', comments)
+        self.assertIn('commentImageButton.addTarget(self, action: #selector(commentImageTapped), '
+                      'for: .touchUpInside)', comments)
         self.assertIn('Spec(id: "image", icon: "icon_image", order: 2)', self.src("BearyPlusBenefitsProjection.swift"))
+        self.assertIn('let failIcon = UIImageView(image: BearyIconImages.image(named: "icon_image", pointSize: 20))',
+                      self.src("BearyComposerText.swift"))
+        for name in ("BearyComposerMedia.swift", "BearyDetailViewControllerLayout.swift"):
+            self.assertIn('let icon = UIImageView(image: BearyIconImages.image(named: "icon_attachment", pointSize: 20))',
+                          self.src(name))
 
     def test_file_text_reuse_and_transcription_only(self):
         imp = self.src("BearySettingsViewControllerImport.swift")
