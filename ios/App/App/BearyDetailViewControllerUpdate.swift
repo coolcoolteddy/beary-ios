@@ -91,14 +91,16 @@ extension BearyDetailViewController {
             titleLabel.isHidden = trimmedTitle.isEmpty
             if !trimmedTitle.isEmpty { fadeLabel(titleLabel) }
         }
-        if old.content != merged.content {
+        let bodyChanged = !BearyAnnotationInputs.sameText(old.content, merged.content)
+        let gifMappingChanged = old.images != merged.images && merged.content?.contains("[gif:") == true
+        if bodyChanged || gifMappingChanged {
             // 必须走 detailBodyAttributedText（内联记号转图），
             // 不能退回纯文本，否则记号原串会直接露出来。
             // Re-resolve placement in both body and footer. An annotation
             // with a lost anchor must move to the footer, not disappear.
             renderComments()
             // 116：后台补齐文案变化时只淡入文案元素。
-            if !bodyLabel.isHidden { fadeView(bodyLabel) }
+            if bodyChanged, !bodyLabel.isHidden { fadeView(bodyLabel) }
         }
         // 审计 8：图片条按 key、尺寸、实况映射分别比对。只变尺寸或实况
         // 时不重走 renderImages（它会重下全部图片），只更新变化槽位的
