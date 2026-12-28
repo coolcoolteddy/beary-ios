@@ -227,3 +227,47 @@ final class BearyGuestBackupPromptTests: XCTestCase {
         XCTAssertFalse(show(count: 30, dismissals: 1, firstDismissedAt: 10, backedUp: true))
     }
 }
+
+/// 真备份恢复设置段逐键 LWW（专家 F 组 19-3）：旧包不回滚
+/// 本机较新的设置，旧包无时间戳以 exportedAt 为上界。
+final class BearySettingsBackupMergeTests: XCTestCase {
+    func testNewerEntryAppliesWithItsOwnStamp() {
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 100, entryUpdatedAtMs: 200, exportedAtMs: 300), 200)
+    }
+
+    func testOlderEntryDoesNotRollBackLocal() {
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 300, entryUpdatedAtMs: 200, exportedAtMs: 400))
+    }
+
+    func testTieKeepsLocal() {
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 200, entryUpdatedAtMs: 200, exportedAtMs: 400))
+    }
+
+    func testLegacyPackageUsesExportedAtAsUpperBound() {
+        // 旧包无逐键戳：本机在导出之后改过的键不盖，
+        // 导出之前就没动过的键照常带过去、按 exportedAt 记账。
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 500, entryUpdatedAtMs: nil, exportedAtMs: 400))
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 100, entryUpdatedAtMs: nil, exportedAtMs: 400), 400)
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 0, entryUpdatedAtMs: nil, exportedAtMs: 400), 400)
+    }
+
+    func testUnstampedBothSidesStillFillsFreshDevice() {
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 0, entryUpdatedAtMs: nil, exportedAtMs: nil), 0)
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 100, entryUpdatedAtMs: nil, exportedAtMs: nil))
+    }
+
+    func testExportedAtParsing() {
+        XCTAssertEqual(
+            BearySettingsBackupMerge.exportedAtMs(fromISO8601: "2026-12-20T00:00:00Z"),
+            1_797_724_800_000)
+        XCTAssertNil(BearySettingsBackupMerge.exportedAtMs(fromISO8601: "not-a-date"))
+    }
+}

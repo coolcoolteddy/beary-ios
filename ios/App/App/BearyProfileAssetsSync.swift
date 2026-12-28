@@ -2353,6 +2353,23 @@ enum BearyExportCollections {
         return payload
     }
 
+    /// 集合段缺字节计数（评论图＋日记本封面）：三通道共用同一
+    /// 判定——真备份计入 missingMedia、Markdown 标
+    /// collectionsMissing、JSON 进 truncated 明细，不再各算各的。
+    /// 评论图按活评论引用的 hash 去重计数，封面按本计数。
+    static func missingMediaCount(_ payload: Payload) -> Int {
+        let liveHashes = Set(payload.comments.filter { !$0.deleted }
+            .compactMap { $0.imageHash })
+        let missingCommentImages = liveHashes
+            .subtracting(payload.commentImageData.keys).count
+        let missingCovers = payload.books.filter { book in
+            (book.customCoverImageFileName != nil
+                || book.customCoverImageKey != nil)
+                && payload.bookCoverImageData[book.id] == nil
+        }.count
+        return missingCommentImages + missingCovers
+    }
+
     // MARK: 编解码
 
     static func encode(_ payload: Payload) -> Data? {

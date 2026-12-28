@@ -1146,3 +1146,147 @@ final class BearyBackupPackageTests: XCTestCase {
         return result
     }
 }
+
+/// 歌曲 sidecar 进真备份包（专家 F 组 19-1）＋设置段时间戳
+/// （19-3）格式往返与恢复合并判定。
+final class BearyBackupSongSegmentTests: XCTestCase {
+    private let song = BearySong(
+        id: "42", title: "Title", artist: "Artist",
+        artworkURL: "https://example.com/a.jpg",
+        previewURL: "https://example.com/p.m4a",
+        appleMusicURL: "https://music.apple.com/song/42")
+
+    private func snakeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    private func snakeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+
+    func testPayloadSongSegmentRoundTripsIncludingTombstone() throws {
+        var payload = BearyBackupPackage.Payload()
+        payload.songs = [
+            BearySongBackupRecord(entryId: "e1", song: song,
+                                  epoch: "epoch-a", revision: 3),
+            BearySongBackupRecord(entryId: "e2", song: nil,
+                                  epoch: "epoch-a", revision: 5),
+        ]
+        payload.draftSongs = [BearyDraftSongBackupRecord(draftId: "d1", song: song)]
+        payload.settings = [
+            BearyBackupPackage.SettingEntry(
+                key: "beary_app_language", value: "zh-Hans", updatedAtMs: 123),
+            BearyBackupPackage.SettingEntry(key: "beary_sound_enabled", value: "true"),
+        ]
+        let data = try snakeEncoder().encode(payload)
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(text.contains("\"draft_songs\""))
+        XCTAssertTrue(text.contains("\"updated_at_ms\":123"))
+        let decoded = try snakeDecoder().decode(
+            BearyBackupPackage.Payload.self, from: data)
+        XCTAssertEqual(decoded.songs, payload.songs)
+        XCTAssertEqual(decoded.draftSongs, payload.draftSongs)
+        XCTAssertEqual(decoded.settings, payload.settings)
+    }
+
+    func testOldPayloadWithoutSongSegmentAndSettingStampsDecodes() throws {
+        // 旧包：无 songs／draft_songs 段、settings 无 updated_at_ms。
+        let json = """
+        {"diaries":[],"collections":{},"drafts":[],"trash":[],"templates":[],\
+        "settings":[{"key":"beary_sound_enabled","value":"true"}],\
+        "media":[],"attachments":[],"voice":[],"draft_files":[],\
+        "attachment_tombstones":[]}
+        """
+        let decoded = try snakeDecoder().decode(
+            BearyBackupPackage.Payload.self, from: Data(json.utf8))
+        XCTAssertNil(decoded.songs)
+        XCTAssertNil(decoded.draftSongs)
+        XCTAssertEqual(decoded.settings.first?.updatedAtMs, nil)
+    }
+
+    func testCountsSongsTolerantDecode() {
+        let json = """
+        {"format":"beary-backup","format_version":2,\
+        "exported_at":"2026-12-20T00:00:00Z","encryption":"none",\
+        "excludes":["vault"],"missing_media":0,\
+        "counts":{"diaries":1,"songs":2},"files":[]}
+        """
+        let decoded = BearyBackupPackage.decodeManifest(Data(json.utf8))
+        XCTAssertEqual(decoded?.counts.songs, 2)
+    }
+
+    func testSongMergeFreshDeviceFillsAndTombstoneBlocksResurrection() throws {
+        let suite = "beary-song-backup-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // 换机首恢复：活歌与墓碑都补入。
+        let records = [
+            BearySongBackupRecord(entryId: "e1", song: song,
+                                  epoch: "epoch-a", revision: 3),
+            BearySongBackupRecord(entryId: "e2", song: nil,
+                                  epoch: "epoch-a", revision: 5),
+        ]
+        XCTAssertEqual(BearyPublishedSongStore.mergeBackupRecords(
+            records, defaults: defaults), 1)
+        XCTAssertEqual(BearyPublishedSongStore.read(
+            entryID: "e1", defaults: defaults)?.song, song)
+        // 更旧的包想把 e2 的歌带回来：本机已有墓碑记录，异
+        // epoch 不盖，复活不了。
+        let older = [BearySongBackupRecord(entryId: "e2", song: song,
+                                           epoch: "epoch-a", revision: 2)]
+        XCTAssertEqual(BearyPublishedSongStore.mergeBackupRecords(
+            older, defaults: defaults), 0)
+        XCTAssertNil(BearyPublishedSongStore.read(
+            entryID: "e2", defaults: defaults)?.song)
+        // 导入认回同样只补缺：e1 已有歌不盖，e3 无记录补入。
+        var other = song
+        other.title = "Other"
+        XCTAssertFalse(BearyPublishedSongStore.fillIfAbsent(
+            other, entryID: "e1", defaults: defaults))
+        XCTAssertTrue(BearyPublishedSongStore.fillIfAbsent(
+            other, entryID: "e3", defaults: defaults))
+        XCTAssertEqual(BearyPublishedSongStore.read(
+            entryID: "e3", defaults: defaults)?.song, other)
+    }
+
+    func testSongMergeSameEpochRevisionWins() {
+        let incoming = BearySongBackupRecord(entryId: "e1", song: song,
+                                             epoch: "epoch-a", revision: 5)
+        XCTAssertTrue(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-a", localRevision: 3, localHasRecord: true,
+            incoming: incoming))
+        XCTAssertFalse(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-a", localRevision: 5, localHasRecord: true,
+            incoming: incoming))
+        XCTAssertFalse(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-b", localRevision: 1, localHasRecord: true,
+            incoming: incoming))
+        XCTAssertTrue(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-b", localRevision: 0, localHasRecord: false,
+            incoming: incoming))
+    }
+
+    func testDraftSongBackupRoundTripFillsOnlyMissing() throws {
+        let suite = "beary-draft-song-backup-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(BearyDraftSongStore.set(song, draftId: "d1", defaults: defaults))
+        let records = BearyDraftSongStore.backupRecords(
+            draftIDs: ["d1", "d2"], defaults: defaults)
+        XCTAssertEqual(records, [BearyDraftSongBackupRecord(draftId: "d1", song: song)])
+        var other = song
+        other.title = "Other"
+        // 本机已有草稿歌不盖，缺的补入。
+        XCTAssertEqual(BearyDraftSongStore.mergeBackupRecords(
+            [BearyDraftSongBackupRecord(draftId: "d1", song: other),
+             BearyDraftSongBackupRecord(draftId: "d2", song: other)],
+            defaults: defaults), 1)
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "d1", defaults: defaults), song)
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "d2", defaults: defaults), other)
+    }
+}

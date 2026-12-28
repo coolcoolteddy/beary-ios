@@ -191,3 +191,35 @@ enum BearySettingsSyncMerge {
         return Plan(toUpload: toUpload, toApply: toApply)
     }
 }
+
+/// 真备份恢复设置段的逐键 LWW 判定（纯函数供单测）：与同包
+/// 日记／草稿／模板／头像同口径，旧备份不回滚本机较新的设置。
+/// 包内有真实时间戳用它；旧包无时间戳以清单 exportedAt 为
+/// 该段版本上界（包内值最晚是导出那一刻改的）；两者都无
+/// （exportedAt 解析不出）按 0 处理，本机打过戳的键不盖、
+/// 没打过戳的键照常补入。返回应用时应记账的时间戳，nil 为
+/// 不应用。平局留本机；本机未打戳（0）且有效戳为 0 时补入
+/// （换机首恢复不被默认值挡住），记账戳仍为 0 不伪造新戳。
+enum BearySettingsBackupMerge {
+    static func stampToApply(localUpdatedAtMs: Int64,
+                             entryUpdatedAtMs: Int64?,
+                             exportedAtMs: Int64?) -> Int64? {
+        let effective = entryUpdatedAtMs ?? exportedAtMs ?? 0
+        if effective > localUpdatedAtMs { return effective }
+        if effective == 0, localUpdatedAtMs == 0 { return 0 }
+        return nil
+    }
+
+    /// 清单 exportedAt（ISO8601）转毫秒；解析不出回 nil，
+    /// 调用方按无上界处理，不猜时间。
+    static func exportedAtMs(fromISO8601 raw: String) -> Int64? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        if let date = formatter.date(from: raw) {
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = formatter.date(from: raw) else { return nil }
+        return Int64(date.timeIntervalSince1970 * 1000)
+    }
+}

@@ -414,6 +414,72 @@ struct BearySongVersion: Codable, Equatable {
     let revision: UInt64
 }
 
+extension BearySong {
+    /// 外部来源（备份包／JSON／Markdown 导入）歌曲的形状校验：
+    /// id／标题／艺人非空且不过长，链接只认 http(s)。本机选歌
+    /// 路径不走这里，目录回包口径不变。
+    var isWellFormedForImport: Bool {
+        func text(_ value: String, max: Int) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && value.count <= max
+        }
+        func link(_ value: String?) -> Bool {
+            guard let value else { return true }
+            guard value.count <= 2048, let url = URL(string: value),
+                  let scheme = url.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https"
+        }
+        return text(id, max: 512) && text(title, max: 512)
+            && text(artist, max: 512)
+            && link(artworkURL) && link(previewURL) && link(appleMusicURL)
+    }
+}
+
+/// 真备份包里的歌曲段一条：song 为 nil 是已删墓碑，带 epoch＋
+/// revision 恢复合并时防旧包把已删歌曲复活。旧包无此段、旧版
+/// 读新包忽略未知键，格式版本不升（与 transcriptSidecars 同口径）。
+struct BearySongBackupRecord: Codable, Equatable {
+    var entryId: String
+    var song: BearySong?
+    var epoch: String
+    var revision: UInt64
+
+    private enum CodingKeys: String, CodingKey {
+        case entryId, song, epoch, revision
+    }
+
+    init(entryId: String, song: BearySong?, epoch: String, revision: UInt64) {
+        self.entryId = entryId
+        self.song = song
+        self.epoch = epoch
+        self.revision = revision
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        entryId = try box.decode(String.self, forKey: .entryId)
+        // 墓碑显式 null 与缺键同义，都解为 nil。
+        song = try box.decodeIfPresent(BearySong.self, forKey: .song)
+        epoch = try box.decode(String.self, forKey: .epoch)
+        revision = try box.decode(UInt64.self, forKey: .revision)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(entryId, forKey: .entryId)
+        // 墓碑写显式 null，不靠缺键猜。
+        try box.encode(song, forKey: .song)
+        try box.encode(epoch, forKey: .epoch)
+        try box.encode(revision, forKey: .revision)
+    }
+}
+
+/// 真备份包里的草稿歌段一条（草稿歌无 revision，恢复只补缺）。
+struct BearyDraftSongBackupRecord: Codable, Equatable {
+    var draftId: String
+    var song: BearySong
+}
+
 struct BearySongReceipt: Equatable {
     let song: BearySong?
     let version: BearySongVersion
@@ -623,6 +689,68 @@ enum BearyPublishedSongStore {
         return isCurrent() && persist(value, defaults: defaults)
     }
 
+    /// 备份收集：只收已含篇（含回收站篇）的记录，墓碑一并带回；
+    /// authority 损坏回 nil，收集层整包失败不静默漏段。
+    static func backupRecords(entryIDs: Set<String>,
+                              defaults: UserDefaults = .standard) -> [BearySongBackupRecord]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = state(defaults) else { return nil }
+        return value.records
+            .filter { entryIDs.contains($0.key) }
+            .map { BearySongBackupRecord(entryId: $0.key, song: $0.value.song,
+                                         epoch: value.epoch, revision: $0.value.revision) }
+            .sorted { $0.entryId < $1.entryId }
+    }
+
+    /// 恢复合并判定（纯函数供单测）：本机无记录才跨 epoch 补入；
+    /// 同 epoch 按 revision 新者胜、平局留本机；异 epoch 且本机
+    /// 已有记录（活歌或墓碑）一律留本机——歌曲记录没有墙钟，
+    /// revision 跨 epoch 不可比，宁可不盖也不让旧包回滚／复活。
+    static func backupRecordWins(localEpoch: String, localRevision: UInt64,
+                                 localHasRecord: Bool,
+                                 incoming: BearySongBackupRecord) -> Bool {
+        guard localHasRecord else { return true }
+        guard incoming.epoch == localEpoch else { return false }
+        return incoming.revision > localRevision
+    }
+
+    /// 恢复合并歌曲段，返回实际应用的活歌数；authority 损坏或
+    /// 落盘失败回 nil。形状不合法的活歌条跳过不应用。
+    static func mergeBackupRecords(_ records: [BearySongBackupRecord],
+                                   defaults: UserDefaults = .standard) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var value = state(defaults) else { return nil }
+        var applied = 0
+        var changed = false
+        for record in records where !record.entryId.isEmpty {
+            if let song = record.song, !song.isWellFormedForImport { continue }
+            let local = value.records[record.entryId]
+            guard backupRecordWins(localEpoch: value.epoch,
+                                   localRevision: local?.revision ?? 0,
+                                   localHasRecord: local != nil,
+                                   incoming: record) else { continue }
+            guard value.apply(record.song, operation: "backup-restore:" + UUID().uuidString,
+                              to: record.entryId) else { return nil }
+            changed = true
+            if record.song != nil { applied += 1 }
+        }
+        if changed, !persist(value, defaults: defaults) { return nil }
+        return applied
+    }
+
+    /// 导入认回（JSON／Markdown）：本机该篇从未有过歌曲记录才补，
+    /// 已有活歌不盖、已删墓碑不复活。
+    @discardableResult
+    static func fillIfAbsent(_ song: BearySong, entryID: String,
+                             defaults: UserDefaults = .standard) -> Bool {
+        guard !entryID.isEmpty, song.isWellFormedForImport else { return false }
+        let record = BearySongBackupRecord(entryId: entryID, song: song,
+                                           epoch: "import", revision: 0)
+        return (mergeBackupRecords([record], defaults: defaults) ?? 0) > 0
+    }
+
     /// Only the existing explicit diary-clear worker invokes this after its
     /// shared admission drain. Keep a new empty authority epoch; old receipts
     /// and retained v1 bytes cannot resurrect songs on a retry or restart.
@@ -726,6 +854,31 @@ enum BearyDraftSongStore {
         guard let actual = defaults.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode(BearySong.self, from: actual) else { return false }
         return decoded == song
+    }
+
+    /// 备份收集：只收已含草稿的歌，按 draftId 排序稳定可比对。
+    static func backupRecords(draftIDs: Set<String>,
+                              defaults: UserDefaults = .standard) -> [BearyDraftSongBackupRecord] {
+        draftIDs.sorted().compactMap { draftId in
+            song(draftId: draftId, defaults: defaults).map {
+                BearyDraftSongBackupRecord(draftId: draftId, song: $0)
+            }
+        }
+    }
+
+    /// 恢复合并：本机该草稿已有歌不盖（草稿本体 LWW 胜出才进
+    /// 这里，本机歌与胜出草稿同源），只补缺；返回补入数。
+    static func mergeBackupRecords(_ records: [BearyDraftSongBackupRecord],
+                                   defaults: UserDefaults = .standard) -> Int {
+        var applied = 0
+        for record in records where !record.draftId.isEmpty
+            && record.song.isWellFormedForImport {
+            guard song(draftId: record.draftId, defaults: defaults) == nil else { continue }
+            if set(record.song, draftId: record.draftId, defaults: defaults) {
+                applied += 1
+            }
+        }
+        return applied
     }
 
     /// Called only by the explicit diary-clear worker after admissions drain.

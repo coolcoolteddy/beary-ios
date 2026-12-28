@@ -561,21 +561,35 @@ final class BearySettingsSync {
         "beary_app_icon_name",
     ]
 
-    /// 备份包里的设置段：分桶键全量＋备份专用键当前值。
+    /// 备份包里的设置段：分桶键全量＋备份专用键当前值，每键
+    /// 带真实修改时刻（分桶键取 meta，备份专用键无 meta 记账、
+    /// 以收集时刻为戳），恢复逐键 LWW 不回滚较新的设置。
     /// 不进备份的键与理由：生物识别锁／锁宽限／隐私遮罩（安全
     /// 类，换机须本人重新开启，不随包静默打开）；语音转录同意
     /// （账号类同意，须本人在本机重新同意）；iCloud／局域网／
     /// 同步开关（安全与同步状态，恢复不静默开同步）；诊断／开发者模式（本机状态）；游客备份提示
     /// 与最近同步时刻（本机记账）。
-    static func backupSnapshot() -> [(key: String, value: String)] {
+    static func backupSnapshot() -> [(key: String, value: String, updatedAtMs: Int64?)] {
         // 振动已进分桶键（bucketValues），不在此重复 append。
-        var values = bucketValues()
+        let meta = loadMeta()
+        let collectedAt = nowMs()
+        var values: [(key: String, value: String, updatedAtMs: Int64?)] =
+            bucketValues().map { entry in
+                // meta 为 0＝从未改过：不带戳，恢复以 exportedAt
+                // 为上界，换机首恢复照常带过去。
+                let stamp = Int64(meta[entry.key] ?? 0)
+                return (key: entry.key, value: entry.value,
+                        updatedAtMs: stamp > 0 ? stamp : nil)
+            }
         values.append(("beary_festival_fall_enabled",
-                       BearyFestivalFallSettings.isEnabled ? "true" : "false"))
+                       BearyFestivalFallSettings.isEnabled ? "true" : "false",
+                       collectedAt))
         values.append(("beary_widget_show_excerpts",
-                       BearyWidgetExcerpts.isEnabled ? "true" : "false"))
+                       BearyWidgetExcerpts.isEnabled ? "true" : "false",
+                       collectedAt))
         values.append(("beary.sync.pref.wifiOnly",
-                       BearySyncPreferences.wifiOnly ? "true" : "false"))
+                       BearySyncPreferences.wifiOnly ? "true" : "false",
+                       collectedAt))
         // App 图标：空串＝默认图标；圣诞帽是节日期间自动戴的，
         // 按默认图标记，恢复后由季节逻辑自行戴帽。
         // 备份收集在后台队列，图标名是 UIKit 状态，回主线程读。
@@ -584,7 +598,7 @@ final class BearySettingsSync {
             : DispatchQueue.main.sync { UIApplication.shared.alternateIconName }
         values.append(("beary_app_icon_name",
                        iconName == BearyChristmasHat.alternateIconName
-                           ? "" : (iconName ?? "")))
+                           ? "" : (iconName ?? ""), collectedAt))
         return values
     }
 
@@ -643,24 +657,37 @@ final class BearySettingsSync {
         return true
     }
 
-    /// 恢复备份包的设置段：逐键走 applyLocal 同一入口（副作用
-    /// 如主题／语言／提醒重排照常），未知键跳过。只在主线程调，
-    /// 返回实际应用的键数。恢复是用户显式动作，时间戳记为
-    /// 现在，同步合并时以恢复值为准推向其他设备。
+    /// 恢复备份包的设置段：逐键 LWW（与同包其他段同口径），
+    /// 本机较新的键不被旧包回滚；胜出键保留包内时间戳记账，
+    /// 不盖「现在」，同步合并不会把旧值当新值推向其他设备。
+    /// 旧包无时间戳时以清单 exportedAt 为该段版本上界。
+    /// 应用走 applyLocal 同一入口（副作用如主题／语言／提醒
+    /// 重排照常），未知键跳过。只在主线程调，返回实际应用键数。
     @discardableResult
-    static func applyBackupSnapshot(_ entries: [(key: String, value: String)]) -> Int {
+    static func applyBackupSnapshot(
+        _ entries: [(key: String, value: String, updatedAtMs: Int64?)],
+        exportedAtMs: Int64?
+    ) -> Int {
         dispatchPrecondition(condition: .onQueue(.main))
-        let now = nowMs()
+        let meta = loadMeta()
         var applied = 0
         for entry in entries {
+            guard let stamp = BearySettingsBackupMerge.stampToApply(
+                localUpdatedAtMs: Int64(meta[entry.key] ?? 0),
+                entryUpdatedAtMs: entry.updatedAtMs,
+                exportedAtMs: exportedAtMs) else { continue }
             let syncEntry = BearySettingsSyncEntry(
-                key: entry.key, value: entry.value, updatedAtMs: now)
+                key: entry.key, value: entry.value, updatedAtMs: stamp)
             if backupOnlyKeys.contains(entry.key) {
-                // 备份专用键不记同步账、不进分桶。
-                if applyBackupOnly(syncEntry) { applied += 1 }
+                // 备份专用键不进分桶、不参与同步；meta 只作本机
+                // LWW 记账，防更旧的包二次回滚这四键。
+                if applyBackupOnly(syncEntry) {
+                    applied += 1
+                    shared.stampMeta(key: entry.key, updatedAtMs: stamp)
+                }
             } else if applyLocal(syncEntry) {
                 applied += 1
-                shared.stampMeta(key: entry.key, updatedAtMs: now)
+                shared.stampMeta(key: entry.key, updatedAtMs: stamp)
             }
         }
         return applied
