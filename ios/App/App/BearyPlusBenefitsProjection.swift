@@ -34,7 +34,7 @@ enum BearyPlusBenefitsProjection {
 
     /// 定版 15 项的本地图标与默认顺序。未知 id 不在此表，也不进展示。
     static let defaultSpecs: [Spec] = [
-        Spec(id: "video_size", icon: "icon_video", order: 1),
+        Spec(id: "video_size", icon: "ink_form_plus_video_size", order: 1),
         Spec(id: "image", icon: "icon_image", order: 2),
         Spec(id: "privacy_shield", icon: "icon_shield", order: 3),
         Spec(id: "pin", icon: "icon_pin", order: 4),
@@ -44,7 +44,7 @@ enum BearyPlusBenefitsProjection {
         Spec(id: "beta", icon: "icon_bolt", order: 8),
         Spec(id: "snapshot_retention", icon: "icon_history", order: 9),
         Spec(id: "diary_books", icon: "icon_diary", order: 10),
-        Spec(id: "mcp", icon: "icon_link", order: 11),
+        Spec(id: "mcp", icon: "ink_form_plus_mcp", order: 11),
         Spec(id: "support", icon: "icon_heart", order: 12),
         Spec(id: "transcribe", icon: "icon_voice_transcribe", order: 13),
         Spec(id: "app_icon", icon: "icon_app_icon_custom", order: 14),

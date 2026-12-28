@@ -230,14 +230,14 @@ extension BearyComposerViewController {
 
     func buildToolbarRow() {
         configureToolButton(button: templateToolButton, icon: BearyIconImages.image(named: "icon_file_text", pointSize: 24), label: NSLocalizedString("template.composer.tool_label", comment: ""), action: #selector(didTapTemplateTool))
-        configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
+        configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "ink_form_composer_add_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
         // 无相机设备沿用原来的隐藏条件。
-        configureToolButton(button: cameraToolButton, icon: BearyIconImages.image(named: "icon_camera", pointSize: 24), label: NSLocalizedString("composer.camera.take_photo", comment: ""), action: #selector(didTapCamera))
+        configureToolButton(button: cameraToolButton, icon: BearyIconImages.image(named: "ink_form_composer_camera", pointSize: 24), label: NSLocalizedString("composer.camera.take_photo", comment: ""), action: #selector(didTapCamera))
         cameraToolButton.isHidden = !UIImagePickerController.isSourceTypeAvailable(.camera)
         configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
-        configureToolButton(button: songToolButton, icon: BearyIconImages.image(named: "icon_music", pointSize: 24), label: NSLocalizedString("song.of_day", comment: ""), action: #selector(didTapSongTool))
-        configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
+        configureToolButton(button: songToolButton, icon: BearyIconImages.image(named: "ink_form_composer_song", pointSize: 24), label: NSLocalizedString("song.of_day", comment: ""), action: #selector(didTapSongTool))
+        configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "ink_form_composer_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
         // @ 人钮（2026-12-23 Li 定）：工具栏末位，官方 icon_at（与卡片/
         // 详情 @ 行同款同义）；点按在光标处插入 @ 并弹人物浮条，
         // 与正文打 @ 同一套逻辑（见 didTapMentionTool）。
