@@ -194,32 +194,46 @@ enum BearyDraftImageStore {
     /// 调用方按无本地文件降级，不静默谎称已存）。
     /// 文件名同 stem：<uuid>.<mov|mp4> 与 <uuid>_poster.jpg。
     static func saveDiaryVideoOriginalFile(sourceURL: URL, posterData: Data, fileExtension: String,
-        forAccount accountId: Int?, clearTicket: BearyLocalClearDurableState.LocalMutationTicket?)
-        -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease)? {
+        forAccount accountId: Int?, clearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+        admitted: () -> Bool)
+        -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease,
+            video: VideoFileFingerprint, poster: VideoFileFingerprint, discard: () -> Void)? {
         guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
         let stem = UUID().uuidString
         let ext = fileExtension.lowercased() == "mp4" ? "mp4" : "mov"
         let videoFile = stem + "." + ext
         let posterFile = stem + "_poster.jpg"
         let stagedPoster = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: stagedPoster) }
         do { try posterData.writeAtomically(to: stagedPoster) } catch { return nil }
+        guard let poster = VideoFileFingerprint.read(stagedPoster) else { return nil }
+        defer { poster.discardIfCurrent(at: stagedPoster) }
         // sourceURL is the caller-owned prepared temporary video. The caller
         // already retires it regardless of result. Only the final two moves
         // and cleanup of our unique destinations belong to this claim.
         return BearyLocalClearDurableState.withLocalMutation(clearTicket) {
             let lease = mediaLeases.acquire([videoFile, posterFile])
             guard let videoURL = fileURL(for: videoFile, accountId: accountId),
-                  let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
+                  let posterURL = fileURL(for: posterFile, accountId: accountId),
+                  let video = VideoFileFingerprint.read(sourceURL),
+                  poster == VideoFileFingerprint.read(stagedPoster), admitted() else { return nil }
             do {
                 try FileManager.default.moveItem(at: sourceURL, to: videoURL)
-                try FileManager.default.moveItem(at: stagedPoster, to: posterURL)
-                return (videoFile, posterFile, lease)
-            } catch {
-                try? FileManager.default.removeItem(at: videoURL)
-                try? FileManager.default.removeItem(at: posterURL)
-                return nil
-            }
+                guard let installedVideo = video.afterMove(to: videoURL) else { return nil }
+                do {
+                    try FileManager.default.moveItem(at: stagedPoster, to: posterURL)
+                    guard let installedPoster = poster.afterMove(to: posterURL) else {
+                        installedVideo.discardIfCurrent(at: videoURL)
+                        return nil
+                    }
+                    return (videoFile, posterFile, lease, installedVideo, installedPoster, {
+                        installedVideo.discardIfCurrent(at: videoURL)
+                        installedPoster.discardIfCurrent(at: posterURL)
+                    })
+                } catch {
+                    installedVideo.discardIfCurrent(at: videoURL)
+                    return nil
+                }
+            } catch { return nil }
         } ?? nil
     }
 
@@ -241,6 +255,19 @@ enum BearyDraftImageStore {
         let changedSeconds: Int64
         let changedNanos: Int64
 
+        // A rename changes ctime. Require the same inode and unchanged
+        // content attributes, then pin the complete post-move fingerprint.
+        func afterMove(to url: URL) -> Self? {
+            guard let now = Self.read(url), device == now.device, inode == now.inode,
+                  bytes == now.bytes, modifiedSeconds == now.modifiedSeconds,
+                  modifiedNanos == now.modifiedNanos else { return nil }
+            return now
+        }
+
+        func discardIfCurrent(at url: URL) {
+            if Self.read(url) == self { _ = unlink(url.path) }
+        }
+
         static func read(_ url: URL) -> Self? {
             var metadata = stat()
             guard url.path.withCString({ Darwin.lstat($0, &metadata) }) == 0,
@@ -259,6 +286,7 @@ enum BearyDraftImageStore {
         let duration: Int
         let video: VideoFileFingerprint
         let poster: VideoFileFingerprint
+        var measuredSeconds: TimeInterval?
 
         func isCurrent() -> Bool {
             VideoFileFingerprint.read(videoURL) == video && VideoFileFingerprint.read(posterURL) == poster
@@ -284,9 +312,11 @@ enum BearyDraftImageStore {
         if video.localFile == nil && video.posterFile == nil {
             return (BearyDraftVideoRecovery.intent(video, hasLocalVideo: false, hasLocalPoster: false), nil)
         }
-        guard let ticket = localPairTicket(video, accountId: accountId),
-              validVideoPair(videoURL: ticket.videoURL, posterURL: ticket.posterURL, expectedDuration: ticket.duration),
+        guard var ticket = localPairTicket(video, accountId: accountId),
+              let seconds = measuredVideoPairDuration(videoURL: ticket.videoURL, posterURL: ticket.posterURL,
+                                                      expectedDuration: ticket.duration),
               ticket.isCurrent() else { return (.unresolved, nil) }
+        ticket.measuredSeconds = seconds
         return (BearyDraftVideoRecovery.intent(video, hasLocalVideo: true, hasLocalPoster: true), ticket)
     }
 
@@ -301,35 +331,43 @@ enum BearyDraftImageStore {
         if video.localFile == nil && video.posterFile == nil {
             return BearyDraftVideoRecovery.intent(video, hasLocalVideo: false, hasLocalPoster: false)
         }
-        guard let ticket, localPairTicket(video, accountId: accountId) == ticket else { return .unresolved }
+        guard let ticket, var current = localPairTicket(video, accountId: accountId) else { return .unresolved }
+        current.measuredSeconds = ticket.measuredSeconds
+        guard current == ticket else { return .unresolved }
         return BearyDraftVideoRecovery.intent(video, hasLocalVideo: true, hasLocalPoster: true)
     }
 
     static func validVideoPair(videoURL: URL, posterURL: URL, expectedDuration: Int? = nil) -> Bool {
-        guard ["mov", "mp4"].contains(videoURL.pathExtension.lowercased()),
+        measuredVideoPairDuration(videoURL: videoURL, posterURL: posterURL, expectedDuration: expectedDuration) != nil
+    }
+
+    private static func measuredVideoPairDuration(videoURL: URL, posterURL: URL,
+                                                   expectedDuration: Int?) -> TimeInterval? {
+        guard videoURL.isFileURL, posterURL.isFileURL,
+              ["mov", "mp4"].contains(videoURL.pathExtension.lowercased()),
               posterURL.lastPathComponent == videoURL.deletingPathExtension().lastPathComponent + "_poster.jpg"
-        else { return false }
+        else { return nil }
         for url in [videoURL, posterURL] {
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                   values.isRegularFile == true, values.isSymbolicLink != true,
-                  (values.fileSize ?? 0) > 0 else { return false }
+                  (values.fileSize ?? 0) > 0 else { return nil }
         }
-        let asset = AVURLAsset(url: videoURL)
+        let asset = AVURLAsset(url: videoURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let seconds = CMTimeGetSeconds(asset.duration)
-        guard seconds.isFinite, seconds > 0 else { return false }
+        guard seconds.isFinite, seconds > 0 else { return nil }
         if let expectedDuration {
             // Durations are saved rounded to seconds. Permit minor encoding
             // drift, but do not certify a missing/zeroed historical duration.
             if expectedDuration < 0 || abs(seconds - Double(expectedDuration)) > 1
-                || (expectedDuration == 0 && seconds >= 0.55) { return false }
+                || (expectedDuration == 0 && seconds >= 0.55) { return nil }
         }
         guard !asset.tracks(withMediaType: .video).isEmpty,
               let source = CGImageSourceCreateWithURL(posterURL as CFURL, nil),
               let sourceType = CGImageSourceGetType(source), sourceType as String == "public.jpeg",
               CGImageSourceCreateThumbnailAtIndex(source, 0,
                   [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                   kCGImageSourceThumbnailMaxPixelSize: 32] as CFDictionary) != nil else { return false }
-        return true
+                   kCGImageSourceThumbnailMaxPixelSize: 32] as CFDictionary) != nil else { return nil }
+        return seconds
     }
 
     /// 读回落盘的视频日记 mp4（空文件按缺失计，调用方按“视频已丢”处理）。

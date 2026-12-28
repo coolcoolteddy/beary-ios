@@ -1,11 +1,12 @@
 import UIKit
 import AVFoundation
 import AVKit
+import Darwin
 
 // ===== 视频日记 App 端 =====
 // 口径：只收 HEVC/H.264 的 mov/mp4；压缩路 720p H.264 mp4＋首帧封面，
 // 原图路人人可用（2026-12-11 Li 定）；免费档单段 ≤60 秒且 ≤100MB、
-// Plus 不限（保存／发布时检查，见编辑器 videoFreeLimitOverage）。
+// Plus 不限。编辑器选取与准备共用 BearyPlusGateLogic.videoAdmission。
 // 媒体不走服务器：本地文件保存／发布时走 transport（片5 起无分片客户端）。
 
 /// 视频日记处理失败：调用方按 case 给 toast（文案 key 见
@@ -32,6 +33,12 @@ enum BearyVideoDiaryError: Error {
 /// 视频日记压缩结果：压缩后的 mp4 文件（tmp 目录，调用方负责落盘或删掉）
 /// ＋首帧封面 JPEG 数据＋时长与尺寸（上传 body 用）。
 struct BearyCompressedVideo {
+    let stamp: BearyDraftImageStore.VideoFileFingerprint
+
+    func discardTemporaryFile() {
+        stamp.discardIfCurrent(at: fileURL)
+    }
+
     let fileURL: URL
     let duration: TimeInterval
     let width: Int
@@ -44,6 +51,9 @@ struct BearyCompressedVideo {
 /// 视频原图直通结果：无损直通后的 mov/mp4 文件（tmp 目录，调用方负责落盘
 /// 或删掉）＋首帧封面 JPEG 数据＋时长、尺寸与文件字节数（上传 body 用）。
 struct BearyOriginalVideo {
+    /// Picker-only identity, captured before the asynchronous handoff.
+    let pickerStamp: BearyDraftImageStore.VideoFileFingerprint?
+
     let fileURL: URL
     let mimeType: String
     let fileExtension: String
@@ -57,8 +67,7 @@ struct BearyOriginalVideo {
 }
 
 enum BearyVideoDiary {
-    /// 免费档时长上限（数值登记在 BearyPlusGate 限额表；检查在
-    /// 保存/发布时，不在选视频时拦）。
+    /// 免费档时长上限（与选取和保存共用）。
     static var maxDuration: TimeInterval { BearyPlusGate.freeVideoMaxDurationSeconds }
     /// 封面 JPEG 长边上限（仿图片缩略图尺寸口径放宽到 1280，见 PR 正文）。
     static let posterMaxSide: CGFloat = 1280
@@ -67,6 +76,198 @@ enum BearyVideoDiary {
     /// 免费档大小上限（数值登记在 BearyPlusGate 限额表；检查在
     /// 保存/发布时，超了弹提示，不静默回落或压缩）。
     static var maxOriginalBytes: Int { BearyPlusGate.freeVideoMaxBytes }
+
+    static func unlimitedVideo(accountId: Int) -> Bool {
+        let user = SessionManager.shared.currentUser
+        return (user?.id ?? SessionManager.localAccountId) == accountId && BearyPlusGate.canUsePlusFeature(user: user)
+    }
+
+    /// Bind the measurement to a regular file that stayed stable across AV loading.
+    struct Measurement {
+        let file: BearyDraftImageStore.VideoFileFingerprint
+        let seconds: TimeInterval
+
+        func admission(plus: Bool) -> BearyPlusGateLogic.VideoAdmission {
+            BearyPlusGateLogic.videoAdmission(seconds: seconds, bytes: file.bytes, plus: plus)
+        }
+    }
+
+    static func measure(_ url: URL) -> Measurement? {
+        guard url.isFileURL, let file = BearyDraftImageStore.VideoFileFingerprint.read(url) else { return nil }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let ready = DispatchSemaphore(value: 0)
+        asset.loadValuesAsynchronously(forKeys: ["duration", "tracks"]) { ready.signal() }
+        guard ready.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout) == .success,
+              asset.statusOfValue(forKey: "duration", error: nil) == .loaded,
+              asset.statusOfValue(forKey: "tracks", error: nil) == .loaded,
+              !asset.tracks(withMediaType: .video).isEmpty else { return nil }
+        let seconds = CMTimeGetSeconds(asset.duration)
+        guard seconds.isFinite, seconds > 0,
+              BearyDraftImageStore.VideoFileFingerprint.read(url) == file else { return nil }
+        return Measurement(file: file, seconds: seconds)
+    }
+
+    /// Capture before starting the asynchronous preparation.
+    struct Origin {
+        let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let generation = SessionManager.shared.currentSessionGeneration
+        let epoch = SessionManager.shared.currentAuthEpoch
+        let clear: BearyLocalClearDurableState.LocalMutationTicket?
+
+        init(clear: BearyLocalClearDurableState.LocalMutationTicket?) { self.clear = clear }
+
+        func current(for accountId: Int?) -> Bool {
+            (accountId ?? SessionManager.localAccountId) == account && (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == account
+                && generation == SessionManager.shared.currentSessionGeneration
+                && epoch == SessionManager.shared.currentAuthEpoch
+                && BearyLocalClearDurableState.acceptsLocalMutation(clear)
+        }
+
+        func allows(_ measured: Measurement, source: Measurement? = nil) -> Bool {
+            let plus = unlimitedVideo(accountId: account)
+            return measured.admission(plus: plus) == .allowed
+                && (source == nil || source?.admission(plus: plus) == .allowed)
+                && current(for: account)
+        }
+    }
+
+    /// Hash off the main thread. The digest must cover the very inode that was
+    /// measured, including size and both high-resolution change timestamps.
+    struct BoundFile {
+        let url: URL
+        let stamp: BearyDraftImageStore.VideoFileFingerprint
+        let hash: String
+
+        static func read(_ url: URL, expecting stamp: BearyDraftImageStore.VideoFileFingerprint) -> Self? {
+            guard BearyDraftImageStore.VideoFileFingerprint.read(url) == stamp,
+                  let digest = BearyBackupPackage.sha256(fileURL: url), digest.bytes == stamp.bytes,
+                  BearyDraftImageStore.VideoFileFingerprint.read(url) == stamp else { return nil }
+            return Self(url: url, stamp: stamp, hash: digest.hex)
+        }
+
+        func current() -> Bool { BearyDraftImageStore.VideoFileFingerprint.read(url) == stamp }
+    }
+
+    /// An explicit size-reduction request authorizes reading the original
+    /// oversized draft. Only the replacement must pass the output limits.
+    final class CompressionInput {
+        let origin: Origin
+        let ticket: BearyDraftImageStore.VideoPairTicket
+        let original: BoundFile
+        let poster: BoundFile
+        let copy: BoundFile
+
+        func current() -> Bool {
+            origin.current(for: origin.account) && original.current() && poster.current() && copy.current()
+        }
+
+        init?(ticket: BearyDraftImageStore.VideoPairTicket, origin: Origin) {
+            func active() -> Bool { origin.current(for: origin.account) && ticket.isCurrent() }
+            guard active(), let seconds = ticket.measuredSeconds, seconds.isFinite, seconds > 0,
+                  let video = BoundFile.read(ticket.videoURL, expecting: ticket.video),
+                  let cover = BoundFile.read(ticket.posterURL, expecting: ticket.poster), active(),
+                  let staged = Self.snapshot(video, active: active) else { return nil }
+            self.origin = origin
+            self.ticket = ticket
+            original = video
+            poster = cover
+            copy = staged
+        }
+
+        /// One open descriptor per inode. The temporary path is read-only
+        /// from creation and never a hard link to a shared draft.
+        private static func snapshot(_ source: BoundFile, active: () -> Bool) -> BoundFile? {
+            let url = BearyPaths.temporary.appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(source.url.pathExtension)
+            let reader = open(source.url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            guard reader >= 0 else { return nil }
+            let input = FileHandle(fileDescriptor: reader, closeOnDealloc: true)
+            defer { try? input.close() }
+            var from = stat()
+            guard fstat(reader, &from) == 0, Int64(from.st_dev) == source.stamp.device,
+                  UInt64(from.st_ino) == source.stamp.inode, active() else { return nil }
+            let writer = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o400))
+            guard writer >= 0 else { return nil }
+            let output = FileHandle(fileDescriptor: writer, closeOnDealloc: true)
+            var owned = stat()
+            var keep = false
+            defer {
+                if !keep {
+                    var current = stat()
+                    if lstat(url.path, &current) == 0, current.st_dev == owned.st_dev, current.st_ino == owned.st_ino {
+                        _ = unlink(url.path)
+                    }
+                }
+                try? output.close()
+            }
+            guard fstat(writer, &owned) == 0 else { return nil }
+            do {
+                var remaining = source.stamp.bytes
+                while remaining > 0 {
+                    guard active(), let data = try input.read(upToCount: Int(min(remaining, 1024 * 1024))),
+                          !data.isEmpty else { return nil }
+                    try output.write(contentsOf: data)
+                    remaining -= Int64(data.count)
+                }
+                try output.synchronize()
+            } catch { return nil }
+            guard active(), let stamp = BearyDraftImageStore.VideoFileFingerprint.read(url),
+                  stamp.device == Int64(owned.st_dev), stamp.inode == UInt64(owned.st_ino),
+                  stamp.bytes == source.stamp.bytes,
+                  let file = BoundFile.read(url, expecting: stamp), file.hash == source.hash, active()
+            else { return nil }
+            keep = true
+            return file
+        }
+
+        deinit {
+            copy.stamp.discardIfCurrent(at: copy.url)
+        }
+    }
+
+    enum CompressionSource {
+        case picked(Measurement, Origin)
+        case existing(CompressionInput)
+    }
+
+    /// Only the disposable prepared file is moved. No previous draft media is
+    /// retired until the installed pair matches both digests and the live scope.
+    static func savePreparedPick(url: URL, posterData: Data, ext: String, scope: BearyVideoPickScope,
+                                 clearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                 origin: Origin, source: Measurement?,
+                                 compression: CompressionInput? = nil,
+                                 expectedOutput: BearyDraftImageStore.VideoFileFingerprint)
+        -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease,
+            ticket: BearyDraftImageStore.VideoPairTicket)? {
+        guard (source != nil) != (compression != nil),
+              clearTicket == origin.clear, origin.current(for: scope.ownerAccountId), origin.epoch == scope.authEpoch,
+              compression?.current() != false,
+              let measured = measure(url), measured.file == expectedOutput,
+              origin.allows(measured, source: source),
+              let seconds = Int(exactly: measured.seconds.rounded()),
+              let video = BoundFile.read(url, expecting: measured.file),
+              let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
+                sourceURL: url, posterData: posterData, fileExtension: ext,
+                forAccount: scope.ownerAccountId, clearTicket: origin.clear,
+                admitted: {
+                    video.current() && compression?.current() != false && origin.allows(measured, source: source)
+                }) else { return nil }
+        guard let ticket = BearyDraftImageStore.validatedVideoIntent(BearyDraftVideoItem(
+            localFile: saved.videoFile, posterFile: saved.posterFile, duration: seconds),
+            accountId: scope.ownerAccountId).ticket,
+              ticket.video == saved.video, ticket.poster == saved.poster,
+              let installedSeconds = ticket.measuredSeconds,
+              BoundFile.read(ticket.videoURL, expecting: saved.video)?.hash == video.hash,
+              BoundFile.read(ticket.posterURL, expecting: saved.poster)?.hash == BearyCrypto.sha256Hex(posterData),
+              ticket.isCurrent(), origin.allows(Measurement(file: ticket.video, seconds: installedSeconds), source: source),
+              compression?.current() != false, origin.allows(measured, source: source) else {
+            _ = BearyLocalClearDurableState.withLocalMutation(origin.clear) {
+                saved.discard()
+            }
+            return nil
+        }
+        return (saved.videoFile, saved.posterFile, saved.lease, ticket)
+    }
 
     /// 时长文案：m:ss（角标与编辑器视频行共用）。
     static func formattedDuration(_ seconds: TimeInterval) -> String {
@@ -79,7 +280,11 @@ enum BearyVideoDiary {
     /// 源文件时长（秒）：读不出或无视频轨时返回对应错误。
     /// 回调在主线程。
     static func duration(of url: URL, completion: @escaping (Result<TimeInterval, BearyVideoDiaryError>) -> Void) {
-        let asset = AVURLAsset(url: url)
+        guard url.isFileURL else {
+            DispatchQueue.main.async { completion(.failure(.readFailed)) }
+            return
+        }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         asset.loadValuesAsynchronously(forKeys: ["duration", "tracks"]) {
             var loadError: NSError?
             guard asset.statusOfValue(forKey: "duration", error: &loadError) == .loaded,
@@ -167,13 +372,15 @@ enum BearyVideoDiary {
                 DispatchQueue.main.async { completion(.failure(.compressFailed)) }
                 return
             }
-            guard let poster = posterImageData(for: outputURL) else {
-                try? FileManager.default.removeItem(at: outputURL)
+            let outputStamp = BearyDraftImageStore.VideoFileFingerprint.read(outputURL)
+            guard let stamp = outputStamp, let poster = posterImageData(for: outputURL),
+                  BearyDraftImageStore.VideoFileFingerprint.read(outputURL) == stamp else {
+                outputStamp?.discardIfCurrent(at: outputURL)
                 DispatchQueue.main.async { completion(.failure(.posterFailed)) }
                 return
             }
             let result = BearyCompressedVideo(
-                fileURL: outputURL, duration: seconds,
+                stamp: stamp, fileURL: outputURL, duration: seconds,
                 width: Int(size.width.rounded()), height: Int(size.height.rounded()),
                 posterData: poster.data, posterWidth: poster.w, posterHeight: poster.h)
             DispatchQueue.main.async { completion(.success(result)) }
@@ -254,12 +461,14 @@ enum BearyVideoDiary {
                 DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
                 return
             }
+            let pickerStamp = BearyDraftImageStore.VideoFileFingerprint.read(outputURL)
             guard let poster = posterImageData(for: outputURL) else {
                 try? FileManager.default.removeItem(at: outputURL)
                 DispatchQueue.main.async { completion(.failure(.posterFailed)) }
                 return
             }
             let result = BearyOriginalVideo(
+                pickerStamp: pickerStamp,
                 fileURL: outputURL, mimeType: ext == "mp4" ? "video/mp4" : "video/quicktime",
                 fileExtension: ext, fileSize: fileSize, duration: seconds,
                 width: Int(size.width.rounded()), height: Int(size.height.rounded()),

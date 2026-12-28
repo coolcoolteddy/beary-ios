@@ -383,3 +383,29 @@ final class BearyPlusGateLogicTests: XCTestCase {
             pageCount: 3, freePageCount: 4, canUsePlus: false))
     }
 }
+
+final class BearyVideoAdmissionTests: XCTestCase {
+    func testInclusiveLimitsAndFractionalOverage() {
+        let check = BearyPlusGateLogic.videoAdmission
+        XCTAssertEqual(check(60, 104_857_600, false), .allowed)
+        XCTAssertEqual(check(60.nextUp, 104_857_600, false), .overLimit(duration: true, size: false))
+        XCTAssertEqual(check(60, 104_857_601, false), .overLimit(duration: false, size: true))
+        XCTAssertEqual(check(60.01, 104_857_601, false), .overLimit(duration: true, size: true))
+        XCTAssertEqual(check(60.01, 104_857_601, true), .allowed)
+        XCTAssertEqual(check(0.01, 1, false), .allowed)
+        XCTAssertEqual(BearyPlusGateLogic.freeAttachmentMaxBytes, 10_485_760)
+    }
+
+    func testUnknownMeasurementsNeverGrantAdmission() {
+        for plus in [true, false] {
+            for seconds in [Double.nan, .infinity, -.infinity, -1, 0] {
+                XCTAssertEqual(BearyPlusGateLogic.videoAdmission(
+                    seconds: seconds, bytes: 1, plus: plus), .unverifiable)
+            }
+            for bytes: Int64 in [0, -1] {
+                XCTAssertEqual(BearyPlusGateLogic.videoAdmission(
+                    seconds: 1, bytes: bytes, plus: plus), .unverifiable)
+            }
+        }
+    }
+}
