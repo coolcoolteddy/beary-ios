@@ -1166,6 +1166,7 @@ extension BearyComposerViewController {
     private func invalidateWeatherRequests() {
         weatherFetchGeneration &+= 1
         manualWeatherRetry = nil
+        ambientWeather = nil
         pickedLocationWeatherFetchInFlight = false
         weatherRetryAvailable = false
         weatherRetryCoordinates = nil
@@ -1310,17 +1311,29 @@ extension BearyComposerViewController {
         presentLocationPickerSheet()
     }
 
+    // A tap authorizes retrying the original input, never a new GPS fix.
+    // Invalid tickets fall through to the existing manual weather picker.
+    private func canRetryWeather(_ ticket: WeatherRetryCoordinates) -> Bool {
+        switch ticket.source {
+        case .ambientGPS: return hasLocationPermission
+        case .pickedLocation:
+            return weatherCoordinates(of: selectedLocation) ==
+                WeatherCoordinates(latitude: ticket.latitude, longitude: ticket.longitude)
+        case .ip: return false
+        }
+    }
+
     /// 点天气 chip：重试态按存的坐标真重试；其余弹选择器手动选
     /// （识别错可改；自动识别开关在设置里）。
     @objc func didTapWeatherChip() {
         let scope = currentMetadataScope()
         guard acceptsMetadata(scope) else { return }
         if weatherRetryAvailable, let coordinates = weatherRetryCoordinates,
-           weatherRetryScope == scope, scope.diaryDay == scope.today {
+           canRetryWeather(coordinates), weatherRetryScope == scope, scope.diaryDay == scope.today {
             invalidateWeatherRequests()
             // User explicitly retries the current admitted coordinate request.
             fetchWeatherWith(latitude: coordinates.latitude, longitude: coordinates.longitude,
-                             scope: scope, generation: weatherFetchGeneration, isAutomatic: false)
+                             source: coordinates.source, scope: scope, generation: weatherFetchGeneration, isAutomatic: false)
             return
         }
         if weatherRetryAvailable {
@@ -1363,7 +1376,7 @@ extension BearyComposerViewController {
             // The existing selected-coordinate weather path is explicit;
             // it may not silently overwrite a manually chosen weather value.
             if let coordinates = self.weatherCoordinates(of: location) {
-                self.refreshWeatherForLocation(latitude: coordinates.latitude, longitude: coordinates.longitude)
+                self.refreshWeatherForLocation(latitude: coordinates.latitude, longitude: coordinates.longitude, source: .pickedLocation)
             }
         } onClear: { [weak self] in
             guard let self = self, self.metadataPickerGeneration == pickerGeneration,
@@ -1400,13 +1413,15 @@ extension BearyComposerViewController {
         let generation = weatherFetchGeneration
         if let location = selectedLocation, location.hasCoordinates,
            let latitude = location.latitude, let longitude = location.longitude {
-            fetchWeatherWith(latitude: latitude, longitude: longitude, scope: scope, generation: generation)
+            fetchWeatherWith(latitude: latitude, longitude: longitude,
+                             source: locationUserDecided ? .pickedLocation : .ambientGPS,
+                             scope: scope, generation: generation)
             return
         }
         guard BearyAutoFetch.isLocationEnabled, !locationUserDecided else {
             // A cleared location does not authorize another ambient GPS request.
             if !locationUserDecided {
-                fetchWeatherWith(latitude: nil, longitude: nil, scope: scope, generation: generation)
+                fetchWeatherWith(latitude: nil, longitude: nil, source: .ip, scope: scope, generation: generation)
             }
             return
         }
@@ -1416,14 +1431,14 @@ extension BearyComposerViewController {
                       self.allowsAmbientMetadata, self.allowsAutomaticWeather,
                       !self.locationUserDecided else { return }
                 guard BearyAutoFetch.isLocationEnabled else {
-                    self.fetchWeatherWith(latitude: nil, longitude: nil, scope: scope, generation: generation)
+                    self.fetchWeatherWith(latitude: nil, longitude: nil, source: .ip, scope: scope, generation: generation)
                     return
                 }
                 switch locationResult {
                 case .coordinate(let latitude, let longitude, _):
-                    self.fetchWeatherWith(latitude: latitude, longitude: longitude, scope: scope, generation: generation)
+                    self.fetchWeatherWith(latitude: latitude, longitude: longitude, source: .ambientGPS, scope: scope, generation: generation)
                 case .denied, .unavailable:
-                    self.fetchWeatherWith(latitude: nil, longitude: nil, scope: scope, generation: generation)
+                    self.fetchWeatherWith(latitude: nil, longitude: nil, source: .ip, scope: scope, generation: generation)
                 }
             }
         }
@@ -1461,6 +1476,30 @@ extension BearyComposerViewController {
         }
     }
 
+    // An explicit retry reuses the ticket's fix without requesting a new one.
+    private var hasLocationPermission: Bool {
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: return true
+        default: return false
+        }
+    }
+
+    private var allowsAmbientLocation: Bool {
+        BearyAutoFetch.isLocationEnabled && hasLocationPermission
+    }
+
+    private func canReuseAmbientWeather(latitude: Double, longitude: Double, scope: MetadataScope) -> Bool {
+        guard let request = ambientWeather,
+              request.scope == scope, request.generation == weatherFetchGeneration,
+              BearyAPI.sameWeatherRequestCell(latitude: latitude, longitude: longitude,
+                  otherLatitude: request.coordinates.latitude, otherLongitude: request.coordinates.longitude)
+        else { return false }
+        // Switching off automatic weather must not erase an accepted manual retry.
+        guard let fetchedAt = request.fetchedAt else { return allowsAutomaticWeather }
+        return weatherIsAutoFilled && automaticWeatherCoordinates == request.coordinates
+            && Date().timeIntervalSince(fetchedAt) <= BearyAPI.weatherRecentCacheTTL
+    }
+
     func reverseGeocodeAndSetCurrentLocation(latitude: Double, longitude: Double, accuracy: Double,
                                              scope: MetadataScope, generation: Int) {
         BearyCurrentPlaceResolver.resolve(latitude: latitude, longitude: longitude, accuracy: accuracy) { [weak self] place in
@@ -1469,13 +1508,27 @@ extension BearyComposerViewController {
                       self.allowsAmbientMetadata, !self.locationUserDecided,
                       self.selectedLocation == nil else { return }
                 self.autoLocationFillInFlight = false
-                guard BearyAutoFetch.isLocationEnabled else { return }
+                guard self.allowsAmbientLocation else {
+                    let revoked = !self.hasLocationPermission &&
+                        (self.manualWeatherRetry != nil || self.weatherRetryCoordinates?.source == .ambientGPS)
+                    if self.ambientWeather != nil || revoked {
+                        self.invalidateWeatherRequests()
+                        self.refreshMetaRow()
+                    }
+                    return
+                }
+                // The place uses these same GPS coordinates. Still reconcile an
+                // unproven instant cache sample while the shared request is pending.
+                let reuseWeather = self.canReuseAmbientWeather(latitude: latitude, longitude: longitude, scope: scope)
                 if let place {
-                    self.reconcileAutomaticWeather(for: place)
+                    if !reuseWeather || self.ambientWeather?.fetchedAt == nil {
+                        self.reconcileAutomaticWeather(for: place)
+                    }
                     self.selectedLocation = place
                     self.locationIsAutoFilled = true
                     self.metadataDidChange(animated: true)
                 }
+                if reuseWeather { return }
                 // Even when geocoding returns no place, these current GPS
                 // coordinates may still provide the weather suggestion.
                 // The late ambient address result must not replace an explicit
@@ -1487,20 +1540,31 @@ extension BearyComposerViewController {
                        otherLatitude: retry.coordinates.latitude, otherLongitude: retry.coordinates.longitude) {
                     return
                 }
-                self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
+                // A different cell retires the old ticket even when automatic
+                // weather is off and there will be no replacement request.
+                if !self.allowsAutomaticWeather,
+                   self.manualWeatherRetry != nil || self.weatherRetryCoordinates != nil {
+                    if let ticket = self.weatherRetryCoordinates,
+                       BearyAPI.sameWeatherRequestCell(latitude: latitude, longitude: longitude,
+                           otherLatitude: ticket.latitude, otherLongitude: ticket.longitude) { return }
+                    self.invalidateWeatherRequests()
+                    self.refreshMetaRow()
+                    return
+                }
+                self.refreshWeatherForLocation(latitude: latitude, longitude: longitude, source: .ambientGPS)
             }
         }
     }
 
     /// A new selected coordinate may refresh suggested (not hand-entered)
     /// weather only for today's diary, using the existing automatic switch.
-    func refreshWeatherForLocation(latitude: Double, longitude: Double) {
+    func refreshWeatherForLocation(latitude: Double, longitude: Double, source: WeatherSource) {
         let scope = currentMetadataScope()
         guard acceptsMetadata(scope), allowsAutomaticWeather else { return }
         invalidateWeatherRequests()
         let generation = weatherFetchGeneration
         pickedLocationWeatherFetchInFlight = true
-        fetchWeatherWith(latitude: latitude, longitude: longitude, scope: scope, generation: generation)
+        fetchWeatherWith(latitude: latitude, longitude: longitude, source: source, scope: scope, generation: generation)
     }
 
     /// 引用面板行天气图标全部停播并摘掉（行重渲染／面板关闭时调）。
@@ -1593,10 +1657,20 @@ extension BearyComposerViewController {
     /// 元信息行并保存草稿；失败静默（有坐标时亮重试 chip，见
     /// noteWeatherFetchFailed），不 toast、不编假数据。weatherKey 为 nil 时
     /// 整组不写（旧类型配新气温会存进草稿）。
-    func fetchWeatherWith(latitude: Double?, longitude: Double?, scope: MetadataScope, generation: Int, isAutomatic: Bool = true) {
+    private func fetchWeatherWith(latitude: Double?, longitude: Double?, source: WeatherSource,
+                                  scope: MetadataScope, generation: Int, isAutomatic: Bool = true) {
         guard acceptsMetadata(scope), scope.diaryDay == scope.today,
               weatherFetchGeneration == generation, !weatherUserDecided,
               !isAutomatic || allowsAutomaticWeather else { return }
+        let ambientGPS = source == .ambientGPS
+        if isAutomatic && ambientGPS && !allowsAmbientLocation {
+            invalidateWeatherRequests()
+            refreshMetaRow()
+            return
+        }
+        if ambientGPS, isAutomatic, let latitude, let longitude {
+            ambientWeather = (scope, generation, WeatherCoordinates(latitude: latitude, longitude: longitude), nil)
+        }
         if !isAutomatic, let latitude, let longitude {
             manualWeatherRetry = (scope, generation, WeatherCoordinates(latitude: latitude, longitude: longitude))
         }
@@ -1604,10 +1678,17 @@ extension BearyComposerViewController {
         BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude, isAutomatic: isAutomatic) { [weak self] result in // local-first: allow 天气取数复用既有天气接口，自动开关闸在取数层，坐标 0.1°
             DispatchQueue.main.async {
                 guard let self = self, self.acceptsWeatherCompletion(scope, generation: generation) else { return }
+                if !isAutomatic, self.manualWeatherRetry?.generation != generation { return }
+                if ambientGPS && isAutomatic {
+                    guard let request = self.ambientWeather, request.generation == generation,
+                          request.fetchedAt == nil else { return }
+                    self.ambientWeather = nil
+                }
                 self.manualWeatherRetry = nil
                 self.pickedLocationWeatherFetchInFlight = false
                 self.endWeatherPlaceholder()
-                guard !self.weatherUserDecided, !isAutomatic || self.allowsAutomaticWeather else {
+                guard !self.weatherUserDecided, !isAutomatic || self.allowsAutomaticWeather,
+                      !ambientGPS || (isAutomatic ? self.allowsAmbientLocation : self.hasLocationPermission) else {
                     self.refreshMetaRow()
                     return
                 }
@@ -1618,7 +1699,7 @@ extension BearyComposerViewController {
                     if fetched.fromCache,
                        Date().timeIntervalSince(fetched.fetchedAt) > BearyAPI.weatherRecentCacheTTL {
                         self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude,
-                                                    error: NSError(domain: "BearyWeather", code: -4, userInfo: nil), scope: scope)
+                                                    error: NSError(domain: "BearyWeather", code: -4, userInfo: nil), scope: scope, source: source)
                         return
                     }
                     self.weatherRetryAvailable = false
@@ -1637,13 +1718,16 @@ extension BearyComposerViewController {
                     self.weatherIsAutoFilled = true
                     if let latitude, let longitude {
                         self.automaticWeatherCoordinates = WeatherCoordinates(latitude: latitude, longitude: longitude)
+                        if ambientGPS, let coordinates = self.automaticWeatherCoordinates {
+                            self.ambientWeather = (scope, generation, coordinates, fetched.fetchedAt)
+                        }
                     } else {
                         self.automaticWeatherCoordinates = nil
                     }
                     self.selectedTemperature = fetched.temperature
                     self.metadataDidChange(weatherFade: changed)
                 case .failure(let error):
-                    self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude, error: error, scope: scope)
+                    self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude, error: error, scope: scope, source: source)
                 }
             }
         }
@@ -1652,10 +1736,10 @@ extension BearyComposerViewController {
     /// 天气取数失败：仅网络失败（URLError，取消类除外）且有坐标时亮重试
     /// chip；非 200/字段缺失等非网络失败静默（重试结果一样，不留死路入口）；
     /// 无坐标的 IP 回落失败保持静默。
-    func noteWeatherFetchFailed(latitude: Double?, longitude: Double?, error: Error, scope: MetadataScope) {
+    private func noteWeatherFetchFailed(latitude: Double?, longitude: Double?, error: Error, scope: MetadataScope, source: WeatherSource) {
         let isNetworkFailure = (error as? URLError).map { $0.code != .cancelled } ?? false
-        if isNetworkFailure, let latitude = latitude, let longitude = longitude {
-            weatherRetryCoordinates = (latitude: latitude, longitude: longitude)
+        if isNetworkFailure, source != .ip, let latitude = latitude, let longitude = longitude {
+            weatherRetryCoordinates = (latitude: latitude, longitude: longitude, source: source)
             weatherRetryScope = scope
             weatherRetryAvailable = true
         } else {
