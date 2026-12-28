@@ -1300,7 +1300,9 @@ final class BearyImageLoader {
     }
 
     private func rawKey(for url: URL, bucket: Int?) -> NSString {
-        "\(bucketName(bucket))|\(url.absoluteString)" as NSString
+        // A refreshed subscriber must not join a pre-expiry flight still held
+        // by another view. Disk keys and sharing within one epoch are unchanged.
+        "\(bucketName(bucket))|\(url.absoluteString)|auth:\(BearyAPI.shared.authEpoch)" as NSString
     }
 
     /// B4：原始字节入库前的轻量可解码探针（64px 缩略图）：只确认字节是
@@ -1651,12 +1653,40 @@ final class BearyImageLoader {
     /// 原始字节加载（GIF 用）：内存 → 磁盘 → 网络同桶同 TTL，只回原始字节
     /// 不解码；回调线程不保证主线程，调用方自行切主线程。
     func loadImageData(url: URL, completion: @escaping (Result<Data, BearyImageLoadError>) -> Void) {
-        let bucket = currentAccountId
-        _ = loadRawData(for: url, bucket: bucket) { result in
+        _ = subscribeImageData(url: url, bucket: currentAccountId, completion: completion)
+    }
+
+    /// Includes same-account sign-out/sign-in while a decode is pending.
+    struct ImageAuthority: Equatable {
+        let bucket: Int?
+        let epoch: Int
+        let ownerGeneration: UInt64
+        let clear: BearyLocalClearDurableState.LocalMutationTicket
+
+        func sameLocalOwner(as other: Self) -> Bool {
+            bucket == other.bucket && ownerGeneration == other.ownerGeneration && clear == other.clear
+        }
+
+        static var didChange: Notification.Name { BearyAPI.authEpochDidChange }
+    }
+
+    var imageAuthority: ImageAuthority? {
+        guard let clear = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+        return ImageAuthority(bucket: currentAccountId, epoch: BearyAPI.shared.authEpoch,
+                              ownerGeneration: BearyPeoplePublicationFence.shared.rowOwnerGeneration,
+                              clear: clear)
+    }
+
+    /// Cancel only this subscriber, even if the same URL has since been requested again.
+    func subscribeImageData(url: URL, bucket: Int?, completion: @escaping (Result<Data, BearyImageLoadError>) -> Void) -> () -> Void {
+        let subscription = loadRawData(for: url, bucket: bucket) { result in
             switch result {
             case .success(let pair): completion(.success(pair.data))
             case .failure(let err): completion(.failure(err))
             }
+        }
+        return { [weak self] in
+            self?.cancelRawData(key: subscription.key, id: subscription.id)
         }
     }
 

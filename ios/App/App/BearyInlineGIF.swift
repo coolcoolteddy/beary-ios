@@ -372,7 +372,7 @@ enum BearyGIF {
 /// 调 decodedImage/firstFrameImage、各自存三份字典，同一张 GIF 在 10 张
 /// 卡片里就解 10 次、存 10 份像素（最坏 40 帧×200×200×4 ≈ 6.1MB 一份）。
 /// 本缓存只换“解码”一层：各 overlay 仍各自持有解出的 UIImage 引用
-/// （animatedImages/firstFrames/loopInfo 不动），有限循环停末帧、流量
+/// （仅保留当前排版的条目），有限循环停末帧、流量
 /// 节省点播、减动效三套逻辑原样保留。
 ///
 /// 缓存 key = 账号桶 | 本地逐出代次 | 数据 SHA-256 | 减动效标志：
@@ -479,13 +479,14 @@ final class BearySharedGIFDecodeCache: NSObject {
 
     /// 取一份数据的解帧结果：命中直接回，未命中在串行队列上解一次再回。
     /// completion 在解码队列（非主线程）上回调，调用方自行切主线程贴图。
-    func decoded(data: Data, bucket: Int?, completion: @escaping (Entry?) -> Void) {
+    func decoded(data: Data, bucket: Int?, isCurrent: @escaping () -> Bool, completion: @escaping (Entry?) -> Void) {
         decodeQueue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, isCurrent() else { return }
             // 减动效标志在解码时刻读：与解出的内容同一时刻，不会出
             // “key 是旧标志、内容是新标志”的错配。
             let reduceMotion = UIAccessibility.isReduceMotionEnabled
-            let key = Self.cacheKey(bucket: bucket, generation: self.currentGeneration(), sha256: BearyGIF.sha256Hex(data), reduceMotion: reduceMotion) as NSString
+            let generation = self.currentGeneration()
+            let key = Self.cacheKey(bucket: bucket, generation: generation, sha256: BearyGIF.sha256Hex(data), reduceMotion: reduceMotion) as NSString
             if let entry = self.cache.object(forKey: key),
                Date().timeIntervalSince(entry.storedAt) < Self.entryTTL {
                 completion(entry)
@@ -501,7 +502,10 @@ final class BearySharedGIFDecodeCache: NSObject {
                 return
             }
             let entry = Entry(decoded: decoded, firstFrame: firstFrame, storedAt: Date())
-            self.cache.setObject(entry, forKey: key, cost: Self.cost(of: entry))
+            guard isCurrent() else { return }
+            if generation == self.currentGeneration() {
+                self.cache.setObject(entry, forKey: key, cost: Self.cost(of: entry))
+            }
             completion(entry)
         }
     }
@@ -517,7 +521,7 @@ final class BearySharedGIFDecodeCache: NSObject {
 /// setVisible(true) 时换回动画；减动效下 animatedImage 本身即首帧。
 /// 减动效监听（第 25 轮 7）：init 即注册减动效变化通知，开关打开后已显示
 /// 的 GIF 立即切静帧、关闭后恢复动画；只改 GIF 路径，不动 Lottie。
-/// 失败重试（第 25 轮 68）：加载失败的 key 记入 failedKeys；下次 update
+/// 失败重试（第 25 轮 68）：加载失败的 key 标记失败；下次 update
 /// （即使布局签名不变）、回前台（网络常在此时恢复）与 retryFailedGIFs()
 /// 都会重载；失败时不写缓存，加载器下次仍会重新请求网络。
 
@@ -597,26 +601,56 @@ final class BearyInlineGIFOverlay: NSObject {
     private weak var textView: UITextView?
     private var gifKeys: [String] = []
     private var views: [String: UIImageView] = [:]
-    private var animatedImages: [String: UIImage] = [:]
-    private var firstFrames: [String: UIImage] = [:]
-    /// 有限循环 GIF 的播放信息（循环次数 + 单次时长），用于播完停在末帧。
-    private var loopInfo: [String: (loopCount: Int?, duration: TimeInterval)] = [:]
-    /// 有限循环 GIF 的停播任务（播完切末帧），换图/隐藏/清掉时取消。
-    private var loopStopWorkItems: [String: DispatchWorkItem] = [:]
-    private var loadingKeys: Set<String> = []
-    private var failedKeys: Set<String> = []
+    typealias Entry = BearySharedGIFDecodeCache.Entry
+    typealias LoadResult = Result<Entry?, BearyImageLoadError>
+    typealias Load = (URL, Int?, @escaping () -> Bool, @escaping (LoadResult) -> Void) -> () -> Void
+
+    // Identity is the generation, including A → B → A and retries of the same URL.
+    private final class Request {
+        var cancel: (() -> Void)?
+        deinit { cancel?() }
+    }
+
+    private final class Binding {
+        let fullKey: String
+        var entry: Entry?
+        var request: Request?
+        var failed = false
+        var stop: DispatchWorkItem? {
+            didSet { oldValue?.cancel() }
+        }
+
+        init(_ fullKey: String) { self.fullKey = fullKey }
+        deinit { stop?.cancel() }
+    }
+
+    private var bindings: [String: Binding] = [:]
+    private var authority: BearyImageLoader.ImageAuthority?
+    private let center: NotificationCenter
+    private let readAuthority: () -> BearyImageLoader.ImageAuthority?
+    private let load: Load
     private var lastSignature: String = ""
     private var lastWidth: CGFloat = 0
     private var visible: Bool = true
-    override init() {
+    init(center: NotificationCenter = .default,
+         readAuthority: @escaping () -> BearyImageLoader.ImageAuthority? = { BearyImageLoader.shared.imageAuthority },
+         load: @escaping Load = BearyInlineGIFOverlay.fetch) {
+        self.center = center
+        self.readAuthority = readAuthority
+        self.load = load
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(foregroundEntered), name: UIApplication.willEnterForegroundNotification, object: nil)
+        for name in [BearyImageLoader.ImageAuthority.didChange, .bearyUserDidChange] {
+            center.addObserver(self, selector: #selector(authChanged), name: name, object: nil)
+        }
+        for name in [BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear] {
+            center.addObserver(self, selector: #selector(clear), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(foregroundEntered), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     deinit {
-        for item in loopStopWorkItems.values { item.cancel() }
-        NotificationCenter.default.removeObserver(self)
+        center.removeObserver(self)
     }
 
     /// 减动效变化：打开后所有已显示 GIF 立即切静帧并停掉有限循环的停播
@@ -645,24 +679,23 @@ final class BearyInlineGIFOverlay: NSObject {
     /// 有限循环 GIF：播完（单次时长 × 次数）后停在末帧；无限循环/减动效/
     /// 不可见时不计时。旧任务先取消，避免复用后旧计时把新图切掉。
     private func rearmLoopStops() {
-        for item in loopStopWorkItems.values { item.cancel() }
-        loopStopWorkItems.removeAll()
+        for binding in bindings.values { binding.stop = nil }
         guard visible, !UIAccessibility.isReduceMotionEnabled else { return }
-        for (rand, info) in loopInfo {
-            guard let count = info.loopCount, count > 0, info.duration > 0,
-                  animatedImages[rand] != nil else { continue }
+        for (rand, binding) in bindings {
+            guard let info = binding.entry?.decoded,
+                  let count = info.loopCount, count > 0, info.duration > 0 else { continue }
             let delay = info.duration * TimeInterval(count)
-            let item = DispatchWorkItem { [weak self] in
-                guard let self = self else { return }
-                guard self.visible, !UIAccessibility.isReduceMotionEnabled else { return }
-                let last = self.animatedImages[rand]?.images?.last ?? self.firstFrames[rand]
+            let item = DispatchWorkItem { [weak self, weak binding] in
+                guard let self = self, let binding = binding, self.bindings[rand] === binding,
+                      self.visible, !UIAccessibility.isReduceMotionEnabled else { return }
+                let last = binding.entry?.decoded?.image.images?.last ?? binding.entry?.firstFrame
                 for (id, view) in self.views {
                     let r = id.components(separatedBy: "#").first ?? ""
                     guard r == rand else { continue }
                     view.image = last
                 }
             }
-            loopStopWorkItems[rand] = item
+            binding.stop = item
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         }
     }
@@ -674,7 +707,13 @@ final class BearyInlineGIFOverlay: NSObject {
         // UILabel 默认不收触摸：覆盖层读屏入口须先开交互（label 本身无
         // 手势、不拦点按与滚动，卡片行选、详情滚动都不受影响）。
         label.isUserInteractionEnabled = true
+        guard let snapshot = readAuthority() else {
+            clear()
+            return
+        }
+        if self.label !== label || authority?.sameLocalOwner(as: snapshot) != true { clear() }
         if self.label !== label || self.gifKeys != gifKeys {
+            if authority == nil { authority = snapshot }
             self.label = label
             self.textView = nil
             self.gifKeys = gifKeys
@@ -690,7 +729,13 @@ final class BearyInlineGIFOverlay: NSObject {
     /// 与 label 版不同：不改 textView 的交互（它本身收触摸），覆盖视图
     /// 不收触摸、不挂手势，点按／选区／滚动全落到 textView 本身。
     func attach(to textView: UITextView, gifKeys: [String]) {
+        guard let snapshot = readAuthority() else {
+            clear()
+            return
+        }
+        if self.textView !== textView || authority?.sameLocalOwner(as: snapshot) != true { clear() }
         if self.textView !== textView || self.gifKeys != gifKeys {
+            if authority == nil { authority = snapshot }
             self.label = nil
             self.textView = textView
             self.gifKeys = gifKeys
@@ -700,11 +745,33 @@ final class BearyInlineGIFOverlay: NSObject {
         update()
     }
 
-    /// 复用 / 内容清空时调：摘掉全部覆盖视图（已加载的图仍缓存在本管理器内，
-    /// 同一管理器重绑同一篇时不再重下）。
-    func clear() {
-        for item in loopStopWorkItems.values { item.cancel() }
-        loopStopWorkItems.removeAll()
+    private var hasCurrentAuthority: Bool {
+        authority != nil && authority == readAuthority()
+    }
+
+    @objc private func authChanged() {
+        guard authority != nil, !hasCurrentAuthority else { return }
+        update()
+    }
+
+    private func retireRequests() {
+        for binding in bindings.values where binding.request != nil {
+            binding.request = nil
+            binding.failed = true
+        }
+    }
+
+    @objc func clear() {
+        label = nil
+        textView = nil
+        gifKeys = []
+        authority = nil
+        resetRendering()
+    }
+
+    // A zero-width host may receive update() without another attach after layout.
+    private func resetRendering() {
+        bindings.removeAll()
         for view in views.values { view.removeFromSuperview() }
         views.removeAll()
         lastSignature = ""
@@ -715,9 +782,9 @@ final class BearyInlineGIFOverlay: NSObject {
     /// （未解出时先用首帧）。
     private func effectiveImage(for rand: String) -> UIImage? {
         if UIAccessibility.isReduceMotionEnabled || !visible {
-            return firstFrames[rand]
+            return bindings[rand]?.entry?.firstFrame
         }
-        return animatedImages[rand] ?? firstFrames[rand]
+        return bindings[rand]?.entry?.decoded?.image ?? bindings[rand]?.entry?.firstFrame
     }
 
     /// 覆盖视图贴图：有图透底显示动态层；没图（未加载/失败）露
@@ -736,17 +803,34 @@ final class BearyInlineGIFOverlay: NSObject {
     func setVisible(_ visible: Bool) {
         guard self.visible != visible else { return }
         self.visible = visible
+        if !visible { retireRequests() }
+        if authority != nil && !hasCurrentAuthority { update() }
         refreshViewImages()
+        if visible { retryFailedGIFs() }
     }
 
     /// 手动重试之前加载失败的 GIF（调用方可挂到失败态入口；无失败 key 时空转）。
     func retryFailedGIFs() {
-        for rand in failedKeys { loadGIF(randKey: rand) }
+        guard visible else { return }
+        for (rand, binding) in bindings where binding.failed { loadGIF(randKey: rand) }
     }
 
     /// 宽或文本变化时重算矩形（label 布局落位后调；无 GIF 附件时直接返回）。
     /// textView 宿主走 updateTextView（矩形用 textView 自身 layoutManager 算）。
     func update() {
+        guard let previous = authority, let current = readAuthority(),
+              previous.sameLocalOwner(as: current) else {
+            clear()
+            return
+        }
+        // Cloud expiry retires outstanding deliveries, not the local document.
+        // Reconcile any changed attachments before resubscribing.
+        let rotated = previous.epoch != current.epoch
+        if rotated {
+            retireRequests()
+            authority = current
+        }
+        defer { if rotated { retryFailedGIFs() } }
         if let textView = textView {
             updateTextView(textView)
             return
@@ -756,7 +840,7 @@ final class BearyInlineGIFOverlay: NSObject {
         }
         guard let label = label, let attributed = label.attributedText, attributed.length > 0,
               label.bounds.width > 0 else {
-            clear()
+            resetRendering()
             return
         }
         let signature = layoutSignature(label: label, attributed: attributed)
@@ -769,6 +853,7 @@ final class BearyInlineGIFOverlay: NSObject {
         lastSignature = signature
         lastWidth = label.bounds.width
         let rects = attachmentRects(label: label, attributed: attributed)
+        reconcile(Set(rects.map { $0.rand }))
         var seen: Set<String> = []
         for (offset, item) in rects.enumerated() {
             let (id, rand, rect) = item
@@ -803,7 +888,7 @@ final class BearyInlineGIFOverlay: NSObject {
         BearyInlineAttachmentHider.hideStaticImages(in: textView, attribute: BearyText.inlineGifKeyAttribute)
         guard let attributed = textView.attributedText, attributed.length > 0,
               textView.bounds.width > 0 else {
-            clear()
+            resetRendering()
             return
         }
         let signature = layoutSignature(textView: textView, attributed: attributed)
@@ -817,6 +902,7 @@ final class BearyInlineGIFOverlay: NSObject {
         lastSignature = signature
         lastWidth = textView.bounds.width
         let rects = attachmentRects(textView: textView, attributed: attributed)
+        reconcile(Set(rects.map { $0.rand }))
         var seen: Set<String> = []
         for item in rects {
             let (id, rand, rect) = item
@@ -855,7 +941,7 @@ final class BearyInlineGIFOverlay: NSObject {
         for (id, view) in views {
             let rand = id.components(separatedBy: "#").first ?? ""
             let onScreen = visibleRect.intersects(view.frame)
-            let want: UIImage? = onScreen ? effectiveImage(for: rand) : firstFrames[rand]
+            let want: UIImage? = onScreen ? effectiveImage(for: rand) : bindings[rand]?.entry?.firstFrame
             if !sameImage(view.image, want) { view.image = want }
         }
     }
@@ -884,13 +970,7 @@ final class BearyInlineGIFOverlay: NSObject {
             if !paraParts.contains(p) { paraParts.append(p) }
         }
         parts.append(paraParts.joined(separator: ","))
-        var attachParts: [String] = []
-        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length), options: []) { value, _, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
-            let s = "\(attachment.bounds.size.width)x\(attachment.bounds.size.height)"
-            if !attachParts.contains(s) { attachParts.append(s) }
-        }
-        parts.append(attachParts.joined(separator: ","))
+        appendAttachmentSignature(attributed, to: &parts)
         return parts.joined(separator: "#")
     }
 
@@ -909,14 +989,19 @@ final class BearyInlineGIFOverlay: NSObject {
             if !paraParts.contains(p) { paraParts.append(p) }
         }
         parts.append(paraParts.joined(separator: ","))
-        var attachParts: [String] = []
-        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length), options: []) { value, _, _ in
-            guard let attachment = value as? NSTextAttachment else { return }
-            let s = "\(attachment.bounds.size.width)x\(attachment.bounds.size.height)"
-            if !attachParts.contains(s) { attachParts.append(s) }
-        }
-        parts.append(attachParts.joined(separator: ","))
+        appendAttachmentSignature(attributed, to: &parts)
         return parts.joined(separator: "#")
+    }
+
+    private func appendAttachmentSignature(_ attributed: NSAttributedString, to parts: inout [String]) {
+        attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attrs, range, _ in
+            if let attachment = attrs[.attachment] as? NSTextAttachment {
+                parts.append("\(range.location):\(attachment.bounds.size.width)x\(attachment.bounds.size.height)")
+            }
+            if let rand = attrs[BearyText.inlineGifKeyAttribute] as? String {
+                parts.append("\(range.location):\(range.length):\(rand)")
+            }
+        }
     }
 
     /// 正文 GIF 附件的读屏入口——按正文顺序编号区分。
@@ -973,52 +1058,76 @@ final class BearyInlineGIFOverlay: NSObject {
         return out
     }
 
-    private func loadGIF(randKey: String) {
-        guard loadingKeys.contains(randKey) == false, animatedImages[randKey] == nil else { return }
-        guard let fullKey = BearyGIF.fullKey(for: randKey, in: gifKeys),
-              let url = BearyImageURLs.imageURL(key: fullKey, thumb: false) else { return }
-        loadingKeys.insert(randKey)
-        // 账号快照只读一次：整条加载链路用它做缓存桶（与 loader 入口同款）。
-        let bucket = BearyImageLoader.shared.currentAccountId
-        BearyImageLoader.shared.loadImageData(url: url) { [weak self] result in
-            guard let self = self else { return }
-            guard case .success(let data) = result else {
-                DispatchQueue.main.async {
-                    self.loadingKeys.remove(randKey)
-                    // 加载失败记入 failedKeys：覆盖视图仍在（占位），下次 update、
-                    // 回前台或调用方调 retryFailedGIFs() 时重载（第 25 轮 68）。
-                    self.failedKeys.insert(randKey)
+    private func reconcile(_ rendered: Set<String>) {
+        var current: [String: Binding] = [:]
+        // Match fullKey(for:in:) first-wins semantics in one pass over the entry.
+        for key in gifKeys {
+            if current.count == rendered.count { break }
+            guard let rand = BearyGIF.randKey(from: key), rendered.contains(rand),
+                  current[rand] == nil else { continue }
+            if let existing = bindings[rand], existing.fullKey == key {
+                current[rand] = existing
+            } else {
+                current[rand] = Binding(key)
+            }
+        }
+        // A different full key can occupy the exact same rand and character position.
+        for (id, view) in views {
+            let rand = id.components(separatedBy: "#").first ?? ""
+            if current[rand] !== bindings[rand] {
+                view.removeFromSuperview()
+                views.removeValue(forKey: id)
+            }
+        }
+        bindings = current
+    }
+
+    private static func fetch(url: URL, bucket: Int?, isCurrent: @escaping () -> Bool,
+                              completion: @escaping (LoadResult) -> Void) -> () -> Void {
+        BearyImageLoader.shared.subscribeImageData(url: url, bucket: bucket) { result in
+            guard isCurrent() else { return }
+            switch result {
+            case .failure(let error):
+                DispatchQueue.main.async { completion(.failure(error)) }
+            case .success(let data):
+                BearySharedGIFDecodeCache.shared.decoded(data: data, bucket: bucket, isCurrent: isCurrent) { entry in
+                    DispatchQueue.main.async { completion(.success(entry)) }
                 }
+            }
+        }
+    }
+
+    private func loadGIF(randKey: String) {
+        guard let binding = bindings[randKey], binding.request == nil, binding.entry == nil,
+              let authority = authority, authority == readAuthority(),
+              let url = BearyImageURLs.imageURL(key: binding.fullKey, thumb: false) else { return }
+        guard visible else {
+            binding.failed = true
+            return
+        }
+        let request = Request()
+        binding.request = request
+        let snapshot = readAuthority
+        request.cancel = load(url, authority.bucket, { [weak request] in
+            request != nil && authority == snapshot()
+        }) { [weak self, weak binding, weak request] result in
+            guard let self = self, let binding = binding, let request = request,
+                  self.bindings[randKey] === binding, binding.request === request,
+                  self.visible, self.authority == authority, self.hasCurrentAuthority else { return }
+            request.cancel = nil
+            binding.request = nil
+            guard case .success(let entry) = result else {
+                binding.failed = true
                 return
             }
-            // 解帧走全 App 共享缓存（同一份字节只解一次；命中不重解，
-            // 并发请求在串行队列上排队、后到的直接命中）。解码在后台
-            // 队列上做（最多 40 帧），解完切主线程贴图；解失败不缓存，
-            // 下次 update 照原口径重试（不记 failedKeys）。
-            BearySharedGIFDecodeCache.shared.decoded(data: data, bucket: bucket) { [weak self] entry in
-                guard let self = self else { return }
-                DispatchQueue.main.async {
-                    self.loadingKeys.remove(randKey)
-                    self.failedKeys.remove(randKey)
-                    if let entry = entry {
-                        if let first = entry.firstFrame { self.firstFrames[randKey] = first }
-                        if let decoded = entry.decoded {
-                            self.animatedImages[randKey] = decoded.image
-                            self.loopInfo[randKey] = (decoded.loopCount, decoded.duration)
-                        }
-                    }
-                    for (id, view) in self.views {
-                        let rand = id.components(separatedBy: "#").first ?? ""
-                        guard rand == randKey else { continue }
-                        self.applyOverlayImage(to: view, rand: rand)
-                    }
-                    self.rearmLoopStops()
-                    // textView 宿主：刚到站的图先按 effectiveImage 贴上，滚出屏
-                    // 的再由 updateVisibility 切回首帧（不加这句，离屏 GIF 会
-                    // 在后台一直播动画）。
-                    if self.textView != nil { self.updateVisibility() }
-                }
+            binding.failed = false
+            guard let entry = entry else { return }
+            binding.entry = entry
+            for (id, view) in self.views where id.hasPrefix(randKey + "#") {
+                self.applyOverlayImage(to: view, rand: randKey)
             }
+            self.rearmLoopStops()
+            if self.textView != nil { self.updateVisibility() }
         }
     }
 }
