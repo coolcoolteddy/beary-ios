@@ -1274,7 +1274,7 @@ final class BearyImageLoader {
 
     private final class InFlightImageLoad {
         /// B4：本尺寸在原始字节层的订阅（键 + id），取消时凭它摘除；
-        /// 插表前已订好，故取消路径总能找到它。
+        /// 订阅返回后在 inFlightLock 内绑定，若已取消则锁外摘除。
         var rawKey: NSString?
         var rawId: UUID?
         var subscribers: [(id: UUID, completion: (Result<UIImage, BearyImageLoadError>) -> Void)] = []
@@ -1721,9 +1721,7 @@ final class BearyImageLoader {
         inFlightLock.unlock()
         let entry = InFlightImageLoad()
         entry.subscribers.append((id: subscriberId, completion: completion))
-        // B4：原始字节按账号 + 完整 URL 共享——先订原始字节（同 URL 不同
-        // 尺寸合并为一次磁盘读与一次下载），再把尺寸记录插表；解码与内存
-        // 仍按尺寸各做各的。原始订阅先于插表建立，取消路径总能找到它。
+        // B4：同 URL 不同尺寸共享原始字节，各尺寸分别解码和缓存。
         // 原始回包在后台队列执行，解码转 diskAndDecodeQueue 做，不占主线程。
         // 图片加载失败自动重试一次（静默重试，不改加载态、不 toast、
         // 不用三点）：首次失败（网络／脏数据／解码失败）后立即再发一次；
@@ -1731,6 +1729,15 @@ final class BearyImageLoader {
         // 重试复用同一在途记录与订阅表，调用方只收到一次最终回调；
         // entry.finishing 在失败分支复位，否则重试回包会被 live 门拦住。
         func startRawLoad(attempt: Int, loadURL: URL? = nil) {
+            if attempt == 1 {
+                inFlightLock.lock()
+                guard inFlight[key] === entry, !entry.subscribers.isEmpty else {
+                    inFlightLock.unlock()
+                    return
+                }
+                entry.finishing = false
+                inFlightLock.unlock()
+            }
             let (rawKey, rawId) = loadRawData(for: loadURL ?? url, bucket: bucket) { [weak self, weak entry] result in
                 guard let self = self, let entry = entry else { return }
                 self.inFlightLock.lock()
@@ -1750,9 +1757,6 @@ final class BearyImageLoader {
                             // 未同步重试也不会有图，等同步到达后重配。
                             self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration, expiresAt: nil, result: .failure(err))
                         default:
-                            self.inFlightLock.lock()
-                            entry.finishing = false
-                            self.inFlightLock.unlock()
                             // 旧图修复：缩略图（_t）失败时静默重试改走
                             // 原图——历史服务端 key 的缩略图可能不存在
                             // （媒体迁移删副本／从未生成），照片墙／搜索
@@ -1778,20 +1782,20 @@ final class BearyImageLoader {
                             defer { self.inFlightLock.unlock() }
                             return self.inFlight[key] === entry && !entry.subscribers.isEmpty
                         }
-                        _ = Self.networkDecodeSemaphore.wait()
+                        guard stillRequested() else { return }
                         let img: UIImage?
-                        if let searchThumbnail {
-                            guard stillRequested() else {
-                                Self.networkDecodeSemaphore.signal()
-                                return
-                            }
-                            img = autoreleasepool { searchThumbnail.decode(data: raw.data) }
-                        } else {
-                            img = BearyImageLoader.decodedImage(data: raw.data, downsampleToWidth: downsampleToWidth)
-                        }
-                        Self.networkDecodeSemaphore.signal()
-                        if searchThumbnail != nil {
+                        do {
+                            Self.networkDecodeSemaphore.wait()
+                            defer { Self.networkDecodeSemaphore.signal() }
                             guard stillRequested() else { return }
+                            if let searchThumbnail {
+                                img = autoreleasepool { searchThumbnail.decode(data: raw.data) }
+                            } else {
+                                img = BearyImageLoader.decodedImage(data: raw.data, downsampleToWidth: downsampleToWidth)
+                            }
+                        }
+                        guard stillRequested() else { return }
+                        if searchThumbnail != nil {
                             guard self.currentAccountId == bucket else {
                                 self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration,
                                                     expiresAt: nil, result: .failure(.cancelled))
@@ -1800,9 +1804,6 @@ final class BearyImageLoader {
                         }
                         guard let img = img else {
                             if attempt == 0 {
-                                self.inFlightLock.lock()
-                                entry.finishing = false
-                                self.inFlightLock.unlock()
                                 startRawLoad(attempt: 1)
                             } else {
                                 self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration, expiresAt: nil, result: .failure(.invalidData))
@@ -1816,14 +1817,25 @@ final class BearyImageLoader {
                         // A5：内存与交付共用原始字节的到期时间（磁盘支为磁盘剩余
                         // TTL、网络支为现在 + 24 小时），与 HEAD 的口径一致。
                         if capturedGeneration == self.generation(for: bucket) {
+                            // 与末订阅取消串行提交，解码和交付均在锁外。
+                            self.inFlightLock.lock()
+                            defer { self.inFlightLock.unlock() }
+                            guard self.inFlight[key] === entry, !entry.subscribers.isEmpty else { return }
                             self.storeMemory(img, forKey: key, bucket: bucket, generation: capturedGeneration, expiresAt: raw.expiresAt)
                         }
                         self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration, expiresAt: raw.expiresAt, result: .success(img))
                     }
                 }
             }
-            entry.rawKey = rawKey
-            entry.rawId = rawId
+            // 订阅期间可能被取消，或首次回包已抢先绑定重试订阅。
+            inFlightLock.lock()
+            let active = inFlight[key] === entry && !entry.subscribers.isEmpty
+            if active && (attempt == 1 || entry.rawId == nil) {
+                entry.rawKey = rawKey
+                entry.rawId = rawId
+            }
+            inFlightLock.unlock()
+            if !active { cancelRawData(key: rawKey, id: rawId) }
         }
         // 先插表再订原始字节（2026-12-23 时间线糊图根因）：旧序先
         // startRawLoad 后插表，原始字节若在插表前回包（同 URL 其他尺寸
@@ -1832,7 +1844,7 @@ final class BearyImageLoader {
         // 表的是一条永远等不到回包的死记录，之后同键加载全挂到它上面
         // 一起等，时间线停在 32px 模糊小图、详情换个下采样宽却正常。
         // 先插表后回包核对必过；插表与订原始字节之间被取消时 rawKey
-        // 尚为 nil，原始订阅成孤儿、回包见记录已摘表即退出，无害。
+        // 尚为 nil，订阅返回后复核并摘除自己的原始订阅。
         inFlightLock.lock()
         if let existing = inFlight[key] {
             existing.subscribers.append((id: subscriberId, completion: completion))
