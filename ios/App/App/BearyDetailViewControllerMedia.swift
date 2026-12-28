@@ -430,15 +430,26 @@ extension BearyDetailViewController {
             quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
             quoteView.isHidden = false
             let hostId = entry.id
+            let bucket = BearyDiaryCardCell.currentQuoteBucket()
+            let generation = BearyDiaryCardCell.quoteFetchGeneration
             BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
                 guard let self = self, self.entry.id == hostId,
                       (self.entry.quote?.id ?? self.entry.quoteId) == quoteId else { return }
+                let oldSize = self.quoteView.bounds.size
                 if case .found(let local) = result, let filled = Quote(localEntry: local) {
                     self.renderQuote(resolvedQuote: filled)
                 } else {
                     BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
                     self.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
                     self.quoteView.isHidden = false
+                }
+                let locked = self.entry.isFaceLocked
+                self.quoteView.scheduleQuoteResize(from: oldSize) { [weak self] in
+                    guard let self else { return false }
+                    return self.entry.id == hostId && self.entry.isFaceLocked == locked
+                        && (self.entry.quote?.id ?? self.entry.quoteId) == quoteId
+                        && generation == BearyDiaryCardCell.quoteFetchGeneration
+                        && bucket == BearyDiaryCardCell.currentQuoteBucket()
                 }
             }
             return
