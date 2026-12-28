@@ -2,6 +2,51 @@ import XCTest
 
 /// Heatmap model equivalence, stale generation drops, and bitmap cache key hits.
 final class BearyHeatmapGridModelTests: XCTestCase {
+    func testSupersededQueuedModelsSkipAndInstancesDoNotCancelEachOther() {
+        let first = BearyHeatmapWorkGate()
+        let other = BearyHeatmapWorkGate()
+        let serial = DispatchQueue(label: "fixture.heatmap.queue")
+        let start = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        serial.async {
+            start.signal()
+            release.wait()
+        }
+        XCTAssertEqual(start.wait(timeout: .now() + 5), .success)
+        defer { release.signal() }
+        let finished = expectation(description: "latest model only")
+        let skipped = expectation(description: "superseded models skipped")
+        skipped.expectedFulfillmentCount = 2
+        for generation in 1...3 {
+            first.replace(with: generation)
+            serial.async {
+                if first.isLatest(generation) {
+                    XCTAssertEqual(generation, 3)
+                    let counts = ["2026-12-01": 2]
+                    let actual = BearyHeatmapGridModel.prepare(dayCounts: counts, dayEmoteKeys: [:],
+                        todayYear: 2026, todayMonth: 12, todayDay: 2)
+                    XCTAssertEqual(actual.monthRangeTotal, 2)
+                    finished.fulfill()
+                } else {
+                    skipped.fulfill()
+                }
+            }
+        }
+        other.replace(with: 1)
+        XCTAssertTrue(other.isLatest(1))
+        release.signal()
+        wait(for: [finished, skipped], timeout: 5)
+        first.cancel()
+        XCTAssertFalse(first.isLatest(3))
+        XCTAssertTrue(other.isLatest(1))
+        first.replace(with: 4)
+        XCTAssertTrue(first.isLatest(4))
+        XCTAssertFalse(first.isLatest(3))
+        other.cancel()
+        XCTAssertTrue(first.isLatest(4))
+        XCTAssertFalse(other.isLatest(1))
+    }
+
     func testDisplayMonthsAndGridMatchLegacyDayWalk() {
         let counts = [
             "2025-01-03": 1,

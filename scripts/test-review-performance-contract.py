@@ -26,6 +26,28 @@ class ReviewContracts(unittest.TestCase):
             self.assertIn(field, shared)
         self.assertIn("timeZone: configuredTimeZone", source)
 
+    def test_superseded_heatmap_workers_skip_without_replacing_publication_guard(self):
+        source = read("BearyHeatmapView.swift")
+        entries = section(source, "func configure(entries:", "func configure(dayCounts:")
+        counts = section(source, "func configure(dayCounts:", "private func beginConfigure(visible: Bool)")
+        for worker in (entries, counts):
+            self.assertLess(worker.index("guard work.isLatest(generation)"), worker.index("BearyHeatmapGridModel.prepare"))
+            self.assertLess(worker.index("BearyHeatmapGridModel.prepare"), worker.rindex("guard work.isLatest(generation)"))
+            self.assertLess(worker.rindex("guard work.isLatest(generation)"), worker.index("DispatchQueue.main.async"))
+        self.assertLess(entries.index("guard work.isLatest(generation)"), entries.index("BearyHeatmapProjection.make"))
+        begin = section(source, "private func beginConfigure(visible: Bool)", "private func applyPreparedModel")
+        self.assertIn("modelWork.replace(with: configureGeneration)", begin)
+        retire = section(source, "func retirePaperHeatmap()", "@objc private func hideExpiredRead")
+        self.assertIn("modelWork.cancel()", retire)
+        self.assertIn("deinit {\n        modelWork.cancel()", source)
+        apply = section(source, "private func applyPreparedModel", "private static func displayMonths")
+        for token in ("currentGeneration: configureGeneration", "pendingRead.isCurrent",
+                      "admission.mayShow", "reviewRead === pendingRead"):
+            self.assertIn(token, apply)
+        gate = section(read("BearyHeatmapGridModel.swift"), "final class BearyHeatmapWorkGate", "enum BearyHeatmapGridModel")
+        self.assertEqual(gate.count("lock.withLock"), 3)
+        self.assertNotIn("static var", gate)
+
     def test_year_metadata_eligibility_and_content_privacy(self):
         route = section(read("BearyProfileViewControllerThisDay.swift"), "func openYearReview()", "// MARK: 批 D")
         self.assertIn("let countable = ticket.proof?.annualRows", route)
