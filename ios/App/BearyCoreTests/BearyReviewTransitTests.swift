@@ -2,6 +2,41 @@ import UIKit
 import XCTest
 
 final class BearyReviewTransitTests: XCTestCase {
+    func testStableRefreshRequiresCompleteOrderedEncodedCorpus() throws {
+        var first = Entry()
+        first.id = "synthetic-a"
+        first.createdAt = 1_767_225_600_000
+        first.tzName = "Pacific/Auckland"
+        first.images = ["fixture", "fixture"]
+        first.liveVideos = ["fixture": "movie"]
+        var second = first
+        second.id = "synthetic-b"
+        second.content = "new"
+        let original = [first, second]
+        XCTAssertTrue(BearyReviewLocalCorpusComparison.matches(original, original))
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [second, first]))
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [first]))
+        var changed = first
+        changed.faceLocked = 1
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [changed, second]))
+        changed = first
+        changed.archived = 1
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [changed, second]))
+        changed = first
+        changed.content = "different"
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [changed, second]))
+        changed = first
+        changed.tzName = "America/Los_Angeles"
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [changed, second]))
+        changed = first
+        changed.images = ["fixture"]
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches(original, [changed, second]))
+        changed = first
+        changed.locationLatitude = .nan
+        XCTAssertFalse(BearyReviewLocalCorpusComparison.matches([changed], [changed]))
+        XCTAssertTrue(BearyReviewLocalCorpusComparison.matches([Entry](), [Entry]()))
+    }
+
     @MainActor
     func testReviewOnlyUnderlayAcrossSwitchesAndRotation() {
         let host = UIView()

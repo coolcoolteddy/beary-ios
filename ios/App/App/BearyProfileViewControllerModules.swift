@@ -302,6 +302,9 @@ extension BearyProfileViewController {
             thisDayExpanded = false
             renderModules()
         }
+        // Refresh attempts are not presentation invalidations by themselves.
+        // A genuinely retired proof still withdraws every dependent surface.
+        if !photoSourceIsCurrent { withdrawProfilePhotos() }
         modulesGeneration += 1
         let generation = modulesGeneration
         // 服务器分页不在此处无条件启动：等本地读完判完整性
@@ -322,6 +325,10 @@ extension BearyProfileViewController {
         let photoTicket = BearyProfilePhotoSource()
         let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
         let receiveMapCorpus = mapSource.corpusReceiver(accountId: profileId)
+        let oldSource = !localRecovery && modulesCorpusComplete && !modulesCorpusPartial
+            && !modulesLoadFailed && modulesServerCorpus.isEmpty && photoSourceIsCurrent ? photoSource : nil
+        let oldRevision = reviewPhotoRevision
+        let oldLocal = oldSource == nil ? [] : modulesLocalCorpus
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
             let local = completeEntries
@@ -329,6 +336,11 @@ extension BearyProfileViewController {
                     accountId: profileId, requireCompletionMarker: false) ?? []
             let localComplete = completeEntries != nil
             let photoTicketWithProof = photoTicket.readingPrimary(for: profileId)
+            // Ordered full-field comparison, including protections and media.
+            // Encoding is deliberately off-main; any failure takes the old
+            // replacement path instead of treating incomplete evidence as equal.
+            let sameLocalCorpus = localComplete && oldSource != nil
+                && BearyReviewLocalCorpusComparison.matches(oldLocal, local)
             DispatchQueue.main.async { [weak self] in
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
@@ -338,6 +350,28 @@ extension BearyProfileViewController {
                     guard photoTicket.isCurrent, !strongSelf.photoSourceIsCurrent, !strongSelf.modulesRetrying,
                           localComplete || strongSelf.isGuestProfile
                             || !BearySyncRouter.allowsBearyServerSync(accountId: profileId) else { return }
+                }
+                if !localRecovery, localComplete, sameLocalCorpus, let oldSource,
+                   strongSelf.photoSource === oldSource, strongSelf.reviewPhotoRevision == oldRevision,
+                   strongSelf.modulesCorpusComplete, !strongSelf.modulesCorpusPartial,
+                   !strongSelf.modulesLoadFailed, strongSelf.modulesServerCorpus.isEmpty,
+                   strongSelf.photoSourceIsCurrent, oldSource.hasSameCurrentRead(as: photoTicketWithProof),
+                   bookmarkSourceOwner.accountId == profileId,
+                   strongSelf.viewerUserIdValue == profileId,
+                   strongSelf.reviewBookmarkCorpusOwner == bookmarkSourceOwner,
+                   strongSelf.yearReviewLocalOwner == bookmarkSourceOwner,
+                   bookmarkSourceOwner == BearyBookmarkStore.currentOwner() {
+                    // Maintain the accepted original source and projection,
+                    // while refreshing all existing derived presentation/side effects.
+                    receiveMapCorpus(local)
+                    BearyDiaryPin.noteEntries(local)
+                    strongSelf.modulesRetrying = false
+                    strongSelf.modulesAutoRetryUsed = false
+                    strongSelf.renderModules()
+                    if !strongSelf.isGuestProfile {
+                        strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
+                    }
+                    return
                 }
                 strongSelf.photoSource = photoTicketWithProof
                 strongSelf.reviewBookmarkCorpusOwner = bookmarkSourceOwner.accountId == profileId

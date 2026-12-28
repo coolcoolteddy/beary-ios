@@ -61,6 +61,19 @@ final class BearyProfilePhotoSource {
 
     var isCurrent: Bool { ownerIsCurrent && rows?.current() == true }
 
+    // A repeated complete read may keep the original presentation ticket
+    // only when both independently proven reads are still the same authority.
+    // The new ticket never re-authorizes the old proof.
+    func hasSameCurrentRead(as other: BearyProfilePhotoSource) -> Bool {
+        guard isCurrent, other.isCurrent, proof != nil, other.proof != nil,
+              let clear, let otherClear = other.clear, clear == otherClear,
+              let rows, let otherRows = other.rows, owner == other.owner,
+              rows.publication == otherRows.publication,
+              rows.trash == otherRows.trash,
+              rows.tombstones == otherRows.tombstones else { return false }
+        return isCurrent && other.isCurrent
+    }
+
     static let invalidations: [Notification.Name] = [
         .bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow local invalidation only
         .bearyLocalEntriesDidChange, .bearyPeoplePrivacySourcesDidChange,

@@ -66,7 +66,7 @@ class Week(unittest.TestCase):
         self.assertTrue(resolve(original))
         w = read('ProfileViewControllerWeek')
         for guard in ('source.isCurrent','ticket.isCurrent','currentExposure()', 'exposure.sourceVerified',
-                      'self.reviewWeekRequest == request', 'self.modulesGeneration == generation',
+                      'self.reviewWeekRequest == request', 'self.reviewPhotoRevision == generation',
                       'self.reviewExposure()?.scope == exposure.scope','proof.scope == scope',
                       'reviewDaySheet?.withdraw()', 'reviewMoment.clear()', 'UIApplication.willResignActiveNotification'):
             self.assertIn(guard, w)
@@ -74,6 +74,69 @@ class Week(unittest.TestCase):
         self.assertIn('let entry = resolve(id)', w)
         self.assertIn('withdrawReviewWeek()', read('ProfileViewControllerPhotos'))
         self.assertNotIn('BearyAPI.', w)
+
+    def test_equal_complete_refresh_preserves_original_proof_only(self):
+        facts = dict(complete=True, partial=False, failed=False, mixed=False,
+                     recovering=False, generation=True, profile=True, owner=True,
+                     clear=True, publication=True, trash=True, tombstones=True,
+                     old_current=True, new_current=True, old_proof=True,
+                     new_proof=True, original_source=True, revision=True,
+                     bookmark_owner=True, annual_owner=True, same_bytes=True)
+        def retain(f):
+            return (not any(f[k] for k in ('partial', 'failed', 'mixed', 'recovering'))
+                    and all(f[k] for k in f if k not in ('partial', 'failed', 'mixed', 'recovering')))
+        self.assertTrue(retain(facts))
+        for key in facts:
+            self.assertFalse(retain(dict(facts, **{key: not facts[key]})), key)
+        first = {'id': 'synthetic-a', 'title': 'same', 'locked': False, 'images': ['a', 'a']}
+        second = {'id': 'synthetic-b', 'title': 'same'}
+        canon = lambda rows: json.dumps(rows, sort_keys=True, ensure_ascii=False)
+        original = [first, second]
+        self.assertEqual(canon(original), canon([dict(reversed(list(first.items()))), second]))
+        self.assertNotEqual(canon(original), canon([second, first]))
+        self.assertNotEqual(canon(original), canon([dict(first, locked=True), second]))
+        self.assertNotEqual(canon(original), canon([dict(first, images=['a']), second]))
+        vc = read('ProfileViewController')
+        self.assertIn('var modulesGeneration = 0\n', vc)
+        for token in ('var modulesCorpus:', 'var modulesLocalCorpus:', 'var photoSource:', 'var serverPhotoSource:'):
+            line = next(line for line in vc.splitlines() if token in line)
+            self.assertIn('retireReviewProjection()', line)
+        modules = read('ProfileViewControllerModules')
+        schedule = modules.split('func scheduleModulesRefresh()', 1)[1].split('func loadLocalModulesCorpus', 1)[0]
+        self.assertLess(schedule.index('if !photoSourceIsCurrent { withdrawProfilePhotos() }'),
+                        schedule.index('modulesGeneration += 1'))
+        restore = modules.split('func loadLocalModulesCorpus', 1)[1].split('func mergeModulesCorpus', 1)[0]
+        self.assertLess(restore.index('let oldSource ='), restore.index('DispatchQueue.global'))
+        self.assertLess(restore.index('BearyReviewLocalCorpusComparison.matches(oldLocal, local)'),
+                        restore.index('DispatchQueue.main.async'))
+        kept = restore.split('if !localRecovery, localComplete, sameLocalCorpus, let oldSource,', 1)[1].split('strongSelf.photoSource = photoTicketWithProof', 1)[0]
+        for guard in ('strongSelf.photoSource === oldSource', 'strongSelf.reviewPhotoRevision == oldRevision',
+                      'strongSelf.modulesCorpusComplete', '!strongSelf.modulesCorpusPartial',
+                      '!strongSelf.modulesLoadFailed', 'strongSelf.modulesServerCorpus.isEmpty',
+                      'strongSelf.photoSourceIsCurrent', 'oldSource.hasSameCurrentRead(as: photoTicketWithProof)',
+                      'strongSelf.viewerUserIdValue == profileId', 'bookmarkSourceOwner.accountId == profileId',
+                      'strongSelf.reviewBookmarkCorpusOwner == bookmarkSourceOwner',
+                      'strongSelf.yearReviewLocalOwner == bookmarkSourceOwner',
+                      'bookmarkSourceOwner == BearyBookmarkStore.currentOwner()',
+                      'receiveMapCorpus(local)', 'BearyDiaryPin.noteEntries(local)',
+                      'strongSelf.renderModules()', 'if !strongSelf.isGuestProfile',
+                      'strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)'):
+            self.assertIn(guard, kept)
+        for change in ('photoSource = photoTicket', 'modulesCorpus = ', 'modulesLocalCorpus = ', 'mergeModulesCorpus()'):
+            self.assertNotIn(change, kept)
+        helper = read('ProfilePhotosViewControllerPermissions').split('func hasSameCurrentRead', 1)[1].split('static let invalidations', 1)[0]
+        for proof in ('isCurrent, other.isCurrent, proof != nil, other.proof != nil', 'clear == otherClear',
+                      'owner == other.owner', 'rows.publication == otherRows.publication',
+                      'rows.trash == otherRows.trash', 'rows.tombstones == otherRows.tombstones',
+                      'return isCurrent && other.isCurrent'):
+            self.assertIn(proof, helper)
+        comparator = read('ReviewTransit').split('enum BearyReviewLocalCorpusComparison', 1)[1].split('struct BearyReviewPrintState', 1)[0]
+        for token in ('encoder.outputFormatting = [.sortedKeys]', 'try? encoder.encode(previous)',
+                      'try? encoder.encode(fresh)', 'else { return false }', 'return before == after'):
+            self.assertIn(token, comparator)
+        w = read('ProfileViewControllerWeek')
+        self.assertNotIn('modulesGeneration', w)
+        self.assertEqual(w.count('reviewPhotoRevision'), 6)
 
     def test_source_and_accessibility(self):
         w = read('ReviewWeek')

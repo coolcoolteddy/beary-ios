@@ -23,7 +23,7 @@ extension BearyProfileViewController {
     }
 
     func currentReviewExposure() -> BearyPeopleStore.Exposure? {
-        guard let week = reviewWeek, week.generation == modulesGeneration,
+        guard let week = reviewWeek, week.generation == reviewPhotoRevision,
               let exposure = reviewExposure(), exposure.scope == week.scope else { return nil }
         return exposure
     }
@@ -46,12 +46,12 @@ extension BearyProfileViewController {
             withdrawReviewWeek()
             return
         }
-        if reviewWeek?.scope != exposure.scope || reviewWeek?.generation != modulesGeneration {
+        if reviewWeek?.scope != exposure.scope || reviewWeek?.generation != reviewPhotoRevision {
             withdrawReviewWeek()
         }
         reviewWeekRequest &+= 1
         let request = reviewWeekRequest
-        let generation = modulesGeneration
+        let generation = reviewPhotoRevision
         let rows = profilePhotoEntries
         let ticket = source.ticketOnly
         let now = Date()
@@ -60,7 +60,7 @@ extension BearyProfileViewController {
                                          rows: rows, proof: proof, now: now)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.reviewWeekRequest == request else { return }
-                guard self.modulesGeneration == generation, ticket.isCurrent,
+                guard self.reviewPhotoRevision == generation, ticket.isCurrent,
                       self.reviewExposure()?.scope == exposure.scope, let result else {
                     self.withdrawReviewWeek()
                     self.refreshFooter()
@@ -136,9 +136,9 @@ extension BearyProfileViewController {
     func presentReviewDay(_ day: BearyReviewWeek.Day) {
         guard presentedViewController == nil, !day.ids.isEmpty, let scope = reviewExposure()?.scope,
               let source = photoSource?.ticketOnly else { return }
-        let generation = modulesGeneration
+        let generation = reviewPhotoRevision
         let resolve: (String) -> Entry? = { [weak self] id in
-            guard let self, self.modulesGeneration == generation, source.isCurrent,
+            guard let self, self.reviewPhotoRevision == generation, source.isCurrent,
                   let proof = self.reviewExposure(), proof.scope == scope else { return nil }
             return proof.entries.first { $0.id == id && $0.isContentExposable }
         }

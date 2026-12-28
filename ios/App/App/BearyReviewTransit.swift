@@ -23,6 +23,17 @@ final class BearyReviewGutter {
     }
 }
 
+/// Equality of the complete ordered read, not just visible IDs or timestamps.
+/// The caller computes this off-main and separately checks both original tickets.
+enum BearyReviewLocalCorpusComparison {
+    static func matches<Row: Encodable>(_ previous: [Row], _ fresh: [Row]) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let before = try? encoder.encode(previous), let after = try? encoder.encode(fresh) else { return false }
+        return before == after
+    }
+}
+
 struct BearyReviewPrintState<ID: Hashable> {
     private(set) var shown: Set<ID> = []
     private(set) var generation = 0
