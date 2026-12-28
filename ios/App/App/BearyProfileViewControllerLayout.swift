@@ -254,6 +254,7 @@ extension BearyProfileViewController {
                 let inset = max(0, columnX - BearySpace.lg)
                 peopleView = BearyPeopleModule.make(proof: peopleExposure, stamp: peopleStamp, people: people,
                                                      width: footerWidth - 2 * inset,
+                                                      contentSizeCategory: traitCollection.preferredContentSizeCategory,
                                                      onResize: { [weak self] shelf in
                     guard let self, self.cachedPeopleModuleView === shelf else { return }
                     self.refreshFooter()
