@@ -148,14 +148,20 @@ enum BearyTagPath {
     /// Keep known longest match, except a prefix immediately before a slash
     /// is not a token. This rejects partial/third-level paths.
     static func tokenRanges(body: String, candidates: [String]) -> [(name: String, range: NSRange)] {
-        let ordered = candidates.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
-        guard !ordered.isEmpty else { return [] }
+        guard !candidates.isEmpty else { return [] }
+        var ordered: [String] = []
         let ns = body as NSString
         var result: [(name: String, range: NSRange)] = []
         var matchedEnd = body.startIndex
         for index in body.indices where body[index] == "#" {
             guard index >= matchedEnd,
                   index == body.startIndex || body[body.index(before: index)].isWhitespace else { continue }
+            // Only order candidates for a real token start. The order lives
+            // for this scan alone, including ties between known and selected.
+            if ordered.isEmpty {
+                ordered = candidates.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+                guard !ordered.isEmpty else { return [] }
+            }
             let start = body.index(after: index)
             let location = NSRange(index..<start, in: body).location
             var runEnd = start
