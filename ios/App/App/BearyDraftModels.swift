@@ -536,6 +536,14 @@ enum BearyPublishedSongStore {
     private static let legacyKey = "beary.song.byEntry.v1"
     private static let authorityKey = "beary.song.byEntry.v2"
     private static let lock = NSLock()
+    // Process-local invalidation only, protected by the existing writer lock.
+    // Never wait for song decoding on a timeline cache lookup.
+    private static var presentationGeneration: UInt64 = 0
+    static func presentationRevision() -> UInt64? {
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        return presentationGeneration
+    }
 
     private static func state(_ defaults: UserDefaults) -> State? {
         if let object = defaults.object(forKey: authorityKey) {
@@ -559,6 +567,8 @@ enum BearyPublishedSongStore {
     private static func persist(_ value: State, defaults: UserDefaults) -> Bool {
         guard value.isValid, let data = try? JSONEncoder().encode(value),
               let legacyData = try? JSONEncoder().encode(value.legacyProjection) else { return false }
+        // A failed readback or mirror can still leave a changed authority.
+        presentationGeneration &+= 1
         defaults.set(data, forKey: authorityKey)
         guard state(defaults) == value else { return false }
         defaults.set(legacyData, forKey: legacyKey)

@@ -795,6 +795,22 @@ enum BearyProfileAssetsStore {
     /// 主线程，锁内调用不死锁。
     private static let mutationLock = NSLock()
 
+    // The notification is asynchronous. Fence offscreen measurements at
+    // the primary write itself, including ABA, independently of the archive.
+    private static var cardWriteGeneration: UInt64 = 0
+    struct CardRevision: Equatable {
+        let write: UInt64
+        let evidence: UInt64
+    }
+
+    static func cardRevision() -> CardRevision? {
+        guard mutationLock.try() else { return nil }
+        defer { mutationLock.unlock() }
+        let evidence = BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: key(accountId: -1))
+        guard evidence.isIdle else { return nil }
+        return CardRevision(write: cardWriteGeneration, evidence: evidence.generation)
+    }
+
     // UI undo receipts are finite and process-local (the toast is, too).
     // Every successful save drops receipts when their exact tombstone
     // changes; a restore/delete ABA cannot reuse an old token.
@@ -1097,6 +1113,7 @@ enum BearyProfileAssetsStore {
             }
             // Encoding and validation can outlive an MCP admission.
             guard mayCommit() else { return false }
+            cardWriteGeneration &+= 1
             defaults.set(data, forKey: storeKey)
             BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
             if !activeCommentDeletions.isEmpty {

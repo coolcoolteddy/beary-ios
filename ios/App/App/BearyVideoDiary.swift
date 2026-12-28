@@ -347,7 +347,7 @@ func bearyRenderVideo(entry: Entry, into view: BearyVideoPlayerView,
         return
     }
     BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
-    guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
+    guard let videoKey = BearyVideoPlayerView.candidateKey(entry) else {
         view.clear()
         return
     }
@@ -473,6 +473,16 @@ final class BearyVideoPlayerView: UIView {
     /// 默认长宽比 16:9（封面图到之前先用它占位，见任务口径）。
     static let defaultAspectRatio: CGFloat = 16.0 / 9.0
 
+    static func candidateKey(_ entry: Entry) -> String? {
+        guard let key = entry.videoKey, !key.isEmpty else { return nil }
+        return key
+    }
+
+    static func posterAspect(_ size: CGSize?) -> CGFloat {
+        guard let size, size.width > 0, size.height > 0 else { return defaultAspectRatio }
+        return min(defaultAspectRatio, max(3.0 / 4.0, size.width / size.height))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         durationBadge.layer.cornerRadius = durationBadge.bounds.height / 2
@@ -507,11 +517,7 @@ final class BearyVideoPlayerView: UIView {
         }
         // 首帧定版：入库宽高夹在 [3:4, 16:9] 内（极端竖图不把卡撑爆），
         // 无宽高用默认 16:9；封面到达只换图、不改高。
-        if let posterSize, posterSize.width > 0, posterSize.height > 0 {
-            setAspectRatio(min(Self.defaultAspectRatio, max(3.0 / 4.0, posterSize.width / posterSize.height)))
-        } else {
-            setAspectRatio(Self.defaultAspectRatio)
-        }
+        setAspectRatio(Self.posterAspect(posterSize))
         posterImageView.bearySetImage(url: posterURL, placeholder: nil, onSuccess: { [weak self] image in
             guard let self = self, image.size.width > 0, image.size.height > 0 else { return }
             self.onPosterLoaded?(image)

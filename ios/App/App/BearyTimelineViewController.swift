@@ -86,6 +86,8 @@ class BearyTimelineViewController: UIViewController {
     /// 远端开关基建，先用本文件内开关，待基建落地再接。
     static var isTimelineRowPrefetchEnabled = true
 
+    var timelineHeights = BearyTimelineHeights()
+
     /// R15 P2-8：分区快照——currentSections() 的构建结果缓存。
     /// 表格数据源（numberOfSections/rows/cellForRow、组头/高度/滑动操作/
     /// willDisplay 等约 20 处调用点）在一次数据不变的窗口内读同一份快照，
@@ -94,7 +96,12 @@ class BearyTimelineViewController: UIViewController {
     /// 同步清掉快照，下一次读取时重建一次——失效与改写同一步完成，
     /// 故任何一次读取都不可能读到过期快照。
     var cachedSections: [DaySection]? {
-        didSet { if cachedSections == nil { batchSelect?.scheduleSourceChange() } }
+        didSet {
+            // Every replacement or in-place edit is a new source revision, even
+            // when id/updatedAt did not change. Reject pending fits as well.
+            timelineHeights.invalidate()
+            if cachedSections == nil { batchSelect?.scheduleSourceChange() }
+        }
     }
 
     /// 标签筛选命中快照（专家 E 组 07-1）：整桶扫描移后台预计算，
@@ -871,8 +878,16 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackArchiveChange(_:)), name: .bearyLocalEntriesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackIdentityChange), name: .bearyUserDidChange, object: nil)
+        for name in [BearyDiaryLock.revealClearedNotification, BearyLocalClearDurableState.didBeginNotification,
+                     UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification,
+                     UIContentSizeCategory.didChangeNotification, NSLocale.currentLocaleDidChangeNotification,
+                     BearyAppLanguage.didChangeNotification, BearyAPI.authEpochDidChange] { // local-first: allow local invalidation only
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateTimelineHeights), name: name, object: nil)
+        }
         bookmarkProjectionObservation = BearyBookmarkStore.Observation(includeCardChanges: true,
             onInvalidation: { [weak self] name in
+                // The store fences each recorded fit at the actual write.
+                if name != BearyProfileAssetsStore.changedName { self?.invalidateTimelineHeights() }
                 // Privacy, identity, and clear transitions revoke the old
                 // count immediately; ordinary asset/marker changes keep the
                 // current row stable until the latest projection arrives.
@@ -1075,18 +1090,19 @@ class BearyTimelineViewController: UIViewController {
             self.footerProjectionScheduled = false
             guard !self.footerReadInFlight else { return }
             let owner = BearyBookmarkStore.currentOwner()
+            let generation = self.footerProjectionGeneration
             let entries = self.tableView.visibleCells.compactMap { cell -> Entry? in
                 guard let diaryCell = cell as? BearyTimelineCell,
                       let entry = diaryCell.footerProjectionEntry else { return nil }
                 let proof = self.footerCorpusOwner(for: entry)
                 diaryCell.bindFooterSourceIfUnproved(proof)
                 guard proof == owner, diaryCell.footerRenderedOwner == owner else { return nil }
+                diaryCell.onMeasuredHeight?.row.awaitFooter(generation)
                 return entry
             }
             guard !entries.isEmpty,
                   let privacy = BearyBookmarkStore.CardPrivacyProof.current(accountId: owner.accountId)
             else { self.clearVisibleCommentCounts(); return }
-            let generation = self.footerProjectionGeneration
             self.footerReadInFlight = true
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let projection = BearyBookmarkStore.cardCommentProjection(entries: entries, owner: owner, privacy: privacy)
@@ -1121,7 +1137,11 @@ class BearyTimelineViewController: UIViewController {
                         return
                     }
                     for case let cell as BearyTimelineCell in self.tableView.visibleCells {
-                        cell.refreshCardCommentProjection(projection, currentDays: currentDays)
+                        guard let entry = cell.footerProjectionEntry, self.footerCorpusOwner(for: entry) == owner else {
+                            cell.applyCommentCount(0)
+                            continue
+                        }
+                        cell.refreshCardCommentProjection(projection, currentDays: currentDays, generation: generation)
                     }
                 }
             }
