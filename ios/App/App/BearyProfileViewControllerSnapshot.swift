@@ -159,52 +159,33 @@ extension BearyProfileViewController {
         renderThisDayWithEntries(visible: snap.thisDayEntries, today: Date(), calendar: BearyBeijingDay.deviceCalendar, allowsExpand: false)
     }
 
-    /// 语料到齐才覆盖：只在末页不足 50 的到齐分支调用；失败 / 部分语料
-    /// 分支（含末页游标缺失的截断语料）不调，不拿半截聚合覆盖已确认的快照。
-    func saveStatsSnapshotIfNeeded(entries: [Entry]) {
-        guard isOwnProfile, let bucket = profileCacheBucket(),
-              let accountId = SessionManager.shared.currentUser?.id else { return }
-        let visible = BearyProfilePersonalLogic.visibleEntries(entries, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        let countable = BearyProfilePersonalLogic.countableEntries(entries, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        let stats = BearyProfilePersonalLogic.writingStats(entries: countable, now: Date(), calendar: BearyProfilePersonalLogic.reviewCalendar(entries: countable))
-        // 那年今日快照条目：今天按查看设备时区，各篇按各篇时区（v28 §二）。
-        // 存全量分组（11-N2），冷开展开与语料到齐同口径；最近一年
-        // 子集仍存 thisDayEntries 供旧版本回退。
-        let historyByYear = BearyProfilePersonalLogic.thisDayHistoryByYear(entries: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
-        let history = historyByYear.first
-        var yearCounts: [String: Int] = [:]
-        // 年度计数同样截未来（11-N1），与入口／年份切换同口径。
-        for entry in BearyReviewCutoff.entries(countable) {
-            guard let createdAt = entry.createdAt else { continue }
-            let date = Date(millisecondsSince1970: createdAt)
-            // 年份计数按各篇自身时区（与 renderYear 的 yearEntries 同口径）。
-            let year = entry.diaryCalendar.component(.year, from: date)
-            yearCounts["\(year)", default: 0] += 1
+    // Local completion (including an exact repeat) and the final server page
+    // both pass the accepted, ordered merge. Never re-read or re-ticket it.
+    private var completeStatsSource: BearyProfilePhotoSource? {
+        guard isOwnProfile, !isGuestProfile, modulesCorpusComplete,
+              !modulesCorpusPartial, !modulesLoadFailed, photoSourceIsCurrent,
+              let source = photoSource, profileCacheBucket() == String(source.owner.accountId) else { return nil }
+        if let owner = reviewBookmarkCorpusOwner {
+            guard owner == source.owner, modulesServerCorpus.isEmpty else { return nil }
+        } else {
+            // An empty final page also needs the original server owner proof.
+            guard yearReviewServerOwner == source.owner, serverPhotoSource?.isCurrent == true else { return nil }
         }
-        let snap = BearyProfileStatsCache.Snapshot(
-            savedAt: Date().timeIntervalSince1970,
-            accountId: accountId,
-            sessionGeneration: SessionManager.shared.currentSessionGeneration,
-            beijingDate: Self.beijingDateString(from: Date()),
-            deviceDate: Self.deviceDateString(from: Date()),
-            total: stats.total,
-            totalChars: stats.totalChars,
-            bestSlotStartHour: stats.bestSlotStartHour,
-            longestStreakDays: stats.longestStreakDays,
-            rhythmDaysPerWeek: stats.rhythmDaysPerWeek,
-            currentStreakDays: stats.currentStreakDays,
-            thisMonthCount: stats.thisMonthCount,
-            topMoodKey: stats.topMoodKey,
-            topWeatherKey: stats.topWeatherKey,
-            yearCounts: yearCounts,
-            thisDayYear: history?.year,
-            thisDayEntries: history?.entries ?? [],
-            thisDayHistoryEntries: historyByYear.flatMap { $0.entries },
-            dayCounts: BearyHeatmapView.allDayCounts(from: countable),
-            earliestMs: countable.compactMap({ $0.createdAt }).min(),
-            reviewTimeZoneId: BearyProfilePersonalLogic.reviewCalendar(entries: countable).timeZone.identifier
-        )
-        BearyProfileStatsCache.save(bucket: bucket, snapshot: snap)
+        return source
+    }
+
+    func saveStatsSnapshotIfNeeded(entries: [Entry]) {
+        guard let source = completeStatsSource else { return }
+        let generation = modulesGeneration, revision = reviewPhotoRevision
+        let now = Date()
+        let write = BearyProfileStatsCache.Write(source: source, now: now,
+            beijingDate: Self.beijingDateString(from: now), deviceDate: Self.deviceDateString(from: now))
+        statsSnapshotWrite = write
+        write.start(entries: entries) { [weak self, weak source] in
+            guard let self, let source else { return false }
+            return self.modulesGeneration == generation && self.reviewPhotoRevision == revision
+                && self.completeStatsSource === source
+        }
     }
 
     /// 跨日复核（北京时间 + 查看设备时区）：系统跨日通知、回前台、回到本页时都调。

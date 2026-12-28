@@ -93,7 +93,8 @@ final class BearySnapshotCacheStore {
 
     /// 编码写盘（ioQueue 内同步用）：原子写＋不进设备备份
     /// （快照含正文副本、可由本地归档重算重建，每次写后重设排除）。
-    func write<T: Encodable>(_ value: T, to url: URL?, snakeCase: Bool = true) {
+    func write<T: Encodable>(_ value: T, to url: URL?, snakeCase: Bool = true,
+                             ifCurrent: () -> Bool = { true }) {
         guard let url = url else { return }
         let encoder = JSONEncoder()
         if snakeCase {
@@ -101,6 +102,8 @@ final class BearySnapshotCacheStore {
         }
         guard let data = try? encoder.encode(value) else { return }
         try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+        // Encoding a full history can outlive its source.
+        guard ifCurrent() else { return }
         try? data.writeAtomically(to: url)
         FileManager.excludeFromBackup(url)
     }

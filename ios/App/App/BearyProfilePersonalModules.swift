@@ -80,12 +80,12 @@ enum BearyProfilePersonalLogic {
     /// 回顾口径日历：最新一篇日记的时区；无日记时用设备时区。
     /// 热力窗口、统计本月/连续、年度回顾与年报的年/月/日归属共用此入口；
     /// 那年今日的「今天」仍走设备时区，小时/季节/星期仍按各篇时区。
-    static func reviewCalendar(entries: [Entry]) -> Calendar {
+    static func reviewCalendar(entries: [Entry], fallback: Calendar? = nil) -> Calendar {
         let latest = entries.compactMap { entry -> (Int, Entry)? in
             guard let createdAt = entry.createdAt else { return nil }
             return (createdAt, entry)
         }.max(by: { $0.0 < $1.0 })?.1
-        return latest?.diaryCalendar ?? BearyBeijingDay.deviceCalendar
+        return latest?.diaryCalendar ?? fallback ?? BearyBeijingDay.deviceCalendar
     }
 
     /// 平均每 N 天一篇的除数：今年只算到今天已过的天数，往年算全年。
