@@ -12,7 +12,16 @@ assert 'guard active == request else { return false }' in models
 assert 'let request = Request(songID: songID, id: UUID())' in models
 assert 'guard state.finish(request) else { return }' in source
 assert 'AVPlayerItemDidPlayToEndTime, .AVPlayerItemFailedToPlayToEndTime' in source
-assert source.count('DispatchQueue.main.async { self?.finish(request) }') == 2
+# Both real KVO failure paths retain main-queue terminal delivery and
+# exact request identity. DEBUG evidence may be emitted inside the closure.
+item = source.split('itemStatusObservation = item.observe', 1)[1].split('playerStatusObservation = nextPlayer.observe', 1)[0]
+player = source.split('playerStatusObservation = nextPlayer.observe', 1)[1].split('nextPlayer.play()', 1)[0]
+for callback, guard in [(item, 'guard item.status == .failed'), (player, 'guard player.status == .failed')]:
+    assert guard in callback
+    assert callback.count('DispatchQueue.main.async {') == 1
+    assert callback.count('self?.finish(request)') == 1
+    assert callback.index(guard) < callback.index('DispatchQueue.main.async {') < callback.index('self?.finish(request)')
+assert 'guard editorLease != nil, state.active == request else { return }' in source
 assert 'itemStatusObservation?.invalidate()' in source and 'playerStatusObservation?.invalidate()' in source
 assert 'for observer in terminalObservers { NotificationCenter.default.removeObserver(observer) }' in source
 assert 'BearyBroadcast.post(name: Self.changedName)' in source

@@ -669,6 +669,34 @@ struct BearySongPlaybackState {
     }
 }
 
+/// In-memory editor transport intent. Exact owner and full song identity are
+/// required; no stored position, no authority transfer on an equal song ID.
+struct BearySongEditorPreviewIntent {
+    let owner: UUID
+    let song: BearySong
+    private(set) var paused = false
+
+    init(owner: UUID, song: BearySong) {
+        self.owner = owner
+        self.song = song
+    }
+
+    func matches(owner: UUID, song: BearySong) -> Bool {
+        self.owner == owner && self.song == song
+    }
+
+    mutating func togglePause(owner: UUID, song: BearySong) -> Bool {
+        guard matches(owner: owner, song: song) else { return false }
+        paused.toggle()
+        return true
+    }
+
+    static func fraction(elapsed: Double, duration: Double) -> Double? {
+        guard duration.isFinite, duration > 0, elapsed.isFinite, elapsed >= 0 else { return nil }
+        return min(1, elapsed / duration)
+    }
+}
+
 /// 本机草稿歌曲 sidecar：按草稿身份存，不进草稿的跨端 payload。
 /// 旧全局 pending 无可证实的归属，不自动绑定或删除。
 enum BearyDraftSongStore {
