@@ -242,7 +242,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// ＋ 12 semibold 文案“置顶”；非置顶整组隐藏，不留空行（UIStackView 自动塌掉）。
     private let pinIconView: UIImageView = {
         let v = BearyIconImageView.make(
-            image: BearyFeedIconCache.image(named: "icon_pin", pointSize: 15),
+            image: BearyFeedIconCache.image(named: "icon_diary_pin_15", pointSize: 15),
             tintColor: BearyColors.deepOrangeText)
         // 固定 15 框＋高抗拉：横向栈的 slack 只许 spacer 吃，图标框
         // 不被 fill 撑宽（撑宽时图钉居中漂到行中、与「置顶」分家）。
