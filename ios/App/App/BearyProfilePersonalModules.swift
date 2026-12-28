@@ -1529,6 +1529,45 @@ final class BearyAccessibleContentStackView: UIStackView {
     }
 }
 
+/// The anniversary keeps the original authorized UIImageView/print button.
+/// No copy, raster conversion, new photo source or mask-image cache.
+final class BearyReviewPaperEdgePhotoView: UIImageView {
+    private let paperMask = CAShapeLayer()
+    private var appliedSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = bounds.size
+        guard size.width > 0, size.height > 0, appliedSize != size else { return }
+        appliedSize = size
+        let w = size.width, h = size.height
+        // Deliberate low-amplitude continuous paper edges (A, not a shadow).
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 0, y: h * 0.065))
+        path.addCurve(to: CGPoint(x: w * 0.46, y: h * 0.04),
+                      controlPoint1: CGPoint(x: w * 0.18, y: h * 0.09),
+                      controlPoint2: CGPoint(x: w * 0.33, y: h * 0.005))
+        path.addCurve(to: CGPoint(x: w, y: h * 0.01),
+                      controlPoint1: CGPoint(x: w * 0.62, y: h * 0.09),
+                      controlPoint2: CGPoint(x: w * 0.82, y: 0))
+        path.addLine(to: CGPoint(x: w, y: h * 0.92))
+        path.addCurve(to: CGPoint(x: w * 0.51, y: h * 0.94),
+                      controlPoint1: CGPoint(x: w * 0.84, y: h * 0.97),
+                      controlPoint2: CGPoint(x: w * 0.72, y: h * 0.88))
+        path.addCurve(to: CGPoint(x: 0, y: h),
+                      controlPoint1: CGPoint(x: w * 0.29, y: h * 0.99),
+                      controlPoint2: CGPoint(x: w * 0.17, y: h * 0.9))
+        path.close()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        paperMask.frame = bounds
+        paperMask.path = path.cgPath
+        paperMask.fillColor = UIColor.black.cgColor
+        if layer.mask !== paperMask { layer.mask = paperMask }
+        CATransaction.commit()
+    }
+}
+
 final class BearyProfilePersonalModulesCard: UIView {
 
     /// 05：VoiceOver 激活回调（统计卡：等价于点按整卡进年度回顾，由调用方注入；
@@ -1554,6 +1593,70 @@ final class BearyProfilePersonalModulesCard: UIView {
     private let titleLabel = UILabel()
     private let headerStack = UIStackView()
     private var headerAction: UIView?
+    private weak var anniversaryYears: UIView?
+    private weak var anniversaryDateRow: UIStackView?
+    private var anniversaryYearsWidth: NSLayoutConstraint?
+    private var annualPaperBand = false
+
+    /// Only the anniversary uses the live year tabs in the heading at normal
+    /// sizes. Large accessibility text gives the same tabs their own row.
+    func configureAnniversaryHeader(years: UIView, dateRow: UIStackView) {
+        guard anniversaryYears == nil else { return }
+        let leading = UIStackView()
+        leading.axis = .horizontal
+        leading.alignment = .center
+        leading.spacing = BearySpace.sm
+        for view in headerStack.arrangedSubviews {
+            headerStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+            if view === titleLabel || view is UIImageView { leading.addArrangedSubview(view) }
+        }
+        headerStack.addArrangedSubview(leading)
+        headerStack.addArrangedSubview(years)
+        anniversaryYears = years
+        anniversaryDateRow = dateRow
+        anniversaryYearsWidth = years.widthAnchor.constraint(equalTo: headerStack.widthAnchor, multiplier: 0.54).bearyPriority998()
+        updateAnniversaryLayout()
+    }
+
+    func updateAnniversaryLayout() {
+        guard let anniversaryYears, let dateRow = anniversaryDateRow else { return }
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        headerStack.axis = large ? .vertical : .horizontal
+        headerStack.alignment = large ? .fill : .center
+        anniversaryYearsWidth?.isActive = !large
+        anniversaryYears.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        dateRow.axis = large ? .vertical : .horizontal
+        dateRow.alignment = large ? .leading : .center
+    }
+
+    /// E: keep the real title, existing approved envelope and chevron; place
+    /// the existing count below the title within one light paper band.
+    func useAnnualPaperEntrance(summary: UILabel) {
+        guard !annualPaperBand, let index = headerStack.arrangedSubviews.firstIndex(of: titleLabel) else { return }
+        annualPaperBand = true
+        headerStack.removeArrangedSubview(titleLabel)
+        titleLabel.removeFromSuperview()
+        let text = UIStackView(arrangedSubviews: [titleLabel, summary])
+        text.axis = .vertical
+        text.alignment = .fill
+        text.spacing = BearySpace.xs
+        headerStack.insertArrangedSubview(text, at: index)
+        contentStack.isLayoutMarginsRelativeArrangement = true
+        contentStack.directionalLayoutMargins = NSDirectionalEdgeInsets(
+            top: BearySpace.md, leading: BearySpace.sm, bottom: BearySpace.md, trailing: BearySpace.sm)
+        backgroundColor = UIColor { traits in
+            BearyColors.orange.resolvedColor(with: traits).withAlphaComponent(
+                traits.userInterfaceStyle == .dark ? 0.15 : 0.10)
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateAnniversaryLayout()
+        }
+    }
 
     /// 回顾书页：所有模块共用页面底色，无卡片轮廓和分隔线。
     /// 统一标题与右端入口，模块之间由外层栈的留白形成层次。

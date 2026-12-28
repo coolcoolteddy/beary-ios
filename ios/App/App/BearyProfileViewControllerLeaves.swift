@@ -4,6 +4,7 @@ extension BearyProfileViewController {
     func updateReviewFragmentLayout() {
         reviewFragment.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
         reviewFragment.alignment = reviewFragment.axis == .vertical ? .leading : .top
+        thisDayCard.updateAnniversaryLayout()
     }
 
     func installReviewLeaves() {
@@ -13,7 +14,7 @@ extension BearyProfileViewController {
             self.reviewPastYear = year
             self.refreshPastLeaf()
             self.refreshModulesLayoutPreservingInputFocus()
-            if let date = self.thisDayMetaLabel.text {
+            if let date = self.thisDayMetaLabel.accessibilityLabel ?? self.thisDayMetaLabel.text {
                 UIAccessibility.post(notification: .announcement, argument: date)
             }
         }
@@ -92,6 +93,7 @@ extension BearyProfileViewController {
         thisDayMainEntry = nil
         currentWalkEntry = nil
         thisDayContentStack.accessibilityLabel = nil
+        thisDayMetaLabel.accessibilityLabel = nil
         randomBookmarkEntrySourceOwner = nil
         randomPhotoKeys = []
         randomWalkSwapEntryId = nil
@@ -176,7 +178,10 @@ extension BearyProfileViewController {
         button.isHidden = false
         imageView.isHidden = false
         if !past { randomPhotoKeys = [identity.imageKey] }
-        let pixels = max(headerWidthValue * (past ? 0.6 : 0.36), 160) * traitCollection.displayScale
+        // A's image fills the content column; preserve the exact admitted
+        // thumbnail identity but request its actual display pixel width.
+        let printWidth = past ? max(headerWidthValue - 2 * reviewSectionInset, 0) : headerWidthValue * 0.36
+        let pixels = max(printWidth, 160) * traitCollection.displayScale
         BearyImageLoader.shared.load(url: url, downsampleToWidth: pixels) { [weak self, weak button, weak imageView] image in
             guard let self, let button, button.bindingRevision == revision, self.reviewPhotoRevision == epoch, source.isCurrent, self.liveReviewPrint(button, id: identity) else { return }
             guard let image else {
