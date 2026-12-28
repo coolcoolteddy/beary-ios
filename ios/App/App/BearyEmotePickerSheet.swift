@@ -243,7 +243,7 @@ enum BearyBearResponse {
                     BearyEmoteRecentStore.record(key)
                     if sheet.playsPickSound { BearySoundPlayer.play(.emoteChirp) }
                     BearyHaptics.selection()
-                    BearyBearResponse.submit(previous: intent.entry, updated: saved) { _ in }
+                    BearyBearResponse.submit(previous: intent.entry, updated: saved, owner: intent.owner) { _ in }
                     apply(saved)
                 }
             }
@@ -265,9 +265,22 @@ enum BearyBearResponse {
     /// at execution time, not from the optimistic previous.
     private static var submitBusy = false
     private static var submitQueue: [() -> Void] = []
-    private static var generationByEntry: [String: Int] = [:]
-    private static var confirmedMineByEntry: [String: Set<String>] = [:]
-    private static var pendingByEntry: [String: Int] = [:]
+    // Main-thread FIFO: the newest ticket is also the last to finish.
+    // Keep its lifetime and the confirmed baseline in one removable slot.
+    private final class Ticket {}
+    private final class Alignment {
+        let owner: BearyDiaryLock.MutationIdentity
+        var latest: Ticket
+        var confirmed: Set<String>
+
+        init(owner: BearyDiaryLock.MutationIdentity, ticket: Ticket, previous: Entry) {
+            self.owner = owner
+            latest = ticket
+            confirmed = Set((previous.emotes ?? []).filter { $0.mine == true }
+                .compactMap { $0.emote }.filter { BearyBearResponse.validKeys.contains($0) })
+        }
+    }
+    private static var alignments: [String: Alignment] = [:]
 
     /// Queue server alignment for an already-persisted local
     /// response (feed card path): only when logged in and the
@@ -280,61 +293,58 @@ enum BearyBearResponse {
         BearyOfflineOutbox.enqueueEmote(entryId: entryId, mineKeys: mineKeys)
     }
 
-    static func submit(previous: Entry, updated: Entry, completion: @escaping (Entry?) -> Void) {
+    static func submit(previous: Entry, updated: Entry, owner: BearyDiaryLock.MutationIdentity,
+                       completion: @escaping (Entry?) -> Void) {
+        precondition(Thread.isMainThread)
+        let ticket = Ticket()
         let entryId = updated.id ?? ""
-        let generation = (generationByEntry[entryId] ?? 0) + 1
-        generationByEntry[entryId] = generation
-        // 本篇无在途请求时 previous 即服务端实况（可能刚被同步刷新），
-        // 以它重置确认态；有在途时 previous 含乐观成分，不能当基线。
-        if (pendingByEntry[entryId] ?? 0) == 0, !entryId.isEmpty {
-            confirmedMineByEntry[entryId] = Set((previous.emotes ?? [])
-                .filter { $0.mine == true }
-                .compactMap { $0.emote }
-                .filter { validKeys.contains($0) })
+        let state: Alignment?
+        if entryId.isEmpty || !owner.active {
+            state = nil
+        } else if let current = alignments[entryId], current.owner.active {
+            current.latest = ticket
+            state = current
+        } else {
+            state = Alignment(owner: owner, ticket: ticket, previous: previous)
+            alignments[entryId] = state
         }
-        pendingByEntry[entryId] = (pendingByEntry[entryId] ?? 0) + 1
-        if submitBusy {
-            submitQueue.append {
-                runSubmit(previous: previous, updated: updated, generation: generation, completion: completion)
-            }
-            return
-        }
-        runSubmit(previous: previous, updated: updated, generation: generation, completion: completion)
-    }
 
-    private static func runSubmit(previous: Entry, updated: Entry, generation: Int,
-                                  completion: @escaping (Entry?) -> Void) {
-        submitBusy = true
-        submitNow(previous: previous, updated: updated, generation: generation) { rollback in
-            let entryId = updated.id ?? ""
-            pendingByEntry[entryId] = max(0, (pendingByEntry[entryId] ?? 1) - 1)
-            // busy 保持到 completion 返回：completion 里若再 submit
-            // 只能入队排在已有队列之后，不与下一项并发串账。
-            completion(rollback)
-            if submitQueue.isEmpty {
-                submitBusy = false
-            } else {
-                let next = submitQueue.removeFirst()
-                next()
+        let run = {
+            submitBusy = true
+            submitNow(updated: updated, state: state, ticket: ticket) {
+                // Keep busy through client code. A reentrant pick joins the tail
+                // and may replace either the ticket or the entire owner slot.
+                completion(nil)
+                if let state = state, alignments[entryId] === state, state.latest === ticket {
+                    alignments.removeValue(forKey: entryId)
+                }
+                if submitQueue.isEmpty {
+                    submitBusy = false
+                } else {
+                    let next = submitQueue.removeFirst()
+                    next()
+                }
             }
         }
+        if submitBusy { submitQueue.append(run) } else { run() }
     }
 
-    private static func submitNow(previous: Entry, updated: Entry, generation: Int,
-                                  completion: @escaping (Entry?) -> Void) {
-        guard SessionManager.shared.isLoggedIn,
-              BearySyncRouter.allowsBearyServerSync(accountId: BearyDiaryPin.pinAccountId(for: updated)),
-              let entryId = updated.id, !entryId.isEmpty else {
-            completion(nil)
+    private static func submitNow(updated: Entry, state: Alignment?, ticket: Ticket,
+                                  completion: @escaping () -> Void) {
+        guard let state = state, let entryId = updated.id, !entryId.isEmpty,
+              alignments[entryId] === state, state.owner.active,
+              SessionManager.shared.isLoggedIn,
+              BearySyncRouter.allowsBearyServerSync(accountId: BearyDiaryPin.pinAccountId(for: updated)) else {
+            completion()
             return
         }
         if BearyConnectivity.isOffline {
             let desired = currentKey(entry: updated).map { [$0] } ?? []
             BearyOfflineOutbox.enqueueEmote(entryId: entryId, mineKeys: desired)
-            completion(nil)
+            completion()
             return
         }
-        let confirmed = confirmedMineByEntry[entryId] ?? []
+        let confirmed = state.confirmed
         let newKey = currentKey(entry: updated)
         let target: Set<String> = newKey.map { [$0] } ?? []
         // 先撤确认态里多余的（含旧数据多条 mine），再贴目标里缺的；
@@ -343,14 +353,14 @@ enum BearyBearResponse {
         toggles.append(contentsOf: target.subtracting(confirmed).sorted())
 
         func applyConfirmedToggle(_ key: String) {
-            var mine = confirmedMineByEntry[entryId] ?? []
+            var mine = state.confirmed
             if mine.contains(key) { mine.remove(key) } else { mine.insert(key) }
-            confirmedMineByEntry[entryId] = mine
+            state.confirmed = mine
         }
         func finishFailure() {
             // Superseded by a newer pick: that request reconciles.
-            guard generationByEntry[entryId] == generation else {
-                completion(nil)
+            guard state.latest === ticket else {
+                completion()
                 return
             }
             // Local copy stands; queue the desired mine set for
@@ -358,12 +368,21 @@ enum BearyBearResponse {
             // toggles already applied stay in confirmedMine, and
             // the outbox re-diffs against the server before sending.
             BearyOfflineOutbox.enqueueEmote(entryId: entryId, mineKeys: target.sorted())
-            completion(nil)
+            completion()
         }
         func sendNext(_ index: Int) {
-            guard index < toggles.count else { completion(nil); return }
+            guard index < toggles.count else { completion(); return }
+            var delivered = false
             BearyAPI.shared.postEmote(id: entryId, emote: toggles[index]) { result in
                 DispatchQueue.main.async {
+                    guard !delivered else { return }
+                    delivered = true
+                    // Older picks still advance the same live baseline, never
+                    // a replacement account/session or a cleared diary.
+                    guard alignments[entryId] === state, state.owner.active else {
+                        completion()
+                        return
+                    }
                     switch result {
                     case .success:
                         applyConfirmedToggle(toggles[index])

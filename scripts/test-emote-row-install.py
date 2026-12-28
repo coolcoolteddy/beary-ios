@@ -81,7 +81,7 @@ class ResponseTests(unittest.TestCase):
                      "sheet.onPick", "self.page === page", "page.active", "matches()", "page.commit(",
                      "self.sheet === sheet", "self.page === page", "page.active", "matches()",
                      "let saved = result", "RecentStore.record", "BearyHaptics.selection()",
-                     "submit(previous: intent.entry, updated: saved)", "apply(saved)")
+                     "submit(previous: intent.entry, updated: saved, owner: intent.owner)", "apply(saved)")
         self.ordered(sheet, "func viewWillDisappear", "onLeaving?()", "func accessibilityPerformEscape", "onLeaving?()")
         for forbidden in ("func persist(", "upsertEntry(", "patchEmotes(", "saveDay("):
             self.assertNotIn(forbidden, sheet)
