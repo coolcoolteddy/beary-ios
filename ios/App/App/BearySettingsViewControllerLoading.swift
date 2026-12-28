@@ -71,117 +71,68 @@ extension BearySettingsViewController {
         // （2026-12-11 死 UI 三档）。
         plusDetailLoad.invalidate()
         accountSessionsLoad.invalidate()
-        // 缓存优先：登录态下本机已有同一份用户信息（SessionManager.currentUser），
-        // 先显缓存、不转菊花，随后静默 fetchMe 对齐；无缓存时走现行加载态路径。
-        if let cached = SessionManager.shared.currentUser {
-            meUser = cached
-            setSettingsWrapHidden(failureStateView, true)
+        let session = SessionManager.shared
+        let cachedAccountId = session.currentUser?.id
+        reconcileAuxOwner()
+        setSettingsWrapHidden(failureStateView, true)
+        setSettingsWrapHidden(plusWrap, false)
+        refreshAccountCard()
+        if cachedAccountId != nil {
             loadingView.stopSpinning()
             BearyMotion.setHidden(true, on: loadingView)
-            setSettingsWrapHidden(plusWrap, false)
-            setSettingsWrapHidden(accountActionWrap, false)
-            refreshAccountCard()
             loadPlusDetail()
-            BearyAPI.shared.fetchMe { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    // 旧代次回包（切换前发出）：整段丢弃，不碰 isLoadingMe
-                    //（新一轮正在飞，它的回包自会复位），不写回旧账号。
-                    guard meGeneration == self.meLoadGeneration else { return }
-                    self.isLoadingMe = false
-                    switch result {
-                    case .success(let user):
-                        guard let userValue = user else {
-                            // 服务端回空：保持缓存内容不变，不弹登录态
-                            // （会话存亡走全局 401 流程，不由本页静默刷新改写）。
-                            return
-                        }
-                        self.meUser = userValue
-                        self.loadPlusDetail()
-                        // 账号卡跟随用户信息刷新（首次进页时 viewWillAppear 已跑
-                        // 在异步 /me 之前，缓存路径靠 viewWillAppear、非缓存
-                        // 路径靠这里，否则卡片首屏缺失）。
-                        self.refreshAccountCard()
-                    case .failure(let error):
-                        if case .cancelled = error { return }
-                        // 静默刷新失败：保持缓存内容不变，不显示 failureStateView。
-                        return
-                    }
-                }
-            }
-            return
-        }
-        // 纯游客（身份已确认未登录、从未登录过）跳过 /me：结果
-        // 恒为游客，直接按游客态画，不空打一遍账号接口。已登录
-        // （上方缓存路径）、身份未确认、曾登录已退出仍照常拉
-        // /me 对齐，不改已登录刷新口径。
-        if SessionManager.shared.identityResolved,
-           !SessionManager.shared.hasPriorSession,
-           !SessionManager.shared.authUnknown {
+        } else if session.identityResolved, session.isConfirmedLocalGuest, !session.authUnknown {
             isLoadingMe = false
             loadingView.stopSpinning()
             BearyMotion.setHidden(true, on: loadingView)
-            setSettingsWrapHidden(failureStateView, true)
-            setSettingsWrapHidden(plusWrap, false)
-            setSettingsWrapHidden(accountActionWrap, true)
-            refreshAccountCard()
             plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
             plusEntryRowButton?.accessibilityValue = plusEntryLabel.text
             return
+        } else {
+            loadingView.startSpinning()
+            BearyMotion.setHidden(false, on: loadingView)
         }
-        loadingView.startSpinning()
-        BearyMotion.setHidden(false, on: loadingView)
-        setSettingsWrapHidden(failureStateView, true)
-        // 五组结构常驻：/me 在途时 Plus／账号与隐私组照常在位，
-        // 账号行先按游客登录引导画，回包到了只换行内容不跳变。
-        setSettingsWrapHidden(plusWrap, false)
-        setSettingsWrapHidden(accountActionWrap, true)
-        refreshAccountCard()
-        BearyAPI.shared.fetchMe { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard meGeneration == self.meLoadGeneration else { return }
-                self.isLoadingMe = false
+
+        // 与全局 /me 共用在途请求。会话在主线程核验凭据、应用用户后逐个交付；
+        // 首次登录可能合法推进 epoch，直接读取此时的会话，不另排队或缓存回包。
+        session.refreshMe { [weak self] result in
+            guard let self, meGeneration == self.meLoadGeneration else { return }
+            self.isLoadingMe = false
+            let wasLoading = cachedAccountId == nil
+            let anchor = wasLoading ? self.captureSettingsScrollAnchor(candidates: [
+                self.generalNotifyWrap, self.storageDataWrap, self.dataFeedbackWrap, self.versionFooterWrap
+            ]) : nil
+            let wasScrolled = self.scrollView.contentOffset.y > 0
+            defer {
+                if wasLoading { self.finishSettingsLayoutChange(anchor: anchor, wasScrolled: wasScrolled) }
+            }
+            if wasLoading {
                 self.loadingView.stopSpinning()
-                // 第七轮审计 09：/me 回包一次性改多组容器显隐（菊花收起＋
-                // 账户三组出现），上方净增数百 pt；变化前采样阅读锚点，
-                // defer 保证各分支（含提前 return）都走收尾保位。
-                let meAnchor = self.captureSettingsScrollAnchor(candidates: [self.generalNotifyWrap, self.storageDataWrap, self.dataFeedbackWrap, self.versionFooterWrap])
-                let meWasScrolled = self.scrollView.contentOffset.y > 0
-                defer { self.finishSettingsLayoutChange(anchor: meAnchor, wasScrolled: meWasScrolled) }
                 BearyMotion.setHidden(true, on: self.loadingView)
-                switch result {
-                case .success(let user):
-                    guard let userValue = user else {
-                        // 游客：账号与隐私组常驻，账号行显登录引导，
-                        // 隐私／安全本机行照常可用（2026-12-11 死 UI 二档）。
-                        self.setSettingsWrapHidden(self.accountActionWrap, true)
-                        self.refreshAccountCard()
-                        self.setSettingsWrapHidden(self.plusWrap, false)
-                        self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
-                        self.plusEntryRowButton?.accessibilityValue = self.plusEntryLabel.text
-                        return
-                    }
-                    self.meUser = userValue
-                    self.setSettingsWrapHidden(self.plusWrap, false)
-                    self.setSettingsWrapHidden(self.accountActionWrap, false)
-                    self.refreshAccountCard()
-                    // 注销入口常显（含管理员账号）：客户端不写 id 判定、不隐藏；
-                    // 服务端 403 admin_cannot_delete 仍是最终判定（见 delete 失败映射）。
-                    self.loadPlusDetail()
-                case .failure(let error):
-                    if case .cancelled = error {
-                        return
-                    }
-                    // 拉不到账号也不藏账号与隐私组：组内本机行不依赖网络。
-                    self.refreshAccountCard()
-                    self.setSettingsWrapHidden(self.plusWrap, false)
-                    self.setSettingsWrapHidden(self.failureStateView, false)
-                }
+            }
+
+            switch result {
+            case .success(let user?):
+                guard let id = user.id, id == session.currentUser?.id else { return }
+                self.handleUserChanged()
+            case .success(nil):
+                // 401 可保留离线资料，不能把仍在的本地账号画成游客。
+                self.handleUserChanged()
+                guard session.currentUser == nil else { return }
+                self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
+                self.plusEntryRowButton?.accessibilityValue = self.plusEntryLabel.text
+            case .failure(.cancelled):
+                self.reconcileAuxOwner()
+                return
+            case .failure:
+                self.reconcileAuxOwner()
+                // 已有本地资料时静默保留，无缓存时才显示重试。
+                guard session.currentUser == nil else { return }
+                self.refreshAccountCard()
+                self.setSettingsWrapHidden(self.failureStateView, false)
             }
         }
     }
-
 
     // C4：fillAccountRows 已随旧账户组删除（显示名称 / 用户名 / 邮箱 /
     // 注册时间四行不再渲染）。
@@ -192,9 +143,9 @@ extension BearySettingsViewController {
     /// 一致，绕过 TTL 立刻 force 补到期日；详情为空、换号、
     /// 超 TTL 同样 force。明确变更后的 force 调用点不受影响。
     func loadPlusDetailIfStale() {
-        if let detail = plusDetail,
+        guard let owner = reconcileAuxOwner(), !plusDetailLoad.isLoading(for: owner) else { return }
+        if let detail = currentPlusDetail,
            let fetchedAt = plusDetailFetchedAt,
-           plusDetailFetchedAccountId == SessionManager.shared.currentUser?.id,
            Date().timeIntervalSince(fetchedAt) < 5 * 60 {
             let detailPlus = detail.permanent == true || (detail.effectiveUntil ?? 0) > Date.nowMs
             if detailPlus || !BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser) {
@@ -205,6 +156,7 @@ extension BearySettingsViewController {
     }
 
     func loadPlusDetail(force: Bool = false) {
+        guard let owner = reconcileAuxOwner() else { return }
         // 第三轮审计 13：同一代次内只请求一次（loadAll 缓存路径里 /me 成功
         // 后的第二轮调用直接跳过，第二轮不依赖 /me 的任何字段）；force 供
         // 明确变更后的刷新用。
@@ -219,35 +171,25 @@ extension BearySettingsViewController {
         // A2：force 时先丢弃本轮缓存再拉取（与 loadSessions 同款）；
         // 其余调用点（loadAll 两次调用）共用同一份在途结果，同轮次内
         // 只发一次请求。
-        if force { plusDetailLoad.invalidate() }
-        // 第七轮审计 02：发起时拍代次＋账号 ID＋鉴权代次，回包三重门
-        // 校验——切号／退出后旧回包整单丢弃，不写界面、不弹登录门。
-        // A2 的 loader 回包同样过这道门（缓存值若是旧号的，由 loadAll
-        // 开头的 invalidate 丢弃，不会走到这里）。
         plusDetailGeneration += 1
         let requestGeneration = plusDetailGeneration
-        let requestAccountId = BearyAPI.shared.authAccountId
-        let requestEpoch = BearyAPI.shared.authEpoch
-        // A2：同轮次内第二次调用（/me 成功后）不再另发请求——在途则排队
-        // 等同一份回包，已取到则直接回缓存填表；失败不缓存，下次可重拉。
-        plusDetailLoad.load { [weak self] result in
-            guard let self = self else { return }
-            guard self.isCurrentAuxResponse(generation: requestGeneration, currentGeneration: self.plusDetailGeneration, accountId: requestAccountId, epoch: requestEpoch) else { return }
+        if force { plusDetailLoad.invalidate() }
+        plusDetailLoad.load(for: owner) { [weak self] result in
+            guard let self, self.isCurrentAuxResponse(generation: requestGeneration,
+                                                      currentGeneration: self.plusDetailGeneration, owner: owner) else { return }
             switch result {
             case .success(let detail):
                 self.plusDetail = detail
                 self.plusDetailFetchedAt = Date()
-                self.plusDetailFetchedAccountId = requestAccountId
-                self.auxDataAccountId = requestAccountId
                 self.fillPlusDetail(detail: detail)
             case .failure(let error):
-                if case .unauthorized = error {
-                    self.onRequireLogin?()
-                    return
-                }
+                // 401 由会话统一处理，保留离线账号，不从附属请求拉起登录。
+                if case .unauthorized = error { return }
                 if case .cancelled = error { return }
                 if self.plusDetail != nil { return }
-                self.setLabelTextFaded(self.plusEntryLabel, NSLocalizedString("common.load_failed", comment: ""))
+                let failed = NSLocalizedString("common.load_failed", comment: "")
+                self.setLabelTextFaded(self.plusEntryLabel, failed)
+                self.plusEntryRowButton?.accessibilityValue = failed
             }
         }
     }
@@ -279,29 +221,23 @@ extension BearySettingsViewController {
     /// 先丢弃本轮缓存再拉取；其余调用点（loadAll 两次调用）共用同一份
     /// 在途结果，同轮次内只发一次请求。
     func loadSessions(force: Bool = false) {
+        guard let owner = reconcileAuxOwner() else { return }
         // 第三轮审计 13：与 loadPlusDetail 同款——同一代次内只请求一次；
         // 退出其他设备成功后的刷新走 force: true。
         guard force || sessionsRequestedGeneration != meLoadGeneration else { return }
         sessionsRequestedGeneration = meLoadGeneration
         // 首拉前不再预先 rebuildSessions(nil)：空标签只在拉取返回空后出现，
         // 失败态只在拉取失败后出现（现行失败分支不动）；静默刷新不再先清旧内容。
-        // 第七轮审计 02：发起时拍代次＋账号 ID＋鉴权代次，回包三重门
-        // 校验——切号／退出后旧回包整单丢弃，不写界面、不弹登录门。
-        // A2 的 loader 回包同样过这道门（缓存值若是旧号的，由 loadAll
-        // 开头的 invalidate 丢弃，不会走到这里）。
         sessionsGeneration += 1
         let requestGeneration = sessionsGeneration
-        let requestAccountId = BearyAPI.shared.authAccountId
-        let requestEpoch = BearyAPI.shared.authEpoch
         if force { accountSessionsLoad.invalidate() }
-        accountSessionsLoad.load { [weak self] result in
-            guard let self = self else { return }
-            guard self.isCurrentAuxResponse(generation: requestGeneration, currentGeneration: self.sessionsGeneration, accountId: requestAccountId, epoch: requestEpoch) else { return }
+        accountSessionsLoad.load(for: owner) { [weak self] result in
+            guard let self, self.isCurrentAuxResponse(generation: requestGeneration,
+                                                      currentGeneration: self.sessionsGeneration, owner: owner) else { return }
             switch result {
             case .success(let resp):
                 let list = resp.sessions ?? []
                 self.accountSessions = list
-                self.auxDataAccountId = requestAccountId
                 self.sessionsLoadFailed = false
                 // 全修 4-4（二选一取“计数文案标活跃、列表不过滤”）：/api/account/sessions
                 // 下发 activeCount（与 sessions 全量分开的字段，过期行以 expired 另标灰化），
@@ -311,10 +247,8 @@ extension BearySettingsViewController {
                 self.setLabelTextFaded(self.deviceCountLabel, resp.deviceCountText)
                 self.rebuildSessions(sessions: list, failed: false)
             case .failure(let error):
-                if case .unauthorized = error {
-                    self.onRequireLogin?()
-                    return
-                }
+                // 401 由会话统一处理，保留离线账号，不从附属请求拉起登录。
+                if case .unauthorized = error { return }
                 if case .cancelled = error { return }
                 self.sessionsLoadFailed = true
                 self.rebuildSessions(sessions: nil, failed: true)

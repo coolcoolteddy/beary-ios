@@ -276,9 +276,11 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     private var sessions: [BearyAccountSession]?
     private var loadFailed: Bool
     private var countText: String?
-    /// A2：设置页的设备共享加载结果（同会话在途结果共用）；为 nil 时
-    /// 退回旧口径自拉（防御性兜底，设置页现行必传）。
-    private var sharedLoad: BearySharedLoad<BearyAccountSessionsResponse>?
+    /// 子页固定打开时的归属，不能把旧列表的操作或回包套给新账号。
+    private var owner: BearySettingsAuxOwner?
+    private var auxObservation: BearySettingsAuxObservation?
+    private weak var logoutSheet: BearyConfirmSheetViewController?
+    private let sharedLoad: BearySharedLoad<BearyAccountSessionsResponse>
     /// 109：同会员来源明细页——重试在途锁 + 代次，防连点多发与过期回包覆盖。
     private var isRetrying = false
     private var retryGeneration = 0
@@ -301,11 +303,14 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         view.tintColor = BearyColors.destructiveText
         return view
     }()
-    init(sessions: [BearyAccountSession]?, failed: Bool, countText: String?, sharedLoad: BearySharedLoad<BearyAccountSessionsResponse>? = nil) {
+    init(sessions: [BearyAccountSession]?, failed: Bool, countText: String?,
+         sharedLoad: BearySharedLoad<BearyAccountSessionsResponse>? = nil,
+         owner: BearySettingsAuxOwner? = BearySettingsAuxOwner.current) {
+        self.owner = owner
         self.sessions = sessions
         self.loadFailed = failed
         self.countText = countText
-        self.sharedLoad = sharedLoad
+        self.sharedLoad = sharedLoad ?? BearySharedLoad(fetch: { BearyAPI.shared.fetchAccountSessions(completion: $0) })
         super.init(title: NSLocalizedString("settings.devices.title", comment: ""))
     }
 
@@ -316,57 +321,74 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupLogoutOthersButton()
-        if sessions == nil && !loadFailed {
-            if let sharedLoad = sharedLoad {
-                // A2：接设置页同会话在途结果——在途则等同一份回包，已取到
-                // 则直接用缓存；失败则走失败态。回包已在主线程（见 loader）。
-                sharedLoad.load { [weak self] result in
-                    guard let self = self else { return }
-                    switch result {
-                    case .success(let resp):
-                        self.sessions = resp.sessions ?? []
-                        self.countText = resp.deviceCountText
-                        self.loadFailed = false
-                    case .failure:
-                        self.loadFailed = true
-                    }
-                    self.render()
-                    self.reportCurrentDeviceIfNeeded()
-                }
-            } else {
-                BearyAPI.shared.fetchAccountSessions { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        switch result {
-                        case .success(let resp):
-                            self.sessions = resp.sessions ?? []
-                            self.countText = resp.deviceCountText
-                            self.loadFailed = false
-                        case .failure:
-                            self.loadFailed = true
-                        }
-                        self.render()
-                        self.reportCurrentDeviceIfNeeded()
-                    }
-                }
-            }
-        } else if let sharedLoad = sharedLoad, !loadFailed {
-            // 已传数据时先画出来，再接同一份
-            // 共享加载静默刷新——成功换新列表，失败留旧列表、不弹失败态。
-            sharedLoad.load { [weak self] result in
-                guard let self = self else { return }
-                guard case .success(let resp) = result else { return }
-                self.sessions = resp.sessions ?? []
-                self.countText = resp.deviceCountText
-                self.loadFailed = false
-                self.render()
-                self.reportCurrentDeviceIfNeeded()
-            }
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(checkDeviceOwner), name: .bearyUserDidChange, object: nil)
+        auxObservation = BearySettingsAuxObservation { [weak self] in self?.checkDeviceOwner() }
+        if !loadFailed { loadDevices() }
         render()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        checkDeviceOwner()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        checkDeviceOwner()
+    }
+
+    @objc private func checkDeviceOwner() {
+        guard owner?.isCurrent != true else { return }
+        // 旧页面永久退役。即使随后恢复原凭据，也不能再操作这份列表。
+        owner = nil
+        retryGeneration += 1
+        sessions = nil
+        countText = nil
+        contentStack.accessibilityElementsHidden = true
+        for row in contentStack.arrangedSubviews { row.removeFromSuperview() }
+        // 仅关闭本页发起的退出确认单，不连带关闭分享、权限等其他呈现。
+        if let sheet = logoutSheet {
+            sheet.viewIfLoaded?.accessibilityElementsHidden = true
+            sheet.viewIfLoaded?.isUserInteractionEnabled = false
+        }
+        guard !isBeingPresented, !isBeingDismissed,
+              let presenter = presentingViewController, presenter.presentedViewController === self else { return }
+        if let modal = presentedViewController {
+            guard modal === logoutSheet, modal.presentedViewController == nil else { return }
+            if let transition = modal.transitionCoordinator,
+               transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   DispatchQueue.main.async { self?.checkDeviceOwner() }
+               }) { return }
+        }
+        presenter.dismiss(animated: false)
+    }
+
+    /// 首拉、重试、型号补报和撤销后的刷新共用同一归属与回包校验。
+    private func loadDevices(force: Bool = false) {
+        guard let owner, owner.isCurrent else { checkDeviceOwner(); return }
+        retryGeneration += 1
+        let gen = retryGeneration
+        if force { sharedLoad.invalidate() }
+        sharedLoad.load(for: owner) { [weak self] result in
+            guard let self, gen == self.retryGeneration else { return }
+            self.isRetrying = false
+            guard owner.isCurrent else { self.checkDeviceOwner(); return }
+            switch result {
+            case .success(let resp):
+                self.sessions = resp.sessions ?? []
+                self.countText = resp.deviceCountText
+                self.loadFailed = false
+            case .failure:
+                guard self.sessions == nil else { return }
+                self.loadFailed = true
+            }
+            self.render()
+            self.reportCurrentDeviceIfNeeded()
+        }
+    }
+
     private func render() {
+        guard owner?.isCurrent == true else { checkDeviceOwner(); return }
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -480,29 +502,19 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     /// 用显式型号调一次 session-device 补上，成功后重拉列表刷新显示；已有标签绝不覆盖。
     /// 只在当前会话 device 为空或“浏览器”时触发，本页生命周期内最多一次（失败复位可再试）。
     private func reportCurrentDeviceIfNeeded() {
-        guard !didReportCurrentDevice else { return }
+        guard owner?.isCurrent == true, !didReportCurrentDevice else { return }
         guard let current = sessions?.first(where: { $0.isCurrent == true }) else { return }
         let dev = current.device ?? ""
         guard dev.isEmpty || dev == "浏览器" else { return }
         didReportCurrentDevice = true
         BearyAPI.shared.reportSessionDevice(model: BearyAPI.deviceModelName()) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, self.owner?.isCurrent == true else { return }
                 guard case .success = result else {
                     self.didReportCurrentDevice = false
                     return
                 }
-                // 补报成功：重拉一次列表（不走共享缓存，取最新 device），刷新显示。
-                BearyAPI.shared.fetchAccountSessions { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        guard case .success(let resp) = result else { return }
-                        self.sessions = resp.sessions ?? []
-                        self.countText = resp.deviceCountText
-                        self.loadFailed = false
-                        self.render()
-                    }
-                }
+                self.loadDevices(force: true)
             }
         }
     }
@@ -533,13 +545,14 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func logoutOthersButtonTapped() {
-        guard !isRevokingOthers else { return }
+        guard owner?.isCurrent == true, !isRevokingOthers, presentedViewController == nil else { return }
         // 第四轮审计 12：居中 Alert 改底部弹窗（文案与退出流程不变）。
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.devices.logout_others", comment: ""), message: NSLocalizedString("settings.devices.logout_others_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.devices.logout_action", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.confirmLogoutOthers()
             }),
         ])
+        logoutSheet = presentedViewController as? BearyConfirmSheetViewController
     }
 
     /// 请求期原入口忙碌外观——钮禁用 + 半透明 + 既有加载图标旋转；终结时恢复。
@@ -550,6 +563,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     }
 
     private func confirmLogoutOthers() {
+        guard owner?.isCurrent == true else { return }
         isRevokingOthers = true
         setLogoutOthersBusy(true)
         BearyAPI.shared.revokeOtherSessions { [weak self] result in
@@ -557,12 +571,12 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                 guard let self = self else { return }
                 self.isRevokingOthers = false
                 self.setLogoutOthersBusy(false)
+                guard let owner = self.owner, owner.isCurrent else { self.checkDeviceOwner(); return }
                 switch result {
                 case .success:
-                    // 成功后重拉列表刷新显示（不走共享缓存，取最新），
-                    // 再回调设置页刷新它的设备数。
-                    self.reloadSessionsAfterRevoke()
+                    // 先由主页作废旧缓存并发起刷新，子页加入同一份在途请求。
                     self.onSessionsChanged?()
+                    self.loadDevices(force: !self.sharedLoad.isLoading(for: owner))
                 case .failure(let error):
                     if case .cancelled = error { return }
                     BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
@@ -571,49 +585,13 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         }
     }
 
-    /// 退出其他设备成功后重拉列表：直接调接口（不走共享缓存，取最新），
-    /// 回包后更新列表与计数、重绘；失败时只留旧列表，不弹失败态。
-    private func reloadSessionsAfterRevoke() {
-        BearyAPI.shared.fetchAccountSessions { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard case .success(let resp) = result else { return }
-                self.sessions = resp.sessions ?? []
-                self.countText = resp.deviceCountText
-                self.loadFailed = false
-                self.render()
-            }
-        }
-    }
-
     @objc private func retryTapped() {
-        // 109：同会员来源明细页——在途重试直接忽略，先 render 加载态
-        // （sessions=nil 且 !loadFailed 时 render 出转圈“加载中…”行，
-        // 失败态重试钮随之离场，等价于禁用），回包后恢复。
-        guard !isRetrying else { return }
+        guard owner?.isCurrent == true, !isRetrying else { return }
         isRetrying = true
-        retryGeneration += 1
-        let gen = retryGeneration
         sessions = nil
         loadFailed = false
         render()
-        BearyAPI.shared.fetchAccountSessions { [weak self] result in
-            DispatchQueue.main.async {
-                // 先解锁再判代次：成功/失败/过期回包一律解锁，不留死锁。
-                self?.isRetrying = false
-                guard let self = self, self.retryGeneration == gen else { return }
-                switch result {
-                case .success(let resp):
-                    self.sessions = resp.sessions ?? []
-                    self.countText = resp.deviceCountText
-                    self.loadFailed = false
-                case .failure:
-                    self.loadFailed = true
-                }
-                self.render()
-                self.reportCurrentDeviceIfNeeded()
-            }
-        }
+        loadDevices(force: true)
     }
 }
 

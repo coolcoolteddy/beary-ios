@@ -1325,6 +1325,8 @@ final class BearyChromeViewController: UIViewController {
             // 主屏幕小组件：/me 回包即身份／Plus 态确认，重算快照（登录／切号／买 Plus
             // 成功后服务端回包都经此刷新；id 未变时只刷新快照，不触发换号分支）。
             BearyWidgetSnapshotWriter.refresh()
+            // 同账号重新确认不会发换号广播。设置页仅复核当前证明，不传递用户或凭据。
+            BearyBroadcast.post(name: BearySettingsAuxOwner.sessionDidRefresh)
             guard let self = self else { return }
             // P1-1：首个 /me 回包（成功或 401 映射的 nil）即标记已回包；写入口若在
             // 等回包，待本次回调走完再恢复（defer 到下一 runloop，防重入）。

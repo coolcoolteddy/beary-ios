@@ -503,14 +503,22 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     var sessionsFailed = false
     var sessionsCountText: String?
     var sessionsLoad: BearySharedLoad<BearyAccountSessionsResponse>?
+    private var auxObservation: BearySettingsAuxObservation?
+    var sessionsOwner: BearySettingsAuxOwner?
     /// 退出其他设备成功后，设置页重拉设备数。
     var onSessionsChanged: (() -> Void)?
     /// Passkey 列表（nil = 还没拉到；空数组 = 已确认没有）。
     private var passkeys: [PasskeyCredentialItem]?
     private var passkeysFailed = false
     private var passkeyListTask: URLSessionDataTask?
+    private var passkeyListRequest: UUID?
+    /// 与 sessionsOwner 一起更新。即使同账号重新确认，也不复用旧按钮、确认单和系统授权。
+    private var passkeyScope = UUID()
+    private weak var passkeyAddButton: UIButton?
+    private weak var passkeyDeleteSheet: BearyConfirmSheetViewController?
+    private var registrationController: ASAuthorizationController?
     /// 注册在途（防重复点按）。
-    private var isRegisteringPasskey = false
+    private var registeringScope: UUID?
 
     /// 未登录只显生物识别锁（纯本机功能）；登录设备/Passkey
     /// 是账号相关行，未登录时藏起来（2026-12-11 死 UI 二档）。
@@ -522,44 +530,99 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(deviceOwnerChanged), name: .bearyUserDidChange, object: nil)
+        auxObservation = BearySettingsAuxObservation { [weak self] in self?.deviceOwnerChanged() }
         render()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 从设备页回来时经共享加载刷新设备数与列表（与设置页同一份在途
-        // 结果共用；退出其他设备后设置页已 force 重拉，这里接同一份回包
-        // 更新行尾；已有缓存时直接回缓存，不另发请求）。
-        if isLoggedIn, let sharedLoad = sessionsLoad {
-            sharedLoad.load { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let resp):
-                    let list = resp.sessions ?? []
-                    self.sessions = list
-                    self.sessionsFailed = false
-                    self.sessionsCountText = resp.deviceCountText
-                case .failure:
-                    // 已有列表时刷新失败留行，不置失败态。
-                    if (self.sessions ?? []).isEmpty {
-                        self.sessionsFailed = true
-                    }
-                }
-                self.render()
-            }
-        }
-        if isLoggedIn {
-            refreshPasskeys()
-        }
+        refreshDeviceSessions()
         render()
     }
 
+    @objc private func deviceOwnerChanged() {
+        guard sessionsOwner != BearySettingsAuxOwner.current else { return }
+        refreshDeviceSessions()
+        render()
+    }
+
+    private func refreshDeviceSessions() {
+        let current = BearySettingsAuxOwner.current
+        if current != sessionsOwner {
+            sessionsOwner = current
+            sessions = nil
+            sessionsCountText = nil
+            sessionsFailed = false
+            retirePasskeys()
+        }
+        refreshPasskeys()
+        guard let owner = current, let sessionsLoad else { return }
+        sessionsLoad.load(for: owner) { [weak self] result in
+            guard let self, self.sessionsOwner == owner, owner.isCurrent else { return }
+            switch result {
+            case .success(let resp):
+                self.sessions = resp.sessions ?? []
+                self.sessionsFailed = false
+                self.sessionsCountText = resp.deviceCountText
+            case .failure(.cancelled):
+                return
+            case .failure:
+                if (self.sessions ?? []).isEmpty { self.sessionsFailed = true }
+            }
+            self.render()
+        }
+    }
+
+    private func isCurrentPasskeyScope(_ scope: UUID) -> Bool {
+        scope == passkeyScope && sessionsOwner?.isCurrent == true
+    }
+
+    private func retirePasskeys() {
+        passkeyScope = UUID()
+        passkeys = nil
+        passkeysFailed = false
+        passkeyAddButton = nil
+        passkeyListRequest = nil
+        passkeyListTask?.cancel()
+        passkeyListTask = nil
+        registeringScope = nil
+        let controller = registrationController
+        registrationController = nil
+        controller?.cancel()
+        if let sheet = passkeyDeleteSheet {
+            passkeyDeleteSheet = nil
+            retireDeleteSheet(sheet)
+        }
+    }
+
+    private func retireDeleteSheet(_ sheet: BearyConfirmSheetViewController) {
+        sheet.viewIfLoaded?.accessibilityElementsHidden = true
+        sheet.viewIfLoaded?.isUserInteractionEnabled = false
+        guard presentedViewController === sheet, sheet.presentedViewController == nil,
+              !sheet.isBeingDismissed else { return }
+        if let transition = sheet.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { [weak self, weak sheet] _ in
+               DispatchQueue.main.async {
+                   if let sheet { self?.retireDeleteSheet(sheet) }
+               }
+           }) { return }
+        sheet.dismiss(animated: false)
+    }
+
     /// 拉 Passkey 列表（进页与返回时都刷新；失败只记态、不弹 toast，添加行照常可用）。
-    private func refreshPasskeys() {
+    private func refreshPasskeys(afterMutation: Bool = false) {
+        let scope = passkeyScope
+        guard isCurrentPasskeyScope(scope), afterMutation || passkeyListRequest == nil else { return }
+        let request = UUID()
+        passkeyListRequest = request
+        passkeyListTask?.cancel()
         passkeyListTask = BearyAPI.shared.passkeyList { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, self.passkeyListRequest == request else { return }
+                self.passkeyListRequest = nil
                 self.passkeyListTask = nil
+                guard self.isCurrentPasskeyScope(scope) else { return }
                 switch result {
                 case .success(let resp):
                     self.passkeys = resp.credentials ?? []
@@ -574,11 +637,13 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
 
     private func render() {
         for view in contentStack.arrangedSubviews {
+            view.accessibilityElementsHidden = true
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         let deviceDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        deviceDetail.text = sessionsCountText
+        let canReadDevices = sessionsOwner?.isCurrent == true
+        deviceDetail.text = canReadDevices ? sessionsCountText : nil
         let deviceTitle = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         deviceTitle.text = NSLocalizedString("settings.devices.title", comment: "")
         let deviceTextStack = UIStackView(arrangedSubviews: [deviceTitle, deviceDetail])
@@ -586,7 +651,8 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         deviceTextStack.spacing = 2
         deviceTextStack.alignment = .fill
         let deviceContent = BearySettingsUI.makeNavContent(titleView: deviceTextStack)
-        let deviceButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.devices.title", comment: ""), accessibilityValue: sessionsCountText, target: self, action: #selector(devicesRowTapped))
+        let deviceButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.devices.title", comment: ""), accessibilityValue: deviceDetail.text, target: self, action: #selector(devicesRowTapped))
+        deviceButton.isEnabled = canReadDevices
         let deviceRow = bearySettingsTappableRow(content: deviceContent, button: deviceButton)
         // 生物识别锁（设置主页同款：开关默认关，未录入置灰并给原因；
         // 开启/关闭都要先验一次生物识别，验证失败开关视觉回滚）。
@@ -615,6 +681,10 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: firstRows))
         guard isLoggedIn else { return }
 
+        // 保留本机登录态的入口判断，云端凭据另需当前归属证明。
+        let scope = passkeyScope
+        guard isCurrentPasskeyScope(scope) else { return }
+
         // Passkey：添加行＋已绑列表（2026-12-01 Li 定，设置页“添加 Passkey”）。
         var passkeyRows: [UIView] = []
         let addDetail: String?
@@ -627,7 +697,8 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         } else {
             addDetail = nil
         }
-        let addButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.passkey_add", comment: ""), accessibilityValue: addDetail, target: self, action: #selector(passkeyAddTapped))
+        let addButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.passkey_add", comment: ""), accessibilityValue: addDetail, target: self, action: #selector(passkeyAddTapped(_:)))
+        passkeyAddButton = addButton
         passkeyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.passkey_add", comment: ""), detail: addDetail), button: addButton))
         if let passkeys = passkeys {
             for item in passkeys {
@@ -663,8 +734,13 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     deleteButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
                     deleteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
                 ])
-                deleteButton.accessibilityIdentifier = item.id
-                deleteButton.addTarget(self, action: #selector(passkeyDeleteTapped(_:)), for: .touchUpInside)
+                if let credentialId = item.id, !credentialId.isEmpty {
+                    deleteButton.addAction(UIAction { [weak self] _ in
+                        self?.passkeyDeleteTapped(credentialId: credentialId, scope: scope)
+                    }, for: .touchUpInside)
+                } else {
+                    deleteButton.isEnabled = false
+                }
                 let row = UIStackView(arrangedSubviews: [textStack, bearySettingsRowSpacer(), deleteButton])
                 row.translatesAutoresizingMaskIntoConstraints = false
                 row.axis = .horizontal
@@ -678,6 +754,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     }
 
     @objc private func devicesRowTapped() {
+        guard let owner = sessionsOwner, owner.isCurrent else { return }
         // 缓存优先第 19 条：[] 有两种意思——“已确认是空”与“还没拉到”。
         // 还没拉到时传 nil，让设备页接共享加载等回包，别先画“暂无登录设备”。
         let sessionsForDevices: [BearyAccountSession]? = {
@@ -689,7 +766,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             sessions: sessionsForDevices,
             failed: sessionsFailed,
             countText: sessionsCountText,
-            sharedLoad: sessionsLoad)
+            sharedLoad: sessionsLoad, owner: owner)
         vc.onSessionsChanged = { [weak self] in self?.onSessionsChanged?() }
         // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
         // （设置页 presentSettingsPage 同款集中口径）。
@@ -734,34 +811,35 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
 
     /// 添加 Passkey：先取 register-options，再弹系统验证框。
     /// 用户取消静默；其他失败走 toast。
-    @objc private func passkeyAddTapped() {
-        guard !isRegisteringPasskey else { return }
-        isRegisteringPasskey = true
+    @objc private func passkeyAddTapped(_ sender: UIButton) {
+        let scope = passkeyScope
+        guard sender === passkeyAddButton, isCurrentPasskeyScope(scope), registeringScope == nil else { return }
+        registeringScope = scope
         BearyAPI.shared.passkeyRegisterOptions { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, self.registeringScope == scope, self.isCurrentPasskeyScope(scope) else { return }
                 switch result {
                 case .success(let resp):
                     guard let options = resp.options,
                           let challenge = options.challenge.flatMap({ Data(base64URLEncoded: $0) }),
                           let user = options.user,
                           let userId = user.id.flatMap({ Data(base64URLEncoded: $0) }) else {
-                        self.isRegisteringPasskey = false
+                        self.registeringScope = nil
                         BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
                         return
                     }
                     let displayName = [user.displayName, user.name].compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "Beary"
                     self.presentPasskeyRegistration(challenge: challenge, name: displayName, userId: userId, excludeCredentials: options.excludeCredentials ?? [])
                 case .failure(.cancelled):
-                    self.isRegisteringPasskey = false
+                    self.registeringScope = nil
                 case .failure(.server(let message, _)):
-                    self.isRegisteringPasskey = false
+                    self.registeringScope = nil
                     BearyToast.show(in: self.view, message: message)
                 case .failure(.network):
-                    self.isRegisteringPasskey = false
+                    self.registeringScope = nil
                     BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
                 case .failure:
-                    self.isRegisteringPasskey = false
+                    self.registeringScope = nil
                     BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
                 }
             }
@@ -782,24 +860,27 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         let controller = ASAuthorizationController(authorizationRequests: [request])
         controller.delegate = self
         controller.presentationContextProvider = self
+        registrationController = controller
         controller.performRequests()
     }
 
     /// 删除 Passkey：先确认（删后这台设备不能再用它登录，可重新添加），再调接口刷新列表。
-    @objc private func passkeyDeleteTapped(_ sender: UIButton) {
-        guard let credentialId = sender.accessibilityIdentifier, !credentialId.isEmpty else { return }
+    private func passkeyDeleteTapped(credentialId: String, scope: UUID) {
+        guard isCurrentPasskeyScope(scope), presentedViewController == nil,
+              passkeys?.contains(where: { $0.id == credentialId }) == true else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.security.passkey_delete_confirm_title", comment: ""), message: NSLocalizedString("settings.security.passkey_delete_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.security.passkey_delete", comment: ""), style: .default) { [weak self] in
-                guard let self = self else { return }
+                guard let self, self.isCurrentPasskeyScope(scope),
+                      self.passkeys?.contains(where: { $0.id == credentialId }) == true else { return }
                 BearyAPI.shared.passkeyDelete(credentialId: credentialId) { [weak self] result in
                     DispatchQueue.main.async {
-                        guard let self = self else { return }
+                        guard let self, self.isCurrentPasskeyScope(scope) else { return }
                         switch result {
                         case .success(let resp):
                             if resp.ok == true {
                                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_deleted", comment: ""))
-                                self.refreshPasskeys()
+                                self.refreshPasskeys(afterMutation: true)
                             } else {
                                 BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.passkey_delete_failed", comment: ""))
                             }
@@ -816,6 +897,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                 }
             },
         ])
+        passkeyDeleteSheet = presentedViewController as? BearyConfirmSheetViewController
     }
 }
 
@@ -823,9 +905,11 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
 
 extension BearySecuritySettingsViewController: ASAuthorizationControllerDelegate {
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        guard controller === registrationController, let scope = registeringScope, isCurrentPasskeyScope(scope) else { return }
+        registrationController = nil
         guard let credential = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration,
               let attestationObject = credential.rawAttestationObject else {
-            isRegisteringPasskey = false
+            registeringScope = nil
             BearyToast.show(in: view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
             return
         }
@@ -839,13 +923,13 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerDelegate
         )
         BearyAPI.shared.passkeyRegister(registration: registration, name: BearyAPI.deviceModelName(), dev: ["model": BearyAPI.deviceModelName()]) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isRegisteringPasskey = false
+                guard let self, self.registeringScope == scope, self.isCurrentPasskeyScope(scope) else { return }
+                self.registeringScope = nil
                 switch result {
                 case .success(let resp):
                     if resp.ok == true {
                         BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.passkey_added", comment: ""))
-                        self.refreshPasskeys()
+                        self.refreshPasskeys(afterMutation: true)
                     } else {
                         BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
                     }
@@ -863,7 +947,9 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerDelegate
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        isRegisteringPasskey = false
+        guard controller === registrationController, let scope = registeringScope, isCurrentPasskeyScope(scope) else { return }
+        registrationController = nil
+        registeringScope = nil
         // 用户在系统验证框里点了取消：静默，不弹失败提示。
         if (error as? ASAuthorizationError)?.code == .canceled { return }
         BearyToast.show(in: view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))

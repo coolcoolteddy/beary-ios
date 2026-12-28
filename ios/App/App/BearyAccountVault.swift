@@ -238,12 +238,13 @@ final class BearyAccountVault {
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    /// 邮箱打码：只留 local 部分首字符与域名，如 a***@gmail.com；无邮箱时回 "–"。
-    static func maskedEmail(_ email: String?) -> String {
-        guard let email = email, !email.isEmpty else { return "–" }
+    /// 仅用于设置账号行。无法安全拆分时不显示，单字符前缀也要遮住。
+    static func maskedEmail(_ email: String?) -> String? {
+        guard let email, !email.contains(where: { $0.isWhitespace }) else { return nil }
         let parts = email.components(separatedBy: "@")
-        guard parts.count == 2, let first = parts.first, !first.isEmpty else { return email }
-        return String(first.prefix(1)) + "***@" + parts[1]
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        let initial = parts[0].count > 1 ? String(parts[0].prefix(1)) : ""
+        return initial + "•••@" + parts[1]
     }
 
     private static func storableAvatarURL(_ avatar: String?) -> String? {

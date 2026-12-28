@@ -43,13 +43,20 @@ assert "if let accountId = SessionManager.shared.currentUser?.id" in subpages2
 assert "isLoggedIn ? [deviceRow, lockRow] : [lockRow]" in subpages2
 assert "guard isLoggedIn else { return }" in subpages2
 assert "setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount)" in account
-assert "setSettingsWrapHidden(deleteAccountRowWrapper, !isLoggedIn)" in account
+assert "setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount)" in account
 assert "refreshSettingsSearchAvailability()" in account and "refreshSettingsSearchAvailability()" in settings
 select=layout.split("private func selectSettingsSearchEntry",1)[1].split("private func scrollToSettingsGroup",1)[0]
 assert "settingsSearchEntries.first(where: { $0.titleKey == titleKey })" in select
 assert select.index("guard settingsSearchAccountId == SessionManager.shared.currentUser?.id,") < select.index("guard let entry")
 assert "settingsSearchAuthEpoch == SessionManager.shared.currentAuthEpoch else {" in select
-assert "let hasLiveAccount = SessionManager.shared.currentUser?.id != nil" in account
+assert "let user = SessionManager.shared.currentUser\n" in account and "meUser" not in account
+assert "let hasLiveAccount = user?.id != nil" in account
+assert "setSettingsWrapHidden(accountActionWrap, !hasLiveAccount)" in account
+assert "if hasLiveAccount, let handle = user?.handle" in account
+assert "BearyAccountVault.maskedEmail(email)" in account
+assert "content.accessibilityElementsHidden = true" in account
+assert "let value = [text.name, text.email]" in account
+assert "accessibilityLabel: edit, accessibilityValue: value" in account
 assert "guard SessionManager.shared.currentUser?.id != nil else { return }" in layout.split("func openMCPSettingsPage",1)[1].split("@objc func",1)[0]
 assert select.index("setDisclosureExpanded(disclosure, true, animated: false)") < select.index("scrollToSettingsGroup(target)")
 assert "shareBearyTapped" not in select

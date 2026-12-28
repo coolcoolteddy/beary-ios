@@ -552,9 +552,12 @@ extension BearySettingsViewController {
     /// 经 onSessionsChanged 调 loadSessions(force:) 重拉。
     @objc func openSecuritySettingsPage() {
         let vc = BearySecuritySettingsViewController()
-        vc.sessions = accountSessions.nilIfEmpty
-        vc.sessionsFailed = sessionsLoadFailed
-        vc.sessionsCountText = deviceCountLabel.text
+        if let owner = reconcileAuxOwner() {
+            vc.sessionsOwner = owner
+            vc.sessions = accountSessions.nilIfEmpty
+            vc.sessionsFailed = sessionsLoadFailed
+            vc.sessionsCountText = deviceCountLabel.text
+        }
         vc.sessionsLoad = accountSessionsLoad
         vc.onSessionsChanged = { [weak self] in self?.loadSessions(force: true) }
         vc.modalPresentationStyle = .fullScreen

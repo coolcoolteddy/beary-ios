@@ -4,13 +4,30 @@ import UIKit
 
 extension BearySettingsViewController {
 
-    /// 第七轮审计 02：附属回包三重门——发起代次＋鉴权代次＋账号 ID，
-    /// 任一失配即旧账号／旧一轮的回包，整单丢弃（成功与失败分支同守，
-    /// 旧号 401 也不得触发新号的登录门）。
-    func isCurrentAuxResponse(generation: Int, currentGeneration: Int, accountId: Int?, epoch: Int) -> Bool {
-        generation == currentGeneration
-            && accountId == BearyAPI.shared.authAccountId
-            && epoch == BearyAPI.shared.authEpoch
+    /// 请求、缓存和展示共用同一归属。先撤销代次再取消，避免同步取消回调改写新页面。
+    @discardableResult
+    func reconcileAuxOwner() -> BearySettingsAuxOwner? {
+        let current = BearySettingsAuxOwner.current
+        guard current != auxOwner else { return current }
+        auxOwner = current
+        plusDetailGeneration += 1
+        sessionsGeneration += 1
+        plusDetailRequestedGeneration = -1
+        sessionsRequestedGeneration = -1
+        plusDetailLoad.invalidate()
+        accountSessionsLoad.invalidateUnlessOwned(by: current)
+        plusDetail = nil
+        plusDetailFetchedAt = nil
+        plusEntryLabel.text = "–"
+        plusEntryRowButton?.accessibilityValue = plusEntryLabel.text
+        accountSessions = []
+        sessionsLoadFailed = false
+        deviceCountLabel.text = nil
+        return current
+    }
+
+    func isCurrentAuxResponse(generation: Int, currentGeneration: Int, owner: BearySettingsAuxOwner) -> Bool {
+        generation == currentGeneration && owner == auxOwner && owner.isCurrent
     }
 
     /// 115 设置页空白守卫（根因未证实，针对两类未证实原因）：
