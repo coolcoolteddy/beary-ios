@@ -2238,6 +2238,7 @@ extension BearyDetailViewController {
             owner: author ? commentProjectionProof?.owner : nil,
             style: traitCollection.userInterfaceStyle.rawValue,
             category: traitCollection.preferredContentSizeCategory.rawValue,
+            legibility: traitCollection.legibilityWeight.rawValue,
             contrast: traitCollection.accessibilityContrast.rawValue,
             indent: BearyEditorPrefs.firstLineIndent, zone: entry.diaryTimeZone.identifier,
             comments: comments)

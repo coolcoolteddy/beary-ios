@@ -511,12 +511,15 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         textView.backgroundColor = .clear
         textView.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         textView.textContainer.lineFragmentPadding = 0
+        textView.accessibilityLabel = NSLocalizedString("feedback.description_label", comment: "")
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
         placeholderLabel.adjustsFontForContentSizeCategory = true
         placeholderLabel.textColor = BearyColors.gray
         placeholderLabel.numberOfLines = 0
         placeholderLabel.text = Self.descriptionPlaceholder
+        // 占位只作视觉提示：语义名已挂 textView，读屏不重复停占位句。
+        placeholderLabel.isAccessibilityElement = false
         textContainer.addSubview(placeholderLabel)
         NSLayoutConstraint.activate([
             // 占位与正文首字对齐：容器内边距 12＋textView 内边距上 8＋容器上 8。

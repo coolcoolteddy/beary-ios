@@ -13,12 +13,22 @@ import UIKit
 ///   adjustsFontForContentSizeCategory = true；富文本 attributed 内的字号不随
 ///   adjustsFont 自动重解——日记卡片（BearyDiaryCardCell）在内容字号档变化时
 ///   经 traitCollectionDidChange 立即重建正文/标题富文本并通知行高重算
-///   （审计第 27 项修复；此前“下次 configure/reload 才重解”的已知局限在卡片
-///   一支已消除，其余富文本仍走下次 configure 口径）。
+///   （审计第 27 项修复；详情/时间线格/搜索行/收藏摘要同走
+///   richTextTraitsChanged 判定在 trait 变化时重建，不再等下次 configure）。
 /// - 固定高度容器（Profile modal 顶栏 44pt，顶栏名 17pt）：cappedFont 上限 20pt 防撑破；
 ///   默认字号下与原字号完全一致（17 -> 17），只在超大字号档截断。
 /// 全工程其余硬编码 systemFont 本批不动，见 PR 描述后续清单。
 enum BearyDynamicType {
+    /// 富文本重建判定（共享入口）：字号档或粗体字（legibilityWeight）
+    /// 变化时，attributed 内的字号/字重不随 adjustsFont 自动重解，
+    /// 各富文本面凭此判定重建。previous 为 nil 是首现、不是变化，不触发。
+    static func richTextTraitsChanged(previous: UITraitCollection?,
+                                      current: UITraitCollection) -> Bool {
+        guard let previous else { return false }
+        return previous.preferredContentSizeCategory != current.preferredContentSizeCategory
+            || previous.legibilityWeight != current.legibilityWeight
+    }
+
     /// 固定高度容器字号上限（C8 口径示例值 20pt）。
     static let fixedContainerMaxPointSize: CGFloat = 20
 

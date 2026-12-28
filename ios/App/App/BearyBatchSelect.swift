@@ -149,12 +149,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         gesture.delegate = self
         host.view.addGestureRecognizer(gesture)
         entryGesture = gesture
-        // VoiceOver 无长按入口，补自定义操作进多选。挂 host.view 不可达
-        // （非 accessibility element），改挂到可见行上，VO 开启时定时补挂新行。
+        // 长按无障碍替代入口：自定义操作进多选。挂 host.view 不可达
+        // （非 accessibility element），改挂到可见行上，定时补挂新行。
+        // 消费者不只 VoiceOver：Switch Control 操作菜单、Voice Control
+        // 编号/名称叠加同样吃 accessibilityCustomActions，且两者都做不了
+        // 长按——补挂门须三者任一在跑。无条件每秒补挂会让普通触摸用户
+        // 也付可见行遍历与无障碍树失效的账，故保留门、只把门写全。
         refreshAccessibilityEntry()
         accessibilityTimer?.invalidate()
         accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard UIAccessibility.isVoiceOverRunning else { return }
+            guard UIAccessibility.isVoiceOverRunning
+                || UIAccessibility.isSwitchControlRunning
+                || UIAccessibility.isVoiceControlRunning else { return }
             self?.refreshAccessibilityEntry()
         }
     }

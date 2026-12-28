@@ -397,6 +397,7 @@ final class BearyEmailLoginViewController: UIViewController {
         BearyFormField.configure(
             emailField,
             placeholder: NSLocalizedString("login.email.email_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("login.email.email_placeholder", comment: ""),
             keyboardType: .emailAddress,
             autocapitalizationType: .none,
             returnKeyType: .next,
@@ -408,6 +409,7 @@ final class BearyEmailLoginViewController: UIViewController {
         BearyFormField.configure(
             codeField,
             placeholder: NSLocalizedString("login.email.code_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("login.email.code_placeholder", comment: ""),
             keyboardType: .numberPad,
             textContentType: .oneTimeCode,
             inputAccessoryView: codeAccessoryToolbar,
@@ -418,6 +420,7 @@ final class BearyEmailLoginViewController: UIViewController {
         BearyFormField.configure(
             passwordField,
             placeholder: NSLocalizedString("login.email.password_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("login.password.label", comment: ""),
             autocapitalizationType: .none,
             returnKeyType: .go,
             textContentType: .password,
@@ -425,9 +428,6 @@ final class BearyEmailLoginViewController: UIViewController {
             changeTarget: self,
             changeAction: #selector(textChanged(_:))
         )
-        emailField.accessibilityLabel = NSLocalizedString("login.email.email_placeholder", comment: "")
-        codeField.accessibilityLabel = NSLocalizedString("login.email.code_placeholder", comment: "")
-        passwordField.accessibilityLabel = NSLocalizedString("login.password.label", comment: "")
         passwordField.isSecureTextEntry = true
         configurePasswordVisibilityButton()
     }

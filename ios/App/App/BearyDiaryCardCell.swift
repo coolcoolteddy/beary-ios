@@ -851,9 +851,8 @@ class BearyDiaryCardCell: UITableViewCell {
         // 系统“粗体文本”开关同走本路径：legibilityWeight 变化时富文本里
         // 的字重同样不随 adjustsFont 自动重解（scaledFont 在建字时读
         // isBoldTextEnabled），不重建则开关切换当下卡片停留在旧字重。
-        if previousTraitCollection != nil,
-           previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
-               || previousTraitCollection?.legibilityWeight != traitCollection.legibilityWeight,
+        if BearyDynamicType.richTextTraitsChanged(previous: previousTraitCollection,
+                                                 current: traitCollection),
            let e = currentEntry {
             updateEntryTitle(e.title)
             if cardMode == .feed {
