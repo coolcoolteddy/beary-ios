@@ -326,10 +326,12 @@ final class BearyFavoritesViewController: UIViewController {
                     listStack.removeArrangedSubview(reused)
                     listStack.insertArrangedSubview(reused, at: targetIndex)
                 }
+                batchSelect?.installAccessibilityEntry(on: reused, entryID: entryId)
             } else {
                 guard let rowView = makeRowView(entry: entry) else { continue }
                 newRows.append(rowView)
                 listStack.insertArrangedSubview(rowView, at: targetIndex)
+                batchSelect?.installAccessibilityEntry(on: rowView, entryID: entryId)
             }
             targetIndex += 1
         }

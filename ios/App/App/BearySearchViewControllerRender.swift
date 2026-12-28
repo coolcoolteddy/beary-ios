@@ -191,6 +191,7 @@ extension BearySearchViewController {
         entryRowById = [:]
         for (entryId, row) in zip(rowEntryIds, entryButtons) {
             entryRowById[entryId] = row
+            batchSelect?.installAccessibilityEntry(on: row, entryID: entryId)
         }
         // 内联 GIF：复用重渲后剪掉已离栈的行（覆盖层清掉、登记摘掉）。
         pruneDetachedEntryGIFRows()

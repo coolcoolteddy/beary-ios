@@ -795,6 +795,10 @@ extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableVie
         return cell
     }
 
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        batchSelect?.installAccessibilityEntry(on: cell, entryID: (cell as? BearyDiaryCardCell)?.currentEntry?.id)
+    }
+
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
         guard indexPath.row < entries.count else { return }
         guard let cell = tableView.cellForRow(at: indexPath) else { return }

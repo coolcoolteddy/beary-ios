@@ -329,6 +329,7 @@ extension BearySearchViewController {
         }
         row.accessibilityLabel = entryA11yParts.joined(separator: "，")
         row.bookmarkMarker.updateAccessibilityValue(on: row)
+        batchSelect?.installAccessibilityEntry(on: row, entryID: entryId)
         entryButtons.append(row)
         rowEntryIds.append(entryId)
         return row

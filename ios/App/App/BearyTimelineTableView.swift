@@ -530,6 +530,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         (cell as? BearyTimelineCell)?.refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
+        batchSelect?.installAccessibilityEntry(on: cell, entryID: (cell as? BearyTimelineCell)?.displayedEntryId)
         scheduleCardFooterProjection()
         // 110：相邻项图片预取——行将上屏时，把同组下一行与下一组首行
         // 的首张正文图经 BearyImageLoader 预热（时间线无头像行，头像预取

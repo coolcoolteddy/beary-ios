@@ -124,6 +124,7 @@ extension BearyTrashViewController {
                 // “还剩 N 天”跨过天数边界后刷新也不变，现按当前时间重算；
                 // 数字变了才做 0.18s 交叉淡变，不变不动，减动效时直接改文案。
                 refreshTrashMetaLabel(in: existing, trashValue: trashValue)
+                trashBatchSelect?.installAccessibilityEntry(on: existing, entryID: identifier)
                 // 已在正确位置不动；否则移到新位置（按新顺序从左到右处理，
                 // 每次落位后前 index + 1 行即为最终顺序）。
                 if let current = listStack.arrangedSubviews.firstIndex(where: { $0 === existing }),
@@ -139,6 +140,7 @@ extension BearyTrashViewController {
             if let identifier = rowIdentifier(of: trashValue),
                placedIdentifiers.contains(identifier) == false {
                 rowViewsByIdentifier[identifier] = rowView
+                trashBatchSelect?.installAccessibilityEntry(on: rowView, entryID: identifier)
                 placedIdentifiers.insert(identifier)
             }
             listStack.insertArrangedSubview(rowView, at: index)
@@ -169,6 +171,7 @@ extension BearyTrashViewController {
             let rowView = makeRowView(trashValue: trashValue)
             if let identifier = rowIdentifier(of: trashValue) {
                 rowViewsByIdentifier[identifier] = rowView
+                trashBatchSelect?.installAccessibilityEntry(on: rowView, entryID: identifier)
             }
             listStack.addArrangedSubview(rowView)
         }

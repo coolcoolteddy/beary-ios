@@ -35,7 +35,12 @@ final class BearyBatchRowBinding: NSObject {
 
     /// Called before configure / prepareForReuse, including A -> A.
     static func invalidate(_ row: UIView) {
-        current(row)?.detach(restore: true)
+        guard let binding = current(row) else { return }
+        let owner = binding.owner as? BearyBatchSelectController
+        binding.detach(restore: true)
+        // Stack rows are explicitly reinstalled on publication. A table cell
+        // may instead configure in place while still visible.
+        if row is UITableViewCell { owner?.scheduleAccessibilityEntryRefresh() }
     }
 
     private func detach(restore: Bool) {

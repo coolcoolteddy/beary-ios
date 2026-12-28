@@ -4,12 +4,70 @@ from pathlib import Path
 r = Path(__file__).resolve().parents[1] / "ios/App/App"
 def read(name): return (r / name).read_text()
 
-# 06-1: timer gate covers all custom-action consumers, not VoiceOver only.
+# 06-1: custom actions are modality-independent. No unsupported Voice
+# Control running-state API, idle repeating timer, or private detection.
 batch = read("BearyBatchSelect.swift")
-timer = batch.split("accessibilityTimer = Timer.scheduledTimer", 1)[1].split("}", 1)[0]
-for flag in ["isVoiceOverRunning", "isSwitchControlRunning", "isVoiceControlRunning"]:
-    assert f"UIAccessibility.{flag}" in timer, flag
-assert "guard UIAccessibility.isVoiceOverRunning else" not in batch
+assert "isVoiceControlRunning" not in batch
+assert "accessibilityTimer" not in batch
+assert "Timer.scheduledTimer" not in batch
+assert "func installAccessibilityEntry(on row: UIView, entryID: String?)" in batch
+entry = batch.split("func installAccessibilityEntry", 1)[1].split("func scheduleAccessibilityEntryRefresh", 1)[0]
+assert "guard !isActive, let entryID, !entryID.isEmpty" in entry
+assert "BearyBatchRowBinding.bind(row, entryID: entryID, owner: self)" in entry
+assert "active.visibleBindings.contains(where: { $0.row === row })" in entry
+refresh = batch.split("func scheduleAccessibilityEntryRefresh", 1)[1].split("private func refreshAccessibilityEntry", 1)[0]
+assert "guard !isActive, !pendingAccessibilityRefresh" in refresh
+assert "DispatchQueue.main.async" in refresh
+assert "pendingAccessibilityRefresh = false" in refresh
+assert "self.refreshAccessibilityEntry()" in refresh
+deactivate = batch.split("private func deactivate(replacing:", 1)[1].split("private func", 1)[0]
+assert deactivate.index("visibleBindings.removeAll()") < deactivate.index("refreshAccessibilityEntry()")
+assert "UIAccessibilityCustomAction" in read("BearyBatchRowBinding.swift")
+binding = read("BearyBatchRowBinding.swift")
+invalidate = binding.split("static func invalidate", 1)[1].split("private func detach", 1)[0]
+assert "row is UITableViewCell" in invalidate
+assert "owner?.scheduleAccessibilityEntryRefresh()" in invalidate
+assert "binding.detach(restore: true)" in invalidate
+assert "old.entryID == entryID, old.owner === owner" in binding
+assert "element.accessibilityCustomActions = (element.accessibilityCustomActions ?? []) + [custom]" in binding
+assert "self.owns(action, on: element)" in binding
+assert "self.config.visibleRows().contains(where: { $0.0 == id && $0.2 === row })" in batch
+assert "self.config.allIds().contains(id)" in batch
+assert "guard self.ownsGlobalSelection else { return false }" in batch
+assert "self.activate(preselecting: id)" in batch
+# Every currently registered batch host supplies lifecycle events.
+hosts = {path.name for path in r.glob("*.swift")
+         if "controller.installEntryGesture()" in path.read_text(encoding="utf-8")}
+assert hosts == {
+    "BearyTimelineViewController.swift", "BearyDiaryBookEntriesViewController.swift",
+    "BearyTagEntriesViewController.swift", "BearyFavoritesViewController.swift",
+    "BearyArchivedViewController.swift", "BearySearchViewController.swift",
+    "BearyTrashBatchSelect.swift",
+}
+# All three table hosts use willDisplay; their exact physical displayed ID
+# is used rather than manufacturing an ID from a stale index path.
+for name in ("BearyTimelineTableView.swift", "BearyDiaryBookEntriesViewController.swift",
+             "BearyTagEntriesViewController.swift"):
+    will_display = read(name).split("func tableView(_ tableView: UITableView, willDisplay cell:", 1)[1]
+    assert "installAccessibilityEntry(on: cell" in will_display[:500]
+for name, hooks in {
+    "BearyTimelineTableView.swift": ["installAccessibilityEntry(on: cell, entryID:", "displayedEntryId"],
+    "BearyDiaryBookEntriesViewController.swift": ["installAccessibilityEntry(on: cell, entryID:", "currentEntry?.id"],
+    "BearyTagEntriesViewController.swift": ["installAccessibilityEntry(on: cell, entryID:", "hierarchySourceIsCurrent"],
+    "BearyFavoritesViewController.swift": ["installAccessibilityEntry(on: reused, entryID:", "installAccessibilityEntry(on: rowView, entryID:"],
+    "BearyArchivedViewController.swift": ["installAccessibilityEntry(on: reused, entryID:", "installAccessibilityEntry(on: rowView, entryID:"],
+    "BearySearchViewControllerRows.swift": ["installAccessibilityEntry(on: row, entryID:"],
+    "BearySearchViewControllerRender.swift": ["installAccessibilityEntry(on: row, entryID:"],
+    "BearyTrashViewControllerRender.swift": ["installAccessibilityEntry(on: existing, entryID:", "installAccessibilityEntry(on: rowView, entryID:"],
+}.items():
+    for hook in hooks:
+        assert hook in read(name), (name, hook)
+assert read("BearyTrashViewControllerRender.swift").count("installAccessibilityEntry(on: rowView, entryID:") == 2
+# Selection display-link remains only for the active mode; idle row
+# configuration/reuse and one-shot refresh do not add another tick source.
+assert "let link = CADisplayLink" in batch
+assert "refreshLink?.invalidate()" in deactivate
+print("batch AX lifecycle covers all seven hosts without idle polling")
 
 # 06-2: factory must set accessibilityLabel (explicit label, else placeholder).
 form = read("BearyFormField.swift")

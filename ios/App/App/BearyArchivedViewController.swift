@@ -428,11 +428,13 @@ final class BearyArchivedViewController: UIViewController {
                 }
                 unarchiveButtons.append(contentsOf: oldButtons.filter { $0.entry.id == entryId })
                 listStack.addArrangedSubview(reused)
+                batchSelect?.installAccessibilityEntry(on: reused, entryID: entryId)
                 continue
             }
             guard let rowView = makeRowView(entry: entry) else { continue }
             newRows.append(rowView)
             listStack.addArrangedSubview(rowView)
+            batchSelect?.installAccessibilityEntry(on: rowView, entryID: entryId)
         }
         let hasItems = !archivedEntries.isEmpty
         let emptyToggled = listStack.isHidden == hasItems

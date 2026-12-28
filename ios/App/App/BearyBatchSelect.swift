@@ -149,26 +149,15 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         gesture.delegate = self
         host.view.addGestureRecognizer(gesture)
         entryGesture = gesture
-        // 长按无障碍替代入口：自定义操作进多选。挂 host.view 不可达
-        // （非 accessibility element），改挂到可见行上，定时补挂新行。
-        // 消费者不只 VoiceOver：Switch Control 操作菜单、Voice Control
-        // 编号/名称叠加同样吃 accessibilityCustomActions，且两者都做不了
-        // 长按——补挂门须三者任一在跑。无条件每秒补挂会让普通触摸用户
-        // 也付可见行遍历与无障碍树失效的账，故保留门、只把门写全。
+        // Custom actions are available to all assistive input modes, not
+        // just those with a public running-state flag. Rows install them
+        // as they are configured/published; no idle timer or modality gate.
         refreshAccessibilityEntry()
-        accessibilityTimer?.invalidate()
-        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard UIAccessibility.isVoiceOverRunning
-                || UIAccessibility.isSwitchControlRunning
-                || UIAccessibility.isVoiceControlRunning else { return }
-            self?.refreshAccessibilityEntry()
-        }
     }
 
-    private var accessibilityTimer: Timer?
+    private var pendingAccessibilityRefresh = false
 
     deinit {
-        accessibilityTimer?.invalidate()
         refreshLink?.invalidate()
         // A departing controller may lose its weak slot before teardown.
         // An asynchronous cleanup must not release a replacement token.
@@ -202,6 +191,30 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         return result
     }
 
+    /// The row's physical lifecycle supplies its exact ID after configuration.
+    /// The action itself still validates visibility, source membership and
+    /// selection ownership at execution, including stale/reused rows.
+    func installAccessibilityEntry(on row: UIView, entryID: String?) {
+        guard !isActive, let entryID, !entryID.isEmpty else { return }
+        if let active = Self.activeSelector, active !== self,
+           active.visibleBindings.contains(where: { $0.row === row }) { return }
+        updateAccessibility([BearyBatchRowBinding.bind(row, entryID: entryID, owner: self)])
+    }
+
+    /// In-place table configuration can invalidate a binding without a new
+    /// willDisplay. Coalesce the actual invalidation(s) into one main turn.
+    /// No timer or scroll-frame polling; active rows use the existing link.
+    func scheduleAccessibilityEntryRefresh() {
+        guard !isActive, !pendingAccessibilityRefresh else { return }
+        pendingAccessibilityRefresh = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingAccessibilityRefresh = false
+            guard !self.isActive else { return }
+            self.refreshAccessibilityEntry()
+        }
+    }
+
     private func refreshAccessibilityEntry() {
         guard !isActive else {
             if ownsGlobalSelection { updateAccessibility(visibleBindings) }
@@ -209,7 +222,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         for (id, _, row) in config.visibleRows() {
             guard let row else { continue }
-            updateAccessibility([BearyBatchRowBinding.bind(row, entryID: id, owner: self)])
+            installAccessibilityEntry(on: row, entryID: id)
         }
     }
 
@@ -220,7 +233,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             guard let row = binding.row else { continue }
             let id = binding.entryID
             let picked = selected.contains(id)
-            let value = NSLocalizedString(picked ? "tag_picker.selected" : "tag_picker.unselected", comment: "")
+            let value = selecting ? NSLocalizedString(picked ? "tag_picker.selected" : "tag_picker.unselected", comment: "") : nil
             for element in activateElements(in: row) {
                 binding.update(element, name: name, selected: selecting ? picked : nil,
                                value: selecting ? value : nil) { [weak self, weak binding] in
@@ -362,6 +375,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             hideCheck(binding, exiting: true, animated: !replacing)
         }
         visibleBindings.removeAll()
+        // Restore the idle entry action after selection traits are restored,
+        // before a replacement selector can claim the same physical row.
+        refreshAccessibilityEntry()
         if !replacing, BearyMotion.animated(true), topBar.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
