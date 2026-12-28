@@ -362,15 +362,57 @@ extension BearyComposerViewController {
     /// 标签入口（2026-12-14 移到元信息行标签 chip）：弹标签选择器
     /// （可挑旧标签、可新建）；确定后记进 selectedTags 并刷新元信息行。
     @objc func didTapTagTool() {
-        BearyTagPicker.show(from: self, selected: selectedTags) { [weak self] tags in
-            guard let self = self, tags != self.selectedTags else { return }
-            // 选择器删掉的标签同步删正文 #token（点删一致，2026-12-15）。
-            let removed = self.selectedTags.filter { old in
-                !tags.contains { $0.lowercased() == old.lowercased() }
-            }
+        presentTagPicker(suggestion: nil)
+    }
+
+    private var acceptsTagEdit: Bool {
+        tagNamesOriginIsCurrent && !editOriginFrozen && !editDocumentCloseRequested
+            && !isPublishing && !writingToolsSessionActive && !applyingRemoteText
+            && textView.markedTextRange == nil && headlineField.markedTextRange == nil
+    }
+
+    private func presentTagPicker(suggestion: String?) {
+        guard acceptsTagEdit, presentedViewController == nil else { return }
+        let body = textView.textStorage.string
+        let generation = knownTagLoadGeneration
+        let presentation = realtimePresentation
+        let originalTags = selectedTags
+        let originalTokenKeys = hashTokenTagKeys
+        let beforeBlur = editorEditVersion
+        // A suggestion only appends its literal candidate. Blurring must not reconcile unrelated tokens.
+        presentingTagSuggestion = suggestion != nil
+        view.endEditing(false)
+        presentingTagSuggestion = false
+        let revision = suggestion == nil ? editorEditVersion : beforeBlur
+        let admission: () -> Bool = { [weak self] in
+            guard let self, self.acceptsTagEdit, self.realtimePresentation == presentation,
+                  self.editorEditVersion == revision else { return false }
+            guard let suggestion else { return true }
+            return self.knownTagLoadGeneration == generation && self.canIdentifyUnknownTag
+                && self.selectedTags == originalTags && self.hashTokenTagKeys == originalTokenKeys
+                && self.textView.textStorage.string.utf8.elementsEqual(body.utf8)
+                && !(self.knownTagNames + self.selectedTags).contains {
+                    BearyTagPath.key($0) == BearyTagPath.key(suggestion)
+                }
+        }
+        guard admission() else { return }
+        BearyTagPicker.show(from: self, selected: selectedTags, suggestion: suggestion,
+                            admission: admission) { [weak self] tags in
+            guard let self, admission(), tags != self.selectedTags else { return }
             let editVersion = self.editorEditVersion
-            self.removeHashTokens(forTags: removed)
-            self.selectedTags = tags
+            if let suggestion {
+                let expected = originalTags + [suggestion]
+                guard tags.elementsEqual(expected, by: { $0.utf8.elementsEqual($1.utf8) }) else { return }
+                self.hashTokenTagKeys.insert(BearyTagPath.key(suggestion))
+                self.selectedTags = expected
+            } else {
+                // Ordinary picker removals still delete their matching body tokens.
+                let removed = self.selectedTags.filter { old in
+                    !tags.contains { $0.lowercased() == old.lowercased() }
+                }
+                self.removeHashTokens(forTags: removed)
+                self.selectedTags = tags
+            }
             // A selection-only edit has no text delegate callback.
             if self.editorEditVersion == editVersion { self.editorEditVersion += 1 }
             self.scheduleDraftSave()
@@ -871,8 +913,18 @@ extension BearyComposerViewController {
         }
         locationMetaButton.isHidden = false
         // 标签 chip：无标签「添加标签」，有标签首枚 +N（多枚折叠，点开选择器看全）。
+        tagMetaButton.setAttributedTitle(nil, for: .normal)
         if let first = selectedTags.first {
             tagMetaButton.setTitle(selectedTags.count > 1 ? "\(first) +\(selectedTags.count - 1)" : first, for: .normal)
+            if let path = BearyTagPath.components(first) {
+                let label = NSMutableAttributedString(string: path.parent + " / ")
+                label.append(NSAttributedString(string: path.child, attributes: [
+                    .font: UIFont.preferredFont(forTextStyle: .headline),
+                    .foregroundColor: BearyColors.ink
+                ]))
+                label.append(NSAttributedString(string: selectedTags.count > 1 ? " +\(selectedTags.count - 1) ›" : " ›"))
+                tagMetaButton.setAttributedTitle(label, for: .normal)
+            }
             tagMetaButton.accessibilityLabel = selectedTags.joined(separator: "、")
         } else {
             tagMetaButton.setTitle(NSLocalizedString("timeline.composer.add_tag", comment: ""), for: .normal)
@@ -1681,13 +1733,15 @@ extension BearyComposerViewController {
     // MARK: - 打 # 浮最近标签（2026-12-15 Li 定）
 
     /// 浮条搭建：进 transientBarStack（工具栏上方浮层，与删图撤销条同栈），
-    /// 固定 44 高不跳高；chips 横滚，触控高 44。初始隐藏、不占位。
+    /// 已有标签横滚，触控高 44。新建建议独立成行，初始隐藏。
     func buildTagHashBar() {
         tagHashBar.backgroundColor = BearyColors.surface2
         tagHashBar.layer.cornerRadius = BearyCorners.single
         tagHashBar.layer.masksToBounds = true
         tagHashBar.translatesAutoresizingMaskIntoConstraints = false
-        tagHashBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true // 专家包 D 组 06-M01/M05：大字号下限长高
+        let minimumHeight = tagHashBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimumHeight.priority = UILayoutPriority(rawValue: 999)
+        minimumHeight.isActive = true
         tagHashScrollView.showsHorizontalScrollIndicator = false
         tagHashScrollView.translatesAutoresizingMaskIntoConstraints = false
         tagHashStackView.axis = .horizontal
@@ -1698,7 +1752,7 @@ extension BearyComposerViewController {
         tagHashScrollView.addSubview(tagHashStackView)
         NSLayoutConstraint.activate([
             tagHashScrollView.topAnchor.constraint(equalTo: tagHashBar.topAnchor),
-            tagHashScrollView.bottomAnchor.constraint(equalTo: tagHashBar.bottomAnchor),
+            tagHashScrollView.heightAnchor.constraint(equalToConstant: 44),
             tagHashScrollView.leadingAnchor.constraint(equalTo: tagHashBar.leadingAnchor, constant: BearySpace.md),
             tagHashScrollView.trailingAnchor.constraint(equalTo: tagHashBar.trailingAnchor, constant: -BearySpace.md),
             tagHashStackView.topAnchor.constraint(equalTo: tagHashScrollView.topAnchor),
@@ -1712,8 +1766,7 @@ extension BearyComposerViewController {
         buildMentionBar()
     }
 
-    /// 已知标签装载：本地可见日记（暗格/上锁不露名）按篇时间倒序，
-    /// 标签首现序即最近使用序；服务端历史（按篇数序）补在后面去重。
+    /// 已知标签只取本地可见日记，按首现序去重。云端未完整同步时不推断未知标签。
     /// 本地读盘走后台队列，回主线程合并，不挡编辑器打开。
     private var tagNamesOriginIsCurrent: Bool {
         editDocumentClearIsCurrent
@@ -1731,6 +1784,7 @@ extension BearyComposerViewController {
         knownTagLoading = false
         knownTagNames = []
         knownTagProof = nil
+        knownTagSourceComplete = false
         hideTagHashBar()
     }
 
@@ -1762,6 +1816,7 @@ extension BearyComposerViewController {
                       projection != nil, proof.current() else { return }
                 self.knownTagNames = names
                 self.knownTagProof = proof
+                self.knownTagSourceComplete = projection?.complete == true
                 if self.textView.isFirstResponder { self.updateTagHashBar() }
             }
         }
@@ -1770,8 +1825,7 @@ extension BearyComposerViewController {
     /// 正文变化入口（textViewDidChange 调）：拼音组合中冻结（不更新浮条、
     /// 不重算，选词空格不关条）；落字后更新浮条并派生 token 标签。
     func handleTagHashTextChange() {
-        guard textView.markedTextRange == nil else { return }
-        updateTagHashBar()
+        guard textView.markedTextRange == nil else { hideTagHashBar(); return }
         updateMentionBar()
         // 提交重算时机：光标前一字是空白/标点（刚打完定界），或正文里
         // 已无任何 #token（整 token 删掉）；其余只加不解绑，删半个字
@@ -1800,22 +1854,20 @@ extension BearyComposerViewController {
         if commit || !shrank {
             recomputeHashTokenTags(commit: commit)
         }
+        updateTagHashBar()
     }
 
     /// 浮条显隐与内容：光标在 #查询段内（# 在行首或空白后、段内无
-    /// 空白/标点、长 ≤20）且有已知标签才浮；过滤只删选项不重排，
+    /// 空白/标点、长 ≤20）。未知完整键提供显式新建，前缀匹配保持原序，
     /// 至多 5 枚。完整打出已有标签名即自动选上并收条（Li 定）。
     func updateTagHashBar() {
-        guard tagNamesOriginIsCurrent, let query = currentTagHashQuery() else {
+        guard acceptsTagEdit, textView.isFirstResponder, let query = currentTagHashQuery() else {
             hideTagHashBar()
             return
         }
         if knownTagProof?.current() != true { loadKnownTagNames() }
         let names = currentKnownTagNames
-        guard !names.isEmpty else {
-            hideTagHashBar()
-            return
-        }
+        clearTagCreationRow()
         let q = query.text.lowercased()
         if !q.isEmpty, names.contains(where: { $0.lowercased() == q }) {
             hideTagHashBar()
@@ -1824,7 +1876,12 @@ extension BearyComposerViewController {
         let matches = names
             .filter { q.isEmpty || $0.lowercased().hasPrefix(q) }
             .prefix(5)
+        let unknown = unknownTagAtCaret()
         guard !matches.isEmpty else {
+            if let candidate = unknown {
+                showTagCreationRow(candidate, range: query.range)
+                return
+            }
             hideTagHashBar()
             return
         }
@@ -1846,13 +1903,95 @@ extension BearyComposerViewController {
             chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             tagHashStackView.addArrangedSubview(chip)
         }
-        if tagHashBar.isHidden {
+        if let unknown {
+            showTagCreationRow(unknown, range: query.range, keepingMatches: true)
+        } else if tagHashBar.isHidden {
             tagHashBar.isHidden = false
             refreshTransientBarContainer()
         }
     }
 
+    private var canIdentifyUnknownTag: Bool {
+        guard acceptsTagEdit, knownTagProof?.current() == true, !knownTagLoading else { return false }
+        guard let uid = SessionManager.shared.currentUser?.id else { return true }
+        return knownTagSourceComplete || !BearySyncRouter.allowsBearyServerSync(accountId: uid)
+    }
+
+    private func unknownTagAtCaret() -> String? {
+        BearyTagPath.creationQuery(body: textView.textStorage.string, selection: textView.selectedRange,
+                                   marked: textView.markedTextRange != nil, authoritative: canIdentifyUnknownTag,
+                                   known: knownTagNames, selected: selectedTags)
+    }
+
+    private func clearTagCreationRow() {
+        guard let row = tagCreationRow else { return }
+        row.removeFromSuperview()
+        tagCreationRow = nil
+        tagHashScrollView.isHidden = false
+        tagHashBar.backgroundColor = BearyColors.surface2
+    }
+
+    private func showTagCreationRow(_ candidate: String, range: NSRange, keepingMatches: Bool = false) {
+        let path = BearyTagPath.components(candidate)
+        let name = UILabel()
+        name.text = "#" + (path.map { $0.parent + " / " + $0.child } ?? candidate)
+        name.font = UIFont.preferredFont(forTextStyle: .headline)
+        name.textColor = BearyColors.ink
+        name.lineBreakMode = .byTruncatingMiddle
+        let hint = UILabel()
+        hint.text = NSLocalizedString("tag.not_created", comment: "")
+        hint.font = BearyDynamicType.secondaryFont()
+        hint.textColor = BearyColors.gray
+        for label in [name, hint] { label.adjustsFontForContentSizeCategory = true }
+        let labels = UIStackView(arrangedSubviews: [name, hint])
+        labels.axis = .vertical
+        let button = BearyHit44Button(type: .system)
+        let action = NSLocalizedString(path == nil ? "tag.create" : "tag.create_child", comment: "")
+        button.setTitle("＋ " + action, for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = UIFont.preferredFont(forTextStyle: .headline)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.accessibilityLabel = action + " " + candidate
+        button.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 751), for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [labels, button])
+        row.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        row.alignment = .center
+        row.isLayoutMarginsRelativeArrangement = true
+        row.layoutMargins = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        row.spacing = BearySpace.sm
+        row.backgroundColor = BearyColors.sheetBackground
+        row.layer.cornerRadius = BearyCorners.single - 1
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let revision = editorEditVersion
+        let generation = knownTagLoadGeneration
+        let presentation = realtimePresentation
+        button.addAction(UIAction { [weak self, weak row] _ in
+            guard let self, let row, row === self.tagCreationRow, self.textView.isFirstResponder,
+                  self.editorEditVersion == revision, self.knownTagLoadGeneration == generation,
+                  self.realtimePresentation == presentation, self.currentTagHashQuery()?.range == range,
+                  self.unknownTagAtCaret()?.utf8.elementsEqual(candidate.utf8) == true else { return }
+            self.hideTagHashBar()
+            self.presentTagPicker(suggestion: candidate)
+        }, for: .touchUpInside)
+        tagHashQueryRange = range
+        tagCreationRow = row
+        tagHashScrollView.isHidden = !keepingMatches
+        tagHashBar.backgroundColor = keepingMatches ? BearyColors.surface2 : BearyColors.line
+        tagHashBar.addSubview(row)
+        tagHashBar.isHidden = false
+        NSLayoutConstraint.activate([
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            row.leadingAnchor.constraint(equalTo: tagHashBar.leadingAnchor, constant: 1),
+            row.trailingAnchor.constraint(equalTo: tagHashBar.trailingAnchor, constant: -1),
+            row.topAnchor.constraint(equalTo: tagHashBar.topAnchor, constant: keepingMatches ? 45 : 1),
+            row.bottomAnchor.constraint(equalTo: tagHashBar.bottomAnchor, constant: -1)
+        ])
+        refreshTransientBarContainer()
+    }
+
     func hideTagHashBar() {
+        clearTagCreationRow()
         tagHashQueryRange = nil
         guard !tagHashBar.isHidden else { return }
         tagHashBar.isHidden = true
@@ -1865,6 +2004,7 @@ extension BearyComposerViewController {
     @objc func didTapTagHashChip(_ sender: UIButton) {
         let names = currentKnownTagNames
         guard textView.markedTextRange == nil,
+              !tagHashScrollView.isHidden, sender.superview === tagHashStackView,
               names.indices.contains(sender.tag),
               let range = tagHashQueryRange,
               currentTagHashQuery()?.range == range else { return }
@@ -1886,7 +2026,7 @@ extension BearyComposerViewController {
     /// 的点按路径选中，返回 true 表示回车已消费（不插换行）；
     /// 组词中／浮条关着返回 false，回车照常。
     func handleTagHashReturnKey() -> Bool {
-        guard textView.markedTextRange == nil, !tagHashBar.isHidden,
+        guard !tagHashScrollView.isHidden, textView.markedTextRange == nil, !tagHashBar.isHidden,
               let first = tagHashStackView.arrangedSubviews.first as? UIButton else {
             return false
         }
@@ -1976,7 +2116,7 @@ extension BearyComposerViewController {
         self.textView.fusion.cancel()
         if textView.markedTextRange != nil { textView.unmarkText() }
         hideTagHashBar()
-        recomputeHashTokenTags(commit: true)
+        if !presentingTagSuggestion { recomputeHashTokenTags(commit: true) }
     }
 }
 

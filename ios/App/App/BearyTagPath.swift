@@ -25,6 +25,37 @@ enum BearyTagPath {
         return raw.contains("/") || raw.contains("／") ? components(raw) != nil : true
     }
 
+    static func acceptsParent(_ name: String) -> Bool {
+        validSegment(name) && name.count + 2 <= maximumLength
+    }
+
+    static func childPath(parent: String, input: String) -> String? {
+        let child = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = parent + "/" + child
+        return components(path) == nil ? nil : path
+    }
+
+    /// Suggest only the entire committed run, never the prefix before a moved caret.
+    static func creationQuery(body: String, selection: NSRange, marked: Bool, authoritative: Bool,
+                              known: [String], selected: [String]) -> String? {
+        guard authoritative, !marked, let query = editingQuery(body: body, selection: selection),
+              acceptsNew(query.text), let range = Range(query.range, in: body) else { return nil }
+        if range.upperBound < body.endIndex {
+            let next = body[range.upperBound]
+            guard next.isWhitespace || (next != "/" && next != "／" && next != "_" && next != "-"
+                && String(next).rangeOfCharacter(from: .punctuationCharacters) != nil) else { return nil }
+        }
+        let candidate = key(query.text)
+        guard !known.contains(where: { key($0) == candidate }),
+              !selected.contains(where: { key($0) == candidate }) else { return nil }
+        return query.text
+    }
+
+    /// A staged key must not prove its own prior existence at confirmation.
+    static func permitsCreation(existing: Set<String>, pending: Set<String>, limit: Int) -> Bool {
+        pending.isSubset(of: existing) || existing.union(pending).count <= limit
+    }
+
     static func matches(_ raw: String, query: String, includeDescendants: Bool) -> Bool {
         if key(raw) == key(query) { return true }
         guard includeDescendants, !query.contains("/"), !query.contains("／"),
