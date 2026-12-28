@@ -5,6 +5,112 @@ import LocalAuthentication
 // Hostless. No application singleton, credentials, files or policy evaluations.
 final class BearyAppLockSceneTests: XCTestCase {
     @MainActor
+    func testInstalledShieldRequiresTopmostFullModalCoverageOfThisWindow() {
+        let frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
+        let window = UIWindow(frame: frame)
+        let other = UIWindow(frame: frame)
+        let shield = BearyAppLockScene.shield(on: window)
+        @MainActor func covered() -> Bool { BearyAppLockScene.hasInstalledShield(on: window) }
+        XCTAssertTrue(covered())
+        XCTAssertFalse(BearyAppLockScene.hasInstalledShield(on: other))
+        let overlay = UIView(frame: frame)
+        window.addSubview(overlay)
+        XCTAssertFalse(covered())
+        XCTAssertTrue(window.subviews.last === overlay)
+        overlay.removeFromSuperview()
+        shield.isHidden = true
+        XCTAssertFalse(covered())
+        shield.isHidden = false
+        shield.alpha = 0.98
+        XCTAssertFalse(covered())
+        shield.alpha = 1
+        shield.frame = frame.insetBy(dx: 1, dy: 0)
+        XCTAssertFalse(covered())
+        shield.frame = frame
+        shield.isUserInteractionEnabled = false
+        XCTAssertFalse(covered())
+        shield.isUserInteractionEnabled = true
+        shield.accessibilityViewIsModal = false
+        XCTAssertFalse(covered())
+        shield.accessibilityViewIsModal = true
+        XCTAssertTrue(covered())
+        shield.removeFromSuperview()
+        XCTAssertFalse(covered())
+    }
+
+    @MainActor
+    func testBeforeUncoverOnlyUnderOriginalTopmostShieldAfterLockResolution() {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        state.connect(UUID(), to: window)
+        let shield = BearyAppLockScene.shield(on: window)
+        var order: [String] = []
+        #if DEBUG
+        var removals = 0
+        #endif
+        state.enterForeground(on: window) {
+            order.append("lock")
+        } beforeUncover: {
+            XCTAssertTrue(window.subviews.last === shield)
+            XCTAssertTrue(BearyAppLockScene.hasInstalledShield(on: window))
+            order.append("geometry")
+            #if DEBUG
+            BearyAppLockScene.observeReviewUncover(on: window, shield: shield) { [weak shield] in
+                XCTAssertNil(shield?.superview)
+                XCTAssertEqual(order, ["lock", "geometry"])
+                removals += 1
+            }
+            #endif
+        }
+        XCTAssertNil(shield.superview)
+        state.enterForeground(on: window) {
+            order.append("active")
+        } beforeUncover: { XCTFail("already uncovered") }
+        XCTAssertEqual(order, ["lock", "geometry", "active"])
+        #if DEBUG
+        XCTAssertEqual(removals, 1)
+        #endif
+
+        let covered = BearyAppLockScene.shield(on: window)
+        let overlay = UIView(frame: window.bounds)
+        state.enterForeground(on: window) {
+            _ = state.cover(nil, on: window) { overlay }
+        } beforeUncover: { XCTFail("lock owns the window") }
+        XCTAssertNil(covered.superview)
+        XCTAssertTrue(window.subviews.last === overlay)
+    }
+
+    @MainActor
+    func testBeforeUncoverCannotRemoveReplacementShieldOrCrossConnections() {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let a = UIWindow(frame: CGRect(x: 0, y: 0, width: 768, height: 1024))
+        let b = UIWindow(frame: a.bounds)
+        state.connect(UUID(), to: a)
+        let original = BearyAppLockScene.shield(on: a)
+        state.enterForeground(on: a) {
+            original.removeFromSuperview()
+            BearyAppLockScene.shield(on: a)
+        } beforeUncover: { XCTFail("replacement shield") }
+        XCTAssertTrue(BearyAppLockScene.hasInstalledShield(on: a))
+        let replacement = a.subviews.last
+        state.enterForeground(on: a) {
+            state.connect(UUID(), to: a)
+        } beforeUncover: { XCTFail("reconnected during resolution") }
+        XCTAssertTrue(a.subviews.last === replacement)
+        let other = BearyAppLockScene.shield(on: b)
+        state.enterForeground(on: a, resolveLock: {}) {
+            state.connect(UUID(), to: b)
+        }
+        XCTAssertTrue(state.window === b)
+        XCTAssertTrue(a.subviews.last === replacement)
+        XCTAssertTrue(b.subviews.last === other)
+        state.enterForeground(on: b, resolveLock: {}) {
+            state.connect(UUID(), to: b)
+        }
+        XCTAssertTrue(b.subviews.last === other)
+    }
+
+    @MainActor
     func testWarmReplacementKeepsBothWindowsCoveredAndRejectsLateReply() throws {
         let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
         let a = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
@@ -211,6 +317,39 @@ final class BearyAppLockManagerTests: XCTestCase {
         XCTAssertFalse(manager.isColdLocked)
         XCTAssertNil(manager.widgetRedactAfterMs)
         return manager
+    }
+
+    @MainActor
+    func testManagerCoversForegroundAndActiveOnlyWithoutDoubleUncover() {
+        let fx = SyntheticLockEffects()
+        fx.enabled = false
+        let manager = BearyAppLockManager(effects: fx, now: { fx.now })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        var current = true
+        manager.connect(UUID(), to: window) { current }
+        var calls = 0
+        manager.activate(on: window) { XCTFail("cold start without shield") }
+        manager.resign(on: window)
+        BearyAppLockScene.shield(on: window)
+        manager.noteEnteredBackground(on: window)
+        manager.enterForeground(on: window) {
+            XCTAssertTrue(BearyAppLockScene.hasInstalledShield(on: window))
+            calls += 1
+        }
+        manager.activate(on: window) { XCTFail("already uncovered") }
+        XCTAssertEqual(calls, 1)
+        manager.resign(on: window)
+        BearyAppLockScene.shield(on: window)
+        manager.activate(on: window) {
+            XCTAssertTrue(BearyAppLockScene.hasInstalledShield(on: window))
+            calls += 1
+        }
+        XCTAssertEqual(calls, 2)
+        XCTAssertFalse(BearyAppLockScene.hasInstalledShield(on: window))
+        BearyAppLockScene.shield(on: window)
+        current = false
+        manager.activate(on: window) { XCTFail("stale scene observation") }
+        XCTAssertTrue(BearyAppLockScene.hasInstalledShield(on: window))
     }
 
     @MainActor

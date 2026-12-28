@@ -52,6 +52,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     var ownsHandoffRoute: Bool { isCurrentSceneObservation(sceneObservationGeneration) }
+    var reviewConnection: UUID? { ownsHandoffRoute ? sceneConnection : nil }
 
     private func mayConsumeSceneRequest(coldStart: Bool) -> Bool {
         guard isCurrentSceneObservation(sceneObservationGeneration) else { return false }
@@ -440,10 +441,22 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyLocalNotifications.shared.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
     }
 
+    private func drainReviewBeforeUncover(on window: UIWindow, scene: UIScene, generation: UInt64) {
+        guard self.window === window, observedScene === scene, window.windowScene === scene,
+              isCurrentSceneObservation(generation), let connection = sceneConnection,
+              let chrome = window.rootViewController as? BearyChromeViewController,
+              chrome.currentPage == .me else { return }
+        chrome.profileVC?.drainReviewBeforeUncover(on: window, connection: connection)
+    }
+
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
-        if let window { BearyAppLockManager.shared.activate(on: window) }
+        if let window {
+            BearyAppLockManager.shared.activate(on: window) { [generation = sceneObservationGeneration] in
+                self.drainReviewBeforeUncover(on: window, scene: scene, generation: generation)
+            }
+        }
         BearyAppLog.event("app foreground")
         // 天气预取（2026-12-23 Li 定）：启动／回前台后台取好进缓存，
         // 进编辑器立刻显示不等网络；开关与节流在 BearyWeatherPrefetch。
@@ -619,7 +632,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             UIApplication.shared.applicationIconBadgeNumber = 0
         }
         // 先确认本窗锁屏或免验，再撤本窗遮罩。仅失活的路径由 active 补位。
-        if let window { BearyAppLockManager.shared.enterForeground(on: window) }
+        if let window {
+            BearyAppLockManager.shared.enterForeground(on: window) { [generation = sceneObservationGeneration] in
+                self.drainReviewBeforeUncover(on: window, scene: scene, generation: generation)
+            }
+        }
         BearySyncPreferences.cancelLegacyStaleReminder()
         // 回前台不自动同步（2026-12-21 Li 定）：从别的 App 切回来
         // 不再整轮重跑，待同步篇数留在同步条上，用户下拉手动同步

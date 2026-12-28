@@ -37,9 +37,6 @@ extension BearyProfileViewController {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(withdrawReviewLeaves),
                                                 name: UIApplication.willResignActiveNotification, object: nil)
-        for name in [UIApplication.didBecomeActiveNotification, .bearyPeopleExposureDidChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(reconcileReviewLeaves), name: name, object: nil)
-        }
     }
 
     @objc private func flipPastYear(_ swipe: UISwipeGestureRecognizer) {
@@ -131,10 +128,11 @@ extension BearyProfileViewController {
         }
     }
 
-    @objc func reconcileReviewLeaves() {
+    // Exposure and activation share the page's footer pass. Photo completion still owns its pass.
+    func reconcileReviewLeaves(layout: Bool = true) {
+        defer { if layout { refreshFooter() } }
         guard let live = liveLeafExposure else {
             withdrawReviewLeaves()
-            refreshFooter()
             return
         }
         if reviewLeafScope != nil && reviewLeafScope != live.scope { withdrawReviewLeaves() }
@@ -142,7 +140,6 @@ extension BearyProfileViewController {
         if (modulesCorpusComplete || modulesCorpusPartial) && !showingCachedStats {
             renderRandom(visible: BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile))
         }
-        refreshFooter()
     }
 
     private func clearLeafPrint(_ button: ProfilePhotoButton) {

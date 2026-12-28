@@ -80,6 +80,15 @@ enum BearyScreenshotSeed {
         ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed")
     }
 
+    static var isReviewForegroundProbe: Bool {
+        #if targetEnvironment(simulator)
+        return requestedPage == .timeline && isSeedEnabled
+            && ProcessInfo.processInfo.arguments.contains("-BearyReviewForegroundProbe")
+        #else
+        return false
+        #endif
+    }
+
     // Only the synthetic timeline gesture probe gets extra identifiers on
     // the existing controls. No accessibility role or presentation changes.
     static var isSheetModalityProbe: Bool {
@@ -135,6 +144,13 @@ enum BearyScreenshotSeed {
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
     static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
+        if isReviewForegroundProbe {
+            BearyImportOnboarding.markSeen()
+            if ProcessInfo.processInfo.arguments.contains("-BearyReviewMaskOff") {
+                // Registration domain only, on a fresh simulator. Never override a saved setting.
+                UserDefaults.standard.register(defaults: [BearyAppLockSettings.maskDefaultsKey: false])
+            }
+        }
         // This probe starts with an already-onboarded, synthetic diary.
         // Prepare before Chrome captures launch eligibility; otherwise the
         // full-screen first-run plant flow covers the timeline under test.
@@ -396,6 +412,14 @@ enum BearyScreenshotSeed {
         editor.textView.accessibilityIdentifier = "paper.expired"
     }
 
+    @MainActor static func retireReviewSeedTicketIfRequested() -> Bool {
+        guard isReviewForegroundProbe, ProcessInfo.processInfo.arguments.contains("-BearyReviewClearTicket"),
+              SessionManager.shared.currentUser?.id == seedUserId,
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
+        paperRetireTicket()
+        return !BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+    }
+
     @MainActor private static func paperRetireTicket() {
         guard SessionManager.shared.currentUser?.id == seedUserId,
               UserDefaults.standard.object(forKey: BearyLocalClearDurableState.inflightKey) == nil,
@@ -478,6 +502,15 @@ enum BearyScreenshotSeed {
         e2.isPublic = true
         e2.visibility = "public"
         e2.tzName = "Asia/Shanghai"
+        if isReviewForegroundProbe {
+            // The verified week needs two readable rows in the local seed bucket, even at midnight.
+            e1.isMine = true
+            e2.isMine = true
+            e1.createdAt = now
+            e2.createdAt = now
+            e1.tzName = TimeZone.current.identifier
+            e2.tzName = TimeZone.current.identifier
+        }
         var e3 = Entry()
         e3.id = "seed-entry-3"
         e3.authorId = seedUserId

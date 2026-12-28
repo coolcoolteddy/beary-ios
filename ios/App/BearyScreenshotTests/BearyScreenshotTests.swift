@@ -887,6 +887,249 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(timeline.isSelected == false && review.isSelected, "点回顾后应选中回顾")
     }
 
+    #if targetEnvironment(simulator)
+    // Disposable offline simulator only. Exercise the existing developer setting
+    // and normal SceneDelegate installation. Never add a shield from the test.
+    func testReviewForegroundUncovered() throws {
+        try checkReviewForeground(covered: false, cycles: 1)
+    }
+
+    func testReviewForegroundCovered() throws {
+        try checkReviewForeground(covered: true, cycles: 1)
+    }
+
+    func testReviewForegroundRapidReturn() throws {
+        try checkReviewForeground(covered: false, cycles: 2)
+    }
+
+    func testReviewForegroundMaskDisabled() throws {
+        try checkReviewForeground(covered: true, cycles: 1, maskOff: true)
+    }
+
+    func testReviewForegroundDaySheet() throws {
+        try checkReviewForeground(covered: true, cycles: 1, sheet: true)
+    }
+
+    func testReviewForegroundClearTicket() throws {
+        try checkReviewForeground(covered: true, cycles: 1, clear: true)
+    }
+
+    private struct ReviewCounters {
+        let uncovers, drains, activeFirst, clears: Int
+        let resigns, activations, events, deferrals, footers, layouts, inactiveLayouts, failures, generation, shields: Int
+
+        init?(_ value: Any?) {
+            guard let text = value as? String else { return nil }
+            let n = text.split(separator: ",").compactMap { Int($0) }
+            guard n.count == 14 else { return nil }
+            shields = n[9]
+            (uncovers, drains, activeFirst, clears) = (n[10], n[11], n[12], n[13])
+            (resigns, activations, events, deferrals) = (n[0], n[1], n[2], n[3])
+            (footers, layouts, inactiveLayouts, failures, generation) = (n[4], n[5], n[6], n[7], n[8])
+        }
+    }
+
+    func testReviewForegroundNearBottom() throws {
+        try checkReviewViewport(reverse: false)
+    }
+
+    func testReviewForegroundRapidReverse() throws {
+        try checkReviewViewport(reverse: true)
+    }
+
+    // Geometry is in tenths of a point. Keep the raw range even when withdrawal shrinks it.
+    private struct ReviewViewport: Equatable {
+        let y, offset, lower, upper, kind: Int
+        let bounds: [Int]
+        let idle, visible: Bool
+
+        init?(_ value: String) {
+            let n = value.split(separator: ",").compactMap { Int($0) }
+            guard n.count == 11 else { return nil }
+            kind = n[10]
+            (y, offset, lower, upper) = (n[0], n[1], n[2], n[3])
+            bounds = Array(n[4...7])
+            idle = n[8] == 1
+            visible = n[9] == 1
+        }
+    }
+
+    private func checkReviewViewport(reverse: Bool) throws {
+        let app = launch(page: "timeline", seeded: true, ax3: true, extraArgs: [
+            "-BearyReviewForegroundProbe", "-BearyReviewViewportProbe",
+            "-beary_developer_mode_enabled", "YES", "-beary_developer_mode_plus_override_mode", "forceOn"
+        ])
+        XCTAssertTrue(textContaining(app, "截图测试·时间线").waitForExistence(timeout: 60))
+        let review = app.buttons["回顾"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        review.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let scroll = app.scrollViews["beary.review.viewport"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+        typealias Reading = (counts: ReviewCounters, live: ReviewViewport, fields: [String])
+        func settled(_ generation: Int) throws -> Reading {
+            let deadline = Date().addingTimeInterval(30)
+            var previous: ReviewViewport?
+            var latest: [String] = []
+            repeat {
+                if let value = scroll.value as? String {
+                    latest = value.components(separatedBy: "|")
+                    if latest.count == 5, let counts = ReviewCounters(latest[0]), counts.generation >= generation,
+                       let live = ReviewViewport(latest[1]), live.idle {
+                        if live == previous { return (counts, live, latest) }
+                        previous = live
+                    } else {
+                        previous = nil
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.15)
+            } while Date() < deadline
+            let missing: Reading? = nil
+            return try XCTUnwrap(missing, "HOLD: no stable current proof and anchor. \(latest)")
+        }
+
+        var start = try settled(0)
+        XCTAssertTrue(review.isSelected)
+        for _ in 0..<5 where start.live.upper - start.live.offset > 10 {
+            scroll.swipeUp(velocity: .fast)
+            start = try settled(start.counts.generation)
+        }
+        let bottom = start.live
+        XCTAssertGreaterThanOrEqual(bottom.upper - bottom.lower, 1000, "HOLD: need at least 100 pt of real scroll range")
+        XCTAssertLessThanOrEqual(abs(bottom.upper - bottom.offset), 10)
+        if reverse {
+            let center = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            let distance = min(90, CGFloat(bottom.upper - bottom.lower) / 30)
+            let lower = center.withOffset(CGVector(dx: 0, dy: distance))
+            // Make room for an actual upward drag, then immediately reverse direction.
+            center.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .fast, thenHoldForDuration: 0.2)
+            let backedOff = try settled(start.counts.generation)
+            XCTAssertGreaterThan(bottom.offset - backedOff.live.offset, 100)
+            lower.press(forDuration: 0.05, thenDragTo: center, withVelocity: .fast, thenHoldForDuration: 0)
+            center.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .fast, thenHoldForDuration: 0.2)
+            start = try settled(start.counts.generation)
+            XCTAssertGreaterThan(bottom.offset - start.live.offset, 100)
+            XCTAssertGreaterThan(start.live.offset - start.live.lower, (bottom.upper - bottom.lower) / 2)
+        }
+        XCTAssertTrue(start.live.visible)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        let result = try settled(start.counts.generation + 1)
+        let trace = XCTAttachment(string: [start.fields, result.fields].map { $0.joined(separator: "|") }.joined(separator: "\n"))
+        trace.name = "Review viewport before and after"
+        trace.lifetime = .keepAlways
+        add(trace)
+        let a = start.counts, b = result.counts
+        XCTAssertEqual(b.resigns - a.resigns, 1)
+        XCTAssertEqual(b.activations - a.activations, 1)
+        XCTAssertGreaterThan(b.shields, a.shields)
+        XCTAssertGreaterThan(b.deferrals, a.deferrals)
+        XCTAssertEqual(b.uncovers - a.uncovers, 1)
+        XCTAssertEqual(b.drains - a.drains, 1)
+        XCTAssertEqual(b.inactiveLayouts, a.inactiveLayouts)
+        XCTAssertEqual(b.failures, 0, "Old controls or accessibility survived withdrawal")
+        let before = try XCTUnwrap(ReviewViewport(result.fields[2]), "Missing original anchor")
+        let drain = try XCTUnwrap(ReviewViewport(result.fields[3]), "Missing shielded drain")
+        let removal = try XCTUnwrap(ReviewViewport(result.fields[4]), "Missing actual removal")
+        for sample in [start.live, before, drain, removal, result.live] {
+            XCTAssertTrue(sample.visible && sample.idle)
+            XCTAssertEqual(sample.kind, before.kind)
+            XCTAssertEqual(sample.bounds, before.bounds)
+            XCTAssertGreaterThanOrEqual(sample.offset, sample.lower - 10)
+            XCTAssertLessThanOrEqual(sample.offset, sample.upper + 10)
+            XCTAssertLessThanOrEqual(abs(sample.y - before.y), 10, "Surviving module moved more than 1 pt")
+        }
+        func sameScroll(_ lhs: ReviewViewport, _ rhs: ReviewViewport) {
+            XCTAssertLessThanOrEqual(abs(lhs.offset - rhs.offset), 10)
+            XCTAssertLessThanOrEqual(abs(lhs.lower - rhs.lower), 10)
+            XCTAssertLessThanOrEqual(abs(lhs.upper - rhs.upper), 10)
+        }
+        sameScroll(start.live, before)
+        sameScroll(drain, removal)
+        sameScroll(before, result.live)
+    }
+
+    private func checkReviewForeground(covered: Bool, cycles: Int, maskOff: Bool = false,
+                                       sheet: Bool = false, clear: Bool = false) throws {
+        var args = [
+            "-BearyReviewForegroundProbe", "-beary_developer_mode_enabled", "YES",
+            "-beary_developer_mode_plus_override_mode", covered ? "forceOn" : "forceOff"
+        ]
+        if maskOff { args.append("-BearyReviewMaskOff") }
+        if clear { args.append("-BearyReviewClearTicket") }
+        let app = launch(page: "timeline", seeded: true, extraArgs: args)
+        XCTAssertTrue(textContaining(app, "截图测试·时间线").waitForExistence(timeout: 60))
+        let review = app.buttons["回顾"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        review.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let title = app.descendants(matching: .any).matching(identifier: "beary.review.foreground").firstMatch
+        func currentWeek(minimumGeneration: Int) throws -> ReviewCounters {
+            let deadline = Date().addingTimeInterval(30)
+            var latest: ReviewCounters?
+            repeat {
+                if title.exists, let counters = ReviewCounters(title.value) {
+                    latest = counters
+                    if counters.generation >= minimumGeneration { return counters }
+                }
+                Thread.sleep(forTimeInterval: 0.15)
+            } while Date() < deadline
+            let result = try XCTUnwrap(latest, "Review title probe missing")
+            XCTAssertGreaterThanOrEqual(result.generation, minimumGeneration, "No current, visible week")
+            return result
+        }
+        let before = try currentWeek(minimumGeneration: 0)
+        XCTAssertTrue(review.isSelected)
+        XCTAssertGreaterThan(before.layouts, 0)
+        let dayRows = app.tables.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "截图测试·标签日记"))
+        if sheet {
+            let more = app.buttons["beary.review.more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 10))
+            more.tap()
+            XCTAssertTrue(dayRows.firstMatch.waitForExistence(timeout: 10))
+        }
+        for _ in 0..<cycles {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10)
+                          || app.state == .runningBackgroundSuspended)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        }
+        let after = try currentWeek(minimumGeneration: before.generation + cycles)
+        XCTAssertEqual(after.resigns - before.resigns, cycles)
+        XCTAssertEqual(after.activations - before.activations, cycles)
+        XCTAssertGreaterThanOrEqual(after.events - before.events, cycles)
+        XCTAssertEqual(after.failures, 0, "Sensitive controls or accessibility survived withdrawal")
+        XCTAssertGreaterThan(after.footers, before.footers)
+        XCTAssertGreaterThan(after.layouts, before.layouts)
+        XCTAssertEqual(after.clears - before.clears, clear ? 1 : 0)
+        if sheet { XCTAssertFalse(dayRows.firstMatch.exists) }
+        let masked = covered && !maskOff
+        XCTAssertEqual(after.uncovers - before.uncovers, masked ? cycles : 0)
+        let deferred = after.deferrals - before.deferrals
+        let drained = after.drains - before.drains
+        let activeFirst = after.activeFirst - before.activeFirst
+        if !masked { XCTAssertEqual(after.shields, before.shields) }
+        if !masked || sheet || clear { XCTAssertEqual(deferred, 0) }
+        if deferred == 0 {
+            // Includes scene-first removal. Every subsequent inactive event must fall back.
+            XCTAssertEqual(drained, 0)
+            XCTAssertEqual(activeFirst, 0)
+            XCTAssertGreaterThanOrEqual(after.inactiveLayouts - before.inactiveLayouts, after.events - before.events)
+        } else {
+            XCTAssertGreaterThan(after.shields, before.shields)
+            XCTAssertEqual(drained + activeFirst, cycles)
+            XCTAssertEqual(after.inactiveLayouts, before.inactiveLayouts)
+        }
+        if masked && !sheet && !clear {
+            XCTAssertGreaterThan(deferred, 0, "HOLD until the real shield overlaps invalidation")
+            XCTAssertEqual(drained, cycles, "HOLD until withdrawal layout completes under the original shield")
+        }
+        app.swipeUp()
+        XCTAssertTrue(review.isSelected)
+    }
+    #endif
+
     /// 核心流程冒烟（专家审计 15 主要 2）：新建写字→保存→
     /// 时间线出现。种子离线会话本地保存，不碰后端；其余两条
     /// （编辑保存、删进回收站恢复）待本条在截图 workflow 跑稳

@@ -67,6 +67,9 @@ extension BearyProfileViewController {
         // 行内子视图仍走上面一次激活的约束（按行 bounds 排布）。
         mapEntryRow.translatesAutoresizingMaskIntoConstraints = true
         layoutModuleLayer(photosView: photosView, footerWidth: footerWidth)
+        #if DEBUG
+        reviewForegroundProbe?.footers += 1
+        #endif
         // 审计-个人页设置：照片墙首次出现补与空态同款 0.26s 淡入（只淡照片区
         // 本身，不整层淡入；缓存视图复用时签名不变不重播；模块组淡入已由
         // renderModules 容器落终值、内卡淡入为唯一一层，本处不重复加）。
@@ -116,8 +119,11 @@ extension BearyProfileViewController {
     /// 本人页的模块组／照片区／地图行改装进模块层，与脚部同几何
     /// （模块宽、16 间隔、入口行 12＋48、状态脚部不进模块层）；
     /// 地图行内约束已由 refreshFooter 在本轮先行激活。
-    func layoutModuleLayer(photosView: UIView?, footerWidth: CGFloat) {
+    func layoutModuleLayer(photosView: UIView?, footerWidth: CGFloat, withdrawalOnly: Bool = false) {
         guard footerWidth > 0 else { return }
+        #if DEBUG
+        defer { reviewForegroundProbe?.didLayout(withdrawalOnly: withdrawalOnly) }
+        #endif
         // 模块约束先关掉再重建（与脚部同款，免得残留）。
         modulesFooterTopConstraint?.isActive = false
         modulesFooterLeadingConstraint?.isActive = false
@@ -130,7 +136,7 @@ extension BearyProfileViewController {
         var retainedViews: [UIView] = []
         func retain(_ child: UIView) {
             retainedViews.append(child)
-            if child.superview !== moduleContentView {
+            if !withdrawalOnly, child.superview !== moduleContentView {
                 moduleContentView.addSubview(child)
             }
         }
@@ -166,7 +172,7 @@ extension BearyProfileViewController {
         ])
         reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: columnWidth, height: titleHeight)
         totalHeight += BearySpace.sm + titleHeight + BearySpace.xxxl
-        if !modulesEmptyStateView.isTargetHidden {
+        if !modulesEmptyStateView.isTargetHidden, !withdrawalOnly || modulesEmptyStateView.superview === moduleContentView {
             // 整页空态：标题下预留区只放空态（坐上三分之一），照片墙与地图行不进页。
             let emptyHeight: CGFloat = 320
             retain(modulesEmptyStateView)
@@ -191,7 +197,7 @@ extension BearyProfileViewController {
             removeObsoleteViews()
             return
         }
-        if !reviewMoment.isHidden {
+        if !withdrawalOnly, !reviewMoment.isHidden {
             retain(reviewMoment)
             let weekWidth = min(footerWidth, max(7 * 44, columnWidth))
             reviewMoment.fit(width: weekWidth, inset: (weekWidth - columnWidth) / 2)
@@ -202,7 +208,7 @@ extension BearyProfileViewController {
                                         width: weekWidth, height: ceil(measured.height))
             totalHeight += ceil(measured.height) + BearySpace.xxxl
         }
-        if !modulesContainer.isHidden {
+        if !modulesContainer.isHidden, !withdrawalOnly || modulesContainer.superview === moduleContentView {
             let modulesWidth = columnWidth
             let modulesX = columnX
             retain(modulesContainer)
@@ -230,38 +236,42 @@ extension BearyProfileViewController {
             retain(photosView)
             totalHeight = photosY + photosView.frame.height
         }
-        // 人物模块（2026-12-23 Li 定）：照片下、无卡片，标题+箭头内容露出来，
-        // 点进人物列表；地图行在其后。签名未变复用同一视图：整层重建
-        // 频繁时新建整卡按钮会取消进行中的点按（点不进去）。
-        let peopleExposure = BearyPeopleStore.currentExposure()
-        if peopleExposure == nil { BearyPeopleStore.requestExposure() }
-        let peopleStamp = peopleExposure.flatMap { BearyPeopleStore.PresentationStamp(exposure: $0) }
-        let people = BearyPeopleStore.displayedPeople(in: peopleExposure)
-        let scope = peopleExposure?.scope
-        let peopleSignature = "\(traitCollection.preferredContentSizeCategory.rawValue)|\(peopleStamp?.groupsGeneration ?? -1)|\(peopleStamp?.groupsRevision ?? -1)|\(peopleStamp?.avatarRevision ?? -1)|\(peopleStamp?.namesRevision ?? -1)|\(peopleStamp?.recognition == true)|\(scope?.ownerGeneration ?? 0)|\(Int(footerWidth))|\(people.map { $0.id + $0.name }.joined(separator: ","))|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.sessionGeneration ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
-        let peopleView: UIView?
-        if cachedPeopleModuleSignature == peopleSignature, peopleStamp?.isCurrentForPresentation() == true {
-            peopleView = cachedPeopleModuleView
-        } else {
-            let inset = max(0, columnX - BearySpace.lg)
-            peopleView = BearyPeopleModule.make(proof: peopleExposure, stamp: peopleStamp, people: people,
-                                                 width: footerWidth - 2 * inset,
-                                                 onResize: { [weak self] shelf in
-                guard let self, self.cachedPeopleModuleView === shelf else { return }
-                self.refreshFooter()
-            }, onOpen: { [weak self] person in self?.presentReviewPeople(person) })
-            cachedPeopleModuleView = peopleView
-            cachedPeopleModuleSignature = peopleSignature
-        }
-        if let peopleView, !peopleView.isHidden, peopleView.frame.height > 0 {
-            peopleView.frame.origin = CGPoint(x: max(0, columnX - BearySpace.lg), y: totalHeight + BearySpace.xxxl)
-            retain(peopleView)
-            totalHeight = peopleView.frame.maxY
+        // The pre-uncover pass may only reposition attached, authorized views.
+        if !withdrawalOnly {
+            // 人物模块（2026-12-23 Li 定）：照片下、无卡片，标题+箭头内容露出来，
+            // 点进人物列表；地图行在其后。签名未变复用同一视图：整层重建
+            // 频繁时新建整卡按钮会取消进行中的点按（点不进去）。
+            let peopleExposure = BearyPeopleStore.currentExposure()
+            if peopleExposure == nil { BearyPeopleStore.requestExposure() }
+            let peopleStamp = peopleExposure.flatMap { BearyPeopleStore.PresentationStamp(exposure: $0) }
+            let people = BearyPeopleStore.displayedPeople(in: peopleExposure)
+            let scope = peopleExposure?.scope
+            let peopleSignature = "\(traitCollection.preferredContentSizeCategory.rawValue)|\(peopleStamp?.groupsGeneration ?? -1)|\(peopleStamp?.groupsRevision ?? -1)|\(peopleStamp?.avatarRevision ?? -1)|\(peopleStamp?.namesRevision ?? -1)|\(peopleStamp?.recognition == true)|\(scope?.ownerGeneration ?? 0)|\(Int(footerWidth))|\(people.map { $0.id + $0.name }.joined(separator: ","))|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.sessionGeneration ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
+            let peopleView: UIView?
+            if cachedPeopleModuleSignature == peopleSignature, peopleStamp?.isCurrentForPresentation() == true {
+                peopleView = cachedPeopleModuleView
+            } else {
+                let inset = max(0, columnX - BearySpace.lg)
+                peopleView = BearyPeopleModule.make(proof: peopleExposure, stamp: peopleStamp, people: people,
+                                                     width: footerWidth - 2 * inset,
+                                                     onResize: { [weak self] shelf in
+                    guard let self, self.cachedPeopleModuleView === shelf else { return }
+                    self.refreshFooter()
+                }, onOpen: { [weak self] person in self?.presentReviewPeople(person) })
+                cachedPeopleModuleView = peopleView
+                cachedPeopleModuleSignature = peopleSignature
+            }
+            if let peopleView, !peopleView.isHidden, peopleView.frame.height > 0 {
+                peopleView.frame.origin = CGPoint(x: max(0, columnX - BearySpace.lg), y: totalHeight + BearySpace.xxxl)
+                retain(peopleView)
+                totalHeight = peopleView.frame.maxY
+            }
         }
         // 地图行无带地点日记隐藏（Li 2026-12-17 定版）：谓词缓存见
         // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
         // 提前露出再跳位），失败/部分态已加载部分有地点照常显。
-        if mapEntryHasLocatedEntries && (modulesCorpusComplete || modulesLoadFailed || modulesCorpusPartial) {
+        if mapEntryHasLocatedEntries && (modulesCorpusComplete || modulesLoadFailed || modulesCorpusPartial),
+           !withdrawalOnly || mapEntryRow.superview === moduleContentView {
             let headerHeight = mapEntryLabel.sizeThatFits(CGSize(width: max(columnWidth - 24 - 16 - 2 * BearySpace.sm, 0), height: .greatestFiniteMagnitude)).height
             let mapHeight = max(headerHeight, 24) + BearySpace.md + 126 // beary-lint: allow — V2 已批准的地图缩略高度
             mapEntryRow.frame = CGRect(x: columnX, y: totalHeight + BearySpace.xxxl, width: columnWidth, height: mapHeight)
@@ -273,3 +283,162 @@ extension BearyProfileViewController {
         removeObsoleteViews()
     }
 }
+
+#if DEBUG
+// Only the offline simulator probe substitutes this label. Expose counts, never row data.
+final class BearyReviewForegroundProbe: UILabel {
+    weak var owner: BearyProfileViewController?
+    var resigns = 0
+    var activations = 0
+    private var inactiveEvents = 0
+    private var shieldEvents = 0
+    private var inactiveDepth = 0
+    var deferrals = 0
+    var footers = 0
+    private var layouts = 0
+    private var inactiveLayouts = 0
+    private var withdrawalFailures = 0
+
+    var clears = 0
+    var uncovers = 0
+    var activeFirst = 0
+    private var drains = 0
+
+    // Sample only a surviving module in the same window. Never scroll, force layout,
+    // or substitute another view when the captured one disappears.
+    var tracksViewport = false
+    private weak var anchor: UIView?
+    private weak var originalWindow: UIWindow?
+    private var originalConnection: UUID?
+    private var before = "-"
+    private var drained = "-"
+    private var removed = "-"
+
+    private func viewportSample(_ view: UIView?, in window: UIWindow?, requireVisible: Bool = false) -> String? {
+        guard let owner, let window, let view, view.window === window else { return nil }
+        let scroll = owner.moduleScrollView
+        guard view.isDescendant(of: scroll), !window.isHidden else { return nil }
+        let frame = view.convert(view.bounds, to: window)
+        let viewport = scroll.convert(scroll.bounds, to: window)
+        let visible = viewport.intersection(window.bounds.inset(by: window.safeAreaInsets)).intersection(frame)
+        var onScreen = visible.width > 0 && visible.height >= 24
+        var ancestor: UIView? = view
+        while let current = ancestor {
+            if current.isHidden || current.alpha <= 0.01 { onScreen = false }
+            ancestor = current.superview
+        }
+        guard onScreen || !requireVisible else { return nil }
+        let lower = -scroll.adjustedContentInset.top
+        let upper = max(lower, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        let idle = !scroll.isTracking && !scroll.isDragging && !scroll.isDecelerating
+        let values = [frame.minY, scroll.contentOffset.y, lower, upper,
+                      viewport.minX, viewport.minY, viewport.width, viewport.height]
+        let kind = view === owner.statsCard ? "1" : (view === owner.yearCard ? "2" : "3")
+        let flags = [idle ? "1" : "0", onScreen ? "1" : "0", kind]
+        return (values.map { String(Int(($0 * 10).rounded())) } + flags).joined(separator: ",")
+    }
+
+    private func visibleAnchor(in window: UIWindow?) -> UIView? {
+        guard let owner else { return nil }
+        let candidates: [UIView] = [owner.mapEntryRow, owner.yearCard, owner.statsCard]
+        return candidates.first { viewportSample($0, in: window, requireVisible: true) != nil }
+    }
+
+    func captureViewport() {
+        guard tracksViewport else { return }
+        originalWindow = owner?.viewIfLoaded?.window
+        originalConnection = (originalWindow?.windowScene?.delegate as? SceneDelegate)?.reviewConnection
+        anchor = visibleAnchor(in: originalWindow)
+        before = viewportSample(anchor, in: originalWindow) ?? "-"
+        drained = "-"
+        removed = "-"
+    }
+
+    private func withdrawnSample(in window: UIWindow, connection: UUID) -> String {
+        guard let owner, originalWindow === window, originalConnection == connection,
+              (window.windowScene?.delegate as? SceneDelegate)?.reviewConnection == connection,
+              owner.reviewMoment.superview == nil, owner.cachedPeopleModuleView?.superview == nil else {
+            withdrawalFailures += 1
+            return "-"
+        }
+        checkWithdrawal(owner, exposureChanged: true)
+        return viewportSample(anchor, in: window) ?? "-"
+    }
+
+    func didDrainViewport(on window: UIWindow, shield: UIView, connection: UUID) {
+        guard tracksViewport else { return }
+        drained = withdrawnSample(in: window, connection: connection)
+        BearyAppLockScene.observeReviewUncover(on: window, shield: shield) { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.removed = self.withdrawnSample(in: window, connection: connection)
+        }
+    }
+
+    var viewportValue: String {
+        let current = owner?.viewIfLoaded?.window
+        // At the top the week can fill the entire screen. Allow initial range discovery
+        // there, but never use a fallback for the captured viewport or returned page.
+        let live = resigns == 0 ? (visibleAnchor(in: current) ?? owner?.statsCard) : anchor
+        return [accessibilityValue ?? "-", viewportSample(live, in: current) ?? "-", before, drained, removed]
+            .joined(separator: "|")
+    }
+
+    func didLayout(withdrawalOnly: Bool) {
+        if withdrawalOnly {
+            drains += 1
+            if let owner, let window, BearyAppLockScene.hasInstalledShield(on: window),
+               owner.reviewMoment.superview == nil, owner.cachedPeopleModuleView?.superview == nil {
+                checkWithdrawal(owner, exposureChanged: false)
+            } else {
+                withdrawalFailures += 1
+            }
+        }
+        layouts += 1
+        if inactiveDepth > 0 { inactiveLayouts += 1 }
+    }
+
+    func beginInactiveEvent() {
+        inactiveEvents += 1
+        inactiveDepth += 1
+        if let window = owner?.viewIfLoaded?.window, BearyAppLockScene.hasInstalledShield(on: window) {
+            shieldEvents += 1
+        }
+    }
+
+    func endInactiveEvent(exposureChanged: Bool) {
+        inactiveDepth -= 1
+        guard let owner else { return }
+        checkWithdrawal(owner, exposureChanged: exposureChanged)
+    }
+
+    private func checkWithdrawal(_ owner: BearyProfileViewController, exposureChanged: Bool) {
+        if exposureChanged && (!owner.thisDayCard.isHidden || !owner.randomCard.isHidden
+            || owner.thisDayContentStack.accessibilityLabel != nil) {
+            withdrawalFailures += 1
+        }
+        let moment = owner.reviewMoment
+        if owner.reviewWeek != nil || !moment.isHidden || moment.read.accessibilityLabel != nil
+            || moment.read.accessibilityValue != nil || moment.placeEntryID != nil || !moment.photos.ids.isEmpty
+            || !owner.randomMemoryAXRevoked || !owner.randomPersonMemoryLabel.isHidden || owner.randomPersonMemoryLabel.text != nil
+            || owner.randomContentStack.accessibilityLabel != NSLocalizedString("profile.random_walk_title", comment: "") {
+            withdrawalFailures += 1
+        }
+    }
+
+    private var visibleGeneration: Int {
+        guard let owner, let window, !window.isHidden, !owner.view.isHidden, owner.view.window === window,
+              let exposure = owner.currentReviewExposure(), owner.reviewMoment.window === window,
+              !owner.reviewMoment.isHidden, !owner.reviewMoment.bounds.isEmpty, !owner.reviewMoment.read.isHidden,
+              owner.reviewMoment.read.accessibilityLabel?.isEmpty == false else { return -1 }
+        return exposure.scope.generation
+    }
+
+    override var accessibilityValue: String? {
+        get {
+            [resigns, activations, inactiveEvents, deferrals, footers, layouts, inactiveLayouts,
+             withdrawalFailures, visibleGeneration, shieldEvents, uncovers, drains, activeFirst, clears].map(String.init).joined(separator: ",")
+        }
+        set { super.accessibilityValue = newValue }
+    }
+}
+#endif
