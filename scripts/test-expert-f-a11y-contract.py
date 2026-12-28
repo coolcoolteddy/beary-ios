@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Expert F a11y contract: batch entry gate, form-field labels, rich-text traits."""
 from pathlib import Path
+import re
 r = Path(__file__).resolve().parents[1] / "ios/App/App"
 def read(name): return (r / name).read_text()
 
@@ -28,6 +29,28 @@ invalidate = binding.split("static func invalidate", 1)[1].split("private func d
 assert "row is UITableViewCell" in invalidate
 assert "owner?.scheduleAccessibilityEntryRefresh()" in invalidate
 assert "binding.detach(restore: true)" in invalidate
+# Shared implementation must close over each actual Xcode target, not
+# require a concrete App-only selector in the hostless unit-test build.
+project = (r.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+target_section = project.split("/* Begin PBXNativeTarget section */", 1)[1].split("/* End PBXNativeTarget section */", 1)[0]
+sources_section = project.split("/* Begin PBXSourcesBuildPhase section */", 1)[1].split("/* End PBXSourcesBuildPhase section */", 1)[0]
+def target_sources(name):
+    block = re.search(r"\w+ /\* " + name + r" \*/ = \{(.*?)\n\t\t\};", target_section, re.S).group(1)
+    phase = re.search(r"(\w+) /\* Sources \*/", block).group(1)
+    source_block = re.search(phase + r" /\* Sources \*/ = \{(.*?)\n\t\t\};", sources_section, re.S).group(1)
+    return set(re.findall(r"/\* (.*?\.swift) in Sources \*/", source_block))
+app_sources = target_sources("App")
+core_sources = target_sources("BearyCoreTests")
+assert "BearyBatchRowBinding.swift" in app_sources & core_sources
+assert "BearyBatchSelect.swift" in app_sources - core_sources
+assert "BearyCoreTests.swift" in core_sources
+assert "BearyBatchSelectController" not in binding
+assert "protocol BearyBatchRowInvalidationOwner: AnyObject" in binding
+assert "binding.owner as? BearyBatchRowInvalidationOwner" in invalidate
+assert invalidate.index("binding.detach(restore: true)") < invalidate.index("owner?.scheduleAccessibilityEntryRefresh()")
+assert "UIGestureRecognizerDelegate, BearyBatchRowInvalidationOwner" in batch
+assert "testTableInvalidationNotifiesWeakOwnerAfterDetach" in (r.parent / "BearyCoreTests/BearyCoreTests.swift").read_text(encoding="utf-8")
+
 assert "old.entryID == entryID, old.owner === owner" in binding
 assert "element.accessibilityCustomActions = (element.accessibilityCustomActions ?? []) + [custom]" in binding
 assert "self.owns(action, on: element)" in binding

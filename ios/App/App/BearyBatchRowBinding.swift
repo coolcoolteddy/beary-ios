@@ -1,6 +1,13 @@
 import UIKit
 import ObjectiveC
 
+/// Shared binding owns no concrete view controller dependency. The App can
+/// opt into one-shot refresh on physical row invalidation, while the
+/// hostless CoreTests target can exercise the same binding in isolation.
+protocol BearyBatchRowInvalidationOwner: AnyObject {
+    func scheduleAccessibilityEntryRefresh()
+}
+
 /// One physical row configuration. A pinned copy and its dated copy have
 /// independent controls. Selection membership stays in the selector.
 final class BearyBatchRowBinding: NSObject {
@@ -36,7 +43,7 @@ final class BearyBatchRowBinding: NSObject {
     /// Called before configure / prepareForReuse, including A -> A.
     static func invalidate(_ row: UIView) {
         guard let binding = current(row) else { return }
-        let owner = binding.owner as? BearyBatchSelectController
+        let owner = binding.owner as? BearyBatchRowInvalidationOwner
         binding.detach(restore: true)
         // Stack rows are explicitly reinstalled on publication. A table cell
         // may instead configure in place while still visible.

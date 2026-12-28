@@ -23,7 +23,7 @@ struct BearyBatchAction {
     var isDestructive: Bool = false
 }
 
-final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
+final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, BearyBatchRowInvalidationOwner {
 
     struct Config {
         var actions: [BearyBatchAction]
