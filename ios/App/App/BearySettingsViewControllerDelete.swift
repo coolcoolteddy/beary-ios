@@ -349,6 +349,7 @@ extension BearySettingsViewController {
         // 绕过其版本、缓存与损坏诊断失效。
         failures += BearyRecordingRecovery.clearLegacy(in: BearyPaths.temporary)
         failures += BearyDraftStore.clearExplicitLocalBucketDraftFiles()
+        failures += BearyLivePhotoLoader.clearInputsForLocalDataClear()
         let filePrefixes = [
             "beary_entry_sync_-1",
             "beary_trash_sync_-1",

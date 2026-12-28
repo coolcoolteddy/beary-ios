@@ -69,11 +69,12 @@ final class BearyInlineImageGridView: UIView {
     /// 配图（调用方已按图片条同款口径滤过内联图；此处再截断到 9 张，
     /// 与图片条／九宫格页上限一致）。
     func configure(imageKeys: [String], liveVideos: [String: String]? = nil) {
-        if imageKeys.isEmpty {
-            guard !self.imageKeys.isEmpty || self.liveVideos != nil else { return }
-            // reloadData may defer recycling cells until the next layout.
+        if imageKeys.isEmpty && self.imageKeys.isEmpty && self.liveVideos == nil { return }
+        // reloadData may defer recycling, including a nonempty replacement
+        // or a lock change that removes liveVideos but keeps the stills.
+        if imageKeys.isEmpty || self.liveVideos != nil {
             for case let cell as BearyProfilePhotoCell in collectionView.subviews {
-                cell.discardPhoto()
+                if imageKeys.isEmpty { cell.discardPhoto() }
                 for case let live as BearyLivePhotoView in cell.livePhotoOverlayHost.subviews {
                     live.clear()
                     live.removeFromSuperview()
@@ -169,8 +170,9 @@ extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionView
         // 实况覆盖层：复用格先摘旧覆盖层与旧长按，再按本格实况重挂。
         // 挂 photoImageView 子视图（livePhotoOverlayHost），按压 0.95
         // 缩放时覆盖层与角标同步跟随，不再钉在 contentView 兄弟层。
-        for sub in cell.livePhotoOverlayHost.subviews where sub is BearyLivePhotoView {
-            sub.removeFromSuperview()
+        for case let live as BearyLivePhotoView in cell.livePhotoOverlayHost.subviews {
+            live.clear()
+            live.removeFromSuperview()
         }
         for gesture in cell.gestureRecognizers ?? [] where gesture.name == "bearyGridLivePress" {
             cell.removeGestureRecognizer(gesture)

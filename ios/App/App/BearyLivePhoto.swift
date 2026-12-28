@@ -15,8 +15,7 @@ enum BearyLivePhoto {
     /// iOS 实况视频通常 2–5MB，10MB 覆盖绝大多数；超限在选图时直接拒收
     /// （toast 说明、不进图片条），不静默降级为静态图。
     static let maxVideoBytes = 10 * 1024 * 1024
-    /// 实况元数据加载限时 5 秒（可复用资源 27 遍 B-A3）：剥位置元数据与读
-    /// content identifier 两处信号量等待共用；导出等待 30 秒语义不同，不并入。
+    /// 单次实况元数据读取限时，独立于视频导出限时。
     static let livePhotoLoadTimeout: TimeInterval = 5
 
     static func videoDataURL(_ data: Data) -> String {
@@ -259,14 +258,17 @@ enum BearyLivePhoto {
         let candidates: [[AVMetadataItem]] = [asset.metadata] + asset.tracks.map { $0.metadata }
         var identifier: String?
         for item in candidates.joined() {
-            // AVMetadataItem.key is a raw QuickTime key, not an AVMetadataIdentifier.
-            let matches = item.identifier == .quickTimeMetadataContentIdentifier
-                || (item.identifier == nil && (item.key as? String) == AVMetadataKey.quickTimeMetadataKeyContentIdentifier.rawValue)
-            guard matches, let value = item.stringValue, !value.isEmpty else { continue }
+            guard isContentIdentifier(item), let value = item.stringValue, !value.isEmpty else { continue }
             if let identifier, value != identifier { return nil }
             identifier = value
         }
         return identifier
+    }
+
+    // AVMetadataItem.key is a raw QuickTime key, not an AVMetadataIdentifier.
+    static func isContentIdentifier(_ item: AVMetadataItem) -> Bool {
+        item.identifier == .quickTimeMetadataContentIdentifier
+            || (item.identifier == nil && (item.key as? String) == AVMetadataKey.quickTimeMetadataKeyContentIdentifier.rawValue)
     }
 
     /// timed metadata 里有没有 still-image-time（Live Photo 配对
@@ -376,6 +378,7 @@ final class BearyLivePhotoLoader {
     }
 
     private struct Request {
+        let flight = InFlight()
         let still: String
         let movie: String
         let mode: PHImageContentMode
@@ -385,8 +388,8 @@ final class BearyLivePhotoLoader {
         let replayID: UUID?
         let localAdmission: (() -> Bool)?
         let currentAdmission: (() -> Bool)?
-        let account = BearyImageLoader.shared.currentAccountId
-        let epoch = BearyAPI.shared.authEpoch // local-first: allow local auth epoch getter only, no network
+        let account: Int?
+        let epoch: Int
 
         var isLocalPair: Bool {
             BearyCloudKitSync.isContentHash(still) && BearyCloudKitSync.isContentHash(movie)
@@ -413,9 +416,33 @@ final class BearyLivePhotoLoader {
         }
     }
 
+    // A lease owns one callback, never the shared transport. Every path
+    // claims its callback under stateLock, including reentrant cancellation
+    // during delivery to another subscriber.
+    final class Lease {
+        private let withdraw: () -> Void
+        fileprivate init(_ withdraw: @escaping () -> Void) { self.withdraw = withdraw }
+        func cancel() { withdraw() }
+        deinit { cancel() }
+    }
+
+    private final class Subscriber {
+        var completion: ((Outcome) -> Void)?
+        init(_ completion: @escaping (Outcome) -> Void) { self.completion = completion }
+
+        func take() -> ((Outcome) -> Void)? {
+            defer { completion = nil }
+            return completion
+        }
+    }
+
     private final class InFlight {
-        var completions: [(Outcome) -> Void] = []
+        var subscribers: [Subscriber] = []
         var network: URLSessionDataTask?
+        var photoID: PHLivePhotoRequestID?
+        var photoFinished = false
+        // Only diskQueue touches this list, including cleanup after detachment.
+        var inputs: [URL] = []
     }
 
     private static let diskQueue = DispatchQueue(label: "com.beary.live-disk", qos: .userInitiated)
@@ -428,8 +455,66 @@ final class BearyLivePhotoLoader {
     private var loads: [NSString: InFlight] = [:]
     private let bucket = "local"
 
+    private static var inputDirectory: URL? {
+        BearyPaths.caches?.appendingPathComponent("BearyLiveCache").appendingPathComponent("inflight-v1")
+    }
+
+    // Both launch and the first loader use this once-only enqueue. Even if
+    // launch runs late, no sweep can be queued behind a new flight's pin.
+    private static let initialInputCleanup: Void = {
+        diskQueue.async {
+            if !removeInputDirectory() {
+                BearyLog.debug(tag: "BearyLivePhoto", message: "abandoned input cleanup failed")
+            }
+        }
+    }()
+
+    static func scheduleInputCleanupAtLaunch() {
+        _ = initialInputCleanup
+    }
+
+    // The explicit clear worker has closed admission and drained all writes.
+    // Synchronize only removals, never wait for AV, PhotoKit or diskQueue.
+    private static let inputRemovalLock = NSLock()
+
+    static func clearInputsForLocalDataClear() -> Int {
+        guard BearyLocalClearDurableState.captureLocalMutation() == nil else { return 1 }
+        return removeInputDirectory() ? 0 : 1
+    }
+
+    private static func removeInputDirectory() -> Bool {
+        guard let dir = inputDirectory else { return false }
+        return inputRemovalLock.withLock {
+            guard removeInput(at: dir) else { return false }
+            // A missing child during recursive removal does not prove that
+            // the directory disappeared. A denied stat is not absence either.
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: dir.path)
+                return false
+            } catch {
+                return isMissingInput(error)
+            }
+        }
+    }
+
+    private static func removeInput(at url: URL) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch {
+            return isMissingInput(error)
+        }
+    }
+
+    private static func isMissingInput(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code)
+    }
+
     private init() {
         cache.countLimit = 20
+        Self.scheduleInputCleanupAtLaunch()
         // Retire subscribers synchronously. Disk work remains off main and
         // uses the original clear ticket, including after a failed clear.
         for name in [BearyLocalClearDurableState.didBeginNotification,
@@ -449,8 +534,48 @@ final class BearyLivePhotoLoader {
             return stale
         }
         for box in stale {
-            box.network?.cancel()
-            DispatchQueue.main.async { box.completions.forEach { $0(.cancelled) } }
+            cancelWork(box)
+            DispatchQueue.main.async {
+                for subscriber in box.subscribers {
+                    let callback = self.stateLock.withLock { subscriber.take() }
+                    callback?(.cancelled)
+                }
+            }
+        }
+    }
+
+    // After detachment no producer can install or mutate another handle.
+    // Cancellation may call us back synchronously. Never hold stateLock here.
+    private func cancelWork(_ box: InFlight) {
+        metadataQueue.async {
+            self.pending.removeAll { $0.request.flight === box }
+            if let job = self.reading.values.first(where: { $0.request.flight === box }) {
+                self.cancelRead(job)
+            }
+        }
+        box.network?.cancel()
+        box.network = nil
+        if let id = box.photoID { PHLivePhoto.cancelRequest(withRequestID: id) }
+        discardInputs(box)
+    }
+
+    private func subscribe(_ completion: @escaping (Outcome) -> Void,
+                           to box: InFlight, key: NSString) -> Lease {
+        let subscriber = Subscriber(completion)
+        box.subscribers.append(subscriber)
+        return Lease { [weak self, weak box] in
+            guard let self else { return }
+            var last: InFlight?
+            let callback = self.stateLock.withLock { () -> ((Outcome) -> Void)? in
+                guard let callback = subscriber.take() else { return nil }
+                if let box, self.loads[key] === box {
+                    box.subscribers.removeAll { $0 === subscriber }
+                    if box.subscribers.isEmpty { last = self.loads.removeValue(forKey: key) }
+                }
+                return callback
+            }
+            if let last { self.cancelWork(last) }
+            if let callback { DispatchQueue.main.async { callback(.cancelled) } }
         }
     }
 
@@ -462,11 +587,15 @@ final class BearyLivePhotoLoader {
             let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
             try? FileManager.default.removeItem(at: dir)
         }
+        if !Self.removeInputDirectory() {
+            BearyLog.debug(tag: "BearyLivePhoto", message: "account input cleanup failed")
+        }
         diskCacheTracker.reset(bucket: bucket)
     }
 
     private func current(_ request: Request) -> Bool {
-        request.authorized && stateLock.withLock { generation == request.generation }
+        request.authorized && stateLock.withLock { loads[request.key] === request.flight }
+            && (request.currentAdmission?() ?? true)
     }
 
     private func fileURL(key: String, ext: String) -> URL? {
@@ -505,6 +634,46 @@ final class BearyLivePhotoLoader {
         return url
     }
 
+    // The combined cache sweep can unlink a shared file from another queue.
+    // Give AVFoundation and PhotoKit the same immutable, flight-owned input
+    // outside the swept bucket, even across legacy retries and same-key reloads.
+    private func pin(_ file: URL, expected: Data? = nil, request: Request) -> URL? {
+        guard let dir = Self.inputDirectory else { return nil }
+        return BearyLocalClearDurableState.withLocalMutation(request.ticket) { () -> URL? in
+            diskWriteLock.lock()
+            defer { diskWriteLock.unlock() }
+            guard current(request) else { return nil }
+            let copy = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(file.pathExtension)
+            request.flight.inputs.append(copy)
+            do {
+                try FileManager.ensureDirectory(at: dir)
+                do {
+                    try FileManager.default.copyItem(at: file, to: copy)
+                } catch {
+                    guard let expected else { return nil }
+                    try expected.writeAtomically(to: copy)
+                }
+                if let expected, try Data(contentsOf: copy, options: .mappedIfSafe) != expected { return nil }
+                return copy
+            } catch {
+                return nil
+            }
+        } ?? nil
+    }
+
+    private func discardInputs(_ box: InFlight) {
+        Self.diskQueue.async {
+            Self.inputRemovalLock.withLock {
+                for file in box.inputs {
+                    if !Self.removeInput(at: file) {
+                        BearyLog.debug(tag: "BearyLivePhoto", message: "flight input cleanup failed")
+                    }
+                }
+            }
+            box.inputs.removeAll()
+        }
+    }
+
     private func enforceDiskCacheCap(bucket: String, writtenDelta: Int64) {
         guard diskCacheTracker.noteWritten(bucket: bucket, writtenDelta: writtenDelta).needsScan else { return }
         let stamp = stateLock.withLock { generation }
@@ -515,40 +684,48 @@ final class BearyLivePhotoLoader {
         }
     }
 
-    func load(staticKey: String, liveKey: String, contentMode: PHImageContentMode,
-              localAdmission: (() -> Bool)? = nil, currentAdmission: (() -> Bool)? = nil,
-              completion: @escaping (Outcome) -> Void) {
-        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
-            completion(.cancelled)
-            return
-        }
-        // Use the still loader's existing eviction fence when available.
-        // No URL is required for a local read.
+    // Capture scope when the slot is bound, not when a recycled row enters
+    // the viewport. Each restart has fresh transport and subscriber identities.
+    typealias Start = (@escaping (Outcome) -> Void) -> Lease?
+
+    func bind(staticKey: String, liveKey: String, contentMode: PHImageContentMode,
+              localAdmission: (() -> Bool)? = nil, currentAdmission: (() -> Bool)? = nil) -> Start {
+        let stamp = stateLock.withLock { generation }
+        let account = BearyImageLoader.shared.currentAccountId
+        let epoch = BearyAPI.shared.authEpoch // local-first: allow local auth epoch getter only, no network
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         let token = BearyImageLoader.shared.localPhotoRetryToken(
             url: BearyImageURLs.imageURL(key: staticKey, thumb: false))
-        let request = Request(still: staticKey, movie: liveKey, mode: contentMode,
-                              generation: stateLock.withLock { generation }, ticket: ticket, token: token,
-                              replayID: localAdmission == nil ? nil : UUID(), localAdmission: localAdmission,
-                              currentAdmission: currentAdmission)
+        return { [self] completion in
+            guard let ticket else { completion(.cancelled); return nil }
+            let request = Request(still: staticKey, movie: liveKey, mode: contentMode,
+                                  generation: stamp, ticket: ticket, token: token,
+                                  replayID: localAdmission == nil ? nil : UUID(), localAdmission: localAdmission,
+                                  currentAdmission: currentAdmission, account: account, epoch: epoch)
+            return load(request, completion: completion)
+        }
+    }
+
+    private func load(_ request: Request, completion: @escaping (Outcome) -> Void) -> Lease? {
         let key = request.key
-        let box = InFlight()
+        let box = request.flight
         stateLock.lock()
         guard generation == request.generation, request.authorized else {
             stateLock.unlock()
             completion(.cancelled)
-            return
+            return nil
         }
         if let cached = cache.object(forKey: key) {
             stateLock.unlock()
             completion(.ready(cached))
-            return
+            return nil
         }
         if let existing = loads[key] {
-            existing.completions.append(completion)
+            let lease = subscribe(completion, to: existing, key: key)
             stateLock.unlock()
-            return
+            return lease
         }
-        box.completions.append(completion)
+        let lease = subscribe(completion, to: box, key: key)
         loads[key] = box
         stateLock.unlock()
 
@@ -564,15 +741,20 @@ final class BearyLivePhotoLoader {
                     self.cache.setObject(photo, forKey: key)
                 }
                 self.stateLock.unlock()
-                for callback in box.completions {
-                    callback(self.current(request) ? result : .cancelled)
+                self.discardInputs(box)
+                for subscriber in box.subscribers {
+                    let callback = self.stateLock.withLock { subscriber.take() }
+                    let valid = request.authorized && self.stateLock.withLock { self.generation == request.generation }
+                        && (request.currentAdmission?() ?? true)
+                    callback?(valid ? result : .cancelled)
                 }
             }
         }
         Self.diskQueue.async { [self] in
             guard current(request), request.localAdmission?() ?? true else { finish(.cancelled); return }
-            resolveMovie(request, box: box, finish: finish)
+            resolveMovie(request, finish: finish)
         }
+        return lease
     }
 
     private func verifiedBytes(_ key: String) -> Data? {
@@ -580,19 +762,15 @@ final class BearyLivePhotoLoader {
         return BearyCloudKitSync.firstVerifiedMediaData(candidates: candidates, expectedHash: key)
     }
 
-    private func resolveMovie(_ request: Request, box: InFlight, finish: @escaping (Outcome) -> Void) {
-        guard request.currentAdmission?() ?? true else { finish(.cancelled); return }
+    private func resolveMovie(_ request: Request, finish: @escaping (Outcome) -> Void) {
+        guard current(request) else { finish(.cancelled); return }
         let key = request.movie
         let local = BearyCloudKitSync.isContentHash(key)
-        if let file = cachedFile(key: request.movieCacheKey, ext: "mov"),
+        if let cached = cachedFile(key: request.movieCacheKey, ext: "mov"),
+           let file = pin(cached, request: request),
            !local || BearyCloudKitSync.verifyMediaFile(at: file, expectedHash: key) {
-            if let id = Self.movieIdentifier(file) {
-                resolveStill(request, movie: file, id: id, finish: finish)
-                return
-            }
-            // A byte-exact MOV without a readable identifier is a preparation
-            // failure. Re-copying the identical bytes cannot repair it.
-            if local { finish(.failed); return }
+            readMovie(file, request: request, retryLegacy: !local, finish: finish)
+            return
         }
         if local {
             // Encrypted, absent and unverified copies are unavailable here.
@@ -601,18 +779,27 @@ final class BearyLivePhotoLoader {
             prepareMovie(data, request: request, finish: finish)
             return
         }
+        fetchLegacyMovie(request, finish: finish)
+    }
+
+    private func fetchLegacyMovie(_ request: Request, finish: @escaping (Outcome) -> Void) {
+        guard current(request) else { finish(.cancelled); return }
         guard let account = request.account, account > 0,
               BearyAPI.shared.authAccountId == account else { // local-first: allow local auth identity getter only
             finish(.notSynced)
             return
         }
-        guard let url = BearyImageURLs.liveVideoURL(liveKey: key),
+        guard let url = BearyImageURLs.liveVideoURL(liveKey: request.movie),
               BearyImageURLs.allowedMediaURL(url.absoluteString) != nil,
               BearyCloudKitSync.contentHashKey(forImageURL: url) == nil else {
             finish(.failed)
             return
         }
+        let box = request.flight
         let task = session.dataTask(with: url) { [self] data, response, error in
+            stateLock.withLock {
+                if loads[request.key] === box { box.network = nil }
+            }
             guard current(request) else { finish(.cancelled); return }
             guard error == nil, let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode), http.mimeType?.hasPrefix("video/") == true,
@@ -628,14 +815,47 @@ final class BearyLivePhotoLoader {
     }
 
     private func prepareMovie(_ data: Data, request: Request, finish: @escaping (Outcome) -> Void) {
-        guard let file = materialize(data, key: request.movieCacheKey, ext: "mov", request: request),
-              let id = Self.movieIdentifier(file) else { finish(.failed); return }
-        resolveStill(request, movie: file, id: id, finish: finish)
+        guard current(request) else { finish(.cancelled); return }
+        guard let cached = materialize(data, key: request.movieCacheKey, ext: "mov", request: request),
+              let file = pin(cached, expected: data, request: request) else {
+            finish(.failed)
+            return
+        }
+        readMovie(file, request: request, retryLegacy: false, finish: finish)
+    }
+
+    private func readMovie(_ file: URL, request: Request, retryLegacy: Bool, finish: @escaping (Outcome) -> Void) {
+        let job = MetadataJob(request: request, file: file) { [self] identifier in
+            // Back on diskQueue. Recheck the exact flight after suspension,
+            // even for a same-key retry in the same account generation.
+            guard current(request) else { finish(.cancelled); return }
+            if let identifier {
+                resolveStill(request, movie: file, id: identifier, finish: finish)
+            } else if retryLegacy {
+                fetchLegacyMovie(request, finish: finish)
+            } else {
+                // Re-copying a verified MOV cannot fix a missing identifier.
+                finish(.failed)
+            }
+        }
+        metadataQueue.async {
+            guard self.current(request) else { finish(.cancelled); return }
+            self.pending.append(job)
+            self.startReads()
+            // Even if both cancelled readers never acknowledge, queued
+            // subscribers must not wait forever. Active reads get their own 5s.
+            if self.reading[job.id] == nil {
+                self.metadataQueue.asyncAfter(deadline: .now() + BearyLivePhoto.livePhotoLoadTimeout) { [weak job] in
+                    guard let job, let index = self.pending.firstIndex(where: { $0 === job }) else { return }
+                    self.pending.remove(at: index)
+                    Self.diskQueue.async { job.completion(nil) }
+                }
+            }
+        }
     }
 
     private func resolveStill(_ request: Request, movie: URL, id: String, finish: @escaping (Outcome) -> Void) {
         guard current(request) else { finish(.cancelled); return }
-        guard request.currentAdmission?() ?? true else { finish(.cancelled); return }
         let key = request.still
         if BearyCloudKitSync.isContentHash(key) {
             // Old .jpg cache entries may already be stamped for a different
@@ -685,33 +905,127 @@ final class BearyLivePhotoLoader {
             finish(.failed)
             return
         }
+        guard let pinnedStill = pin(file, expected: prepared.data, request: request),
+              FileManager.default.fileExists(atPath: movie.path) else { finish(.failed); return }
         guard current(request) else { finish(.cancelled); return }
-        _ = PHLivePhoto.request(withResourceFileURLs: [file, movie], placeholderImage: placeholder,
-                                targetSize: .zero, contentMode: request.mode) { photo, info in
-            if (info[PHLivePhotoInfoCancelledKey] as? NSNumber)?.boolValue == true {
+        let box = request.flight
+        let photoID = PHLivePhoto.request(withResourceFileURLs: [pinnedStill, movie], placeholderImage: placeholder,
+                                     targetSize: .zero, contentMode: request.mode) { [self] photo, info in
+            let cancelled = (info[PHLivePhotoInfoCancelledKey] as? NSNumber)?.boolValue == true
+            if !cancelled, (info[PHLivePhotoInfoIsDegradedKey] as? NSNumber)?.boolValue == true { return }
+            let terminal = stateLock.withLock { () -> Bool in
+                guard loads[request.key] === box, !box.photoFinished else { return false }
+                box.photoFinished = true
+                box.photoID = nil
+                return true
+            }
+            guard terminal else { return }
+            if cancelled {
                 finish(.cancelled)
-            } else if (info[PHLivePhotoInfoIsDegradedKey] as? NSNumber)?.boolValue == true {
-                // The still/low-quality placeholder is not a terminal result.
-                return
             } else if info[PHLivePhotoInfoErrorKey] == nil, let photo {
                 finish(.ready(photo))
             } else {
-                // A PhotoKit error does not establish which file is at fault.
                 finish(.failed)
+            }
+        }
+        // Both the terminal callback and the last withdrawal may precede
+        // request() returning its ID. Only an abandoned request needs cancel.
+        let abandoned = stateLock.withLock { () -> Bool in
+            if box.photoFinished { return false }
+            guard loads[request.key] === box else { return true }
+            box.photoID = photoID
+            return false
+        }
+        if abandoned { PHLivePhoto.cancelRequest(withRequestID: photoID) }
+    }
+
+    // Only metadataQueue owns the FIFO, active slots and cancellation handles.
+    // A deadline competes with completion by job identity, never by pair key.
+    private final class MetadataJob {
+        let id = UUID()
+        let request: Request
+        let file: URL
+        let completion: (String?) -> Void
+        var cancel: (() -> Void)?
+
+        init(request: Request, file: URL, completion: @escaping (String?) -> Void) {
+            self.request = request
+            self.file = file
+            self.completion = completion
+        }
+    }
+
+    private let metadataQueue = DispatchQueue(label: "com.beary.live-metadata", qos: .userInitiated)
+    private var pending: [MetadataJob] = []
+    private var reading: [UUID: MetadataJob] = [:]
+    private var occupied = Set<UUID>()
+
+    private func startReads() {
+        while occupied.count < 2, !pending.isEmpty {
+            let job = pending.removeFirst()
+            guard current(job.request) else {
+                Self.diskQueue.async { job.completion(nil) }
+                continue
+            }
+            let id = job.id
+            occupied.insert(id)
+            reading[id] = job
+            job.cancel = Self.movieIdentifier(job.file) { identifier in
+                self.metadataQueue.async { self.endRead(id, identifier: identifier) }
+            }
+            metadataQueue.asyncAfter(deadline: .now() + BearyLivePhoto.livePhotoLoadTimeout) { [weak job] in
+                if let job { self.cancelRead(job) }
             }
         }
     }
 
-    private static func movieIdentifier(_ file: URL) -> String? {
+    // Timeout and withdrawal retire logical work immediately. Cancellation
+    // is cooperative, so only the reader's actual exit releases capacity.
+    private func cancelRead(_ job: MetadataJob) {
+        guard reading.removeValue(forKey: job.id) != nil else { return }
+        job.cancel?()
+        job.cancel = nil
+        Self.diskQueue.async { job.completion(nil) }
+    }
+
+    private func endRead(_ id: UUID, identifier: String?) {
+        guard occupied.remove(id) != nil else { return }
+        if let job = reading.removeValue(forKey: id) {
+            job.cancel = nil
+            Self.diskQueue.async { job.completion(identifier) }
+        }
+        startReads()
+    }
+
+    private static func movieIdentifier(_ file: URL, completion: @escaping (String?) -> Void) -> () -> Void {
         let asset = AVURLAsset(url: file)
-        let semaphore = DispatchSemaphore(value: 0)
-        asset.loadValuesAsynchronously(forKeys: ["metadata", "tracks"]) { semaphore.signal() }
-        var error: NSError?
-        guard semaphore.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout) == .success,
-              asset.statusOfValue(forKey: "metadata", error: &error) == .loaded,
-              asset.statusOfValue(forKey: "tracks", error: &error) == .loaded,
-              !asset.tracks(withMediaType: .video).isEmpty else { return nil }
-        return BearyLivePhoto.contentIdentifier(of: asset)
+        let task = Task.detached(priority: .userInitiated) { () -> String? in
+            do {
+                try Task.checkCancellation()
+                let tracks = try await asset.load(.tracks)
+                guard tracks.contains(where: { $0.mediaType == .video }) else { return nil }
+                var groups = [try await asset.load(.metadata)]
+                for track in tracks {
+                    try Task.checkCancellation()
+                    groups.append(try await track.load(.metadata))
+                }
+                var identifier: String?
+                for item in groups.joined() where BearyLivePhoto.isContentIdentifier(item) {
+                    try Task.checkCancellation()
+                    guard let value = try await item.load(.stringValue), !value.isEmpty else { continue }
+                    if let identifier, value != identifier { return nil }
+                    identifier = value
+                }
+                return identifier
+            } catch {
+                return nil
+            }
+        }
+        Task.detached(priority: .userInitiated) { completion(await task.value) }
+        return {
+            task.cancel()
+            asset.cancelLoading()
+        }
     }
 
     private static func acceptsStillIdentifier(_ existing: Any?, movieID: String) -> Bool {
@@ -855,6 +1169,9 @@ final class BearyLivePhotoView: UIView {
     private var photoContentMode: PHImageContentMode
     private var currentLiveKey: String?
     private var loadToken = 0
+    private var lease: BearyLivePhotoLoader.Lease?
+    private var resumeLoad: ((Int) -> BearyLivePhotoLoader.Lease?)?
+    private var viewportObservers: [NSKeyValueObservation] = []
     /// 失败后长按重试要用的 key（configure 时记下，clear 时清掉）。
     private var pendingStaticKey: String?
     private var pendingLiveKey: String?
@@ -873,6 +1190,7 @@ final class BearyLivePhotoView: UIView {
     /// 轮播完整显示（aspect fit）／横列裁切（aspectFill）切换：
     /// 调用方按图片排版档调用，静态帧与实况播放同口径不裁切。
     func setPhotoContentMode(_ mode: PHImageContentMode) {
+        if photoContentMode != mode { clear() }
         photoContentMode = mode
         liveView.contentMode = (mode == .aspectFill) ? .scaleAspectFill : .scaleAspectFit
     }
@@ -997,6 +1315,50 @@ final class BearyLivePhotoView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         badgeView.layer.cornerRadius = badgeView.bounds.height / 2
+        refreshVisibility()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil, liveView.livePhoto != nil { stopPlayback() }
+        observeViewport()
+    }
+
+    // A horizontally paged slot can leave the viewport without leaving its
+    // window. Observe only while waiting for a result, including nested grids.
+    private func observeViewport() {
+        viewportObservers.removeAll()
+        if window != nil, resumeLoad != nil {
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    viewportObservers.append(scroll.observe(\.contentOffset) { [weak self] _, _ in
+                        self?.refreshVisibility()
+                    })
+                }
+                // ChromePages hides an ordinary ancestor without detaching
+                // the page or changing any scroll offset.
+                viewportObservers.append(view.observe(\.isHidden) { [weak self] _, _ in
+                    self?.refreshVisibility()
+                })
+                ancestor = view.superview
+            }
+        }
+        refreshVisibility()
+    }
+
+    private var inViewport: Bool {
+        guard let window, !isHidden, !bounds.isEmpty else { return false }
+        var rect = convert(bounds, to: window).intersection(window.bounds)
+        var ancestor = superview
+        while let view = ancestor, !rect.isEmpty {
+            if view.isHidden { return false }
+            if view.clipsToBounds || view is UIScrollView {
+                rect = rect.intersection(view.convert(view.bounds, to: window))
+            }
+            ancestor = view.superview
+        }
+        return !rect.isEmpty
     }
 
     /// staticKey/liveKey 任一为空即按无实况处理（旧静态图、非实况图走这里）。
@@ -1004,6 +1366,32 @@ final class BearyLivePhotoView: UIView {
     /// 有 liveKey 即亮角标＋转圈（加载中/失败都亮角标，见类注释）。
     private var lastReplayEvidence: UUID?
     var isWaitingForLocalPair: Bool { waitingForSync && !isLoading }
+
+    private func refreshVisibility() {
+        guard let resumeLoad else { return }
+        guard inViewport else {
+            guard lease != nil else { return }
+            loadToken += 1
+            lease?.cancel()
+            lease = nil
+            spinner.stopAnimating()
+            return
+        }
+        guard lease == nil else { return }
+        loadToken += 1
+        let token = loadToken
+        if !waitingForSync { spinner.startAnimating() }
+        let started = resumeLoad(token)
+        // A cache hit can finish or rebind inline.
+        if token == loadToken { lease = started }
+    }
+
+    private func endLoading() {
+        resumeLoad = nil
+        viewportObservers.removeAll()
+        lease = nil
+        isLoading = false
+    }
 
     /// A single newly installed original for this exact pair permits one
     /// silent, local-only retry after strict source admission. Manual playback
@@ -1019,21 +1407,30 @@ final class BearyLivePhotoView: UIView {
               evidence != lastReplayEvidence, ownerIsCurrent() else { return }
         lastReplayEvidence = evidence
         isLoading = true
-        loadToken += 1
-        let token = loadToken
-        BearyLivePhotoLoader.shared.load(staticKey: staticKey, liveKey: liveKey,
-                                        contentMode: photoContentMode, localAdmission: localAdmission,
-                                        currentAdmission: currentAdmission) { [weak self] outcome in
-            guard let self, token == self.loadToken,
-                  self.pendingStaticKey == staticKey, self.pendingLiveKey == liveKey else { return }
-            self.isLoading = false
-            guard ownerIsCurrent(), case .ready(let photo) = outcome else { return }
-            self.liveView.livePhoto = photo
-            self.currentLiveKey = liveKey
-            self.waitingForSync = false
-            self.loadFailed = false
-            self.updateAccessibility()
+        let mode = photoContentMode
+        let start = BearyLivePhotoLoader.shared.bind(staticKey: staticKey, liveKey: liveKey,
+                                                     contentMode: mode, localAdmission: localAdmission,
+                                                     currentAdmission: currentAdmission)
+        resumeLoad = { [weak self] token in
+            guard let self else { return nil }
+            guard ownerIsCurrent(), BearyCloudKitSync.recoveredMediaInstallToken(key: liveKey) == evidence else {
+                self.endLoading()
+                return nil
+            }
+            return start { [weak self] outcome in
+                guard let self, token == self.loadToken, self.photoContentMode == mode,
+                      self.pendingStaticKey == staticKey, self.pendingLiveKey == liveKey else { return }
+                guard self.inViewport else { self.refreshVisibility(); return }
+                self.endLoading()
+                guard ownerIsCurrent(), case .ready(let photo) = outcome else { return }
+                self.liveView.livePhoto = photo
+                self.currentLiveKey = liveKey
+                self.waitingForSync = false
+                self.loadFailed = false
+                self.updateAccessibility()
+            }
         }
+        observeViewport()
     }
 
     func configure(staticKey: String?, liveKey: String?) {
@@ -1058,7 +1455,6 @@ final class BearyLivePhotoView: UIView {
         isHidden = false
         // 角标/转圈淡入（减动效/未入窗时 setHidden 与 alpha 直设终值）。
         BearyMotion.setHidden(false, on: badgeView)
-        spinner.startAnimating()
         if BearyMotion.animated(true), window != nil {
             spinner.alpha = 0
             UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
@@ -1068,53 +1464,59 @@ final class BearyLivePhotoView: UIView {
             spinner.alpha = 1
         }
         updateAccessibility()
-        loadToken += 1
-        let token = loadToken
-        BearyLivePhotoLoader.shared.load(staticKey: staticKey, liveKey: liveKey, contentMode: photoContentMode) { [weak self] outcome in
-            guard let self = self, token == self.loadToken, self.currentLiveKey == liveKey, self.pendingStaticKey == staticKey else { return }
-            self.isLoading = false
-            // 转圈淡出再停；淡出窗内换了新加载（token 变）则不误停新圈。
-            if BearyMotion.animated(true), self.window != nil {
-                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
-                    self.spinner.alpha = 0
-                }, completion: { [weak self] finished in
-                    guard finished, let self = self, token == self.loadToken else { return }
+        let mode = photoContentMode
+        let start = BearyLivePhotoLoader.shared.bind(staticKey: staticKey, liveKey: liveKey, contentMode: mode)
+        resumeLoad = { [weak self] token in
+            start { [weak self] outcome in
+                guard let self, token == self.loadToken, self.photoContentMode == mode,
+                      self.currentLiveKey == liveKey, self.pendingStaticKey == staticKey else { return }
+                guard self.inViewport else { self.refreshVisibility(); return }
+                self.endLoading()
+                // 转圈淡出再停；淡出窗内换了新加载（token 变）则不误停新圈。
+                if BearyMotion.animated(true), self.window != nil {
+                    UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                        self.spinner.alpha = 0
+                    }, completion: { [weak self] finished in
+                        guard finished, let self = self, token == self.loadToken else { return }
+                        self.spinner.stopAnimating()
+                        self.spinner.alpha = 1
+                    })
+                } else {
                     self.spinner.stopAnimating()
                     self.spinner.alpha = 1
-                })
-            } else {
-                self.spinner.stopAnimating()
-                self.spinner.alpha = 1
-            }
-            switch outcome {
-            case .ready(let photo):
-                self.liveView.livePhoto = photo
-                self.loadFailed = false
-                // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
-                // 没点开的自动播默认静音，只有灯箱里的自动播带声。
-                if BearyLivePhotoAutoplay.shouldAutoplay, !UIAccessibility.isReduceMotionEnabled {
-                    self.play(withSound: self.autoplayWithSound, haptic: false)
                 }
-            case .notSynced:
-                self.currentLiveKey = nil
-                self.waitingForSync = true
-            case .failed:
-                self.currentLiveKey = nil
-                self.loadFailed = true
-            case .cancelled:
-                self.clear()
-                return
+                switch outcome {
+                case .ready(let photo):
+                    self.liveView.livePhoto = photo
+                    self.loadFailed = false
+                    // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
+                    // 没点开的自动播默认静音，只有灯箱里的自动播带声。
+                    if BearyLivePhotoAutoplay.shouldAutoplay, !UIAccessibility.isReduceMotionEnabled {
+                        self.play(withSound: self.autoplayWithSound, haptic: false)
+                    }
+                case .notSynced:
+                    self.currentLiveKey = nil
+                    self.waitingForSync = true
+                case .failed:
+                    self.currentLiveKey = nil
+                    self.loadFailed = true
+                case .cancelled:
+                    self.clear()
+                    return
+                }
+                self.updateAccessibility()
             }
-            self.updateAccessibility()
         }
+        observeViewport()
     }
 
     func clear() {
         loadToken += 1
+        lease?.cancel()
+        endLoading()
         currentLiveKey = nil
         pendingStaticKey = nil
         pendingLiveKey = nil
-        isLoading = false
         loadFailed = false
         waitingForSync = false
         lastReplayEvidence = nil

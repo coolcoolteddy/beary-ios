@@ -16,6 +16,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // BGTaskSchedulerPermittedIdentifiers 里，否则注册返回 false。
         // 上次清除本机数据中途失败/退出只保留未完成提示，禁止冷启动补扫活动库。
         BearySettingsViewController.resumeClearLocalDataIfNeeded()
+        // Only the disposable Live Photo inputs from the previous process.
+        BearyLivePhotoLoader.scheduleInputCleanupAtLaunch()
         BearyLegacyThirdPartySyncCleanup.runOnce()
         BearyLegacyPastSelfCleanup.run()
         BearyBackgroundRefresh.registerAndSchedule()
