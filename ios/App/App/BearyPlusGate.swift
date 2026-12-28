@@ -168,8 +168,8 @@ enum BearyPlusGate {
     static let freeTrashRetentionDays = BearyPlusGateLogic.freeTrashRetentionDays
     static let plusTrashRetentionDays = BearyPlusGateLogic.plusTrashRetentionDays
     static let freePinLimit = 3
-    static let freeVideoMaxDurationSeconds: TimeInterval = 60
-    static let freeVideoMaxBytes = 100 * 1024 * 1024
+    static let freeVideoMaxDurationSeconds = BearyPlusGateLogic.freeVideoMaxDurationSeconds
+    static let freeVideoMaxBytes = BearyPlusGateLogic.freeVideoMaxBytes
     static let freeAnnualReportPageCount = 4
     static let freeTranscriptMonthlyMinutes = 30
     static let plusTranscriptMonthlyMinutes = 180

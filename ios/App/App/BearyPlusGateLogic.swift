@@ -22,6 +22,24 @@ enum BearyPlusGateLogic {
     static let freeAttachmentMaxBytes: Int64 = 10 * 1024 * 1024
     static let freeTrashRetentionDays = 30
     static let plusTrashRetentionDays = 90
+    static let freeVideoMaxDurationSeconds: TimeInterval = 60
+    static let freeVideoMaxBytes = 100 * 1024 * 1024
+
+    /// Compare measured bytes and unrounded seconds. Neither archive metadata
+    /// nor the integer duration kept for presentation is authorization.
+    enum VideoAdmission: Equatable {
+        case allowed
+        case unverifiable
+        case overLimit(duration: Bool, size: Bool)
+    }
+
+    static func videoAdmission(seconds: TimeInterval, bytes: Int64, plus: Bool) -> VideoAdmission {
+        guard seconds.isFinite, seconds > 0, bytes > 0 else { return .unverifiable }
+        let duration = seconds > freeVideoMaxDurationSeconds
+        let size = bytes > Int64(freeVideoMaxBytes)
+        if !plus && (duration || size) { return .overLimit(duration: duration, size: size) }
+        return .allowed
+    }
 
     /// 真实 Plus 三态：true 已确认 Plus；false 已确认不是；
     /// nil 未确认（三字段都缺失，调用方不得直接判非 Plus）。
