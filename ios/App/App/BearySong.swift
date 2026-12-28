@@ -61,11 +61,21 @@ final class BearySongPlayer {
     private var editorLifecycleObservers: [NSObjectProtocol] = []
 
     #if DEBUG && targetEnvironment(simulator)
+    enum ProbeTerminalStatus: String {
+        case none, end
+        case failedToEnd = "failed-to-end"
+        case itemFailed = "item-failed"
+        case playerFailed = "player-failed"
+    }
     weak var probeTerminalLabel: UILabel?
-    private func reportProbeTerminal(_ request: BearySongPlaybackState.Request, kind: String) {
+    func setProbeTerminal(_ status: ProbeTerminalStatus) {
+        // Machine-only assertion value, not visible UI copy.
+        probeTerminalLabel?.accessibilityValue = status.rawValue
+    }
+    private func reportProbeTerminal(_ request: BearySongPlaybackState.Request, kind: ProbeTerminalStatus) {
         // Only reports actually delivered AVPlayer events for the current request.
         guard editorLease != nil, state.active == request else { return }
-        probeTerminalLabel?.text = kind
+        setProbeTerminal(kind)
     }
     #endif
 
@@ -183,7 +193,7 @@ final class BearySongPlayer {
         for name in [Notification.Name.AVPlayerItemDidPlayToEndTime, .AVPlayerItemFailedToPlayToEndTime] {
             terminalObservers.append(center.addObserver(forName: name, object: item, queue: .main) { [weak self] _ in
                 #if DEBUG && targetEnvironment(simulator)
-                self?.reportProbeTerminal(request, kind: name == .AVPlayerItemDidPlayToEndTime ? "end" : "failed-to-end")
+                self?.reportProbeTerminal(request, kind: name == .AVPlayerItemDidPlayToEndTime ? .end : .failedToEnd)
                 #endif
                 self?.finish(request)
             })
@@ -192,7 +202,7 @@ final class BearySongPlayer {
             guard item.status == .failed else { return }
             DispatchQueue.main.async {
                 #if DEBUG && targetEnvironment(simulator)
-                self?.reportProbeTerminal(request, kind: "item-failed")
+                self?.reportProbeTerminal(request, kind: .itemFailed)
                 #endif
                 self?.finish(request)
             }
@@ -201,7 +211,7 @@ final class BearySongPlayer {
             guard player.status == .failed else { return }
             DispatchQueue.main.async {
                 #if DEBUG && targetEnvironment(simulator)
-                self?.reportProbeTerminal(request, kind: "player-failed")
+                self?.reportProbeTerminal(request, kind: .playerFailed)
                 #endif
                 self?.finish(request)
             }
@@ -1232,12 +1242,14 @@ extension BearyComposerViewController {
         digest.text = BearyComposerSongSelectionControl.probeGeometry()
         digest.accessibilityIdentifier = "beary.songProbe.geometry"
         digest.numberOfLines = 0
-        digest.font = .systemFont(ofSize: 10)
+        digest.font = BearyDynamicType.captionFont()
         let terminal = UILabel()
-        terminal.text = "none"
+        terminal.text = "·"
+        terminal.isAccessibilityElement = true
         terminal.accessibilityIdentifier = "beary.songProbe.terminal"
-        terminal.font = .systemFont(ofSize: 10)
+        terminal.font = BearyDynamicType.captionFont()
         BearySongPlayer.shared.probeTerminalLabel = terminal
+        BearySongPlayer.shared.setProbeTerminal(.none)
         let panel = UIStackView(arrangedSubviews: [digest, terminal])
         panel.tag = 761933
         panel.axis = .vertical
@@ -1250,7 +1262,7 @@ extension BearyComposerViewController {
             button.accessibilityIdentifier = "beary.songProbe.\(id)"
             button.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
-                BearySongPlayer.shared.probeTerminalLabel?.text = "none"
+                BearySongPlayer.shared.setProbeTerminal(.none)
                 self.selectedSong = BearySong(id: "probe-same-id", title: title, artist: "Synthetic silence",
                                                artworkURL: nil, previewURL: url?.absoluteString, appleMusicURL: nil)
                 self.refreshMetaRow()
@@ -1258,7 +1270,7 @@ extension BearyComposerViewController {
             panel.addArrangedSubview(button)
         }
         let cancel = UIButton(type: .system)
-        cancel.setTitle("Cancel probe lease", for: .normal)
+        cancel.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
         cancel.accessibilityIdentifier = "beary.songProbe.cancel"
         cancel.addAction(UIAction { [weak self] _ in self?.songMetaButton.stopPreview() }, for: .touchUpInside)
         panel.addArrangedSubview(cancel)

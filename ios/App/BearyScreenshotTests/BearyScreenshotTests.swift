@@ -1311,18 +1311,18 @@ final class BearyScreenshotTests: XCTestCase {
         Thread.sleep(forTimeInterval: 9)
         XCTAssertTrue(player.label.hasPrefix("Pause"))
         XCTAssertNotNil(progress())
-        XCTAssertEqual(terminal.label, "none")
+        XCTAssertEqual(terminal.value as? String, "none")
         app.buttons["beary.songProbe.cancel"].tap()
         wait("song-preview-cancel") { player.label.hasPrefix("Play") && progress() == nil }
         app.buttons["beary.songProbe.B"].tap()
         player.tap()
         wait("song-preview-B-actual-end", seconds: 18) {
-            terminal.label == "end" && player.label.hasPrefix("Play") && progress() == nil
+            terminal.value as? String == "end" && player.label.hasPrefix("Play") && progress() == nil
         }
         app.buttons["beary.songProbe.bad"].tap()
         player.tap()
         wait("song-preview-actual-failure") {
-            terminal.label.contains("failed") && player.label.hasPrefix("Play") && progress() == nil
+            (terminal.value as? String)?.contains("failed") == true && player.label.hasPrefix("Play") && progress() == nil
         }
         app.buttons["beary.songProbe.none"].tap()
         wait("song-preview-unavailable") { !player.isEnabled && progress() == nil }
