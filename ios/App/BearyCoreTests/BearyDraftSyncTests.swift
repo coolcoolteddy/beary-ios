@@ -258,6 +258,29 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(state.action(for: a), .play)
     }
 
+    func testEditorSongPreviewIntentRequiresExactOwnerAndSongAndHonestProgress() {
+        let owner = UUID()
+        let song = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
+                             previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)
+        let changed = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
+                                previewURL: "https://example.invalid/changed", appleMusicURL: nil)
+        var intent = BearySongEditorPreviewIntent(owner: owner, song: song)
+        XCTAssertFalse(intent.paused)
+        XCTAssertFalse(intent.togglePause(owner: UUID(), song: song))
+        XCTAssertFalse(intent.togglePause(owner: owner, song: changed))
+        XCTAssertTrue(intent.togglePause(owner: owner, song: song))
+        XCTAssertTrue(intent.paused)
+        XCTAssertTrue(intent.togglePause(owner: owner, song: song))
+        XCTAssertFalse(intent.paused)
+        XCTAssertEqual(BearySongEditorPreviewIntent.fraction(elapsed: 4, duration: 10), 0.4)
+        XCTAssertEqual(BearySongEditorPreviewIntent.fraction(elapsed: 11, duration: 10), 1)
+        for duration in [0.0, -1.0, .infinity, .nan] {
+            XCTAssertNil(BearySongEditorPreviewIntent.fraction(elapsed: 4, duration: duration))
+        }
+        XCTAssertNil(BearySongEditorPreviewIntent.fraction(elapsed: .nan, duration: 10))
+        XCTAssertNil(BearySongEditorPreviewIntent.fraction(elapsed: -1, duration: 10))
+    }
+
     func testEditorDocumentGenerationRejectsLateWorkEvenWhenReopeningSameDraft() {
         var identity = BearyDraftDocumentIdentity()
         let initial = identity.generation

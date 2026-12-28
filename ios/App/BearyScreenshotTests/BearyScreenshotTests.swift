@@ -1257,6 +1257,101 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "65-song-picker-dark-recent")
     }
 
+    // Real app-hosted editor row and AVPlayer, synthetic local silent PCM only.
+    // The seed never reads user data or contacts a music provider.
+    func testEditorSongPreviewGeometryAndActualPlayerLifecycle() {
+        let app = launch(page: "composer", seeded: true, language: "en",
+                         extraArgs: ["-BearySongPreviewProbe"])
+        let player = app.buttons["beary.songProbe.play"]
+        let selection = app.buttons["beary.songProbe.select"]
+        let geometry = app.staticTexts["beary.songProbe.geometry"]
+        let terminal = app.staticTexts["beary.songProbe.terminal"]
+        waitFor(app, geometry, name: "song-preview-geometry")
+        for width in ["320:", "393:", "600:"] { XCTAssertTrue(geometry.label.contains(width), geometry.label) }
+        waitForHittable(app, selection, name: "song-preview-selection")
+        waitForHittable(app, player, name: "song-preview-player")
+        XCTAssertGreaterThanOrEqual(selection.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(selection.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(player.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(player.frame.height, 44)
+        XCTAssertLessThanOrEqual(selection.frame.maxX, player.frame.minX)
+        selection.tap()
+        waitFor(app, app.buttons["Change song"], name: "song-preview-original-change")
+        XCTAssertTrue(app.buttons["Delete"].exists)
+        app.buttons["Cancel"].tap()
+        waitForHittable(app, player, name: "song-preview-back-from-menu")
+        func progress() -> Int? { (player.value as? String).flatMap { Int($0.filter { $0.isNumber }) } }
+        func wait(_ name: String, seconds: TimeInterval = 12, _ condition: () -> Bool) {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit {
+                if condition() { return }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            diagnose(app, name: name)
+            XCTFail(name)
+        }
+        player.tap()
+        wait("song-preview-start") { player.label.hasPrefix("Pause") && (progress() ?? 0) > 0 }
+        player.tap()
+        wait("song-preview-pause") { player.label.hasPrefix("Play") && progress() != nil }
+        let frozen = progress()
+        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertEqual(progress(), frozen, "actual AVPlayer time must stop while paused")
+        player.tap()
+        wait("song-preview-resume") { player.label.hasPrefix("Pause") && (progress() ?? 0) > (frozen ?? 0) }
+        app.buttons["beary.songProbe.B"].tap()
+        wait("song-preview-rebind") { player.label.hasPrefix("Play") && player.label.contains("Probe B") && progress() == nil }
+        player.tap()
+        wait("song-preview-B-start") { player.label.hasPrefix("Pause") && (progress() ?? 0) > 0 }
+        // Same song ID, different source and owner, old terminal must not
+        // clear new playback even past the old clip's full eight seconds.
+        app.buttons["beary.songProbe.A"].tap()
+        player.tap()
+        wait("song-preview-A-new-start") { player.label.hasPrefix("Pause") && (progress() ?? 0) > 0 }
+        Thread.sleep(forTimeInterval: 9)
+        XCTAssertTrue(player.label.hasPrefix("Pause"))
+        XCTAssertNotNil(progress())
+        XCTAssertEqual(terminal.value as? String, "none")
+        app.buttons["beary.songProbe.cancel"].tap()
+        wait("song-preview-cancel") { player.label.hasPrefix("Play") && progress() == nil }
+        app.buttons["beary.songProbe.B"].tap()
+        player.tap()
+        wait("song-preview-B-actual-end", seconds: 18) {
+            terminal.value as? String == "end" && player.label.hasPrefix("Play") && progress() == nil
+        }
+        app.buttons["beary.songProbe.bad"].tap()
+        player.tap()
+        wait("song-preview-actual-failure") {
+            (terminal.value as? String)?.contains("failed") == true && player.label.hasPrefix("Play") && progress() == nil
+        }
+        app.buttons["beary.songProbe.none"].tap()
+        wait("song-preview-unavailable") { !player.isEnabled && progress() == nil }
+        app.buttons["beary.songProbe.A"].tap()
+        player.tap()
+        wait("song-preview-background-start") { player.label.hasPrefix("Pause") && (progress() ?? 0) > 0 }
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        wait("song-preview-background-revocation") { player.label.hasPrefix("Play") && progress() == nil }
+    }
+
+    func testEditorSongPreviewAXGeometryWithoutAudio() {
+        let app = launch(page: "composer", seeded: true, language: "en", dark: true, ax3: true,
+                         extraArgs: ["-BearySongPreviewProbe"])
+        let geometry = app.staticTexts["beary.songProbe.geometry"]
+        waitFor(app, geometry, name: "song-preview-AX-geometry")
+        for width in ["320:", "393:", "600:"] { XCTAssertTrue(geometry.label.contains(width), geometry.label) }
+        let selection = app.buttons["beary.songProbe.select"]
+        let player = app.buttons["beary.songProbe.play"]
+        waitFor(app, selection, name: "song-preview-AX-selection")
+        waitFor(app, player, name: "song-preview-AX-player")
+        XCTAssertGreaterThanOrEqual(selection.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(player.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(player.frame.height, 44)
+        XCTAssertLessThanOrEqual(selection.frame.maxX, player.frame.minX)
+        app.buttons["beary.songProbe.none"].tap()
+        XCTAssertFalse(player.isEnabled)
+    }
+
     func test66SettingsSync() {
         let app = launch(page: "settingsSync", seeded: true)
         waitFor(app, textContaining(app, "删除数据"), name: "66-settings-sync", timeout: 60)

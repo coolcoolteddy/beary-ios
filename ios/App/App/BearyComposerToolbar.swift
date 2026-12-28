@@ -1180,6 +1180,7 @@ extension BearyComposerViewController {
     }
 
     func invalidateMetadataRequests() {
+        songMetaButton.stopPreview()
         metadataPickerGeneration &+= 1
         invalidateWeatherRequests()
         invalidateLocationRequests()

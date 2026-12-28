@@ -49,9 +49,91 @@ final class BearySongPlayer {
     private var terminalObservers: [NSObjectProtocol] = []
     private var itemStatusObservation: NSKeyValueObservation?
     private var playerStatusObservation: NSKeyValueObservation?
+    // The editor owns only its preview lease; picker and diary keep their
+    // existing stop/restart behavior and still use this single AVPlayer.
+    private struct EditorLease {
+        var intent: BearySongEditorPreviewIntent
+        let isCurrent: () -> Bool
+        let progress: (Double?) -> Void
+    }
+    private var editorLease: EditorLease?
+    private var timeObserver: Any?
+    private var editorLifecycleObservers: [NSObjectProtocol] = []
+
+    #if DEBUG && targetEnvironment(simulator)
+    enum ProbeTerminalStatus: String {
+        case none, end
+        case failedToEnd = "failed-to-end"
+        case itemFailed = "item-failed"
+        case playerFailed = "player-failed"
+    }
+    weak var probeTerminalLabel: UILabel?
+    func setProbeTerminal(_ status: ProbeTerminalStatus) {
+        // Machine-only assertion value, not visible UI copy.
+        probeTerminalLabel?.accessibilityValue = status.rawValue
+    }
+    private func reportProbeTerminal(_ request: BearySongPlaybackState.Request, kind: ProbeTerminalStatus) {
+        // Only reports actually delivered AVPlayer events for the current request.
+        guard editorLease != nil, state.active == request else { return }
+        setProbeTerminal(kind)
+    }
+    #endif
+
+    func editorAction(for song: BearySong, owner: UUID) -> BearySongPlaybackState.Action {
+        if let lease = editorLease, lease.intent.matches(owner: owner, song: song), lease.isCurrent() {
+            return lease.intent.paused ? .play : .pause
+        }
+        // Never acquire or pause an unrelated owner's same-ID player.
+        if let raw = song.previewURL, URL(string: raw) != nil { return .play }
+        if let raw = song.appleMusicURL, URL(string: raw) != nil { return .openExternal }
+        return .unavailable
+    }
+
+    func toggleEditor(_ song: BearySong, owner: UUID, isCurrent: @escaping () -> Bool,
+                      progress: @escaping (Double?) -> Void) {
+        guard isCurrent() else { stopEditor(owner: owner); return }
+        if let lease = editorLease, lease.intent.matches(owner: owner, song: song),
+           lease.isCurrent(), let active = state.active, let player {
+            if lease.intent.paused {
+                do { try AVAudioSession.sharedInstance().setActive(true) }
+                catch { finish(active); return }
+                guard editorLease?.intent.togglePause(owner: owner, song: song) == true else { return }
+                player.play()
+            } else {
+                guard editorLease?.intent.togglePause(owner: owner, song: song) == true else { return }
+                player.pause()
+            }
+            publishChange()
+            publishEditorProgress(active)
+            return
+        }
+        switch editorAction(for: song, owner: owner) {
+        case .openExternal:
+            if let raw = song.appleMusicURL, let url = URL(string: raw) { UIApplication.shared.open(url) }
+        case .play:
+            guard let raw = song.previewURL, let url = URL(string: raw) else { return }
+            start(song, url: url, editor: EditorLease(intent: BearySongEditorPreviewIntent(owner: owner, song: song), isCurrent: isCurrent, progress: progress))
+        case .pause, .unavailable: break
+        }
+    }
+
+    func stopEditor(owner: UUID) {
+        guard editorLease?.intent.owner == owner, let active = state.active else { return }
+        finish(active)
+    }
+
+    private func publishEditorProgress(_ request: BearySongPlaybackState.Request) {
+        guard state.active == request, let lease = editorLease, let player else { return }
+        guard lease.isCurrent() else { finish(request); return }
+        guard let duration = player.currentItem?.duration.seconds else { lease.progress(nil); return }
+        lease.progress(BearySongEditorPreviewIntent.fraction(elapsed: player.currentTime().seconds, duration: duration))
+    }
 
     func action(for song: BearySong) -> BearySongPlaybackState.Action {
-        state.action(for: song)
+        if editorLease?.intent.paused == true, state.active?.songID == song.id {
+            return BearySongPlaybackState().action(for: song)
+        }
+        return state.action(for: song)
     }
 
     func toggle(_ song: BearySong) {
@@ -70,26 +152,69 @@ final class BearySongPlayer {
             break
         }
         guard let raw = song.previewURL, let url = URL(string: raw) else { return }
+        start(song, url: url, editor: nil)
+    }
+
+    private func start(_ song: BearySong, url: URL, editor: EditorLease?) {
+        if let active = state.active { _ = state.finish(active) }
         releasePlayer()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        if editor != nil {
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch { publishChange(); return }
+        } else {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
         let item = AVPlayerItem(url: url)
         let request = state.begin(songID: song.id)
         let nextPlayer = AVPlayer(playerItem: item)
         player = nextPlayer
+        editorLease = editor
         let center = NotificationCenter.default
+        if editor != nil {
+            // Only the visible editor installs a time observer; never wake the
+            // timeline/picker on every sample. All callbacks retain request identity.
+            timeObserver = nextPlayer.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
+            ) { [weak self] _ in self?.publishEditorProgress(request) }
+            for name in [UIApplication.willResignActiveNotification,
+                         AVAudioSession.interruptionNotification,
+                         .bearyUserDidChange, .bearyLocalDataDidClear,
+                         BearyAPI.authEpochDidChange,
+                         BearyLocalClearDurableState.didBeginNotification,
+                         BearyDiaryLock.revealClearedNotification] {
+                editorLifecycleObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.finish(request)
+                })
+            }
+        }
         for name in [Notification.Name.AVPlayerItemDidPlayToEndTime, .AVPlayerItemFailedToPlayToEndTime] {
             terminalObservers.append(center.addObserver(forName: name, object: item, queue: .main) { [weak self] _ in
+                #if DEBUG && targetEnvironment(simulator)
+                self?.reportProbeTerminal(request, kind: name == .AVPlayerItemDidPlayToEndTime ? .end : .failedToEnd)
+                #endif
                 self?.finish(request)
             })
         }
         itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
-            DispatchQueue.main.async { self?.finish(request) }
+            DispatchQueue.main.async {
+                #if DEBUG && targetEnvironment(simulator)
+                self?.reportProbeTerminal(request, kind: .itemFailed)
+                #endif
+                self?.finish(request)
+            }
         }
         playerStatusObservation = nextPlayer.observe(\.status, options: [.initial, .new]) { [weak self] player, _ in
             guard player.status == .failed else { return }
-            DispatchQueue.main.async { self?.finish(request) }
+            DispatchQueue.main.async {
+                #if DEBUG && targetEnvironment(simulator)
+                self?.reportProbeTerminal(request, kind: .playerFailed)
+                #endif
+                self?.finish(request)
+            }
         }
         nextPlayer.play()
         publishChange()
@@ -102,6 +227,13 @@ final class BearySongPlayer {
     }
 
     private func releasePlayer() {
+        let previous = editorLease
+        editorLease = nil
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        for observer in editorLifecycleObservers { NotificationCenter.default.removeObserver(observer) }
+        editorLifecycleObservers.removeAll()
+        previous?.progress(nil)
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
         playerStatusObservation?.invalidate()
@@ -124,6 +256,7 @@ final class BearySongPlaybackButton: UIButton {
     private(set) var boundSong: BearySong?
     private(set) var boundEntryID: String?
     private var showsTransportIcon = false
+    private var editorOwner: UUID?
     // Only the picker supplies its existing cover as the independent playback hit region.
     weak var pickerArtworkHitView: UIView?
 
@@ -146,7 +279,8 @@ final class BearySongPlaybackButton: UIButton {
         set { super.accessibilityFrame = newValue }
     }
 
-    func bind(song: BearySong?, entryID: String? = nil, showsTransportIcon: Bool) {
+    func bind(song: BearySong?, entryID: String? = nil, showsTransportIcon: Bool, editorOwner: UUID? = nil) {
+        self.editorOwner = editorOwner
         boundSong = song
         boundEntryID = entryID
         self.showsTransportIcon = showsTransportIcon
@@ -183,7 +317,8 @@ final class BearySongPlaybackButton: UIButton {
             if showsTransportIcon { setImage(nil, for: .normal) }
             return
         }
-        let action = BearySongPlayer.shared.action(for: song)
+        let action = editorOwner.map { BearySongPlayer.shared.editorAction(for: song, owner: $0) }
+            ?? BearySongPlayer.shared.action(for: song)
         let name: String
         switch action {
         case .play: name = NSLocalizedString("composer.voice.play", comment: "")
@@ -220,8 +355,38 @@ extension UIImageView {
 }
 
 
-/// 编辑器已选歌曲单独一行（Li 2026-12-24 定版）。整行仍是原换歌/
-/// 删除入口；封面不决定行高，不替代原播放器，也不自行播放。
+/// A thin handwritten progress line, purely decorative; no animation or
+/// fake progress for an unknown preview duration. Its bounds never drive layout.
+private final class BearyEditorSongProgress: UIView {
+    var fraction: Double? {
+        didSet {
+            guard oldValue != fraction else { return }
+            alpha = fraction == nil ? 0 : 1
+            setNeedsDisplay()
+        }
+    }
+    override func draw(_ rect: CGRect) {
+        guard let fraction, bounds.width > 0 else { return }
+        let path = UIBezierPath()
+        let y = bounds.midY
+        path.move(to: CGPoint(x: 0.5, y: y))
+        path.addQuadCurve(to: CGPoint(x: bounds.width - 0.5, y: y + 0.12),
+                          controlPoint: CGPoint(x: bounds.midX, y: y - 0.45))
+        path.lineWidth = 1
+        path.lineCapStyle = .round
+        BearyColors.deepOrangeText.withAlphaComponent(0.22).setStroke()
+        path.stroke()
+        guard let ctx = UIGraphicsGetCurrentContext(), fraction > 0 else { return }
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: 0, y: 0, width: bounds.width * CGFloat(fraction), height: bounds.height))
+        BearyColors.deepOrangeText.setStroke()
+        path.stroke()
+        ctx.restoreGState()
+    }
+}
+
+/// 编辑器已选歌曲单独一行。封面和文字保留原换歌/删除入口；
+/// 右侧试听独立命中，进度仅来自共享播放器，不自行拉取或决定行高。
 final class BearyComposerSongSelectionControl: UIControl {
     private let artworkView = UIImageView()
     private let titleLabel = UILabel()
@@ -230,12 +395,18 @@ final class BearyComposerSongSelectionControl: UIControl {
     private var representedGeneration: Int?
     private var artworkRequestID = UUID()
     private var artworkTask: URLSessionDataTask?
+    private let selectionButton = UIButton(type: .custom)
+    private let playbackButton = BearySongPlaybackButton(type: .system)
+    private let progressView = BearyEditorSongProgress()
+    private var playbackOwner = UUID()
+    private var playbackAuthority: (() -> Bool)?
+    private var spokenPercent: Int?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = true
-        isAccessibilityElement = true
-        accessibilityTraits = .button
+        isAccessibilityElement = false
+        selectionButton.accessibilityTraits = .button
         artworkView.contentMode = .scaleAspectFit
         artworkView.clipsToBounds = true
         artworkView.layer.cornerRadius = BearyCorners.small
@@ -261,6 +432,31 @@ final class BearyComposerSongSelectionControl: UIControl {
         labels.isUserInteractionEnabled = false
         addSubview(artworkView)
         addSubview(labels)
+        progressView.translatesAutoresizingMaskIntoConstraints = false
+        progressView.isOpaque = false
+        progressView.alpha = 0
+        progressView.isUserInteractionEnabled = false
+        progressView.isAccessibilityElement = false
+        addSubview(progressView)
+        selectionButton.translatesAutoresizingMaskIntoConstraints = false
+        selectionButton.addTarget(self, action: #selector(selectionTapped), for: .touchUpInside)
+        // Forward the original row feedback from the transparent left hit region.
+        selectionButton.addTarget(self, action: #selector(bearyPressDownVisual), for: [.touchDown, .touchDragEnter])
+        selectionButton.addTarget(self, action: #selector(bearyPressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        addSubview(selectionButton)
+        playbackButton.translatesAutoresizingMaskIntoConstraints = false
+        playbackButton.tintColor = BearyColors.deepOrangeText
+        playbackButton.addTarget(self, action: #selector(playbackTapped), for: .touchUpInside)
+        playbackButton.bearyAddPressFeedback()
+        addSubview(playbackButton)
+        accessibilityElements = [selectionButton, playbackButton]
+        #if DEBUG && targetEnvironment(simulator)
+        if BearyScreenshotSeed.isSeedEnabled,
+           ProcessInfo.processInfo.arguments.contains("-BearySongPreviewProbe") {
+            selectionButton.accessibilityIdentifier = "beary.songProbe.select"
+            playbackButton.accessibilityIdentifier = "beary.songProbe.play"
+        }
+        #endif
         let minHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize)
         let top = labels.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.xs)
         let bottom = labels.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.xs)
@@ -276,14 +472,97 @@ final class BearyComposerSongSelectionControl: UIControl {
             artworkView.widthAnchor.constraint(equalToConstant: BearySpace.xxxl),
             artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor),
             labels.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: BearySpace.sm),
-            labels.trailingAnchor.constraint(equalTo: trailingAnchor),
+            labels.trailingAnchor.constraint(equalTo: playbackButton.leadingAnchor, constant: -BearySpace.xs),
             labels.centerYAnchor.constraint(equalTo: centerYAnchor),
+            progressView.leadingAnchor.constraint(equalTo: labels.leadingAnchor),
+            progressView.trailingAnchor.constraint(equalTo: labels.trailingAnchor),
+            progressView.topAnchor.constraint(equalTo: labels.bottomAnchor, constant: 1),
+            progressView.heightAnchor.constraint(equalToConstant: 2),
+            selectionButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            selectionButton.trailingAnchor.constraint(equalTo: playbackButton.leadingAnchor),
+            selectionButton.topAnchor.constraint(equalTo: topAnchor),
+            selectionButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+            playbackButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            playbackButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            playbackButton.widthAnchor.constraint(equalToConstant: BearyHit44.minSize),
+            playbackButton.heightAnchor.constraint(equalToConstant: BearyHit44.minSize),
         ])
         updateTextLayout()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { artworkTask?.cancel() }
+    deinit {
+        artworkTask?.cancel()
+        let owner = playbackOwner
+        if Thread.isMainThread { BearySongPlayer.shared.stopEditor(owner: owner) }
+        else { DispatchQueue.main.async { BearySongPlayer.shared.stopEditor(owner: owner) } }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopPreview() }
+    }
+
+    func stopPreview() {
+        BearySongPlayer.shared.stopEditor(owner: playbackOwner)
+        progressView.fraction = nil
+        spokenPercent = nil
+        playbackButton.accessibilityValue = nil
+    }
+
+    @objc private func selectionTapped() {
+        stopPreview()
+        sendActions(for: .touchUpInside)
+    }
+
+    @objc private func playbackTapped() {
+        guard let song = representedSong, let authority = playbackAuthority,
+              window != nil, authority() else { stopPreview(); return }
+        let owner = playbackOwner
+        BearySongPlayer.shared.toggleEditor(song, owner: owner, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return UIApplication.shared.applicationState == .active
+                && self.window != nil && !self.isHidden && self.playbackOwner == owner
+                && self.representedSong == song && authority()
+        }, progress: { [weak self] fraction in
+            guard let self, self.playbackOwner == owner else { return }
+            self.progressView.fraction = fraction
+            let percent = fraction.map { Int(($0 * 100).rounded(.down)) }
+            if self.spokenPercent != percent {
+                self.spokenPercent = percent
+                self.playbackButton.accessibilityValue = percent.map {
+                    NumberFormatter.localizedString(from: NSNumber(value: Double($0) / 100), number: .percent)
+                }
+            }
+        })
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // Test actual UIKit fitting and native view bounds, not a parallel geometry model.
+    static func probeGeometry() -> String {
+        let row = BearyComposerSongSelectionControl(frame: .zero)
+        let noSource = BearySong(id: "probe", title: "Synthetic title", artist: "Example",
+                                 artworkURL: nil, previewURL: nil, appleMusicURL: nil)
+        guard row.fittingHeight(forWidth: 320) == 0 else { return "hidden-fail" }
+        row.bind(song: noSource, generation: 1) { _, _ in true }
+        guard let buttons = row.accessibilityElements as? [UIButton], buttons.count == 2,
+              !row.isAccessibilityElement, buttons[0].isEnabled, !buttons[1].isEnabled,
+              buttons.allSatisfy({ $0.accessibilityLabel != nil }) else { return "ax-fail" }
+        var result: [String] = []
+        for width in [CGFloat(320), 393, 600] {
+            let height = row.fittingHeight(forWidth: width)
+            row.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            row.layoutIfNeeded()
+            let a = buttons[0].frame, b = buttons[1].frame
+            guard height >= 44, a.width >= 44, a.height >= 44, b.width >= 44, b.height >= 44,
+                  a.maxX <= b.minX else { return "geometry-fail-\(Int(width))-\(a)-\(b)" }
+            result.append("\(Int(width)):\(Int(a.width))x\(Int(a.height))/\(Int(b.width))x\(Int(b.height))")
+        }
+        row.bind(song: nil, generation: 2) { _, _ in false }
+        guard row.isHidden, row.fittingHeight(forWidth: 320) == 0 else { return "clear-fail" }
+        return result.joined(separator: ";")
+    }
+    #endif
 
     private func updateTextLayout() {
         let isAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -296,6 +575,7 @@ final class BearyComposerSongSelectionControl: UIControl {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         updateTextLayout()
+        progressView.setNeedsDisplay()
     }
 
     func fittingHeight(forWidth width: CGFloat) -> CGFloat {
@@ -307,9 +587,22 @@ final class BearyComposerSongSelectionControl: UIControl {
             verticalFittingPriority: .fittingSizeLevel).height)
     }
 
-    func bind(song: BearySong?, generation: Int, isCurrent: @escaping (BearySong, Int) -> Bool) {
+    func bind(song: BearySong?, generation: Int, mayPreview: (() -> Bool)? = nil,
+              isCurrent: @escaping (BearySong, Int) -> Bool) {
         updateTextLayout()
+        let previousIsCurrent = playbackAuthority?() == true
+        if !previousIsCurrent { stopPreview() }
+        // Always refresh the displayed row's admission, but the active
+        // preview keeps its own immutable scope until revoked.
+        playbackAuthority = { [weak self] in
+            guard let self, let song else { return false }
+            return self.representedSong == song && self.representedGeneration == generation && isCurrent(song, generation)
+                && mayPreview?() == true
+        }
         guard representedSong != song || representedGeneration != generation else { return }
+        stopPreview()
+        playbackOwner = UUID()
+        playbackButton.bind(song: song, showsTransportIcon: true, editorOwner: playbackOwner)
         artworkTask?.cancel()
         artworkTask = nil
         artworkRequestID = UUID()
@@ -321,14 +614,14 @@ final class BearyComposerSongSelectionControl: UIControl {
             artistLabel.text = nil
             artistLabel.isHidden = true
             artworkView.image = nil
-            accessibilityLabel = nil
+            selectionButton.accessibilityLabel = nil
             return
         }
         // Bind complete text before revealing the row (including VoiceOver).
         titleLabel.text = song.title
         artistLabel.text = song.artist
         artistLabel.isHidden = song.artist.nonBlank == nil
-        accessibilityLabel = song.artist.nonBlank == nil ? song.title
+        selectionButton.accessibilityLabel = song.artist.nonBlank == nil ? song.title
             : String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
         artworkView.contentMode = .scaleAspectFit
         artworkView.image = BearyIconImages.image(named: "icon_music", pointSize: 24)
@@ -834,6 +1127,7 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapSongTool() {
+        songMetaButton.stopPreview()
         let scope = currentMetadataScope()
         guard acceptsMetadata(scope), viewIfLoaded?.window != nil else { return }
         metadataPickerGeneration &+= 1
@@ -880,6 +1174,7 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapSongMeta() {
+        songMetaButton.stopPreview()
         let scope = currentMetadataScope()
         guard acceptsMetadata(scope), viewIfLoaded?.window != nil else { return }
         metadataPickerGeneration &+= 1
@@ -905,10 +1200,99 @@ extension BearyComposerViewController {
         )
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    func installSongPreviewProbeIfRequested() {
+        guard BearyScreenshotSeed.isSeedEnabled,
+              BearyScreenshotSeed.requestedPage == .composer,
+              ProcessInfo.processInfo.arguments.contains("-BearySongPreviewProbe"),
+              SessionManager.shared.currentUser?.id == BearyScreenshotSeed.seedUserId,
+              view.viewWithTag(761933) == nil, !isEditMode else { return }
+        // Local fixture is eight-bit zero-amplitude PCM silence; no recording,
+        // external asset or user audio. Unique temp path per process and source.
+        func silenceFile(seconds: Int, name: String) -> URL? {
+            let rate = 8000
+            let size = seconds * rate
+            var data = Data()
+            func ascii(_ text: String) { data.append(contentsOf: text.utf8) }
+            func le(_ value: UInt32, bytes: Int) {
+                for shift in 0..<bytes { data.append(UInt8(truncatingIfNeeded: value >> (shift * 8))) }
+            }
+            ascii("RIFF"); le(UInt32(36 + size), bytes: 4); ascii("WAVEfmt ")
+            le(16, bytes: 4); le(1, bytes: 2); le(1, bytes: 2)
+            le(UInt32(rate), bytes: 4); le(UInt32(rate), bytes: 4)
+            le(1, bytes: 2); le(8, bytes: 2); ascii("data"); le(UInt32(size), bytes: 4)
+            data.append(Data(repeating: 128, count: size))
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-song-probe-\(UUID().uuidString)-\(name).wav")
+            do { try data.write(to: url, options: .atomic); return url }
+            catch { return nil }
+        }
+        guard let first = silenceFile(seconds: 24, name: "a"),
+              let second = silenceFile(seconds: 8, name: "b") else { return }
+        let invalid = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beary-song-probe-\(UUID().uuidString)-bad.wav")
+        try? Data([0, 1, 2, 3]).write(to: invalid, options: .atomic)
+        func show(_ url: URL?, title: String) {
+            selectedSong = BearySong(id: "probe-same-id", title: title, artist: "Synthetic silence",
+                                     artworkURL: nil, previewURL: url?.absoluteString, appleMusicURL: nil)
+            refreshMetaRow()
+        }
+        show(first, title: "Probe A")
+        let digest = UILabel()
+        digest.text = BearyComposerSongSelectionControl.probeGeometry()
+        digest.accessibilityIdentifier = "beary.songProbe.geometry"
+        digest.numberOfLines = 0
+        digest.font = BearyDynamicType.captionFont()
+        let terminal = UILabel()
+        terminal.text = "·"
+        terminal.isAccessibilityElement = true
+        terminal.accessibilityIdentifier = "beary.songProbe.terminal"
+        terminal.font = BearyDynamicType.captionFont()
+        BearySongPlayer.shared.probeTerminalLabel = terminal
+        BearySongPlayer.shared.setProbeTerminal(.none)
+        let panel = UIStackView(arrangedSubviews: [digest, terminal])
+        panel.tag = 761933
+        panel.axis = .vertical
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.backgroundColor = BearyColors.surface2
+        for (id, title, url) in [("A", "Probe A", first as URL?), ("B", "Probe B", second as URL?),
+                                  ("bad", "Probe bad", invalid as URL?), ("none", "Probe none", nil)] {
+            let button = UIButton(type: .system)
+            button.setTitle(title, for: .normal)
+            button.accessibilityIdentifier = "beary.songProbe.\(id)"
+            button.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                BearySongPlayer.shared.setProbeTerminal(.none)
+                self.selectedSong = BearySong(id: "probe-same-id", title: title, artist: "Synthetic silence",
+                                               artworkURL: nil, previewURL: url?.absoluteString, appleMusicURL: nil)
+                self.refreshMetaRow()
+            }, for: .touchUpInside)
+            panel.addArrangedSubview(button)
+        }
+        let cancel = UIButton(type: .system)
+        cancel.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
+        cancel.accessibilityIdentifier = "beary.songProbe.cancel"
+        cancel.addAction(UIAction { [weak self] _ in self?.songMetaButton.stopPreview() }, for: .touchUpInside)
+        panel.addArrangedSubview(cancel)
+        view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 60),
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+        ])
+    }
+    #endif
+
     /// 独立歌曲行：不借用 meta 横滚空间；空选择不占位。
     func refreshSongMeta() {
         guard songMetaButton.superview != nil else { return }
-        songMetaButton.bind(song: selectedSong, generation: draftDocumentIdentity.generation) { [weak self] song, generation in
+        let scope = currentMetadataScope()
+        songMetaButton.bind(song: selectedSong, generation: draftDocumentIdentity.generation,
+                            mayPreview: { [weak self] in
+            guard let self else { return false }
+            return self.acceptsMetadata(scope) && self.viewIfLoaded?.window != nil
+                && (self.editingEntry.map { !$0.isFaceLocked || BearyDiaryLock.isRevealed(entry: $0) } ?? true)
+        }) { [weak self] song, generation in
             guard let self else { return false }
             return self.draftDocumentIdentity.matches(generation) && self.selectedSong == song
         }

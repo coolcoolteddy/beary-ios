@@ -58,7 +58,32 @@ assert "BearyEditSongIntent(original: baseline.song, desired: song, expectedVers
 assert "self.acceptsSongAction(scope, generation: generation, entryID: entryID)" in composer
 assert "self.setSelectedSong(nil)" in composer
 assert "self.didTapSongTool()" in composer
-assert "BearySongPlayer.shared.toggle" not in control and "BearySongPlayer.shared.toggle" not in composer
+# Editor preview is opt-in and independent; the existing song row never uses
+# the legacy stop/restart toggle, while picker and diary handlers remain unchanged.
+assert "BearySongPlayer.shared.toggleEditor(song, owner: owner" in control
+assert "BearySongPlayer.shared.toggle(song)" not in control and "BearySongPlayer.shared.toggle" not in composer
+assert "selectionButton.addTarget(self, action: #selector(selectionTapped)" in control
+assert "playbackButton.addTarget(self, action: #selector(playbackTapped)" in control
+assert "playbackButton.widthAnchor.constraint(equalToConstant: BearyHit44.minSize)" in control
+assert "playbackButton.heightAnchor.constraint(equalToConstant: BearyHit44.minSize)" in control
+assert "progressView.leadingAnchor.constraint(equalTo: labels.leadingAnchor)" in control
+assert "progressView.trailingAnchor.constraint(equalTo: labels.trailingAnchor)" in control
+assert "labels.trailingAnchor.constraint(equalTo: playbackButton.leadingAnchor" in control
+assert "self.acceptsMetadata(scope)" in composer
+assert "songMetaButton.stopPreview()" in vc and "songMetaButton.stopPreview()" in toolbar
+assert "self.playbackOwner == owner" in control and "authority()" in control
+assert "if window == nil { stopPreview() }" in control
+player = song.split("final class BearySongPlayer", 1)[1].split("final class BearySongPlaybackButton", 1)[0]
+assert "state.active == request" in player
+assert "lease.isCurrent() else { finish(request); return }" in player
+assert "editorLease?.intent.togglePause" in player
+assert "player.pause()" in player and "player.play()" in player
+assert "player.removeTimeObserver(timeObserver)" in player
+for event in ("willResignActiveNotification", "interruptionNotification", ".bearyUserDidChange",
+              ".bearyLocalDataDidClear", "authEpochDidChange", "didBeginNotification", "revealClearedNotification"):
+    assert event in player
+assert "BearySongEditorPreviewIntent.fraction" in player
+assert "previous?.progress(nil)" in player
 
 # Synthetic intended geometry: stack hidden row and its gap are not reserved,
 # selected row reserves measured height; normal picker widths guarantee both
@@ -74,4 +99,20 @@ for viewport in (320, 375, 430, 600):
     for listen_width in (44, listen_max):
         assert listen_width >= 44
         assert content_width - 8 - listen_width >= 44
+# Actual app-target and XCUITest registration. The hostless core target
+# intentionally retains only Foundation transport intent tests.
+native = (root.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
+core = (root.parent / "BearyCoreTests/BearyDraftSyncTests.swift").read_text(encoding="utf8")
+assert "BearyComposerSongSelectionControl(" not in core
+assert "func testEditorSongPreviewIntentRequiresExactOwnerAndSongAndHonestProgress" in core
+assert "#if DEBUG && targetEnvironment(simulator)" in song
+assert "BearyScreenshotSeed.requestedPage == .composer" in song
+assert "SessionManager.shared.currentUser?.id == BearyScreenshotSeed.seedUserId" in song
+assert "probeGeometry()" in song and "row.layoutIfNeeded()" in song
+assert "Data(repeating: 128, count: size)" in song
+assert "testEditorSongPreviewGeometryAndActualPlayerLifecycle" in native
+assert "testEditorSongPreviewAXGeometryWithoutAudio" in native
+for check in ('actual AVPlayer time must stop while paused', 'song-preview-B-actual-end', 'song-preview-actual-failure',
+              'song-preview-background-revocation', '320:', '393:', '600:'):
+    assert check in native
 print("Editor song placement, hidden-row fitting, stale artwork, existing action and picker layout contracts pass (source + synthetic)")
