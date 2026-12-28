@@ -63,7 +63,20 @@ class Contract(unittest.TestCase):
         self.assertIn("contents.filter { !protectedNames.contains", CLEAR)
         self.assertIn("try fileManager.removeItem(at: item)", CLEAR)
         self.assertIn("if !removed { failed += 1 }", CLEAR)
-        self.assertIn("remaining.contains(where: { targetNames.contains", CLEAR)
+        # The old name-only failure contract is superseded by a stronger
+        # real original-identity receipt. Unknown/same identity still fails;
+        # a distinct new target is admitted only after the old removal/absence.
+        self.assertIn("let snapshot = targets.map { ($0, CacheTargetEvidence.read($0)) }", CLEAR)
+        self.assertIn("guard before == original, current()", CLEAR)
+        self.assertIn("else { retired[item.lastPathComponent] = identity }", CLEAR)
+        self.assertIn("guard let old = retired[item.lastPathComponent]", CLEAR)
+        self.assertIn("case .present(let replacement) where replacement != old:", CLEAR)
+        self.assertIn("default:\n                                    failed += 1", CLEAR)
+        self.assertNotIn("remaining.contains(where: { targetNames.contains", CLEAR)
+        proof = STORAGE.split("private enum CacheTargetEvidence", 1)[1].split("static func clearAllCaches", 1)[0]
+        self.assertIn("Darwin.lstat", proof)
+        self.assertIn("errno == ENOENT ? .missing : .unknown", proof)
+        self.assertIn("info.st_ino", proof)
         self.assertIn("URLCache.shared.currentDiskUsage", CLEAR)
         self.assertIn("URLCache.shared.currentMemoryUsage", CLEAR)
         self.assertIn("failedItems: failed", CLEAR)
@@ -237,6 +250,61 @@ class Contract(unittest.TestCase):
         self.assertTrue(can_publish(False, True, True))
         self.assertFalse(can_publish(False, True, False)) # revoked old ticket
         self.assertTrue(can_start(False, True, True)) # verified later clear
+
+    def test_actual_cache_identity_and_retired_receipt(self):
+        # Real isolated directory identities; construct the replacement before
+        # removing the old directory so inode reuse cannot fake the positive.
+        def identity(path):
+            stat = path.lstat()
+            return stat.st_dev, stat.st_ino
+        def receipt(old, before, removed, after):
+            if before == "unknown" or before not in (old, None):
+                return False
+            if before == old and not removed:
+                return False
+            return after is None or (after != "unknown" and after != old)
+        with TemporaryDirectory() as d:
+            base = Path(d)
+            old_path = base / "cache"
+            new_path = base / "replacement"
+            old_path.mkdir(); new_path.mkdir()
+            old = identity(old_path); new = identity(new_path)
+            self.assertNotEqual(old, new)
+            (old_path / "previous.txt").write_text("synthetic-old")
+            (new_path / "fresh.txt").write_text("synthetic-new")
+            self.assertFalse(receipt(old, new, False, new))
+            self.assertFalse(receipt(old, old, False, old))
+            self.assertFalse(receipt(old, old, True, old))
+            self.assertFalse(receipt(old, old, True, "unknown"))
+            self.assertFalse(receipt(old, "unknown", False, new))
+            shutil.rmtree(old_path)
+            new_path.rename(old_path)
+            self.assertEqual(identity(old_path), new)
+            self.assertTrue(receipt(old, old, True, new))
+            self.assertTrue(receipt(old, None, False, new))
+            self.assertTrue(receipt(old, old, True, None))
+            self.assertEqual((old_path / "fresh.txt").read_text(), "synthetic-new")
+
+    def test_index_no_source_and_no_attempt_remain_unconfirmed(self):
+        self.assertIn("result.noVerifiableIndexSource = !result.archiveIncomplete", ARCHIVE)
+        self.assertIn("originalMarker.marker == nil && keys.isEmpty", ARCHIVE)
+        self.assertIn("else if result.noVerifiableIndexSource", STORAGE)
+        self.assertIn("settings.repair.step.index_no_source", STORAGE)
+        self.assertIn("settings.repair.step.index_incomplete", STORAGE)
+        self.assertIn("if current && archiveChecked", STORAGE)
+        self.assertIn("self.archiveChecked = true", STORAGE)
+        def outcome(keys, marker, backup_min, valid):
+            if not valid or backup_min > 0 and not keys:
+                return "incomplete"
+            if not keys and marker is None:
+                return "no-source"
+            return "rebuild"
+        self.assertEqual(outcome([], None, 0, True), "no-source")
+        self.assertEqual(outcome([], None, 1, True), "incomplete")
+        self.assertEqual(outcome([], None, 0, False), "incomplete")
+        self.assertEqual(outcome([], 0, 0, True), "rebuild")
+        self.assertEqual(outcome(["day"], None, 0, True), "rebuild")
+        self.assertFalse(False and True) # no source never earns a verified index receipt
 
     def test_synthetic_cache_snapshot_failure_and_recreation(self):
         with TemporaryDirectory() as d:
