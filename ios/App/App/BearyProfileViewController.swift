@@ -121,7 +121,7 @@ class BearyProfileViewController: UIViewController {
     /// 随机上一次 id 全复位（scheduleModulesRefresh 内处理，不靠调用方记得清）。
     var modulesProfileId: Int?
     /// 语料代次：每次刷新 +1；在途旧代次回包直接丢弃，防切账号后旧页覆盖新语料。
-    var modulesGeneration = 0 { didSet { retireReviewProjection() } }
+    var modulesGeneration = 0
     /// 已拉到的作者条目（分页累积、按 id 去重）；未完成且无部分态时 renderModules
     /// 不画卡——半截语料的空白是假空白，会撒谎；部分态（缓存快照 / 游标缺失）
     /// 时照常画已有语料，但重试行明示未完整，不冒充全量聚合。
