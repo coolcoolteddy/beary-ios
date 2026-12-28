@@ -136,6 +136,44 @@ final class BearyEditorTokenFidelityTests: XCTestCase {
 }
 
 final class BearyTagPathTests: XCTestCase {
+    func testExplicitCreationQueryLeavesTheBodyAlone() {
+        func query(_ text: String, marked: Bool = false, complete: Bool = true,
+                   known: [String] = [], selected: [String] = [], offset: Int = 0) -> String? {
+            BearyTagPath.creationQuery(body: text, selection: NSRange(location: text.utf16.count - offset, length: 0),
+                                       marked: marked, authoritative: complete, known: known, selected: selected)
+        }
+        let body = "☀️ 昨天\n#生活/旅行"
+        XCTAssertEqual(query(body, known: ["生活", "生活/美食"]), "生活/旅行")
+        XCTAssertEqual(query("#Books"), "Books")
+        XCTAssertNil(query(body, marked: true))
+        XCTAssertNil(query(body, complete: false))
+        XCTAssertNil(query(body, offset: 1))
+        XCTAssertNil(query(body, offset: 3))
+        XCTAssertNil(query("#Books/New", known: ["BOOKS/new"]))
+        XCTAssertNil(query("#Books/New", selected: ["books/new"]))
+        for text in ["#", "#/", "#A/", "#A/B/C", "#A／B", "a#B", "#" + String(repeating: "a", count: 21)] {
+            XCTAssertNil(query(text), text)
+        }
+        XCTAssertTrue(BearyTagPath.tokenRanges(body: body, candidates: ["生活", "生活/美食"]).isEmpty)
+        XCTAssertEqual(BearyTagPath.tokenRanges(body: body, candidates: ["生活/旅行"]).map { $0.name }, ["生活/旅行"])
+        XCTAssertEqual(body, "☀️ 昨天\n#生活/旅行")
+    }
+
+    func testChildFieldAndQuotaAtConfirmation() {
+        XCTAssertEqual(BearyTagPath.childPath(parent: "A", input: " B "), "A/B")
+        for child in ["", " ", "B/C", "B／C", "#B", String(repeating: "a", count: 19)] {
+            XCTAssertNil(BearyTagPath.childPath(parent: "A", input: child))
+        }
+        let root = String(repeating: "书", count: 18)
+        XCTAssertTrue(BearyTagPath.acceptsParent(root))
+        XCTAssertFalse(BearyTagPath.acceptsParent(root + "书"))
+        XCTAssertNotNil(BearyTagPath.childPath(parent: root, input: "B"))
+        let nine = Set((1...9).map { String($0) })
+        XCTAssertTrue(BearyTagPath.permitsCreation(existing: nine, pending: ["a/b"], limit: 10))
+        XCTAssertFalse(BearyTagPath.permitsCreation(existing: nine.union(["a"]), pending: ["a/b"], limit: 10))
+        XCTAssertTrue(BearyTagPath.permitsCreation(existing: nine.union(["a", "a/b"]), pending: ["a/b"], limit: 10))
+    }
+
     func testDerivedHierarchyKeepsLegacyAndCountsUniqueEntries() {
         let groups = BearyTagPath.groups([
             (id: "a", tags: ["Books", "Books/Prince", "Books/Notes", "BOOKS/PRINCE"]),

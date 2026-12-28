@@ -164,6 +164,9 @@ extension BearyComposerViewController {
     func textViewDidChangeSelection(_ textView: UITextView) {
         if textView === self.textView, !writingToolsSessionActive {
             self.textView.fusion.selectionChanged()
+            if tagCreationRow != nil, textView.markedTextRange != nil || currentTagHashQuery()?.range != tagHashQueryRange {
+                hideTagHashBar()
+            }
         }
     }
 
@@ -201,11 +204,11 @@ extension BearyComposerViewController {
         } else {
             indentationEdits.reset()
         }
-        // 打 # 浮最近标签＋token 派生（2026-12-15 Li 定）。
-        handleTagHashTextChange()
-        scheduleAccountingRefresh()
         // 审计第 26 项：正文变化递增编辑版本（标题分支已由 headlineDidChange 递增）。
         editorEditVersion += 1
+        // Capture the current edit revision in the suggestion action.
+        handleTagHashTextChange()
+        scheduleAccountingRefresh()
         // 实时编辑：组词中不上送半成品，提交后整词过去。正文与光标都
         // 走记号口径——textView.text 里内嵌心情/GIF 只是 U+FFFC 占位，
         // 传过去记号即丢、远端回填还会把占位落进草稿。

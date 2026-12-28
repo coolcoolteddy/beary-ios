@@ -1585,6 +1585,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var knownTagProof: BearyEntrySyncStore.RowSnapshot?
     var knownTagLoadGeneration = 0
     var knownTagLoading = false
+    var knownTagSourceComplete = false
+    var tagCreationRow: UIView?
+    var presentingTagSuggestion = false
     /// 正文 #token 当前派生出的标签（小写 key 集）：与 selectedTags 的差集
     /// 即存量/选择器标签，提交重算时只解绑本集里已消失的 token 标签。
     var hashTokenTagKeys: Set<String> = []
