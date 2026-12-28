@@ -777,8 +777,9 @@ extension BearyComposerViewController {
     /// 连本地文件都没有的内存占位项（仍在读图／编码）不算，免得点发布时中心无图可传。
     /// 发布门内容口径与草稿空判定对齐：正文／标题／图／视频／语音／
     /// 文件附件任一在位即可存（07 主要 5，只加语音存不了）。
-    func hasPublishableContent() -> Bool {
-        !trimmedContent().isEmpty || !headlineText.isEmpty || hasPublishableImage()
+    func hasPublishableContent(committedBody: String? = nil) -> Bool {
+        let trimmed = committedBody?.trimmed ?? trimmedContent()
+        return !trimmed.isEmpty || !headlineText.isEmpty || hasPublishableImage()
             || videoItem != nil || voiceItem != nil || !attachmentItems.isEmpty
     }
 
@@ -811,8 +812,10 @@ extension BearyComposerViewController {
         // 编辑态脏门（2026-11-18 Li 定）：内容与原文一致时保存钮置灰不可点，
         // 任一改动即恢复可点；新建态不受此门限制。
         let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
-        let editDirty = !isEditMode || isEditDirtyVsOriginal()
-        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && hasPublishableContent() && editDirty
+        // 仅本次按钮判断共享已落字正文。新建态被短路时不取正文，冻结刷新后须重新读取。
+        lazy var body = self.committedContent()
+        let editDirty = !isEditMode || isEditDirtyVsOriginal(committedBody: body)
+        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && hasPublishableContent(committedBody: body) && editDirty
         refreshPublishAppearance()
         refreshPublishBusyState()
         refreshPublishingInputFreeze()

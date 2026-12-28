@@ -16,9 +16,9 @@ extension BearyComposerViewController {
     /// 与原文一致时不写检查点（已有的也清掉），避免无意义的恢复提示；
     /// 编辑态保存钮的启用态也复用本口径（见 updatePublishState）。
 
-    func isEditDirtyVsOriginal() -> Bool {
+    func isEditDirtyVsOriginal(committedBody: String? = nil) -> Bool {
         guard let entry = editingEntry else { return false }
-        if committedContent() != (entry.content ?? "") { return true }
+        if (committedBody ?? committedContent()) != (entry.content ?? "") { return true }
         if headlineText != (entry.title ?? "") { return true }
         if selectedWeather != entry.weather { return true }
         if selectedTemperature != entry.temperatureC { return true }
