@@ -493,6 +493,7 @@ extension BearyTimelineViewController {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        guard !seamGeometry.applying else { return }
         BearySealedMotion.shared.scrolled(tableView)
         // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
         if scrollView.isDragging {
@@ -531,6 +532,9 @@ extension BearyTimelineViewController {
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard scrollView === tableView else { return }
+        // UIKit may not yet report deceleration while the pull presenter
+        // changes state synchronously inside this delegate callback.
+        seamGeometry.releasing = true
         // 自定义下拉触发（消息页同款）：手指原始行程满 140pt 松手才刷新。
         // 触觉在填满那刻已渐强震到 medium（宿主侧），松手不再补震。
         let panTranslation = scrollView.panGestureRecognizer.translation(in: scrollView).y
@@ -546,6 +550,7 @@ extension BearyTimelineViewController {
             // 未过阈值松手回弹：缝线进度清掉，恢复状态机显隐。
             SceneDelegate.chrome?.updatePullSyncSeam(progress: nil)
         }
+        seamGeometry.releasing = false
         // 松手不减速：收栏进度吸附到最近终态。
         if !decelerate, batchSelect?.isActive != true {
             SceneDelegate.chrome?.settleChromeHideProgress()
