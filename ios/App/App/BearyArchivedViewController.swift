@@ -35,6 +35,7 @@ final class BearyArchivedViewController: UIViewController {
     }
     private var batchSelect: BearyBatchSelectController?
     private var archivedLoading = false
+    private var vaultEmptyReadConfirmed = false
     /// 本地读盘失败（文件在却读不出来）：显失败态＋重试，不冒充真空。
     private var archivedLoadFailed = false
     private var unarchiveBusyIds: Set<String> = []
@@ -57,6 +58,9 @@ final class BearyArchivedViewController: UIViewController {
     private let listStack = UIStackView()
     private let stateWrap = UIView()
     private let emptyStateView = BearyStateView()
+    private let emptyStateStack = UIStackView()
+    private let vaultArtSlot = UIView()
+    private let vaultArtImage = UIImageView()
     private let failureStateView = BearyStateView()
 
     // MARK: - 生命周期
@@ -83,6 +87,8 @@ final class BearyArchivedViewController: UIViewController {
         page = nil
         unarchiveBusyIds.removeAll()
         archivedLoading = false
+        vaultEmptyReadConfirmed = false
+        setVaultIllustration(nil)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -152,7 +158,8 @@ final class BearyArchivedViewController: UIViewController {
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("archived.empty.title", comment: ""), subtitle: nil, iconName: "icon_archive", actionTitle: nil, mood: .vault)
+        configureVaultEmptyState(hasIllustration: false)
+        buildVaultIllustrationSlot()
         emptyStateView.isHidden = true
         // 失败态照回收站现行样式：.error＋icon_cloud_off＋带刷新图标的重试钮。
         failureStateView.translatesAutoresizingMaskIntoConstraints = false
@@ -179,14 +186,14 @@ final class BearyArchivedViewController: UIViewController {
             equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -76)
         stateWrapHeight.priority = UILayoutPriority(999)
         stateWrapHeight.isActive = true
-        stateWrap.addSubview(emptyStateView)
+        stateWrap.addSubview(emptyStateStack)
         NSLayoutConstraint.activate([
-            emptyStateView.centerXAnchor.constraint(equalTo: stateWrap.centerXAnchor),
-            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: stateWrap),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: stateWrap.leadingAnchor, constant: BearySpace.lg),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: stateWrap.trailingAnchor, constant: -BearySpace.lg),
-            emptyStateView.topAnchor.constraint(greaterThanOrEqualTo: stateWrap.topAnchor),
-            emptyStateView.bottomAnchor.constraint(lessThanOrEqualTo: stateWrap.bottomAnchor),
+            emptyStateStack.centerXAnchor.constraint(equalTo: stateWrap.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateStack, in: stateWrap),
+            emptyStateStack.leadingAnchor.constraint(greaterThanOrEqualTo: stateWrap.leadingAnchor, constant: BearySpace.lg),
+            emptyStateStack.trailingAnchor.constraint(lessThanOrEqualTo: stateWrap.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateStack.topAnchor.constraint(greaterThanOrEqualTo: stateWrap.topAnchor),
+            emptyStateStack.bottomAnchor.constraint(lessThanOrEqualTo: stateWrap.bottomAnchor),
         ])
         stateWrap.addSubview(failureStateView)
         NSLayoutConstraint.activate([
@@ -199,6 +206,71 @@ final class BearyArchivedViewController: UIViewController {
         ])
         contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
         contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
+    }
+
+    // A local decorative slot around the existing state view, not a second state
+    // renderer. Keep the original 56pt slot and title spacing; the approved
+    // 72pt art extends 8pt above/below it without moving the title.
+    private func buildVaultIllustrationSlot() {
+        emptyStateStack.axis = .vertical
+        emptyStateStack.alignment = .fill
+        emptyStateStack.spacing = BearySpace.lg
+        emptyStateStack.translatesAutoresizingMaskIntoConstraints = false
+        vaultArtSlot.isHidden = true
+        vaultArtSlot.isUserInteractionEnabled = false
+        vaultArtSlot.isAccessibilityElement = false
+        vaultArtSlot.accessibilityElementsHidden = true
+        vaultArtImage.translatesAutoresizingMaskIntoConstraints = false
+        vaultArtImage.contentMode = .scaleAspectFit
+        vaultArtImage.isUserInteractionEnabled = false
+        vaultArtImage.isAccessibilityElement = false
+        vaultArtImage.accessibilityElementsHidden = true
+        emptyStateStack.addArrangedSubview(vaultArtSlot)
+        emptyStateStack.addArrangedSubview(emptyStateView)
+        vaultArtSlot.addSubview(vaultArtImage)
+        let slotHeight = vaultArtSlot.heightAnchor.constraint(equalToConstant: 56)
+        slotHeight.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            slotHeight,
+            vaultArtSlot.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            vaultArtImage.centerXAnchor.constraint(equalTo: vaultArtSlot.centerXAnchor),
+            vaultArtImage.centerYAnchor.constraint(equalTo: vaultArtSlot.centerYAnchor),
+            vaultArtImage.widthAnchor.constraint(equalToConstant: 72),
+            vaultArtImage.heightAnchor.constraint(equalToConstant: 72),
+        ])
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) {
+            (controller: BearyArchivedViewController, _: UITraitCollection) in
+            controller.refreshVaultIllustration()
+        }
+    }
+
+    private func configureVaultEmptyState(hasIllustration: Bool) {
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("archived.empty.title", comment: ""),
+                                 subtitle: nil, iconName: hasIllustration ? nil : "icon_archive",
+                                 actionTitle: nil, mood: .vault)
+    }
+
+    private func setVaultIllustration(_ image: UIImage?) {
+        // Clear the asset immediately (no fade or stale image on retirement).
+        let hasIllustration = image != nil
+        let changesSlot = vaultArtSlot.isHidden == hasIllustration
+        vaultArtImage.image = image
+        guard changesSlot else { return }
+        UIView.performWithoutAnimation {
+            vaultArtSlot.isHidden = !hasIllustration
+            configureVaultEmptyState(hasIllustration: hasIllustration)
+        }
+    }
+
+    private func refreshVaultIllustration() {
+        guard vaultEmptyReadConfirmed, !archivedLoading, !archivedLoadFailed,
+              archivedEntries.isEmpty, vaultScope?.live == true,
+              page?.snapshotCurrent == true else {
+            setVaultIllustration(nil)
+            return
+        }
+        setVaultIllustration(UIImage(named: "beary_art_vault", in: .main,
+                                      compatibleWith: traitCollection)?.withRenderingMode(.alwaysOriginal))
     }
 
     private func buildConstraints() {
@@ -270,21 +342,55 @@ final class BearyArchivedViewController: UIViewController {
         let accountId = source.owner.accountId
         archivedLoading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let loaded = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
-                ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
-            // 双 nil 且盘上有文件却读不出来是失败，不与真空（从未同步）混同。
-            let loadFailed = loaded == nil
-                && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true)
-            let archived = (loaded ?? []).filter { $0.isArchived }
+            // Preserve the existing recoverable display path. Release the full
+            // diary array before any strict proof or main-queue handoff.
+            let (archived, loadFailed, hadReadableArchive): ([Entry], Bool, Bool) = {
+                let loaded = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+                    ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                let failed = loaded == nil
+                    && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true)
+                return ((loaded ?? []).filter { $0.isArchived }, failed, loaded != nil)
+            }()
+            // Only an apparent empty display needs additional evidence.
+            // Recoverable/fallback reads cannot authorize an empty-state illustration.
+            let emptyReadConfirmed: Bool
+            if loadFailed || !archived.isEmpty {
+                emptyReadConfirmed = false
+            } else if hadReadableArchive {
+                if let strict = BearyEntrySyncStore.loadAllEntries(accountId: accountId, requireComplete: true) {
+                    emptyReadConfirmed = !strict.contains(where: { $0.isArchived })
+                } else {
+                    emptyReadConfirmed = false
+                }
+            } else {
+                emptyReadConfirmed = Self.hasVerifiedNoArchive(accountId: accountId)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.page === source else { return }
                 let valid = source.snapshotCurrent
                 self.archivedLoading = false
                 self.archivedEntries = valid ? archived : []
                 self.archivedLoadFailed = !valid || loadFailed
+                self.vaultEmptyReadConfirmed = valid && emptyReadConfirmed
                 self.renderList()
             }
         }
+    }
+
+    /// A missing marker is not sufficient proof of a new, empty local library.
+    /// Require successful directory enumeration and reject any other archive
+    /// artifacts (including staging, backup, state, or legacy account buckets).
+    /// This is decorative-state evidence only; display fallback is unchanged.
+    nonisolated private static func hasVerifiedNoArchive(accountId: Int) -> Bool {
+        guard let live = BearyEntrySyncStore.accountDir(accountId: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(
+                atPath: live.deletingLastPathComponent().path) else { return false }
+        let prefix = BearyEntrySyncStore.directoryPrefix + "_"
+        let related = names.filter { $0.hasPrefix(prefix) }
+        guard related.allSatisfy({ $0 == live.lastPathComponent }) else { return false }
+        guard related.contains(live.lastPathComponent) else { return true }
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: live.path) else { return false }
+        return files.isEmpty
     }
 
     private func renderList() {
@@ -339,6 +445,7 @@ final class BearyArchivedViewController: UIViewController {
             }
         }
         listStack.isHidden = !hasItems
+        refreshVaultIllustration()
         emptyStateView.isHidden = hasItems || archivedLoadFailed
         failureStateView.isHidden = hasItems || archivedLoadFailed == false
         stateWrap.isHidden = hasItems
