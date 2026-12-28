@@ -407,12 +407,15 @@ struct Entry: Codable {
         }.count
     }
     /// 系统搜索（Spotlight）可进（2026-12-20 D11，Li 定 opt-in）：
-    /// 内容可露档（暗格、上锁、占位、示例全排除）之外，仅本机
-    /// （deviceOnly/localOrigin）也永不进；进索引的也只写标题与
+    /// 内容可露档（暗格、上锁、占位、示例全排除）之外，只排除
+    /// 用户亲手定的只留本机（deviceOnly）；localOrigin 是同步
+    /// 收尾的本地保留标记、不是传播限制，索引不出设备，游客/
+    /// 未同步用户的本地新篇照常可进（专家 F16-2，与手表摘要
+    /// isWatchSummaryEligible 同口径）。进索引的也只写标题与
     /// 日期（见 BearySpotlightIndex）。
     var isSpotlightIndexable: Bool {
         guard let id = id, !id.isEmpty else { return false }
-        return isContentExposable && !isLocalOnly
+        return isContentExposable && !isDeviceOnly
     }
     /// 地名、坐标和同组篇数均属内容。旧记录可缺保护位，未知值不展示。
     /// 只留本机仍可在本机看地图，不复用对外传播条件。

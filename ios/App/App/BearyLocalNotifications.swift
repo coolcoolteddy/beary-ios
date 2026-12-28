@@ -714,10 +714,11 @@ final class BearyLocalNotifications: NSObject {
             let trashItems = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
             var countsByFireDay: [String: Int] = [:]
             for item in trashItems {
-                // 示例篇/暗格篇不进到期提醒计数（13 一般6）：通知
-                // 出现与篇数本身即泄露暗格存在，示例篇是假数据。
-                guard !Entry.sampleEntryIds.contains(item.id),
-                      !item.isVaulted,
+                // 示例/暗格/上锁篇不进到期提醒计数（13 一般6、专家
+                // F16-1）：通知出现与篇数本身即泄露其存在，示例篇是
+                // 假数据。走 TrashItem.isContentExposable 一处口径，
+                // 不再手写过滤（此前漏了上锁档）。
+                guard item.isContentExposable,
                       let deletedAt = item.deletedAt else { continue }
                 // D24：未来删除时间按现在计，提醒不推到远未来；
                 // 先粘性钳制，起点至多滑容差一天不无限滑。

@@ -48,6 +48,35 @@ final class BearyTrashRestoreStaleTests: XCTestCase {
             requestAccountId: 1, requestEpoch: 5, currentAccountId: 1, currentEpoch: 7))
     }
 
+    /// 专家 F16-1：回收站到期通知计数走 isContentExposable，
+    /// 上锁（及暗格/示例）条目不进 desired 集——通知出现与
+    /// 篇数本身即泄露其存在。谓词断言 + 源码接线断言双钉。
+    func testTrashExpiryDesiredExcludesLockedVaultAndSample() throws {
+        func item(_ id: String, vaulted: Bool = false, locked: Bool = false) -> TrashItem {
+            TrashItem(id: id, content: nil, createdAt: nil, publishAt: nil,
+                      deletedAt: 1, daysLeft: nil,
+                      isVaulted: vaulted, isFaceLocked: locked)
+        }
+        XCTAssertTrue(item("normal-1").isContentExposable)
+        XCTAssertFalse(item("locked-1", locked: true).isContentExposable,
+                       "locked trash item must not enter trash-expiry desired set")
+        XCTAssertFalse(item("vault-1", vaulted: true).isContentExposable)
+        XCTAssertFalse(item("sample-1").isContentExposable)
+
+        let url = URL(fileURLWithPath: #file)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App/BearyLocalNotifications.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let expiry = try section(source, from: "if enabled[.trashExpiry] == true {",
+                                 to: "let morningOrder")
+        let compactExpiry = compact(expiry)
+        XCTAssertTrue(compactExpiry.contains("guarditem.isContentExposable,"),
+                      "trash-expiry count must filter via isContentExposable")
+        XCTAssertFalse(compactExpiry.contains("!item.isVaulted"),
+                       "hand-written vault-only filter leaked locked items")
+    }
+
     private func section(_ source: String, from start: String, to end: String) throws -> String {
         let startRange = try XCTUnwrap(source.range(of: start))
         let tail = source[startRange.lowerBound...]
