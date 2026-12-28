@@ -1245,7 +1245,7 @@ final class BearyBackupSongSegmentTests: XCTestCase {
             entryID: "e2", defaults: defaults)?.song)
         // 导入认回同样只补缺：e1 已有歌不盖，e3 无记录补入。
         var other = song
-        other.title = "Other"
+        other.title = song.title + "-alternate"
         XCTAssertFalse(BearyPublishedSongStore.fillIfAbsent(
             other, entryID: "e1", defaults: defaults))
         XCTAssertTrue(BearyPublishedSongStore.fillIfAbsent(
@@ -1280,7 +1280,7 @@ final class BearyBackupSongSegmentTests: XCTestCase {
             draftIDs: ["d1", "d2"], defaults: defaults)
         XCTAssertEqual(records, [BearyDraftSongBackupRecord(draftId: "d1", song: song)])
         var other = song
-        other.title = "Other"
+        other.title = song.title + "-alternate"
         // 本机已有草稿歌不盖，缺的补入。
         XCTAssertEqual(BearyDraftSongStore.mergeBackupRecords(
             [BearyDraftSongBackupRecord(draftId: "d1", song: other),
