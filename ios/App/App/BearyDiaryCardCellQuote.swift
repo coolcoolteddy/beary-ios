@@ -193,8 +193,13 @@ extension BearyDiaryCardCell {
 
     func retryQuoteFetch() {
         guard let entryValue = currentEntry, let quoteIdValue = entryValue.quoteId, !quoteIdValue.isEmpty else { return }
+        let oldSize = quoteView.bounds.size
         BearyDiaryCardCell.quoteFailedIds.remove(quoteIdValue)
         configureQuoteFeed(for: entryValue)
+        guard cellEntryId == entryValue.id, currentEntry?.quoteId == quoteIdValue,
+              !isLockFoamActive else { return }
+        updateDiaryStackSpacing()
+        scheduleQuoteRemeasure(from: oldSize)
     }
 
     /// 112：加载中占位——纯文字，不是骨架屏。复用引用卡现成的 gone 行
@@ -228,9 +233,10 @@ extension BearyDiaryCardCell {
                   !waiter.isLockFoamActive,
                   waiter.quoteAwaitingId == quoteId,
                   let waiterEntry = waiter.currentEntry else { continue }
+            let oldSize = waiter.quoteView.bounds.size
             waiter.configureQuoteFeed(for: waiterEntry)
             waiter.updateDiaryStackSpacing()
-            waiter.quoteDidResolve()
+            waiter.quoteDidResolve(from: oldSize, source: quoteId)
         }
     }
 
@@ -267,11 +273,25 @@ extension BearyDiaryCardCell {
         }
     }
 
-    private func quoteDidResolve() {
-        if currentEntry?.isFaceLocked == true {
-            notifyQuoteExpanded(animated: false)
-        } else {
-            onNeedsRowReload?()
+    private func scheduleQuoteRemeasure(from oldSize: CGSize) {
+        guard let entry = currentEntry, let host = entry.id,
+              let source = entry.quote?.id ?? entry.quoteId else { return }
+        let binding = lockBlurView.bindingGeneration
+        let locked = entry.isFaceLocked
+        quoteView.scheduleQuoteResize(from: oldSize) { [weak self] in
+            guard let self, let current = self.currentEntry else { return false }
+            return self.cellEntryId == host && current.id == host
+                && (current.quote?.id ?? current.quoteId) == source
+                && self.lockBlurView.bindingGeneration == binding
+                && current.isFaceLocked == locked && !self.isLockFoamActive
+        }
+    }
+
+    private func quoteDidResolve(from oldSize: CGSize, source: String, allowResize: Bool = true) {
+        if currentEntry?.isFaceLocked != true, let reload = onNeedsRowReload {
+            reload()
+        } else if allowResize, (currentEntry?.quote?.id ?? currentEntry?.quoteId) == source {
+            scheduleQuoteRemeasure(from: oldSize)
         }
     }
 
@@ -372,13 +392,14 @@ extension BearyDiaryCardCell {
                     BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
                     guard let strongSelf = self, strongSelf.cellEntryId == hostEntryIdValue,
                           strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
+                    let oldSize = strongSelf.quoteView.bounds.size
                     strongSelf.quoteAwaitingId = nil
                     strongSelf.quoteTapId = quoteIdValue
                     strongSelf.quoteTapGoneOrLocked = true
                     strongSelf.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
                     strongSelf.quoteView.isHidden = false
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve()
+                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
                     return
                 }
                 if case .found(let local) = localResult {
@@ -389,6 +410,7 @@ extension BearyDiaryCardCell {
                     strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
                     guard strongSelf.cellEntryId == hostEntryIdValue,
                           strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
+                    let oldSize = strongSelf.quoteView.bounds.size
                     strongSelf.presentQuoteCard(
                         authorName: strongSelf.displayAuthorName(local.authorName),
                         authorAvatar: local.authorAvatar,
@@ -410,7 +432,7 @@ extension BearyDiaryCardCell {
                         quoteTimeZone: local.diaryTimeZone
                     )
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve()
+                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
                     return
                 }
                 BearyAPI.shared.fetchEntry(id: quoteIdValue) { [weak self] result in
@@ -429,6 +451,7 @@ extension BearyDiaryCardCell {
                     strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
                     guard strongSelf.cellEntryId == hostEntryIdValue,
                           strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
+                    let oldSize = strongSelf.quoteView.bounds.size
                     strongSelf.presentQuoteCard(
                         authorName: strongSelf.displayAuthorName(fetchedEntry.authorName),
                         authorAvatar: fetchedEntry.authorAvatar,
@@ -453,7 +476,7 @@ extension BearyDiaryCardCell {
                         quoteTimeZone: fetchedEntry.diaryTimeZone
                     )
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve()
+                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
                 case .failure:
                     BearyDiaryCardCell.quoteFailedIds.insert(quoteIdValue)
                     // 失败同样补刷等待卡：等待卡命中失败分支显“加载失败，重试”，
@@ -462,13 +485,14 @@ extension BearyDiaryCardCell {
                     strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
                     guard strongSelf.cellEntryId == hostEntryIdValue,
                           strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
+                    let oldSize = strongSelf.quoteView.bounds.size
                     strongSelf.quoteAwaitingId = nil
                     strongSelf.quoteTapId = quoteIdValue
                     strongSelf.quoteTapLoadFailed = true
                     strongSelf.quoteView.showLoadFailed(message: NSLocalizedString("diary_card.quote_load_failed_retry", comment: ""))
                     strongSelf.quoteView.isHidden = false
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve()
+                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
                 }
             }
                 }
@@ -501,10 +525,13 @@ extension BearyDiaryCardCell {
                 quoteView.isHidden = false
                 let hostId = entry.id
                 let binding = lockBlurView.bindingGeneration
+                let generation = BearyDiaryCardCell.quoteFetchGeneration
+                let bucket = BearyDiaryCardCell.currentQuoteBucket()
                 BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
                     guard let self = self, !self.isLockFoamActive, self.cellEntryId == hostId,
                           self.lockBlurView.bindingGeneration == binding,
                           self.currentEntry?.quoteId == quoteId else { return }
+                    let oldSize = self.quoteView.bounds.size
                     if case .found(let local) = result, let filled = Quote(localEntry: local) {
                         var copy = entry
                         copy.quote = filled
@@ -516,7 +543,9 @@ extension BearyDiaryCardCell {
                         self.quoteView.isHidden = false
                     }
                     self.updateDiaryStackSpacing()
-                    self.quoteDidResolve()
+                    self.quoteDidResolve(from: oldSize, source: quoteId,
+                        allowResize: generation == BearyDiaryCardCell.quoteFetchGeneration
+                            && bucket == BearyDiaryCardCell.currentQuoteBucket())
                 }
             } else {
                 quoteView.isHidden = true

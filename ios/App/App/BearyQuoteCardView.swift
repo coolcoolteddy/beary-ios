@@ -649,7 +649,40 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
+    // Capture the mounted size before replacing the placeholder. A zero width
+    // is not evidence of equal height. Never enter table updates from configure.
+    private var pendingQuoteResize: (() -> Void)?
+    private var quoteResizeQueued = false
+
+    func scheduleQuoteResize(from oldSize: CGSize, ifCurrent: @escaping () -> Bool) {
+        let bucket = BearyDiaryCardCell.currentQuoteBucket()
+        let generation = BearyDiaryCardCell.quoteFetchGeneration
+        pendingQuoteResize = { [weak self] in
+            guard let self, !self.isHidden, self.superview != nil,
+                  generation == BearyDiaryCardCell.quoteFetchGeneration,
+                  bucket == BearyDiaryCardCell.currentQuoteBucket(), ifCurrent() else { return }
+            let width = self.bounds.width
+            if width > 0, width == oldSize.width, oldSize.height > 0 {
+                let fit = self.systemLayoutSizeFitting(
+                    CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                    withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+                if fit.height > 0, fit.height == oldSize.height { return }
+            }
+            if !self.expandVisibilityNotifyScheduled { self.onExpansionChanged?(false) }
+        }
+        guard !quoteResizeQueued else { return }
+        quoteResizeQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.quoteResizeQueued = false
+            let resize = self.pendingQuoteResize
+            self.pendingQuoteResize = nil
+            resize?()
+        }
+    }
+
     func clear() {
+        pendingQuoteResize = nil
         quoteExpanded = false
         quoteAuthorText = ""
         quoteImageCount = 0
