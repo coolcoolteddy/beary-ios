@@ -103,6 +103,10 @@ struct BearyChromeScrollTracker {
         lastOffset = nil
     }
 
+    mutating func rebase(offsetY: CGFloat) {
+        lastOffset = offsetY
+    }
+
     /// userScrolling=false（程序化跳位／布局纠正）不按位移推进，
     /// 只认近顶封顶，免得切日／回顶动画误藏；回顶动画本身靠封顶
     /// 逐帧展开，与滚动同速。
@@ -541,7 +545,7 @@ extension BearyChromeViewController {
     /// 以线为中心），可读性靠缝线自带 bg 渐变衬底（见
     /// BearySyncSeamView）。缝线本体仍在裁剪容器里随内容滚动，
     /// 容器栈里只放等高槽位替它占位推挤横幅——槽位显隐与缝线
-    /// 目标态同拍（show/hideSyncSeam），横幅位置全由栈排布，
+    /// 内容实际占位同拍（updateSyncSeamSlot），横幅位置全由栈排布，
     /// 不再手算联动偏移。
     /// 随日记滚动：位移由 updateSyncSeamScroll 按列表偏移驱动，
     /// 上滑跟着内容走、滑到顶栏下被顶栏盖住；下拉过顶时位置
@@ -557,7 +561,7 @@ extension BearyChromeViewController {
         // Failure guidance remains noninteractive. The engine does not yet
         // publish the failed round's exact route/epoch/peer; a generic manual
         // retry could confirm a new LAN peer or change the sync route.
-        // 高度只认 intrinsic（随字号长）：槽位／裁剪容器的等高
+        // 高度只认 intrinsic（随字号长）：占位目标和裁剪容器的等高
         // 约束都从它派生，不许反过来把缝线拉长或压扁。
         seam.setContentHuggingPriority(.required, for: .vertical)
         seam.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -585,12 +589,11 @@ extension BearyChromeViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(stack, belowSubview: topGlass)
         topBannerStackView = stack
-        // 同步条槽位：透明等高占位，intrinsic 高恒等于缝线实际高
+        // 同步条槽位：透明等高占位，intrinsic 高取列表当前占位
         // （随字号长），藏时栈自动塌高、横幅上移接上，不留空档。
         // 不用等高约束：藏着的 arranged 子视图被栈强制塌到 0，
         // 必满足等高约束会与之冲突报约束错误。
         let slot = BearySyncSeamSlotView()
-        slot.seam = seam
         slot.isHidden = true
         slot.isUserInteractionEnabled = false
         slot.setContentHuggingPriority(UILayoutPriority(999), for: .vertical)
@@ -659,24 +662,27 @@ extension BearyChromeViewController {
         let topProgress = chromeTopHideProgress
         topBannerStackView?.transform = CGAffineTransform(
             translationX: drawerSlideOffsetX, y: -60 * topProgress)
-        let slotTravel = syncSeamWantsVisible ? syncSeamCurrentHeight : 0
+        let slotTravel = syncSeamSlotHeight
         let bannerTransform = CGAffineTransform(
             translationX: 0, y: -slotTravel * topProgress)
         devBannerView?.transform = bannerTransform
         offlineBannerView?.transform = bannerTransform
     }
 
-    /// 槽位显隐与缝线目标态同拍：顶栏展开时走栈塌高动画推挤
-    /// 横幅；顶栏已收起（滚动深处／他页）时瞬时切换——此时
-    /// 横幅靠 transform 补偿槽位高，动画展开会让横幅先跳一档
-    /// 再滑回，瞬时切换横幅纹丝不动，缝线本身也正淡出不可见。
-    private func setSyncSeamSlotVisible(_ visible: Bool) {
-        guard let slot = syncSeamSlotView else { return }
-        if chromeTopHideProgress >= 0.5 {
-            slot.isHidden = !visible
-        } else {
-            BearyMotion.setHidden(!visible, on: slot, duration: BearySyncSeamTiming.fade)
-        }
+    // Pull supplies its own space. Otherwise banners and seam share exactly
+    // the height already applied to the table, including interrupted fades.
+    private var syncSeamSlotHeight: CGFloat {
+        if !syncSeamPullActive, let timelineVC { return timelineVC.seamGeometry.height }
+        return syncSeamWantsVisible ? syncSeamCurrentHeight : 0
+    }
+
+    func updateSyncSeamSlot() {
+        guard let slot = syncSeamSlotView as? BearySyncSeamSlotView else { return }
+        let height = syncSeamSlotHeight
+        guard slot.height != height else { return }
+        slot.height = height
+        slot.invalidateIntrinsicContentSize()
+        if slot.isHidden != (height == 0) { slot.isHidden = height == 0 }
         applyTopBannerStackTransform()
     }
 
@@ -689,9 +695,12 @@ extension BearyChromeViewController {
     /// 滑回顶端自动恢复（只认展示目标态＋顶栏显隐）。
     func updateSyncSeamScroll(delta: CGFloat) {
         guard let seam = syncSeamView else { return }
-        // 不浮层占位：顶距含缝线高时 delta 口径不变，位移照旧。
-        seam.contentScrollDelta = delta
-        let onContentTop = delta < syncSeamCurrentHeight
+        // Clip any part that has no space yet, even if the presenter has
+        // already switched to pending/syncing. Pull keeps its own anchor.
+        let height = syncSeamCurrentHeight
+        let missing = syncSeamPullActive ? 0 : max(0, height - syncSeamSlotHeight)
+        seam.contentScrollDelta = delta + missing
+        let onContentTop = seam.contentScrollDelta < height
         let seamUsable = syncSeamWantsVisible && chromeTopHideProgress < 0.5 && onContentTop
         updateSyncSeamInteractivity()
         seam.accessibilityElementsHidden = !seamUsable
@@ -1093,12 +1102,12 @@ extension BearyChromeViewController {
         // 失败首次出现轻抖一次（Gemini 版）；已在失败态重复广播不抖。
         let wasFailed = wasVisible && seam.currentKind == .failed
         syncSeamWantsVisible = true
-        // 槽位与目标态同拍展开，横幅被栈推下去。
-        setSyncSeamSlotVisible(true)
-        // 不浮层占位（Li 2026-12-21）：非下拉态显时推开内容；
-        // 下拉中手势已拉开空间，暂缓到松手 begin/finish 落位。
-        if !syncSeamPullActive {
-            timelineVC?.setSyncSeamReserved(true)
+        if syncSeamPullActive {
+            updateSyncSeamSlot()
+        } else if !wasVisible || timelineVC?.seamGeometry.height != syncSeamCurrentHeight
+                    || timelineVC?.seamGeometry.link != nil {
+            timelineVC?.syncSeamVisibilityChanged()
+            updateSyncSeamSlot()
         }
         // 无障碍分态：不点按（Li 2026-12-21）后全是静态文本，
         // 同步中常更新；不可见时 hide 侧整组隐藏。
@@ -1174,10 +1183,8 @@ extension BearyChromeViewController {
             syncSeamCooldownUntil = Date().addingTimeInterval(BearySyncSeamTiming.cooldown)
         }
         syncSeamWantsVisible = false
-        // 槽位同拍塌高，横幅上移接上不留空档。
-        setSyncSeamSlotVisible(false)
-        // 不浮层占位收回（Li 2026-12-21）：内容随淡出收回。
-        timelineVC?.setSyncSeamReserved(false)
+        timelineVC?.syncSeamVisibilityChanged()
+        updateSyncSeamSlot()
         updateSyncSeamInteractivity()
         seam.accessibilityElementsHidden = true
         seam.cancelTextMorph()
@@ -2162,14 +2169,11 @@ private final class BearyTopBannerStackView: UIStackView {
     }
 }
 
-/// 同步条槽位：intrinsic 高恒等于缝线实际高，替缝线在顶部
-/// 容器栈里占位推挤横幅（缝线本体在裁剪容器随内容滚动）。
+/// 顶部栈和内容共用已落位的高度，不另跑一轮塌高动画。
 private final class BearySyncSeamSlotView: UIView {
-    weak var seam: BearySyncSeamView?
+    var height: CGFloat = 0
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric,
-               height: seam?.intrinsicContentSize.height
-                   ?? BearyChromeMetrics.syncSeamMinHeight)
+        CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 }
 

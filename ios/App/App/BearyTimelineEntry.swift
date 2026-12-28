@@ -7,96 +7,154 @@ extension BearyTimelineViewController {
     // MARK: - 对外入口（容器在 tab 切入/重进时调用）
 
 
-    /// 顶栏透度批（容器调用，见 SceneDelegate.applyHeaderTopInsets）：主滚动视图即 tableView，
-    /// 表框贴页顶 + .never，故属性内边距即视觉顶距：显示 = 安全区顶 + 60，收起 = 安全区顶
-    /// （本页在容器里恒收起，显示值只在首页当前、时间线已建未亮时经容器统一发一次，切页时即改回收起）。
-    /// 底内边距同步补安全区底（.never 后旧视觉底 = 90 + 安全区底）。本页无公开回顶方法、
-    /// 再点当前 tab 口径（容器重拍分支）：已在顶部才刷新，否则只回顶（见 scrollToTop/isAtTop）。
-    func applyHeaderTopInset(visible: Bool) {
-        headerTopInsetVisible = visible
-        // 自定义下拉刷新进行中不改写（消息页同款守卫）：刷新中内边距是基线 +84，
-        // 容器重发顶距会打断指示器。
-        guard !isCustomPullRefreshing else { return }
-        // 同步条不浮层（Li 2026-12-21 改回，覆盖 12-18 覆盖式）：
-        // 缝线显时顶距多留缝线高把内容推开、藏时收回；下拉中
-        // 暂缓落位（手势已拉开空间），松手由宿主 show/hide 落。
-        if let chrome = SceneDelegate.chrome, !chrome.syncSeamPullActive {
-            syncSeamReserved = chrome.syncSeamWantsVisible
+    // The presenter owns visibility. Store only applied geometry, never a queued
+    // show/hide decision or a captured offset that can outlive the gesture.
+    struct SyncSeamGeometry {
+        var height: CGFloat = 0
+        var applying = false
+        var releasing = false
+        var pending = false
+        var retry: DispatchWorkItem?
+        var link: CADisplayLink?
+        var start: CFTimeInterval = 0
+        var elapsed: CFTimeInterval = 0
+        var from: CGFloat = 0
+        var to: CGFloat = 0
+
+        mutating func suspend() {
+            if link != nil { pending = true }
+            stop()
         }
-        // 开发者横幅与同步条都认实际高（大字号随字长）：横幅高
-        // 以容器栈实测为准，缝线高以缝线本体为准，不再写死 36。
-        let devHeight = SceneDelegate.chrome?.devBannerReservedHeight
-            ?? BearyDeveloperMode.shared.devBannerInset
-        let seamHeight = SceneDelegate.chrome?.syncSeamCurrentHeight
-            ?? BearyChromeMetrics.syncSeamMinHeight
-        if syncSeamReserved { syncSeamReservedHeight = seamHeight }
-        let top = view.safeAreaInsets.top + (visible ? 60 : 0)
-            + devHeight
-            + (syncSeamReserved ? syncSeamReservedHeight : 0)
-        // 失败条贴开发者横幅底边：横幅在栈内同步条槽位之下，
-        // 缝线占位时失败条再下移一个缝线高，不被横幅盖住。
-        refreshFailedBannerTopConstraint?.constant = (visible ? 60 : 0) + devHeight
-            + (syncSeamReserved ? seamHeight : 0)
-        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
-        if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
-            // 冷启动/首进回顶：内边距变大时偏移不动，标题行会顶进状态栏区
-            //（首建时 inset 0→安全区顶、偏移仍停 0）；仅当正停在旧顶（容差
-            // 1pt，与 isAtTop 同口径）才跟到新顶，深处滚动位置不动。
-            let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
-            tableView.contentInset.top = top
-            tableView.contentInset.bottom = bottom
-            tableView.scrollIndicatorInsets.top = top
-            tableView.scrollIndicatorInsets.bottom = bottom
-            if wasAtTop {
-                tableView.contentOffset = CGPoint(x: 0, y: -top)
-            }
+
+        mutating func stop() {
+            link?.invalidate()
+            link = nil
+            retry?.cancel()
+            retry = nil
         }
-        // 顶距变了空态表尾高同步重算（表高－表头高－顶距），
-        // 同步条占位推开月历时空态同拍让位、不被顶出上三分之一。
-        resizeTimelineEmptyFooter()
-        // 顶距变化（旋转／安全区／横幅）不必然触发滚动回调，
-        // 缝线位移按新顶距重算，不留陈旧 delta。
-        SceneDelegate.chrome?.updateSyncSeamScroll(
-            delta: tableView.contentOffset.y + tableView.contentInset.top)
-        // 开发者横幅开关改变顶距口径时，吸顶顶边同步对齐（无变化不动作）。
-        refreshStickyHeaderTop()
     }
 
-    /// 同步条占位落位（Li 2026-12-21 不浮层）：显时顶距加
-    /// 缝线高、藏时减回，与缝线淡入淡出同速 0.25 推开／收回
-    /// 内容。停在顶部时偏移同步跟到新顶（内容被推开／收回）；
-    /// 已滚深时只改顶距、偏移不动，内容不跳，滑回顶部缝线
-    /// 占位已在。下拉中宿主不调本函数，松手才落。
-    func setSyncSeamReserved(_ reserved: Bool) {
-        guard syncSeamReserved != reserved else { return }
-        syncSeamReserved = reserved
-        let targetHeight = reserved
-            ? (SceneDelegate.chrome?.syncSeamCurrentHeight
-                ?? BearyChromeMetrics.syncSeamMinHeight)
-            : 0
-        let delta = targetHeight - syncSeamReservedHeight
-        syncSeamReservedHeight = targetHeight
-        let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
-        let apply = {
-            self.tableView.contentInset.top += delta
-            self.tableView.scrollIndicatorInsets.top += delta
-            if wasAtTop {
-                self.tableView.contentOffset.y -= delta
+    func syncSeamVisibilityChanged() {
+        guard isViewLoaded else { return }
+        applyHeaderTopInset(visible: headerTopInsetVisible)
+    }
+
+    // A tap that stops deceleration or a long press may have no end-drag callback.
+    // One weak, cancelable probe also covers table updates outlasting release.
+    private func deferSeamGeometry() {
+        seamGeometry.pending = true
+        seamGeometry.link?.invalidate()
+        seamGeometry.link = nil
+        guard syncRefreshCanRun, seamGeometry.retry == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.seamGeometry.retry = nil
+            guard self.syncRefreshCanRun, self.seamGeometry.pending else { return }
+            self.syncSeamVisibilityChanged()
+        }
+        seamGeometry.retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearySyncSeamTiming.fade, execute: work)
+    }
+
+    @objc private func advanceSeamGeometry(_ link: CADisplayLink) {
+        guard link === seamGeometry.link else { return }
+        guard syncRefreshCanRun else { seamGeometry.suspend(); return }
+        // Only a display tick advances time. A stack or footer relayout in
+        // the same frame must not recursively advance the animation.
+        seamGeometry.elapsed = max(0, link.targetTimestamp - seamGeometry.start)
+        applyHeaderTopInset(visible: headerTopInsetVisible)
+    }
+
+    // Interpolate only when content must move at the top. Unlike animating
+    // bounds, each tick leaves the presentation and pan origin in agreement.
+    private func seamHeight(toward target: CGFloat, movesContent: Bool) -> CGFloat {
+        guard target != seamGeometry.height, movesContent, syncRefreshCanRun,
+              (seamGeometry.link != nil || UIView.areAnimationsEnabled), !UIAccessibility.isReduceMotionEnabled else {
+            if seamGeometry.link != nil { seamGeometry.stop() }
+            return target
+        }
+        if seamGeometry.link == nil || target != seamGeometry.to {
+            seamGeometry.from = seamGeometry.height
+            seamGeometry.to = target
+            seamGeometry.start = CACurrentMediaTime()
+            seamGeometry.elapsed = 0
+            if seamGeometry.link == nil {
+                let link = CADisplayLink(target: self, selector: #selector(advanceSeamGeometry(_:)))
+                seamGeometry.link = link
+                link.add(to: .main, forMode: .common)
             }
-            // 空态表尾高在同一动画块内重算：占位推开／收回时
-            // 月历与空态同速同拍，不一前一后。
-            self.resizeTimelineEmptyFooter()
-            self.tableView.layoutIfNeeded()
         }
-        if UIAccessibility.isReduceMotionEnabled {
-            apply()
-        } else {
-            UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
-                           options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
-                           animations: apply)
+        let t = CGFloat(seamGeometry.elapsed / BearySyncSeamTiming.fade)
+        if t >= 1 {
+            seamGeometry.stop()
+            return target
         }
-        SceneDelegate.chrome?.updateSyncSeamScroll(
-            delta: tableView.contentOffset.y + tableView.contentInset.top)
+        return seamGeometry.from + (target - seamGeometry.from) * t * t * (3 - 2 * t)
+    }
+
+    // Layout, rotation, visibility and gesture settle all use one absolute inset.
+    func applyHeaderTopInset(visible: Bool) {
+        headerTopInsetVisible = visible
+        let chrome = SceneDelegate.chrome
+        if seamGeometry.applying {
+            seamGeometry.pending = true
+            return
+        }
+        let devHeight = chrome?.devBannerReservedHeight ?? BearyDeveloperMode.shared.devBannerInset
+        let header = (visible ? CGFloat(60) : 0) + devHeight
+        let base = view.safeAreaInsets.top + header
+        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width,
+                                                  safeAreaBottom: view.safeAreaInsets.bottom)
+        let target = chrome?.syncSeamWantsVisible == true
+            ? (chrome?.syncSeamCurrentHeight ?? BearyChromeMetrics.syncSeamMinHeight) : 0
+        let old = tableView.contentInset
+        let busy = seamGeometry.releasing || tableView.isTracking || tableView.isDragging
+            || tableView.isDecelerating || tableView.hasUncommittedUpdates || chrome?.syncSeamPullActive == true
+        if busy {
+            chrome?.updateSyncSeamScroll(delta: tableView.contentOffset.y + old.top)
+            if target != seamGeometry.height || old.top != base + target || old.bottom != bottom
+                || seamGeometry.link != nil {
+                deferSeamGeometry()
+            }
+            return
+        }
+        seamGeometry.retry?.cancel()
+        seamGeometry.retry = nil
+        seamGeometry.pending = false
+        let offset = tableView.contentOffset
+        let pinned = isAtTop
+        let height = seamHeight(toward: target, movesContent: pinned || offset.y < -(base + target))
+        let top = base + height
+        seamGeometry.applying = true
+        defer {
+            seamGeometry.applying = false
+            if seamGeometry.pending { view.setNeedsLayout() }
+        }
+        UIView.performWithoutAnimation {
+            seamGeometry.height = height
+            if refreshFailedBannerTopConstraint?.constant != header + height {
+                refreshFailedBannerTopConstraint?.constant = header + height
+            }
+            if old.top != top || old.bottom != bottom {
+                var inset = old
+                inset.top = top
+                inset.bottom = bottom
+                tableView.contentInset = inset
+                tableView.scrollIndicatorInsets.top = top
+                tableView.scrollIndicatorInsets.bottom = bottom
+                resizeTimelineEmptyFooter()
+                // Keep the visible row fixed unless the new top excludes its offset.
+                let y = pinned ? -top : max(offset.y, -top)
+                if tableView.contentOffset.y != y {
+                    tableView.contentOffset = CGPoint(x: offset.x, y: y)
+                }
+                chromeScrollTracker.rebase(offsetY: tableView.contentOffset.y)
+                updateStickyHeader()
+            }
+            chrome?.updateSyncSeamSlot()
+            chrome?.updateSyncSeamScroll(delta: tableView.contentOffset.y + top)
+            refreshStickyHeaderTop()
+        }
     }
 
     /// keepSelectedDay=true 时保留当前选中日：跳过“重置为今天 + 拉今天当日”，
@@ -1130,6 +1188,7 @@ extension BearyTimelineViewController {
         if visible {
             consumePendingSyncRefreshIfNeeded()
         } else {
+            seamGeometry.suspend()
             timelineSyncRefresh.cancelIdleRetry()
         }
     }
@@ -1137,6 +1196,7 @@ extension BearyTimelineViewController {
     /// Coalesce a burst of sync notifications and finish scrolling before
     /// applying the newest exact owner/archive snapshot.
     func consumePendingSyncRefreshIfNeeded() {
+        if seamGeometry.pending, syncRefreshCanRun { syncSeamVisibilityChanged() }
         guard timelineSyncRefresh.pending, timelineSyncRefresh.active == nil else { return }
         guard !syncRefreshBlocksLayout else {
             schedulePendingSyncRefreshIdleCheck()
