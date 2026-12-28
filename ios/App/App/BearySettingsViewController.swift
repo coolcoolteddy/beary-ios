@@ -69,13 +69,11 @@ final class BearySettingsViewController: UIViewController {
 
     // MARK: - 状态
 
-    var meUser: MeUser?
     var plusDetail: BearyPlusDetailResponse?
     /// Plus 详情上次成功拉取时刻与归属账号：viewWillAppear 按
     /// TTL 决定是否重拉，不再每次出现都 force（见
     /// loadPlusDetailIfStale）。
     var plusDetailFetchedAt: Date?
-    var plusDetailFetchedAccountId: Int?
     var accountSessions: [BearyAccountSession] = []
     /// A2：Plus / 登录设备各一份同会话在途结果（见 BearySharedLoad）——
     /// 设置主页 loadAll 的两次调用点（缓存路径先拉 + /me 成功后再拉）与
@@ -98,13 +96,13 @@ final class BearySettingsViewController: UIViewController {
     /// 后发的一轮作废先发的一轮，只留最新回包写界面。
     var plusDetailGeneration = 0
     var sessionsGeneration = 0
-    /// 当前屏上 Plus／设备展示数据归属的账号（成功回包落盘时记）；
-    /// 账号变化广播到达时与当前账号比对，不一致即旧账号数据，立即清掉。
-    /// 注意：只凭这一项清展示，不在广播里 bump 上面两代次——广播是
-    /// async 投递，账号变化后 loadAll 刚发的新请求可能已先跑，
-    /// handler 里 bump 会把新请求一并作废；旧在途请求由发起时拍的
-    /// 鉴权代次＋账号 ID 拦（SessionManager 在身份提交时已同步 bump）。
-    var auxDataAccountId: Int?
+    /// Plus 与设备的缓存、在途请求和展示均归属于这个已确认账号及其鉴权代次。
+    private var auxObservation: BearySettingsAuxObservation?
+    var auxOwner: BearySettingsAuxOwner?
+    var currentPlusDetail: BearyPlusDetailResponse? {
+        guard let auxOwner, auxOwner.isCurrent else { return nil }
+        return plusDetail
+    }
     var isDeleting = false
     var isExporting = false
     /// 内容列宽：直接由 view.bounds 派生的必需约束（替代旧的
@@ -265,15 +263,20 @@ final class BearySettingsViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         buildLayout()
         loadAll()
-        // 用户变化广播到达时补刷账号卡（登录／退出／/me 刷新改名改头像
-        // 都走这里；直接刷新路径见 refreshAccountCard）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
+        auxObservation = BearySettingsAuxObservation { [weak self] in self?.auxAuthorityChanged() }
         NotificationCenter.default.addObserver(self, selector: #selector(handleSettingsIconReceipt(_:)),
                                                name: BearySettingsIconChange.didFinishNotification, object: nil)
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    private func auxAuthorityChanged() {
+        let current = BearySettingsAuxOwner.current
+        guard current != auxOwner || (current != nil && plusDetailRequestedGeneration != meLoadGeneration) else { return }
+        handleUserChanged()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -289,8 +292,8 @@ final class BearySettingsViewController: UIViewController {
         // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再按
         // TTL 拉 detail 补到期日——详情刚拉过且与统一门一致时不
         // 重发，刚买完（门已 Plus、详情还没到期日）照常 force。
-        if SessionManager.shared.isLoggedIn {
-            if let detail = plusDetail { fillPlusDetail(detail: detail) }
+        if reconcileAuxOwner() != nil {
+            if let detail = currentPlusDetail { fillPlusDetail(detail: detail) }
             loadPlusDetailIfStale()
         }
     }
@@ -445,7 +448,7 @@ final class BearySettingsViewController: UIViewController {
         // 与功能门同一真相源（opt-B11）：RevenueCat/限免/plusUntil 走统一门，
         // detail 只作补充（webhook 未到时 detail 先到也不漏）。
         if BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser) { return true }
-        if let detail = plusDetail {
+        if let detail = currentPlusDetail {
             return BearyDeveloperMode.effectivePlus(detail.permanent == true || (detail.effectiveUntil ?? 0) > Date.nowMs)
         }
         return false

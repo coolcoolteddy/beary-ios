@@ -6,28 +6,12 @@ extension BearySettingsViewController {
 
     // MARK: - 账号卡（单账号，2026-12-07 多账号切换去掉）
 
-    /// 账号真变广播到达时补刷账号卡（见 viewDidLoad 的注释）。
-    /// 第七轮审计 02：同账号的广播（/me 静默刷新成功、编辑资料改名改
-    /// 头像）不动展示；登录／退出时屏上若还挂着旧号的 Plus／设备数据，
-    /// 立即清掉，不等新请求返回。只清展示，不 bump 附属加载代次——
-    /// 见 auxDataAccountId 注释，旧在途请求由回包三重门拦。
+    /// /me 可能由其他页面发起或替换本页请求。确认新归属后补拉，重复广播同轮去重。
     @objc func handleUserChanged() {
-        let currentAccountId = SessionManager.shared.currentUser?.id
-        if let displayed = auxDataAccountId, displayed != currentAccountId {
-            plusDetail = nil
-            plusDetailFetchedAt = nil
-            plusDetailFetchedAccountId = nil
-            auxDataAccountId = nil
-            plusEntryLabel.text = "–"
-            plusEntryRowButton?.accessibilityValue = plusEntryLabel.text
-            accountSessions = []
-            sessionsLoadFailed = false
-            // 设备计数文案初始即空（未拉到时子页不渲染该行），清展示时
-            // 回空，不置"–"（子页会把 countText 原样当标题渲染）。
-            deviceCountLabel.text = nil
-        }
+        reconcileAuxOwner()
         refreshAccountCard()
         refreshSettingsSearchAvailability()
+        loadPlusDetail()
     }
 
     /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客只显
@@ -37,15 +21,15 @@ extension BearySettingsViewController {
             accountRowsStack.removeArrangedSubview(subview)
             subview.removeFromSuperview()
         }
-        let user = SessionManager.shared.currentUser ?? meUser
-        let isLoggedIn = user?.id != nil
-        let hasLiveAccount = SessionManager.shared.currentUser?.id != nil
+        // /me 的旧回包不能在退出后重新显示上一个账号。
+        let user = SessionManager.shared.currentUser
+        let hasLiveAccount = user?.id != nil
         if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }
         if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
-        if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !isLoggedIn) }
-        if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !isLoggedIn) }
-        setSettingsWrapHidden(accountActionWrap, !isLoggedIn)
-        if let handle = user?.handle, !handle.isEmpty {
+        if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount) }
+        if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !hasLiveAccount) }
+        setSettingsWrapHidden(accountActionWrap, !hasLiveAccount)
+        if hasLiveAccount, let handle = user?.handle, !handle.isEmpty {
             uidFooterLabel.text = String(format: NSLocalizedString("settings.uid_format", comment: ""), handle)
             uidFooterLabel.isHidden = false
         } else {
@@ -53,12 +37,18 @@ extension BearySettingsViewController {
             uidFooterLabel.isHidden = true
         }
         if let user = user, user.id != nil {
-            let content = UIStackView(arrangedSubviews: [makeAccountCardRow(user: user), makeRowSpacer(), makeRowChevron()])
+            let text = Self.accountCardText(user: user)
+            let edit = NSLocalizedString("editprofile.title", comment: "")
+            let row = makeAccountCardRow(user: user, title: text.name ?? edit, email: text.email)
+            let content = UIStackView(arrangedSubviews: [row, makeRowSpacer(), makeRowChevron()])
+            content.accessibilityElementsHidden = true
             content.translatesAutoresizingMaskIntoConstraints = false
             content.axis = .horizontal
             content.spacing = BearySpace.md
             content.alignment = .center
-            let button = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("editprofile.title", comment: ""), target: self, action: #selector(editProfileTapped))
+            let value = [text.name, text.email].compactMap { $0 }.joined(separator: ", ")
+            let button = BearySettingsUI.makeCoverButton(accessibilityLabel: edit, accessibilityValue: value,
+                                                         target: self, action: #selector(editProfileTapped))
             accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
             return
         }
@@ -67,9 +57,18 @@ extension BearySettingsViewController {
         accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: loginContent, button: loginButton))
     }
 
-    /// 账号行内容：头像＋名字＋打码邮箱（@handle · a***@x.com，
-    /// 无 handle 时只显邮箱）；整行可点进编辑资料（见 refreshAccountCard）。
-    func makeAccountCardRow(user: MeUser) -> UIView {
+    /// 账号行和读屏共用同一份文案。不能用邮箱前缀补昵称，否则两行可拼回原地址。
+    private static func accountCardText(user: MeUser) -> (name: String?, email: String?) {
+        let email = user.email?.trimmed
+        let masked = BearyAccountVault.maskedEmail(email)
+        if let name = user.displayName?.trimmed, !name.isEmpty, !name.dropFirst().contains("@"),
+           name.lowercased() != email?.components(separatedBy: "@").first?.lowercased() {
+            return (name, masked)
+        }
+        return (nil, masked)
+    }
+
+    private func makeAccountCardRow(user: MeUser, title: String, email: String?) -> UIView {
         let avatarContainer = UIView()
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
         avatarContainer.backgroundColor = BearyColors.surface2
@@ -80,18 +79,6 @@ extension BearySettingsViewController {
         avatarImageView.contentMode = .scaleAspectFill
         avatarImageView.clipsToBounds = true
         let avatarInitialLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallActionFont(), color: BearyColors.ink, alignment: .center, lineBreakMode: .byTruncatingTail)
-        // 展示名回退同 displayTitle 口径：显示名（trimmed 判空）→
-        // 邮箱前缀 → @handle → ID；不显全邮箱与副文案打码重复。
-        let title: String = {
-            if let name = user.displayName?.trimmed, !name.isEmpty { return name }
-            if let email = user.email?.trimmed, !email.isEmpty {
-                let prefix = email.components(separatedBy: "@").first ?? ""
-                if !prefix.isEmpty { return prefix }
-            }
-            if let handle = user.handle?.trimmed, !handle.isEmpty { return "@" + handle }
-            return "ID \(user.id ?? 0)"
-        }()
-        // @handle 回退时首字母取 handle 首字，不取 @。
         avatarInitialLabel.text = String(title.drop(while: { $0 == "@" }).prefix(1)).uppercased()
         avatarContainer.addSubview(avatarImageView)
         // 黄脸动态层（Li 2026-12-18）：本人已选黄脸时盖静态图播。
@@ -126,11 +113,11 @@ extension BearySettingsViewController {
                 avatarInitialLabel?.isHidden = false
             })
         }
-        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
+        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         nameLabel.text = title
-        let detailText = BearyAccountVault.maskedEmail(user.email) // UID 挪页底，账号行只显邮箱
         let detailLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        detailLabel.text = detailText
+        detailLabel.text = email
+        detailLabel.isHidden = email == nil
         let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
         textStack.axis = .vertical
         textStack.spacing = 2 // beary-lint: allow
