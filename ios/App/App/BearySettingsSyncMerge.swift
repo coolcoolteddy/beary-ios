@@ -192,15 +192,40 @@ enum BearySettingsSyncMerge {
     }
 }
 
-/// 真备份恢复设置段的逐键 LWW 判定（纯函数供单测）：与同包
-/// 日记／草稿／模板／头像同口径，旧备份不回滚本机较新的设置。
-/// 包内有真实时间戳用它；旧包无时间戳以清单 exportedAt 为
-/// 该段版本上界（包内值最晚是导出那一刻改的）；两者都无
-/// （exportedAt 解析不出）按 0 处理，本机打过戳的键不盖、
-/// 没打过戳的键照常补入。返回应用时应记账的时间戳，nil 为
-/// 不应用。平局留本机；本机未打戳（0）且有效戳为 0 时补入
-/// （换机首恢复不被默认值挡住），记账戳仍为 0 不伪造新戳。
+/// Restore first validates the incoming versions with winners. Ordinary
+/// preferences then use last-write-wins, keeping the local value on a tie.
 enum BearySettingsBackupMerge {
+    /// Resolve the whole key before invoking any setter. An undated row
+    /// cannot safely lose to a dated row. Conflicts below the newest
+    /// version do not invalidate a later, unambiguous value.
+    static func winners(
+        _ entries: [(key: String, value: String, updatedAtMs: Int64?)],
+        exportedAtMs: Int64?, latestAllowedMs: Int64 = .max
+    ) -> [BearySettingsSyncEntry] {
+        var order: [String] = []
+        var newest: [String: BearySettingsSyncEntry] = [:]
+        var ambiguous = Set<String>()
+        var undated = Set<String>()
+        for entry in entries {
+            let key = entry.key
+            // The existing metadata store represents millisecond stamps as Double.
+            guard let stamp = entry.updatedAtMs ?? exportedAtMs,
+                  stamp > 0, stamp <= latestAllowedMs, stamp < (1 << 53) else {
+                undated.insert(key)
+                continue
+            }
+            if let prior = newest[key] {
+                if prior.updatedAtMs == stamp && prior.value != entry.value { ambiguous.insert(key) }
+                guard stamp > prior.updatedAtMs else { continue }
+            } else {
+                order.append(key)
+            }
+            ambiguous.remove(key)
+            newest[key] = BearySettingsSyncEntry(key: key, value: entry.value, updatedAtMs: stamp)
+        }
+        return order.compactMap { ambiguous.contains($0) || undated.contains($0) ? nil : newest[$0] }
+    }
+
     static func stampToApply(localUpdatedAtMs: Int64,
                              entryUpdatedAtMs: Int64?,
                              exportedAtMs: Int64?) -> Int64? {
@@ -213,13 +238,15 @@ enum BearySettingsBackupMerge {
     /// 清单 exportedAt（ISO8601）转毫秒；解析不出回 nil，
     /// 调用方按无上界处理，不猜时间。
     static func exportedAtMs(fromISO8601 raw: String) -> Int64? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        if let date = formatter.date(from: raw) {
-            return Int64(date.timeIntervalSince1970 * 1000)
-        }
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // ISO8601DateFormatter accepts trailing junk and can roll a bad
+        // calendar day into the next month. Neither is a usable receipt.
+        let shape = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})\z"#
+        guard raw.range(of: shape, options: .regularExpression) != nil else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.isLenient = false
+        formatter.dateFormat = raw.contains(".") ? "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX" : "yyyy-MM-dd'T'HH:mm:ssXXXXX"
         guard let date = formatter.date(from: raw) else { return nil }
-        return Int64(date.timeIntervalSince1970 * 1000)
+        return Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 }

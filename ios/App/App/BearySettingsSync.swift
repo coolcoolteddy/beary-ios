@@ -65,6 +65,7 @@ final class BearySettingsSync {
     private var debounceWorkItem: DispatchWorkItem?
     /// 远端应用期间 setter 不重复记本地改动（只在主线程读写：setter 与应用都在主线程）。
     private var suppressLocalChangeNotes = false
+    private var restoringKey: String?
 
     private init() {
         // iCloud 变可用时补踢设置腿：探针未就绪的 kick 选不到
@@ -82,8 +83,12 @@ final class BearySettingsSync {
     /// 分桶外的键直接忽略；等服务端白名单的键只记账不排队上传。
     func noteLocalChange(key: String) {
         guard BearySettingsSyncKeys.isBucketed(key) else { return }
-        if Thread.isMainThread && suppressLocalChangeNotes { return }
+        if Thread.isMainThread && (suppressLocalChangeNotes || restoringKey == key) { return }
         stampMeta(key: key, updatedAtMs: Self.nowMs())
+        scheduleChangeSync(key: key)
+    }
+
+    private func scheduleChangeSync(key: String) {
         guard BearySettingsSyncKeys.isSyncable(key) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -611,8 +616,9 @@ final class BearySettingsSync {
             BearyFestivalFallSettings.setEnabled(enabled)
             return true
         case "beary_widget_show_excerpts":
-            guard let enabled = boolValue(entry.value) else { return false }
-            BearyWidgetExcerpts.setEnabled(enabled)
+            // Only the device's explicit privacy switch may enable excerpts.
+            guard entry.value == "false", BearyWidgetExcerpts.isEnabled else { return false }
+            BearyWidgetExcerpts.setEnabled(false)
             // 与隐私页开关同口径：立即重写快照，关时旧摘录当场剥离。
             BearyWidgetSnapshotWriter.refresh()
             return true
@@ -620,77 +626,113 @@ final class BearySettingsSync {
             guard let enabled = boolValue(entry.value) else { return false }
             BearySyncPreferences.wifiOnly = enabled
             return true
-        case "beary_app_icon_name":
-            return applyBackupAppIcon(name: entry.value)
         default:
             return false
         }
     }
 
-    /// 恢复 App 图标：只认现行款式表（与设置页 appIconOptions
-    /// 同一份名单，改款式时两处同步）；Plus 款本机无权益时不
-    /// 恢复（备份不能绕 Plus 门）；与当前相同不动（免系统确认
-    /// 弹窗）；不同才调系统 API，系统确认弹窗由用户当场定。
-    private static func applyBackupAppIcon(name: String) -> Bool {
+    private static func backupValue(_ key: String) -> String? {
+        switch key {
+        case "beary_festival_fall_enabled": return String(BearyFestivalFallSettings.isEnabled)
+        case "beary_widget_show_excerpts": return String(BearyWidgetExcerpts.isEnabled)
+        case "beary.sync.pref.wifiOnly": return String(BearySyncPreferences.wifiOnly)
+        case "beary_app_icon_name":
+            let icon = UIApplication.shared.alternateIconName
+            return icon == BearyChristmasHat.alternateIconName ? "" : (icon ?? "")
+        default: return bucketValues(only: key).first?.value
+        }
+    }
+
+    // Keep the existing icon whitelist and Plus gate. Wait for UIKit's
+    // readback before counting the change or committing its timestamp.
+    private static func applyBackupAppIcon(name: String, completion: @escaping (Bool) -> Void) {
         let freeNames: Set<String> = ["", "AppIconCrayon"]
         let plusNames: Set<String> = [
             "AppIconBlueprint", "AppIconPixel",
             "AppIconDoodle", "AppIconKids", "AppIconSticker",
         ]
-        guard freeNames.contains(name) || plusNames.contains(name),
-              UIApplication.shared.supportsAlternateIcons else { return false }
-        if plusNames.contains(name),
-           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            return false
+        let app = UIApplication.shared
+        guard freeNames.contains(name) || (plusNames.contains(name)
+            && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)) else {
+            completion(false)
+            return
         }
-        let target: String? = name.isEmpty ? nil : name
-        let current = UIApplication.shared.alternateIconName
-        if current == target
-            || (target == nil && current == BearyChristmasHat.alternateIconName) {
-            return true
-        }
-        UIApplication.shared.setAlternateIconName(target) { error in
-            if error == nil {
-                BearyChristmasHat.noteManualIconSelection()
-            }
-        }
-        return true
+        let started = BearySettingsIconChange.shared.start(
+            target: name.isEmpty ? nil : name, current: { app.alternateIconName },
+            canChange: app.supportsAlternateIcons,
+            request: { target, reply in app.setAlternateIconName(target, completionHandler: reply) }
+        ) { completion($0 == .changed) }
+        if !started { completion(false) }
     }
 
-    /// 恢复备份包的设置段：逐键 LWW（与同包其他段同口径），
-    /// 本机较新的键不被旧包回滚；胜出键保留包内时间戳记账，
-    /// 不盖「现在」，同步合并不会把旧值当新值推向其他设备。
-    /// 旧包无时间戳时以清单 exportedAt 为该段版本上界。
-    /// 应用走 applyLocal 同一入口（副作用如主题／语言／提醒
-    /// 重排照常），未知键跳过。只在主线程调，返回实际应用键数。
-    @discardableResult
+    /// Restore only a unique winner. Check the same restore scope at each
+    /// side effect, including after a language rebuild or system icon prompt.
     static func applyBackupSnapshot(
         _ entries: [(key: String, value: String, updatedAtMs: Int64?)],
-        exportedAtMs: Int64?
-    ) -> Int {
+        exportedAtMs: Int64?, accountId: Int, isCurrent: @escaping () -> Bool,
+        completion: @escaping (_ changed: Int, _ failed: Int, _ cancelled: Bool) -> Void
+    ) {
         dispatchPrecondition(condition: .onQueue(.main))
-        let meta = loadMeta()
-        var applied = 0
-        for entry in entries {
-            guard let stamp = BearySettingsBackupMerge.stampToApply(
-                localUpdatedAtMs: Int64(meta[entry.key] ?? 0),
-                entryUpdatedAtMs: entry.updatedAtMs,
-                exportedAtMs: exportedAtMs) else { continue }
-            let syncEntry = BearySettingsSyncEntry(
-                key: entry.key, value: entry.value, updatedAtMs: stamp)
-            if backupOnlyKeys.contains(entry.key) {
-                // 备份专用键不进分桶、不参与同步；meta 只作本机
-                // LWW 记账，防更旧的包二次回滚这四键。
-                if applyBackupOnly(syncEntry) {
-                    applied += 1
-                    shared.stampMeta(key: entry.key, updatedAtMs: stamp)
-                }
-            } else if applyLocal(syncEntry) {
-                applied += 1
-                shared.stampMeta(key: entry.key, updatedAtMs: stamp)
-            }
+        let owner = shared.bucketOwner
+        func current() -> Bool {
+            isCurrent() && currentAccountId() == accountId && shared.bucketOwner == owner
+                && (owner == accountId || (owner == nil && accountId == SessionManager.localAccountId))
         }
-        return applied
+        var changed = 0, failed = 0
+        let winners = BearySettingsBackupMerge.winners(
+            entries.filter { backupOnlyKeys.contains($0.key) || BearySettingsSyncKeys.isBucketed($0.key) },
+            exportedAtMs: exportedAtMs, latestAllowedMs: nowMs() + BearyClockClamp.toleranceMs)
+        // Check the asynchronous icon request last, after any synchronous
+        // setter that could change the current owner or receipt.
+        let iconKey = "beary_app_icon_name"
+        for entry in winners.filter({ $0.key != iconKey }) + winners.filter({ $0.key == iconKey }) {
+            guard current() else { completion(changed, failed, true); return }
+            let key = entry.key
+            guard let previous = backupValue(key),
+                  let local = Int64(exactly: loadMeta()[key] ?? 0), local >= 0 else { continue }
+            if key == "beary_widget_show_excerpts" {
+                // A valid opt-out wins even over a newer local opt-in. Never
+                // promote an archived opt-in to device-local permission.
+                guard entry.value == "false" else { continue }
+            } else if BearySettingsBackupMerge.stampToApply(
+                localUpdatedAtMs: local, entryUpdatedAtMs: entry.updatedAtMs,
+                exportedAtMs: exportedAtMs) == nil { continue }
+            guard current() else { completion(changed, failed, true); return }
+            if previous == entry.value {
+                // A matching value acknowledges its version without a setter.
+                shared.stampMeta(key: key, updatedAtMs: entry.updatedAtMs)
+                continue
+            }
+            if key == iconKey {
+                applyBackupAppIcon(name: entry.value) { success in
+                    guard current() else { completion(changed, failed, true); return }
+                    guard success else { completion(changed, failed + 1, false); return }
+                    BearyChristmasHat.noteManualIconSelection()
+                    shared.stampMeta(key: key, updatedAtMs: entry.updatedAtMs)
+                    completion(changed + 1, failed, false)
+                }
+                return
+            }
+            let backupOnly = backupOnlyKeys.contains(key)
+            let success: Bool
+            if backupOnly {
+                success = applyBackupOnly(entry)
+            } else {
+                // Keep the original version. Schedule the usual debounce only
+                // after the setter has actually committed this value.
+                let prior = shared.restoringKey
+                shared.restoringKey = key
+                defer { shared.restoringKey = prior }
+                success = applyLocal(entry)
+            }
+            guard current() else { completion(changed, failed, true); return }
+            guard success, backupValue(key) == entry.value else { failed += 1; continue }
+            guard current() else { completion(changed, failed, true); return }
+            shared.stampMeta(key: key, updatedAtMs: entry.updatedAtMs)
+            if !backupOnly { shared.scheduleChangeSync(key: key) }
+            changed += 1
+        }
+        completion(changed, failed, !current())
     }
 
     // MARK: - 本地快照与记账
@@ -706,21 +748,23 @@ final class BearySettingsSync {
     }
 
     /// 全部分桶键的当前值（字符串形态）：分桶存取与同步快照共用。
-    private static func bucketValues() -> [(key: String, value: String)] {
-        let values: [(key: String, value: String)] = [
-            ("beary_upload_quality", BearyUploadQuality.current.rawValue),
-            ("beary_live_photo_autoplay_enabled", BearyLivePhotoAutoplay.isEnabled ? "true" : "false"),
-            ("beary_auto_fetch_location_enabled", BearyAutoFetch.isLocationEnabled ? "true" : "false"),
-            ("beary_auto_fetch_weather_enabled", BearyAutoFetch.isWeatherEnabled ? "true" : "false"),
-            ("beary_app_language", BearyAppLanguage.mode.rawValue),
-            ("beary.localNotifications.dailyReminder", BearyLocalNotifications.shared.isEnabled(.dailyReminder) ? "true" : "false"),
-            ("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false"),
-            ("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false"),
-            ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
-            ("beary_haptics_enabled", BearyHaptics.isEnabled ? "true" : "false"),
-            ("beary_image_layout", BearyImageLayout.current.rawValue),
-            (BearySettingsSyncKeys.themeKey, BearyTheme.mode),
-        ]
+    private static func bucketValues(only key: String? = nil) -> [(key: String, value: String)] {
+        var values: [(key: String, value: String)] = []
+        func add(_ name: String, _ value: @autoclosure () -> String) {
+            if key == nil || key == name { values.append((name, value())) }
+        }
+        add("beary_upload_quality", BearyUploadQuality.current.rawValue)
+        add("beary_live_photo_autoplay_enabled", BearyLivePhotoAutoplay.isEnabled ? "true" : "false")
+        add("beary_auto_fetch_location_enabled", BearyAutoFetch.isLocationEnabled ? "true" : "false")
+        add("beary_auto_fetch_weather_enabled", BearyAutoFetch.isWeatherEnabled ? "true" : "false")
+        add("beary_app_language", BearyAppLanguage.mode.rawValue)
+        add("beary.localNotifications.dailyReminder", BearyLocalNotifications.shared.isEnabled(.dailyReminder) ? "true" : "false")
+        add("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false")
+        add("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false")
+        add("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false")
+        add("beary_haptics_enabled", BearyHaptics.isEnabled ? "true" : "false")
+        add("beary_image_layout", BearyImageLayout.current.rawValue)
+        add(BearySettingsSyncKeys.themeKey, BearyTheme.mode)
         return values
     }
 
@@ -744,19 +788,23 @@ final class BearySettingsSync {
         ]
     }
 
-    /// 记账只单调递增写：远端旧戳不得盖掉用户刚改过的新戳。
-    /// 异步落账前复核桶归属：记账排队期间切了号，旧号时间戳不得
-    /// 写进新号桶的 meta 工作副本。
+    // Serialize the metadata update with the main-thread preference and bucket
+    // writes. A second restore must observe the first receipt immediately.
     private func stampMeta(key: String, updatedAtMs: Int64) {
         let ownerAtStamp = bucketOwner
-        queue.async { [weak self] in
-            guard let self = self, self.bucketOwner == ownerAtStamp else { return }
+        let session = SessionManager.shared.currentSessionGeneration
+        let epoch = SessionManager.shared.currentAuthEpoch
+        let write = { [weak self] in
+            guard let self, self.bucketOwner == ownerAtStamp,
+                  SessionManager.shared.currentSessionGeneration == session,
+                  SessionManager.shared.currentAuthEpoch == epoch else { return }
             var meta = Self.loadMeta()
-            let existing = meta[key] ?? 0
-            guard Double(updatedAtMs) > existing else { return }
+            guard Double(updatedAtMs) > (meta[key] ?? 0) else { return }
             meta[key] = Double(updatedAtMs)
             Self.saveMeta(meta)
         }
+        if Thread.isMainThread { write() }
+        else { DispatchQueue.main.async(execute: write) }
     }
 
     private static func nowMs() -> Int64 {

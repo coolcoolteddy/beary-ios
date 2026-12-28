@@ -734,29 +734,35 @@ enum BearyBackup {
                 && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
         }
         DispatchQueue.global(qos: .userInitiated).async {
-            var (report, pendingSettings) = restoreSync(
+            let (restored, pendingSettings) = restoreSync(
                 package, accountId: accountId, draftTicket: draftTicket, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {
+                var report = restored
                 // 设置副作用（主题／语言／提醒重排）须主线程应用：
                 // R2 P1-15 根除后台 semaphore.wait 等主线程，改在
                 // completion 前的主线程块里应用；apply 前再查账号，
                 // 排队期间切号不把旧包设置写进新账号。
-                if !pendingSettings.isEmpty {
-                    if scopeIsCurrent() {
-                        report.settings = BearySettingsSync.applyBackupSnapshot(
-                            pendingSettings,
-                            exportedAtMs: BearySettingsBackupMerge
-                                .exportedAtMs(fromISO8601: package.manifest.exportedAt))
-                    } else {
-                        report.cancelled = true
+                func finish() {
+                    if !scopeIsCurrent() { report.cancelled = true }
+                    if !report.cancelled {
+                        BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
                     }
-                    pendingSettings = []
+                    completion(report)
                 }
-                if !scopeIsCurrent() { report.cancelled = true }
-                if !report.cancelled {
-                    BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
+                guard !pendingSettings.isEmpty, !report.cancelled, scopeIsCurrent() else {
+                    finish()
+                    return
                 }
-                completion(report)
+                BearySettingsSync.applyBackupSnapshot(
+                    pendingSettings, exportedAtMs: BearySettingsBackupMerge
+                        .exportedAtMs(fromISO8601: package.manifest.exportedAt),
+                    accountId: accountId, isCurrent: scopeIsCurrent
+                ) { applied, failed, cancelled in
+                    report.settings = applied
+                    report.failed += failed
+                    if cancelled { report.cancelled = true }
+                    finish()
+                }
             }
         }
     }
