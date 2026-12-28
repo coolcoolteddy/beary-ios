@@ -35,6 +35,26 @@ struct BearyHeatmapPreparedModel: Equatable {
     var yearGrid: [[BearyHeatmapDayCell]]
 }
 
+/// A per-view work ticket, not a presentation or privacy authority.
+/// The worker only reads this lock-protected scalar. Superseded jobs skip
+/// computation before entering the shared serial queue's expensive stages.
+final class BearyHeatmapWorkGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: Int?
+
+    func replace(with generation: Int) {
+        lock.withLock { latest = generation }
+    }
+
+    func cancel() {
+        lock.withLock { latest = nil }
+    }
+
+    func isLatest(_ generation: Int) -> Bool {
+        lock.withLock { latest == generation }
+    }
+}
+
 enum BearyHeatmapGridModel {
     static let maxMonths = 12
 

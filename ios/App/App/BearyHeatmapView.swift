@@ -86,6 +86,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     func retirePaperHeatmap() {
         guard isPaperEmbedded else { return }
         configureGeneration += 1
+        modelWork.cancel()
         admission.retire()
         pendingRead = nil
         reviewRead = nil
@@ -197,6 +198,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private let canvas = BearyHeatmapCanvasView()
     /// 建模代次：快速切换年份／数据时，旧后台结果不得覆盖新结果。
     private var configureGeneration = 0
+    private let modelWork = BearyHeatmapWorkGate()
     private static let heatmapModelQueue = DispatchQueue(label: "beary.heatmap.model", qos: .userInitiated)
     private var preparedModel: BearyHeatmapPreparedModel?
     /// 入场描线若赶在建模完成前被调用，模型落地后再播，避免空月直接画满。
@@ -245,7 +247,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { return nil }
 
-    deinit { lineDisplayLink?.invalidate() }
+    deinit {
+        modelWork.cancel()
+        lineDisplayLink?.invalidate()
+    }
 
     /// 连写线入场描一次（0.35s easeOut）；减动效直接画满。
     func playEntranceLineAnimation() {
@@ -482,14 +487,19 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     func configure(entries: [Entry]) {
         let generation = beginConfigure(visible: !entries.isEmpty)
         let captured = entries
-        Self.heatmapModelQueue.async { [weak self] in
+        let work = modelWork
+        Self.heatmapModelQueue.async { [weak self, work] in
+            guard work.isLatest(generation) else { return }
             let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: captured)
+            guard work.isLatest(generation) else { return }
             let projection = BearyHeatmapProjection.make(from: captured, responseKey: BearyBearResponse.currentKey(entry:))
+            guard work.isLatest(generation) else { return }
             let timeZone = calendar.timeZone
             guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
             let model = BearyHeatmapGridModel.prepare(
                 dayCounts: projection.dayCounts, dayEmoteKeys: projection.dayEmoteKeys,
                 todayYear: today.year, todayMonth: today.month, todayDay: today.day)
+            guard work.isLatest(generation) else { return }
             DispatchQueue.main.async {
                 self?.applyPreparedModel(model, generation: generation, timeZone: timeZone)
             }
@@ -504,11 +514,14 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         let generation = beginConfigure(visible: !dayCounts.isEmpty)
         let counts = dayCounts
         let emotes = dayEmoteKeys
-        Self.heatmapModelQueue.async { [weak self] in
+        let work = modelWork
+        Self.heatmapModelQueue.async { [weak self, work] in
+            guard work.isLatest(generation) else { return }
             guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
             let model = BearyHeatmapGridModel.prepare(
                 dayCounts: counts, dayEmoteKeys: emotes,
                 todayYear: today.year, todayMonth: today.month, todayDay: today.day)
+            guard work.isLatest(generation) else { return }
             DispatchQueue.main.async {
                 self?.applyPreparedModel(model, generation: generation, timeZone: timeZone)
             }
@@ -518,6 +531,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private func beginConfigure(visible: Bool) -> Int {
         pendingRead = reviewRead
         configureGeneration += 1
+        modelWork.replace(with: configureGeneration)
         if isPaperEmbedded {
             admission.begin(generation: configureGeneration, visible: visible)
             if !visible || modelRead?.isCurrent != true {
