@@ -435,6 +435,63 @@ extension BearySong {
     }
 }
 
+/// String dictionaries retain literal keys under convertFromSnakeCase.
+/// Read one song from this same decoder before aliases can collapse. Keep
+/// BearySong's local coding keys and both backup encoders unchanged.
+private struct BearyBackupSongValue: Decodable {
+    let song: BearySong
+
+    private enum Field: Decodable {
+        case text(String), null, other
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if value.decodeNil() { self = .null }
+            else if let text = try? value.decode(String.self) { self = .text(text) }
+            else { self = .other }
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.singleValueContainer().decode([String: Field].self)
+        let invalid = DecodingError.dataCorrupted(.init(
+            codingPath: decoder.codingPath, debugDescription: "Invalid or ambiguous backup song field"))
+        func required(_ key: String) throws -> String {
+            guard case .text(let value) = fields[key] else { throw invalid }
+            return value
+        }
+        func link(_ snake: String, _ local: String, _ camel: String) throws -> String? {
+            var found = false
+            var result: String?
+            for (key, field) in fields {
+                guard key == snake || key == local || key == camel else {
+                    // A noncanonical spelling such as artwork__url must not
+                    // shadow a real link or silently become a missing link.
+                    if key.filter({ $0 != "_" }).lowercased() == local.lowercased() { throw invalid }
+                    continue
+                }
+                switch field {
+                case .null:
+                    guard result == nil else { throw invalid }
+                case .text(let value):
+                    if found {
+                        guard let result, result.utf8.elementsEqual(value.utf8) else { throw invalid }
+                    }
+                    result = value
+                case .other: throw invalid
+                }
+                found = true
+            }
+            return result
+        }
+        song = try BearySong(
+            id: required("id"), title: required("title"), artist: required("artist"),
+            artworkURL: link("artwork_url", "artworkURL", "artworkUrl"),
+            previewURL: link("preview_url", "previewURL", "previewUrl"),
+            appleMusicURL: link("apple_music_url", "appleMusicURL", "appleMusicUrl"))
+    }
+}
+
 /// 真备份包里的歌曲段一条：song 为 nil 是已删墓碑，带 epoch＋
 /// revision 恢复合并时防旧包把已删歌曲复活。旧包无此段、旧版
 /// 读新包忽略未知键，格式版本不升（与 transcriptSidecars 同口径）。
@@ -459,7 +516,7 @@ struct BearySongBackupRecord: Codable, Equatable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         entryId = try box.decode(String.self, forKey: .entryId)
         // 墓碑显式 null 与缺键同义，都解为 nil。
-        song = try box.decodeIfPresent(BearySong.self, forKey: .song)
+        song = try box.decodeIfPresent(BearyBackupSongValue.self, forKey: .song)?.song
         epoch = try box.decode(String.self, forKey: .epoch)
         revision = try box.decode(UInt64.self, forKey: .revision)
     }
@@ -478,6 +535,14 @@ struct BearySongBackupRecord: Codable, Equatable {
 struct BearyDraftSongBackupRecord: Codable, Equatable {
     var draftId: String
     var song: BearySong
+}
+
+extension BearyDraftSongBackupRecord {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        draftId = try box.decode(String.self, forKey: .draftId)
+        song = try box.decode(BearyBackupSongValue.self, forKey: .song).song
+    }
 }
 
 struct BearySongReceipt: Equatable {

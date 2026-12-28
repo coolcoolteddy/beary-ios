@@ -702,7 +702,7 @@ enum BearyBackup {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let payload = try? decoder.decode(Payload.self, from: dataJSON) else {
+        guard let payload = try? decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value else {
             return .failure(.manifestUnreadable)
         }
         return .success(RestorePackage(

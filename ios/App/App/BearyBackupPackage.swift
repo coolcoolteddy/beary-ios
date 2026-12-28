@@ -155,6 +155,30 @@ enum BearyBackupPackage {
         }
     }
 
+    /// Inspect only the literal root keys on the existing decoder. A marker
+    /// never requests a container for its value, including the diary array.
+    /// Payload still owns all field decoding and optional-field compatibility.
+    struct RestorePayload: Decodable {
+        let value: Payload
+
+        private struct Marker: Decodable {
+            init(from decoder: Decoder) {}
+        }
+
+        init(from decoder: Decoder) throws {
+            let keys = try decoder.singleValueContainer().decode([String: Marker].self).keys
+            var seenDraftSongs = false
+            for key in keys where key.filter({ $0 != "_" }).lowercased() == "draftsongs" {
+                guard !seenDraftSongs, key == "draft_songs" || key == "draftSongs" else {
+                    throw DecodingError.dataCorrupted(.init(
+                        codingPath: decoder.codingPath, debugDescription: "Ambiguous draft song section"))
+                }
+                seenDraftSongs = true
+            }
+            value = try Payload(from: decoder)
+        }
+    }
+
     /// Backup originals may have arbitrary filenames, including a prefix
     /// also used by an export downloader. Ownership comes only from the
     /// per-operation UUID staging directory, never from a filename prefix.
