@@ -9,14 +9,18 @@ extension BearyDiaryCardCell {
     /// F1：点图进查看器（带下标）；正文点按走行导航进详情（展开只走「展开全文」钮）。
     /// 重试图标可见时点按只走重试，不进查看器（钮是槽位子视图，父层手势可能同收该点按）。
     @objc func imageTapped(_ sender: UITapGestureRecognizer) {
-        // 实况长按后的抬手点按：压住一次，不进灯箱（覆盖层在长按 began 时
-        // 已置 3 秒窗，ended 后又延 0.35 秒；窗外点按照常进灯箱）。
-        let tappedIndex = sender.view?.tag ?? -1
+        activateImage(at: sender.view?.tag ?? -1, sourceView: sender.view)
+    }
+
+    /// 点按与 VoiceOver 双击共用：实况长按后的抬手点按压住一次不进灯箱
+    /// （覆盖层在长按 began 时已置 3 秒窗，ended 后又延 0.35 秒；窗外
+    /// 照常进灯箱）；上锁先验锁，泡沫消散后才开灯箱。
+    func activateImage(at tappedIndex: Int, sourceView: UIView?) {
         if tappedIndex >= 0, tappedIndex < imageSlotLiveViews.count,
            let until = imageSlotLiveViews[tappedIndex].suppressTapUntil, until > Date() {
             return
         }
-        if cardMode == .feed, let iv = sender.view as? UIImageView,
+        if cardMode == .feed, let iv = sourceView as? UIImageView,
            iv.subviews.contains(where: { ($0 as? BearyFeedRetryButton)?.isHidden == false }) { return }
         guard currentImageKeys.indices.contains(tappedIndex) else { return }
         let key = currentImageKeys[tappedIndex]

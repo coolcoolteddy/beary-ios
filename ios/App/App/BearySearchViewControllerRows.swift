@@ -291,13 +291,18 @@ extension BearySearchViewController {
         // 正文截断为摘要，不把全文塞进 label。作者与可见范围是社交残留，不再朗读。
         var entryA11yParts: [String] = [NSLocalizedString("search.result.diary", comment: "")]
         if let title = entry.title?.trimmed, !title.isEmpty {
-            entryA11yParts.append(String(format: NSLocalizedString("search.result.title_format", comment: ""), title))
+            // 读屏不读 [mood:]/[gif:] 记号原文：心情换名、动图去掉。
+            let spokenTitle = BearyText.accessibilityPlainText(title)
+            if !spokenTitle.isEmpty {
+                entryA11yParts.append(String(format: NSLocalizedString("search.result.title_format", comment: ""), spokenTitle))
+            }
         }
         if let created = entry.createdAt {
             entryA11yParts.append(searchDateString(ms: created, timeZone: entry.diaryTimeZone))
         }
         // 读屏摘要只折叠正文头部窗口，不再为它全文折叠（同上）。
-        let a11yBody = collapsedWhitespace(String((entry.content ?? "").prefix(400)))
+        // 先净化记号再截摘要，截断口不留半个记号（尾部半截由净化一并去掉）。
+        let a11yBody = collapsedWhitespace(BearyText.accessibilityPlainText(String((entry.content ?? "").prefix(400))))
         if !a11yBody.isEmpty {
             let summary = String(a11yBody.prefix(100))
             entryA11yParts.append(String(format: NSLocalizedString("search.result.body_format", comment: ""), summary + (a11yBody.count > 100 ? "…" : "")))

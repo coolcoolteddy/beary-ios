@@ -223,6 +223,20 @@ final class BearyTimelineDateRowTests: XCTestCase {
     }
 
     @MainActor
+    // 18-1: merged VoiceOver labels must never read [mood:]/[gif:] tokens
+    // verbatim; mood tokens become the mood name, gif tokens are dropped,
+    // and a trailing half token left by truncation is stripped.
+    func testAccessibilityTextReplacesMoodAndDropsGifTokens() {
+        let spoken = BearyInlineToken.accessibilityText(
+            "title [mood:happy] body [gif:a1b2c3] end [mood:unknownkey] tail [moo"
+        ) { $0 == "happy" ? "Happy" : nil }
+        XCTAssertFalse(spoken.contains("[mood:"))
+        XCTAssertFalse(spoken.contains("[gif:"))
+        XCTAssertTrue(spoken.contains("Happy"))
+        XCTAssertTrue(spoken.contains("body"))
+        XCTAssertFalse(spoken.contains("[moo"))
+    }
+
     func testAccessibilitySealedCardIgnoresStaleTextAndPreservesProtection() {
         let stamp = UILabel(), temperature = UILabel(), lock = UIView(), bookmark = UIView()
         let weather = UIStackView(arrangedSubviews: [temperature])

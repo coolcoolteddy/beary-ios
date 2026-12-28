@@ -707,7 +707,9 @@ private final class BearySnapshotRowCell: UITableViewCell {
             accessibilityParts.append(NSLocalizedString("snapshot_list.starred.accessibility", comment: ""))
         }
         if let subtitle = subtitleLabel.text, !subtitle.isEmpty {
-            accessibilityParts.append(subtitle)
+            // 副行视觉留 [gif:] 原文是定版口径，读屏 label 仍须净化记号。
+            let spokenSubtitle = BearyText.accessibilityPlainText(subtitle)
+            if !spokenSubtitle.isEmpty { accessibilityParts.append(spokenSubtitle) }
         }
         accessibilityLabel = accessibilityParts.joined(separator: ", ")
     }

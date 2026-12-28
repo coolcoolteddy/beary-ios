@@ -628,9 +628,11 @@ final class BearyArchivedViewController: UIViewController {
     /// 读屏行标识：标题 → 净化后正文前 20 字 → 这篇日记（回收站同款命名顺序，
     /// 按钮文案本身不进读屏标识，取消归档动作由按钮角色读出）。
     private func archivedRowTitle(entry: Entry) -> String {
-        let title = (entry.title ?? "").replacingOccurrences(of: "\n", with: " ").trimmedWhitespace
+        // 本函数只进读屏 label：记号先净化（心情换名、动图去掉），
+        // 正文截 20 字前先净化，截断口不留半个记号。
+        let title = BearyText.accessibilityPlainText((entry.title ?? "").replacingOccurrences(of: "\n", with: " ")).trimmedWhitespace
         if !title.isEmpty { return title }
-        let body = (entry.content ?? "").replacingOccurrences(of: "\n", with: " ").trimmedWhitespace
+        let body = BearyText.accessibilityPlainText(String((entry.content ?? "").prefix(80)).replacingOccurrences(of: "\n", with: " ")).trimmedWhitespace
         if body.isEmpty { return NSLocalizedString("trash.recheck.this_entry", comment: "") }
         return String(body.prefix(20))
     }

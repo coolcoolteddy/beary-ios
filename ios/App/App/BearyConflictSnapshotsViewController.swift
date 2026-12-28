@@ -264,7 +264,8 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         rowView.tag = index
         rowView.isAccessibilityElement = true
         rowView.accessibilityTraits = .button
-        rowView.accessibilityLabel = conflictSummary(snapshot) + ", " + snapshot.displayDateString
+        // 摘要视觉原文不动，读屏 label 净化 [mood:]/[gif:] 记号。
+        rowView.accessibilityLabel = BearyText.accessibilityPlainText(conflictSummary(snapshot)) + ", " + snapshot.displayDateString
 
         let innerStack = UIStackView()
         innerStack.axis = .vertical

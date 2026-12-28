@@ -402,7 +402,8 @@ final class BearyFavoritesViewController: UIViewController {
         rowView.bearyAddRowPressFeedback()
         rowView.isAccessibilityElement = true
         rowView.accessibilityTraits = .button
-        rowView.accessibilityLabel = favoritesSummary(entry) + ", " + favoritesMetaLine(entry: entry)
+        // 摘要视觉走附件渲染原文不动，读屏 label 净化记号（心情换名、动图去掉）。
+        rowView.accessibilityLabel = BearyText.accessibilityPlainText(favoritesSummary(entry)) + ", " + favoritesMetaLine(entry: entry)
         rowView.accessibilityHint = NSLocalizedString("year_review.fancy.open_entry", comment: "")
         rowView.onActivate = { [weak self] in
             self?.activateFavorite(entryId: entryId) ?? false

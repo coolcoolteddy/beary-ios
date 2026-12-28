@@ -1627,8 +1627,10 @@ final class BearyTimelineCell: UITableViewCell {
         } else {
             let titleText = (entry.title ?? "").trimmed
             let bodyText = (entry.content ?? "").trimmed
+            // 合并朗读不读 [mood:]/[gif:] 记号原文：心情换名、动图去掉。
             let combined = dateRow.activationText(protection: protection, sealed: false,
-                                                  title: titleText, body: bodyText)
+                                                  title: BearyText.accessibilityPlainText(titleText),
+                                                  body: BearyText.accessibilityPlainText(bodyText))
             let host: BearyActivateLabel = !bodyText.isEmpty ? contentLabel : (!titleText.isEmpty ? titleLabel : timeLabel)
             for label in [contentLabel, titleLabel, timeLabel] {
                 label.isAccessibilityElement = true
