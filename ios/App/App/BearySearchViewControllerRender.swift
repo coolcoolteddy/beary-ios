@@ -158,33 +158,32 @@ extension BearySearchViewController {
                 mineRowIds.append(entryId)
             }
         }
-        // 拆栈不拆节点：先把旧 arranged 身份全部拿掉（视图本身留着），
-        // 再按新顺序重挂；不在新顺序里的旧视图（含空分区的旧头）彻底摘除。
-        var keep = Set<ObjectIdentifier>()
-        for row in mineRows {
-            keep.insert(ObjectIdentifier(row))
-        }
-        if !mineRows.isEmpty, let header = mineSectionHeader {
-            keep.insert(ObjectIdentifier(header))
-        }
-        for view in resultsStack.arrangedSubviews {
-            resultsStack.removeArrangedSubview(view)
-            if keep.contains(ObjectIdentifier(view)) == false {
-                view.removeFromSuperview()
-            }
-        }
-        if !mineRows.isEmpty {
-            if mineSectionHeader == nil {
-                mineSectionHeader = makeSectionHeader(title: NSLocalizedString("search.my_diaries", comment: ""))
-            }
-            if let header = mineSectionHeader {
-                resultsStack.addArrangedSubview(header)
-            }
-            for row in mineRows {
-                resultsStack.addArrangedSubview(row)
-            }
-        } else {
+        var target: [UIView] = []
+        if mineRows.isEmpty {
             mineSectionHeader = nil
+        } else {
+            let header = mineSectionHeader ?? makeSectionHeader(title: NSLocalizedString("search.my_diaries", comment: ""))
+            mineSectionHeader = header
+            target.reserveCapacity(mineRows.count + 1)
+            target.append(header)
+            for row in mineRows { target.append(row) }
+        }
+
+        let current = resultsStack.arrangedSubviews
+        if !current.elementsEqual(target, by: { $0 === $1 }) {
+            // 同 ID 换签名也要换视图。按旧序降序摘、新序升序插，移动的行留在父视图内。
+            let targetIDs = target.map(ObjectIdentifier.init)
+            let keep = Set(targetIDs)
+            for change in targetIDs.difference(from: current.map(ObjectIdentifier.init)) {
+                switch change {
+                case let .remove(offset, identity, _):
+                    let view = current[offset]
+                    resultsStack.removeArrangedSubview(view)
+                    if !keep.contains(identity) { view.removeFromSuperview() }
+                case let .insert(offset, _, _):
+                    resultsStack.insertArrangedSubview(target[offset], at: offset)
+                }
+            }
         }
         // 并行表按最终顺序重建（行点按按下标配对 id，必须与展示顺序一致）。
         entryButtons = mineRows
