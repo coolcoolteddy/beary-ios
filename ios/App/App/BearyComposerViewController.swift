@@ -672,6 +672,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// In-memory provenance of an automatic weather sample. Legacy draft
     /// metadata keeps its recorded auto/manual flag, not an invented source.
     var automaticWeatherCoordinates: WeatherCoordinates?
+    /// Only for the two ambient GPS callbacks. A nil timestamp means pending.
+    var ambientWeather: (scope: MetadataScope, generation: Int, coordinates: WeatherCoordinates, fetchedAt: Date?)?
     /// A retry owns its existing document/generation and weather request cell.
     /// Cleared with weather invalidation or its own accepted completion.
     var manualWeatherRetry: (scope: MetadataScope, generation: Int, coordinates: WeatherCoordinates)?
@@ -689,7 +691,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var locationIsAutoFilled = false
     var weatherRetryAvailable = false
     /// 重试用的坐标（已选地点，或逆地理编码失败后的 GPS 坐标）。
-    var weatherRetryCoordinates: (latitude: Double, longitude: Double)?
+    enum WeatherSource { case ambientGPS, pickedLocation, ip }
+    typealias WeatherRetryCoordinates = (latitude: Double, longitude: Double, source: WeatherSource)
+    var weatherRetryCoordinates: WeatherRetryCoordinates?
     /// 天气取数中占位 chip 是否显示（2026-12-14 天气三态：取数中弱占位、
     /// 约 3 秒未回收起，见 beginWeatherPlaceholder）。
     var weatherPlaceholderVisible = false
