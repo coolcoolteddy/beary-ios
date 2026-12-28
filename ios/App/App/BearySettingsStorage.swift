@@ -1,4 +1,5 @@
 import UIKit
+import Darwin
 
 // ===== 管理存储（2026-11-19 设置页重组）：真实测量＋真清除 =====
 // 分类口径（全部实测，不写死、不估算）：
@@ -241,6 +242,32 @@ enum BearyStorageMeter {
         var succeeded: Bool { failedItems == 0 && !interrupted }
     }
 
+    // A name is reusable. Only a successful removal (or verified absence)
+    // of the confirmed original identity is a receipt for this operation.
+    // Unknown metadata is never treated as absence or a removal target.
+    private struct CacheTargetIdentity: Equatable {
+        let device: Int64
+        let inode: UInt64
+        let fileType: mode_t
+    }
+
+    private enum CacheTargetEvidence: Equatable {
+        case present(CacheTargetIdentity)
+        case missing
+        case unknown
+
+        static func read(_ url: URL) -> Self {
+            var info = stat()
+            guard url.isFileURL else { return .unknown }
+            if url.path.withCString({ Darwin.lstat($0, &info) }) != 0 {
+                return errno == ENOENT ? .missing : .unknown
+            }
+            return .present(CacheTargetIdentity(device: Int64(info.st_dev),
+                                                inode: UInt64(info.st_ino),
+                                                fileType: info.st_mode & mode_t(S_IFMT)))
+        }
+    }
+
     /// Clear only the original, confirmed cache scope. Byte counts are
     /// measurements, not evidence that removals succeeded.
     static func clearAllCaches(ticket: BearyStorageMaintenance.Ticket,
@@ -262,30 +289,51 @@ enum BearyStorageMeter {
                     do {
                         let contents = try fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil)
                         let targets = contents.filter { !protectedNames.contains($0.lastPathComponent) }
-                        let targetNames = Set(targets.map(\.lastPathComponent))
-                        for item in targets {
+                        let snapshot = targets.map { ($0, CacheTargetEvidence.read($0)) }
+                        var retired: [String: CacheTargetIdentity] = [:]
+                        for (item, original) in snapshot {
                             guard current() else { break }
+                            guard case .present(let identity) = original else {
+                                if original != .missing { failed += 1 }
+                                continue
+                            }
+                            let before = CacheTargetEvidence.read(item)
+                            if before == .missing {
+                                retired[item.lastPathComponent] = identity
+                                continue
+                            }
+                            // If this name was replaced before our removal,
+                            // do not delete the new target on an old snapshot.
+                            guard before == original, current() else { failed += 1; continue }
                             var removed = false
                             do {
                                 try fileManager.removeItem(at: item)
                                 removed = true
                             } catch let error as NSError where error.domain == NSCocoaErrorDomain
                                 && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
-                                removed = true
+                                removed = CacheTargetEvidence.read(item) == .missing
                             } catch {
                                 BearyLog.debug(tag: "BearyStorageMeter", message: "clear failed \(item.lastPathComponent): \(error.localizedDescription)")
                             }
-                            // A missing name is proved by the directory rather
-                            // than fileExists(false), which also masks I/O errors.
                             if !removed { failed += 1 }
+                            else { retired[item.lastPathComponent] = identity }
                         }
                         if current() {
                             let remaining = try fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil)
-                            // A live cache writer may recreate content; do not
-                            // delete it again under this same snapshot. Report
-                            // incomplete instead of claiming the cache is empty.
-                            if remaining.contains(where: { targetNames.contains($0.lastPathComponent) }) {
-                                failed += 1
+                            // New caches may legitimately be created after a
+                            // successful receipt. Never reap them a second time.
+                            // A same-identity survivor or unreadable evidence
+                            // remains a real failure, not a successful clear.
+                            for item in remaining {
+                                guard let old = retired[item.lastPathComponent] else { continue }
+                                switch CacheTargetEvidence.read(item) {
+                                case .present(let replacement) where replacement != old:
+                                    continue
+                                case .missing:
+                                    continue
+                                default:
+                                    failed += 1
+                                }
                             }
                         }
                     } catch {
@@ -341,6 +389,7 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
     private let stateView = BearyStateView()
     private var started = false
     private var repairResult = BearyEntrySyncStore.LocalArchiveRepairResult()
+    private var archiveChecked = false
     private var indexRebuilt = false
     private var cacheCleared = false
     private let ticket: BearyStorageMaintenance.Ticket
@@ -413,10 +462,15 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
                     return
                 }
                 self.repairResult = result
+                self.archiveChecked = true
                 self.showRunning(completedSteps: 1)
                 if result.archiveIncomplete || result.unrecoverableDayCount > 0 {
                     // Do not feed the tolerant index loader an unproven
                     // archive; it could quarantine or bless partial data.
+                    self.clearCacheStep()
+                } else if result.noVerifiableIndexSource {
+                    // No verified source: don't open or erase the previous
+                    // search index simply to manufacture a successful rebuild.
                     self.clearCacheStep()
                 } else {
                     self.rebuildIndexStep()
@@ -453,7 +507,7 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
     private func finishRepair() {
         let current = BearyStorageMaintenance.isCurrent(ticket)
         BearyStorageMaintenance.finish(ticket)
-        if current {
+        if current && archiveChecked {
             showResult()
         } else {
             // Do not show counts or a success result from an obsolete owner.
@@ -489,9 +543,16 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
             lines.append(NSLocalizedString("settings.repair.done.incomplete", comment: ""))
         }
         if !indexRebuilt {
-            // 索引重建失败必须明说，不只少一个成功后缀静默带过。
-            lines.append(NSLocalizedString("settings.repair.step.index", comment: "")
-                + " · " + NSLocalizedString("common.operation_failed_retry", comment: ""))
+            // A deliberately skipped index is not an attempted failed write.
+            let detail: String
+            if result.archiveIncomplete || result.unrecoverableDayCount > 0 {
+                detail = NSLocalizedString("settings.repair.step.index_incomplete", comment: "")
+            } else if result.noVerifiableIndexSource {
+                detail = NSLocalizedString("settings.repair.step.index_no_source", comment: "")
+            } else {
+                detail = NSLocalizedString("common.operation_failed_retry", comment: "")
+            }
+            lines.append(NSLocalizedString("settings.repair.step.index", comment: "") + " · " + detail)
         }
         if !cacheCleared {
             lines.append(NSLocalizedString("settings.repair.step.cache", comment: "")

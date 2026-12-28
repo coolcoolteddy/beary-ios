@@ -2081,6 +2081,9 @@ enum BearyEntrySyncStore {
         var unrecoverableDayCount = 0
         var markerHealed = false
         var archiveIncomplete = false
+        // The strict scan had no readable day or primary completion evidence. This
+        // is not a verified empty index and cannot authorize clearing one.
+        var noVerifiableIndexSource = false
     }
 
     /// Repair evidence is deliberately stricter than the display loader:
@@ -2285,6 +2288,8 @@ enum BearyEntrySyncStore {
             result.archiveIncomplete = !result.markerHealed
         }
         if !shouldContinue() { result.archiveIncomplete = true }
+        result.noVerifiableIndexSource = !result.archiveIncomplete
+            && originalMarker.marker == nil && keys.isEmpty
         return result
     }
 
