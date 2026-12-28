@@ -2,6 +2,47 @@ import UIKit
 
 // O-2 拆分：图片条捏合／槽位／渲染（自 BearyDiaryCardCell.swift 纯搬移，零行为变化）
 
+/// 卡片图片条单图（读屏）：整图即一个按钮元素，报第几张共几张，
+/// 双击进灯箱（与点按手势同路 imageTapped，含上锁先验锁）。加载失败时
+/// 重试钮在图内居中亮起——整图已是无障碍元素、子钮不单独进读屏树，
+/// 故失败态并入本元素：名称带加载失败、双击改为重试（时间线同口径）。
+final class BearyDiaryCardImageSlotView: UIImageView {
+    var onAccessibilityActivate: (() -> Void)?
+    weak var retryButton: UIButton?
+    private var baseAccessibilityLabel: String?
+    private var baseAccessibilityHint: String?
+
+    private var showsRetry: Bool {
+        guard let retryButton = retryButton else { return false }
+        return retryButton.isHidden == false
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            guard let base = baseAccessibilityLabel else { return nil }
+            return showsRetry ? base + NSLocalizedString("diary.image.accessibility_failed_suffix", comment: "") : base
+        }
+        set { baseAccessibilityLabel = newValue }
+    }
+
+    override var accessibilityHint: String? {
+        get {
+            showsRetry ? NSLocalizedString("diary.image.accessibility_hint_retry", comment: "") : baseAccessibilityHint
+        }
+        set { baseAccessibilityHint = newValue }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        if showsRetry, let retryButton = retryButton {
+            retryButton.sendActions(for: .touchUpInside)
+            return true
+        }
+        guard let onAccessibilityActivate = onAccessibilityActivate else { return false }
+        onAccessibilityActivate()
+        return true
+    }
+}
+
 extension BearyDiaryCardCell {
 
     func installImageStripPinch() {
@@ -64,7 +105,7 @@ extension BearyDiaryCardCell {
     func makeImageSlots() {
         guard imageSlots.isEmpty else { return }
         for index in 0..<9 {
-            let slot = UIImageView()
+            let slot = BearyDiaryCardImageSlotView()
             slot.translatesAutoresizingMaskIntoConstraints = false
             // 槽底色各保各的：首页 line、个人主页 surface2。
             slot.backgroundColor = cardMode == .feed ? BearyColors.line : BearyColors.surface2
@@ -108,6 +149,16 @@ extension BearyDiaryCardCell {
                 retry.heightAnchor.constraint(equalToConstant: 28),
             ])
             imageSlotRetryButtons.append(retry)
+            // 读屏：整图按钮元素，双击与点按同路（imageTapped 含验锁与
+            // 实况长按压制）；序号／总数在 renderImages 按本篇定格。
+            slot.isAccessibilityElement = true
+            slot.accessibilityTraits = .button
+            slot.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
+            slot.retryButton = retry
+            slot.onAccessibilityActivate = { [weak self, weak slot] in
+                guard let self = self, let slot = slot else { return }
+                self.activateImage(at: slot.tag, sourceView: slot)
+            }
             imageSlots.append(slot)
         }
         imagesScrollView.delegate = self
@@ -155,6 +206,7 @@ extension BearyDiaryCardCell {
             imageCarousel.deactivate(scrollView: imagesScrollView)
             for (slotIndex, slot) in imageSlots.enumerated() {
                 slot.bearySetImage(url: nil)
+                slot.accessibilityLabel = nil
                 slot.isHidden = true
                 if slotIndex < imageSlotRetryButtons.count {
                     imageSlotRetryButtons[slotIndex].isHidden = true
@@ -196,6 +248,7 @@ extension BearyDiaryCardCell {
                   imageIndex < imageSlotWidthConstraints.count else { continue }
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
+            slot.accessibilityLabel = String(format: NSLocalizedString("diary.image.accessibility_label_total", comment: ""), imageIndex + 1, keys.count)
             let strip = bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
             let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
             // 卡片糊修复：216 条直接走全尺寸图——缩略图长边只有 480px，
@@ -233,6 +286,7 @@ extension BearyDiaryCardCell {
         }
         for (slotIndex, slot) in imageSlots.dropFirst(keys.count).enumerated() {
             slot.bearySetImage(url: nil)
+            slot.accessibilityLabel = nil
             slot.isHidden = true
             let retryIndex = keys.count + slotIndex
             if retryIndex < imageSlotRetryButtons.count {

@@ -27,7 +27,7 @@ private final class BearyDetailImageAccessibilityElement: UIAccessibilityElement
     }
 }
 
-private final class BearyDetailImageSlotView: UIImageView {
+final class BearyDetailImageSlotView: UIImageView {
     private var imageAccessibilityElement: BearyDetailImageAccessibilityElement?
 
     var onActivate: (() -> Void)? {
@@ -40,17 +40,24 @@ private final class BearyDetailImageSlotView: UIImageView {
     }
 
     /// 序号标签＋与重试钮并列的无障碍元素表（重试钮隐藏时系统自动跳过）。
+    /// 标签与时间线／卡片同口径带总数（第 N 张照片，共 M 张）；总数在
+    /// renderImages 按本篇定格，建槽时先按序号占位。
     func configureAccessibility(index: Int, retryButton: UIView) {
         let element = BearyDetailImageAccessibilityElement(accessibilityContainer: self)
         element.accessibilityTraits = .button
-        element.accessibilityLabel = String(
-            format: NSLocalizedString("detail.image.accessibility_label", comment: ""),
-            Int32(index + 1)
-        )
+        element.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
         element.onActivate = onActivate
         element.accessibilityFrameInContainerSpace = bounds
         imageAccessibilityElement = element
         accessibilityElements = [element, retryButton]
+        updateAccessibility(index: index, total: index + 1)
+    }
+
+    func updateAccessibility(index: Int, total: Int) {
+        imageAccessibilityElement?.accessibilityLabel = String(
+            format: NSLocalizedString("diary.image.accessibility_label_total", comment: ""),
+            index + 1, total
+        )
     }
 }
 

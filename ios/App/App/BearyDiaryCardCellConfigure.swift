@@ -352,8 +352,11 @@ extension BearyDiaryCardCell {
             if !weatherTempLabel.isHidden, let tempText = weatherTempLabel.text, !tempText.isEmpty {
                 parts.append(tempText)
             }
-            if !titleText.isEmpty { parts.append(titleText) }
-            if !bodyText.isEmpty { parts.append(bodyText) }
+            // 合并朗读不读 [mood:]/[gif:] 记号原文：心情换名、动图去掉。
+            let spokenTitle = BearyText.accessibilityPlainText(titleText)
+            let spokenBody = BearyText.accessibilityPlainText(bodyText)
+            if !spokenTitle.isEmpty { parts.append(spokenTitle) }
+            if !spokenBody.isEmpty { parts.append(spokenBody) }
             let combined = parts.joined(separator: "，")
             // 宿主选可见的正文／标题；纯图篇两者皆空时落时间（恒可见），
             // 不把合并文案挂到隐藏 label 上（隐藏视图 VoiceOver 不停靠）。
