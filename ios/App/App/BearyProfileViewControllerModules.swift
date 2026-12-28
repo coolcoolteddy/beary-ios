@@ -305,6 +305,7 @@ extension BearyProfileViewController {
         // Refresh attempts are not presentation invalidations by themselves.
         // A genuinely retired proof still withdraws every dependent surface.
         if !photoSourceIsCurrent { withdrawProfilePhotos() }
+        statsSnapshotWrite?.cancel()
         modulesGeneration += 1
         let generation = modulesGeneration
         // 服务器分页不在此处无条件启动：等本地读完判完整性

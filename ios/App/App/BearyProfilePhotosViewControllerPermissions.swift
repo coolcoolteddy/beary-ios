@@ -61,6 +61,14 @@ final class BearyProfilePhotoSource {
 
     var isCurrent: Bool { ownerIsCurrent && rows?.current() == true }
 
+    // A derived cache write must drain with the original read's clear generation.
+    func withCurrentRead(_ body: () -> Void) {
+        _ = BearyLocalClearDurableState.withLocalMutation(clear) {
+            guard isCurrent else { return }
+            body()
+        }
+    }
+
     // A repeated complete read may keep the original presentation ticket
     // only when both independently proven reads are still the same authority.
     // The new ticket never re-authorizes the old proof.

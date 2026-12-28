@@ -1,4 +1,4 @@
-import UIKit
+import Foundation
 
 // O-2 拆分：个人页统计卡首屏磁盘缓存（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 
@@ -71,8 +71,132 @@ enum BearyProfileStatsCache {
         }, completion: completion)
     }
 
-    static func save(bucket: String, snapshot: Snapshot) {
-        store.save(bucket: bucket, value: snapshot)
+    // Only one signed-in owner can publish. Identity also orders two live
+    // profile controllers. Never hold this lock across a scan, IO or UI work.
+    final class Write {
+        private static let queue = DispatchQueue(label: "beary.profileStatsCache.build", qos: .utility)
+        private static let lock = NSLock()
+        private static weak var latest: Write?
+
+        private let source: BearyProfilePhotoSource
+        private let bucket: String
+        private let generation: UInt64
+        private let now: Date
+        private let device = BearyBeijingDay.deviceCalendar
+        private let display = Calendar.current
+        private let beijingDate: String
+        private let deviceDate: String
+
+        init(source: BearyProfilePhotoSource, now: Date, beijingDate: String, deviceDate: String) {
+            self.source = source.ticketOnly
+            bucket = String(source.owner.accountId)
+            generation = store.generation(for: bucket)
+            self.now = now
+            self.beijingDate = beijingDate
+            self.deviceDate = deviceDate
+            Self.lock.withLock { Self.latest = self }
+        }
+
+        func cancel() {
+            Self.lock.withLock {
+                if Self.latest === self { Self.latest = nil }
+            }
+        }
+
+        private var isCurrent: Bool {
+            let latest = Self.lock.withLock { Self.latest === self }
+            return latest && generation == store.generation(for: bucket) && source.isCurrent
+        }
+
+        func start(entries: [Entry], stillAccepted: @escaping @MainActor () -> Bool) {
+            Self.queue.async { [self] in
+                guard isCurrent else { return }
+                let result = build(entries: entries)
+                guard isCurrent else { return }
+                DispatchQueue.main.async { [self] in
+                    guard stillAccepted(), isCurrent, result.valid(at: Date()) else { return }
+                    store.perform(bucket: bucket) { [self] in
+                        source.withCurrentRead {
+                            guard isCurrent, result.valid(at: Date()) else { return }
+                            store.write(result.snapshot, to: store.fileURL(bucket: bucket)) {
+                                isCurrent && result.valid(at: Date())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The cutoff can move even within one day. Preserve the original
+        // heatmap/earliest/latest semantics, including future dated entries.
+        struct Result {
+            let snapshot: Snapshot
+            let now: Date
+            let device: Calendar
+            let display: Calendar
+            let review: Calendar
+            let nextEntry: Date?
+
+            func valid(at date: Date, current: Calendar = .current) -> Bool {
+                date >= now && (nextEntry.map { date < $0 } ?? true)
+                    && current.identifier == display.identifier && current.timeZone == device.timeZone
+                    && display.timeZone == device.timeZone
+                    && display.isDate(now, inSameDayAs: date)
+                    && device.isDate(now, inSameDayAs: date)
+                    && BearyBeijingDay.calendar(tzName: nil).isDate(now, inSameDayAs: date)
+                    && review.isDate(now, inSameDayAs: date)
+            }
+        }
+
+        private func build(entries: [Entry]) -> Result {
+            dispatchPrecondition(condition: .notOnQueue(.main))
+            assert(!Thread.isMainThread)
+            let visible = BearyProfilePersonalLogic.visibleEntries(entries, isOwn: true)
+            let countable = BearyProfilePersonalLogic.countableEntries(entries, isOwn: true)
+            let review = BearyProfilePersonalLogic.reviewCalendar(entries: countable, fallback: device)
+            let stats = BearyProfilePersonalLogic.writingStats(entries: countable, now: now, calendar: review)
+            let historyByYear = BearyProfilePersonalLogic.thisDayHistoryByYear(entries: visible, today: now, calendar: device)
+            let history = historyByYear.first
+            var yearCounts: [String: Int] = [:]
+            var earliest: Int?
+            var nextEntry: Date?
+            for entry in countable {
+                guard let ms = entry.createdAt else { continue }
+                earliest = min(earliest ?? ms, ms)
+                let date = Date(millisecondsSince1970: ms)
+                guard BearyReviewCutoff.includes(entry, now: now) else {
+                    nextEntry = min(nextEntry ?? date, date)
+                    continue
+                }
+                let year = entry.diaryCalendar.component(.year, from: date)
+                yearCounts["\(year)", default: 0] += 1
+            }
+            let snapshot = Snapshot(
+                savedAt: now.timeIntervalSince1970,
+                accountId: source.owner.accountId,
+                sessionGeneration: source.owner.sessionGeneration,
+                beijingDate: beijingDate,
+                deviceDate: deviceDate,
+                total: stats.total,
+                totalChars: stats.totalChars,
+                bestSlotStartHour: stats.bestSlotStartHour,
+                longestStreakDays: stats.longestStreakDays,
+                rhythmDaysPerWeek: stats.rhythmDaysPerWeek,
+                currentStreakDays: stats.currentStreakDays,
+                thisMonthCount: stats.thisMonthCount,
+                topMoodKey: stats.topMoodKey,
+                topWeatherKey: stats.topWeatherKey,
+                yearCounts: yearCounts,
+                thisDayYear: history?.year,
+                thisDayEntries: history?.entries ?? [],
+                thisDayHistoryEntries: historyByYear.flatMap { $0.entries },
+                dayCounts: BearyHeatmapProjection.make(from: countable).dayCounts,
+                earliestMs: earliest,
+                reviewTimeZoneId: review.timeZone.identifier
+            )
+            return Result(snapshot: snapshot, now: now, device: device, display: display,
+                          review: review, nextEntry: nextEntry)
+        }
     }
 
     static func purge(bucket: String) {
