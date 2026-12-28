@@ -1788,9 +1788,12 @@ extension BearyComposerViewController {
         hideTagHashBar()
     }
 
+    private var hasCurrentTagSource: Bool {
+        tagNamesOriginIsCurrent && knownTagProof?.current() == true
+    }
+
     private var currentKnownTagNames: [String] {
-        guard tagNamesOriginIsCurrent, knownTagProof?.current() == true else { return [] }
-        return knownTagNames
+        hasCurrentTagSource ? knownTagNames : []
     }
 
     func loadKnownTagNames() {
@@ -1830,7 +1833,8 @@ extension BearyComposerViewController {
         // 提交重算时机：光标前一字是空白/标点（刚打完定界），或正文里
         // 已无任何 #token（整 token 删掉）；其余只加不解绑，删半个字
         // 不立即解绑。失焦提交在 textViewDidEndEditing。
-        let ns = (textView.attributedText?.string ?? "") as NSString
+        let body = textView.attributedText?.string ?? ""
+        let ns = body as NSString
         let cursor = min(max(textView.selectedRange.location, 0), ns.length)
         var commit = false
         if cursor > 0 {
@@ -1845,14 +1849,20 @@ extension BearyComposerViewController {
             // Reconcile the derived set now, not only after blur.
             commit = true
         }
-        if !commit, hashTokenRanges(in: ns as String).isEmpty, !hashTokenTagKeys.isEmpty {
-            commit = true
-        }
         // 删除缩短不自动选上（删 #工作 成 #工 不切绑）；提交解绑照常。
         let shrank = ns.length < lastTagHashBodyLength
         lastTagHashBodyLength = ns.length
-        if commit || !shrank {
-            recomputeHashTokenTags(commit: commit)
+        if commit || !shrank || !hashTokenTagKeys.isEmpty {
+            // Body, selection, known names and RowSnapshot are main-actor
+            // state. Only the source's validity can change during this scan.
+            let useKnown = !knownTagNames.isEmpty && hasCurrentTagSource
+            let candidates = useKnown ? knownTagNames + selectedTags : selectedTags
+            var derived = BearyTagPath.tokenRanges(body: body, candidates: candidates)
+            if !knownTagNames.isEmpty, useKnown != hasCurrentTagSource {
+                derived = hashTokenRanges(in: body)
+            }
+            if derived.isEmpty, !hashTokenTagKeys.isEmpty { commit = true }
+            if commit || !shrank { applyHashTokenTags(derived, commit: commit) }
         }
         updateTagHashBar()
     }
@@ -2052,7 +2062,10 @@ extension BearyComposerViewController {
     /// token 标签，存量/选择器标签（不在 token 集里）不动。
     func recomputeHashTokenTags(commit: Bool) {
         let body = textView.attributedText?.string ?? ""
-        let derived = hashTokenRanges(in: body)
+        applyHashTokenTags(hashTokenRanges(in: body), commit: commit)
+    }
+
+    private func applyHashTokenTags(_ derived: [(name: String, range: NSRange)], commit: Bool) {
         var derivedKeys = Set<String>()
         var derivedNames: [String] = []
         for token in derived where derivedKeys.insert(token.name.lowercased()).inserted {
@@ -2424,53 +2437,47 @@ extension BearyComposerViewController {
 
     @objc func refreshMentionProof() {
         hideMentionBar()
-        if textView.isFirstResponder, BearyPeopleStore.currentExposure() != nil { updateMentionBar() }
+        if textView.isFirstResponder { updateMentionBar(requestIfMissing: false) }
     }
 
-    func updateMentionBar() {
+    func updateMentionBar(requestIfMissing: Bool = true) {
         guard mentionOriginIsCurrent, let query = currentMentionQuery() else {
             hideMentionBar()
             return
         }
         let q = query.text
-        guard let proof = BearyPeopleStore.currentExposure(), let edit = BearyPeopleStore.Edit(proof),
+        guard let (proof, edit, profiles) = BearyPeopleStore.Edit.mentionCandidates(),
               composerOriginAccountId == edit.scope.accountId else {
             hideMentionBar()
-            BearyPeopleStore.requestExposure()
+            if requestIfMissing { BearyPeopleStore.requestExposure() }
             return
         }
-        mentionEdit = edit
-        let profiles = BearyPeopleStore.displayedPeople(in: proof)
-        let byName = Dictionary(grouping: profiles, by: { $0.name })
-        var seen = Set<String>()
-        var names = profiles.map { $0.name }.filter { seen.insert($0).inserted }
-            .filter { q.isEmpty || $0.hasPrefix(q) }
-        names = Array(names.prefix(5))
+        var byName: [String: [BearyPerson]] = [:]
+        var names: [String] = []
+        for person in profiles {
+            let name = person.name
+            if byName[name] == nil {
+                if names.count < 5, q.isEmpty || name.hasPrefix(q) {
+                    names.append(name)
+                } else if name != q {
+                    continue
+                }
+            }
+            byName[name, default: []].append(person)
+        }
         // 没建档的名字也能 @：最后一枚新建并关联。
         if !q.isEmpty, !names.contains(q) { names.append(q) }
         guard !names.isEmpty else {
             hideMentionBar()
             return
         }
-        mentionQueryRange = query.range
-        mentionNames = names
-        for sub in mentionStackView.arrangedSubviews {
-            mentionStackView.removeArrangedSubview(sub)
-            sub.removeFromSuperview()
-        }
+        var chips: [BearyHit44Button] = []
         for (idx, name) in names.enumerated() {
             let chip = BearyHit44Button(type: .system)
             BearyPillButton.configureDisplay(chip)
             chip.setTitle("@" + name, for: .normal)
-            if let matches = byName[name], matches.count == 1, let person = matches.first {
+            if byName[name]?.count == 1 {
                 chip.setImage(mentionPortrait(name: name, image: nil), for: .normal)
-                BearyPeopleStore.loadPortrait(for: person, in: proof, target: chip) { [weak self] target, image in
-                    guard let self, self.mentionOriginIsCurrent, let button = target as? UIButton,
-                          self.mentionEdit?.scope == proof.scope,
-                          self.mentionEdit?.active == true, self.mentionStackView.arrangedSubviews.contains(where: { $0 === button })
-                    else { return }
-                    button.setImage(self.mentionPortrait(name: name, image: image), for: .normal)
-                }
             }
             chip.setTitleColor(BearyColors.ink, for: .normal)
             chip.accessibilityLabel = name
@@ -2479,7 +2486,33 @@ extension BearyComposerViewController {
             chip.bearyAddPressFeedback()
             chip.translatesAutoresizingMaskIntoConstraints = false
             chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            chips.append(chip)
+        }
+        for sub in mentionStackView.arrangedSubviews {
+            mentionStackView.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        guard mentionOriginIsCurrent, composerOriginAccountId == edit.scope.accountId,
+              edit.active, edit.revision == BearyPeopleStore.currentPeopleNameRevision else {
+            hideMentionBar()
+            return
+        }
+        mentionEdit = edit
+        mentionQueryRange = query.range
+        mentionNames = names
+        for (name, chip) in zip(names, chips) {
             mentionStackView.addArrangedSubview(chip)
+            if let matches = byName[name], matches.count == 1, let person = matches.first {
+                BearyPeopleStore.loadPortrait(for: person, in: proof, target: chip) { [weak self] target, image in
+                    guard let self, self.mentionOriginIsCurrent, let button = target as? UIButton,
+                          self.mentionEdit?.scope == proof.scope,
+                          self.mentionEdit?.active == true,
+                          self.mentionEdit?.revision == BearyPeopleStore.currentPeopleNameRevision,
+                          self.mentionStackView.arrangedSubviews.contains(where: { $0 === button })
+                    else { return }
+                    button.setImage(self.mentionPortrait(name: name, image: image), for: .normal)
+                }
+            }
         }
         if mentionBar.isHidden {
             mentionBar.isHidden = false

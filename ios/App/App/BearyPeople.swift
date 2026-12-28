@@ -257,6 +257,11 @@ enum BearyPeopleStore {
         let revision: Int
 
         init?(_ proof: Exposure?) {
+            self.init(reading: proof)
+            guard active, revision == currentPeopleNameRevision else { return nil }
+        }
+
+        private init?(reading proof: Exposure?) {
             guard let proof, proof.sourceVerified, let owner = BearyDiaryLock.MutationIdentity(),
                   owner.accountId == proof.scope.accountId else { return nil }
             scope = proof.scope
@@ -264,7 +269,16 @@ enum BearyPeopleStore {
             revision = currentPeopleNameRevision
             guard let record = BearyPeopleDirectory.read(owner.accountId) else { return nil }
             before = record
-            guard active, revision == currentPeopleNameRevision else { return nil }
+        }
+
+        /// Only for preparing detached chips on this turn. The caller must
+        /// check active and the name revision immediately before installation.
+        @MainActor
+        static func mentionCandidates() -> (proof: Exposure, edit: Edit, people: [BearyPerson])? {
+            guard let proof = currentExposure(), let edit = Edit(reading: proof),
+                  edit.identity.active, proof.scope.isCurrentInProcess(),
+                  edit.revision == currentPeopleNameRevision else { return nil }
+            return (proof, edit, displayedPeople(in: proof, directory: edit.before))
         }
 
         var active: Bool {
@@ -281,6 +295,10 @@ enum BearyPeopleStore {
         guard let proof, proof.sourceVerified, proof.scope.isCurrentInProcess(), currentExposure()?.scope == proof.scope,
               let record = BearyPeopleDirectory.read(proof.scope.accountId),
               proof.scope.isCurrentInProcess() else { return [] }
+        return displayedPeople(in: proof, directory: record)
+    }
+
+    private static func displayedPeople(in proof: Exposure, directory record: BearyPeopleDirectory) -> [BearyPerson] {
         let manual = record.visible
         let extra = proof.index.candidates(manualNames: Set(manual.map(\.name)), dismissed: record.dismissed)
         return manual + extra.map {
