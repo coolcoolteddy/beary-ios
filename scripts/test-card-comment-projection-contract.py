@@ -80,7 +80,7 @@ assert "owner == BearyBookmarkStore.currentOwner()" in reload and "isAuthor" in 
 assert reload.index("owner == BearyBookmarkStore.currentOwner()") < reload.index("comments = projection.records")
 assert "commentsLoadFailed = !projection.isComplete" in reload
 assert "updateCommentsSection()" in helpers.split("func handleUserChangedNotification()",1)[1]
-assert "renderComments()" in update.split("if old.content != merged.content",1)[1].split("if !bodyLabel.isHidden",1)[0]
+assert "renderComments()" in update.split("if bodyChanged || gifMappingChanged",1)[1].split("if bodyChanged, !bodyLabel.isHidden",1)[0]
 render=detail.split("func renderComments()",1)[1].split("func commentsRetryTapped",1)[0]
 assert render.index("refreshBodyAnnotations()") < render.index("let items = commentDisplayItems")
 assert render.count("refreshBodyAnnotations()") == 1
@@ -91,8 +91,11 @@ assert "commentPlacement.footerRecords.map" in detail
 assert "guard hasCurrentCommentProjection else { return [] }" in detail.split("private var commentDisplayItems:",1)[1].split("/// polish",1)[0]
 proof=detail.split("var hasCurrentCommentProjection:",1)[1].split("private var commentPlacement:",1)[0]
 assert "guard isAuthor" in proof and "proof.entryId == entry.id" in proof and "proof.owner == BearyBookmarkStore.currentOwner()" in proof
-assert "commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)" in reload
-assert reload.index("owner == BearyBookmarkStore.currentOwner()") < reload.index("commentProjectionProof = CommentProjectionProof")
+assert reload.index("let proof = CommentProjectionProof(owner: owner, entryId: entryId)") < reload.index("BearyProfileAssetsStore.detailCommentRead")
+assert reload.index("owner == BearyBookmarkStore.currentOwner()") < reload.index("commentProjectionProof = proof")
+assert "BearyAnnotationInputs.sameText(old.content, merged.content)" in update
+assert "let commentPlacement = self.commentPlacement" in render
+assert "let items = commentDisplayItems(placement: commentPlacement, baseText: annotationBaseText)" in render
 assert render.index("if !hasCurrentCommentProjection") < render.index("refreshBodyAnnotations()")
 assert "|| !hasCurrentCommentProjection" in render
 controller=(r/"BearyDetailViewController.swift").read_text()

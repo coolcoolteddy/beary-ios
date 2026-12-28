@@ -769,7 +769,8 @@ extension BearyDetailViewController {
     func reloadLocalComments(entryId: String) {
         let owner = BearyBookmarkStore.currentOwner()
         let accountId = owner.accountId
-        if commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId {
+        if commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId
+            || !BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) {
             legacyComments = []
         }
         guard isAuthor, entry.id == entryId else {
@@ -779,6 +780,7 @@ extension BearyDetailViewController {
             commentsLoadFailed = false
             return
         }
+        let proof = CommentProjectionProof(owner: owner, entryId: entryId)
         let projection = BearyProfileAssetsStore.detailCommentRead(entryId: entryId, accountId: accountId)
         guard owner == BearyBookmarkStore.currentOwner(), isAuthor, entry.id == entryId else {
             comments = []
@@ -788,7 +790,7 @@ extension BearyDetailViewController {
             return
         }
         comments = projection.records
-        commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)
+        commentProjectionProof = proof
         commentsLoadFailed = !projection.isComplete
         if accountId > 0, !legacyComments.isEmpty {
             let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
@@ -825,7 +827,14 @@ extension BearyDetailViewController {
 
     private var commentDisplayItems: [BearyCommentDisplayItem] {
         guard hasCurrentCommentProjection else { return [] }
-        let baseText = detailBodyAttributedText(entry.content ?? "", fontSize: 17).string
+        return commentDisplayItems(placement: commentPlacement,
+                                   baseText: detailBodyAttributedText(entry.content ?? "", fontSize: 17).string)
+    }
+
+    private func commentDisplayItems(placement commentPlacement: BearyCommentPlacement,
+                                     baseText: String) -> [BearyCommentDisplayItem] {
+        guard hasCurrentCommentProjection,
+              BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) else { return [] }
         var items = commentPlacement.footerRecords.map { record -> BearyCommentDisplayItem in
             // Suppress a footer row only when its annotation is present in
             // the applied body. A resolved but unplaced note keeps its quote.
@@ -869,10 +878,14 @@ extension BearyDetailViewController {
     func renderComments() {
         // Body-only and trait updates can run after the projected owner
         // retires. Refresh from a current authorized entry before publishing.
+        if !BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) {
+            commentProjectionProof = nil
+        }
         if !hasCurrentCommentProjection, isAuthor, let id = entry.id, !id.isEmpty {
             reloadLocalComments(entryId: id)
         }
-        if !hasCurrentCommentProjection {
+        if !hasCurrentCommentProjection
+            || !BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) {
             comments = []
             legacyComments = []
             commentProjectionProof = nil
@@ -882,7 +895,9 @@ extension BearyDetailViewController {
         refreshBodyAnnotations()
         // polish-p2-15: reuse rows by key when signature unchanged; only
         // added/changed rows are built, removed rows leave the stack.
-        let items = commentDisplayItems
+        // Snapshot the actual applied ranges once for both rows and the empty state.
+        let commentPlacement = self.commentPlacement
+        let items = commentDisplayItems(placement: commentPlacement, baseText: annotationBaseText)
         commentRowKeys = items.map { $0.key }
         var existing: [String: BearyCommentRowView] = [:]
         for view in commentsListStack.arrangedSubviews {
@@ -2216,25 +2231,38 @@ extension BearyDetailViewController {
     }
 
     func refreshBodyAnnotations() {
-        let base = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
-        // Full record equality includes changed anchor position/context,
-        // order, media and owner authorization; a selectedText-only key
-        // can incorrectly reuse the previous invisible annotation layout.
         let author = isAuthor && hasCurrentCommentProjection
-        let signature = AnnotationRenderSignature(
-            body: base.string,
+            && BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear)
+        let signature = BearyAnnotationInputs(
+            page: commentPresentation, clear: commentProjectionProof?.clear,
+            owner: author ? commentProjectionProof?.owner : nil,
             style: traitCollection.userInterfaceStyle.rawValue,
-            contentSizeCategory: traitCollection.preferredContentSizeCategory.rawValue,
-            isAuthor: author,
+            category: traitCollection.preferredContentSizeCategory.rawValue,
+            contrast: traitCollection.accessibilityContrast.rawValue,
+            indent: BearyEditorPrefs.firstLineIndent, zone: entry.diaryTimeZone.identifier,
             comments: comments)
-        if signature == annotationRenderSignature,
-           bodyLabel.attributedText != nil {
-            return
+        let hidden = (entry.content ?? "").isEmpty
+        let applied = signature == annotationRenderSignature && bodyLabel.isHidden == hidden
+            && annotationAppliedLength != nil && annotationAppliedLength == bodyLabel.attributedText?.length
+        // Never extend the shortcut across a lock reveal or hidden presentation.
+        guard let base = signature.baseIfNeeded(
+            applied: applied, locked: entry.isFaceLocked, visible: !bodyStack.isHidden && !hidden,
+            build: { detailBodyAttributedText(entry.content ?? "", fontSize: 17) }
+        ) else { return }
+        // The slow path used to validate after constructing the attributed
+        // body. Keep that boundary even when an owner retires during a build.
+        let publish = author && hasCurrentCommentProjection
+            && BearyLocalClearDurableState.acceptsLocalMutation(signature.clear)
+            && signature.page == commentPresentation && signature.owner == commentProjectionProof?.owner
+        if applied, publish == author, BearyAnnotationInputs.sameText(annotationBaseText, base.string) { return }
+        annotationRenderSignature = nil
+        defer {
+            annotationAppliedLength = bodyLabel.attributedText?.length
+            if publish == author { annotationRenderSignature = signature }
         }
-        annotationRenderSignature = signature
         annotationBaseText = base.string
-        bodyLabel.isHidden = (entry.content ?? "").isEmpty
-        guard author, !comments.isEmpty, !base.string.isEmpty else {
+        bodyLabel.isHidden = hidden
+        guard publish, !comments.isEmpty, !base.string.isEmpty else {
             displayDiaryBody(base)
             annotationLayoutItems = []
             annotationInsertedRanges = []

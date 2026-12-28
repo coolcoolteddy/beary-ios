@@ -1178,6 +1178,67 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: a, visibleEntryIDs: [id]).isEmpty)
     }
 
+    func testDetailAnnotationExactInputsAndPlacement() throws {
+        let text = "caf\u{e9}\n\u{fffc}note"
+        let edited = "cafe\u{301}\n\u{fffc}note"
+        XCTAssertEqual(text, edited)
+        XCTAssertFalse(BearyAnnotationInputs.sameText(text, edited))
+        var note = comment("same", "entry", "caf\u{e9}")
+        note.anchor = try XCTUnwrap(BearyAnnotationAnchor.make(text: text, range: (text as NSString).range(of: "note")))
+        let owner = BearyBookmarkProjection.Owner(accountId: 7, sessionGeneration: 1, authEpoch: 2)
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let initial = BearyAnnotationInputs(page: UUID(), clear: ticket, owner: owner, style: 1, category: "M",
+            contrast: 0, indent: false, zone: "UTC", comments: [note])
+        var previous: BearyAnnotationInputs?
+        var builds = 0
+        func render(_ input: BearyAnnotationInputs, locked: Bool = false, visible: Bool = true) {
+            _ = input.baseIfNeeded(applied: previous == input, locked: locked, visible: visible) {
+                builds += 1
+                return NSAttributedString(string: text)
+            }
+            previous = input
+        }
+        for _ in 0..<100 { render(initial) }
+        XCTAssertEqual(builds, 1)
+        var changed = initial
+        changed.style = 2
+        render(changed)
+        changed.category = "XL"
+        render(changed)
+        changed.page = UUID()
+        render(changed)
+        changed.owner = .init(accountId: 7, sessionGeneration: 2, authEpoch: 2)
+        render(changed)
+        changed.comments[0].content = "cafe\u{301}"
+        render(changed)
+        changed.comments[0].anchor?.startOffset += 1
+        render(changed)
+        changed.comments[0].imageHash = "image"
+        render(changed)
+        XCTAssertEqual(builds, 8)
+        render(changed, locked: true)
+        render(changed, visible: false)
+        changed.clear = nil
+        render(changed)
+        render(changed)
+        changed.owner = nil
+        changed.clear = ticket
+        render(changed)
+        render(changed)
+        XCTAssertEqual(builds, 14)
+        let range = NSRange(location: 10, length: 2)
+        func footer(_ rows: [BearyCommentSyncRecord], length: Int?) -> [String] {
+            BearyCommentPlacement(records: rows, appliedRanges: [("same", range)],
+                                  appliedTextLength: length).footerRecords.map(\.uuid)
+        }
+        XCTAssertEqual(footer(changed.comments, length: 12), ["same"])
+        XCTAssertEqual(footer([note], length: nil), ["same"])
+        XCTAssertEqual(footer([note], length: 11), ["same"])
+        XCTAssertEqual(footer([note], length: 12), [])
+        XCTAssertNil(note.anchor?.resolve(in: "gone"))
+        XCTAssertEqual(note.anchor?.resolve(in: edited), (edited as NSString).range(of: "note"))
+    }
+
     func testInlinePlacementUsesAppliedRangeNotAnchorResolutionAlone() {
         let id = "synthetic-inline-placement"
         let anchor = BearyAnnotationAnchor(paragraphFingerprint: "test", paragraphIndex: 0,

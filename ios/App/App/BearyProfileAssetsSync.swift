@@ -614,6 +614,49 @@ struct BearyCommentSyncRecord: Codable, Equatable {
     }
 }
 
+/// Presentation only. Entry.didSet retires the page on every assignment,
+/// including revision, raw content, image keys, visibility and identity changes.
+struct BearyAnnotationInputs: Equatable {
+    var page: UUID
+    var clear: BearyLocalClearDurableState.LocalMutationTicket?
+    var owner: BearyBookmarkProjection.Owner?
+    var style: Int
+    var category: String
+    var contrast: Int
+    var indent: Bool
+    var zone: String
+    var comments: [BearyCommentSyncRecord]
+
+    // A hit retains the existing TextKit storage and selection. Never cache
+    // an attributed string or a permission decision for a later callback.
+    func baseIfNeeded(applied: Bool, locked: Bool, visible: Bool,
+                      build: () -> NSAttributedString) -> NSAttributedString? {
+        if applied, owner != nil, clear != nil, !locked, visible { return nil }
+        return build()
+    }
+
+    // Canonically equivalent strings can have different TextKit offsets.
+    static func sameText(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.utf8.elementsEqual(b.utf8)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.page == rhs.page, lhs.clear == rhs.clear, lhs.owner == rhs.owner,
+              lhs.style == rhs.style,
+              lhs.category == rhs.category, lhs.contrast == rhs.contrast,
+              lhs.indent == rhs.indent, lhs.zone == rhs.zone else { return false }
+        return lhs.comments.elementsEqual(rhs.comments) { a, b in
+            a == b && sameText(a.uuid, b.uuid) && sameText(a.entryId, b.entryId)
+                && sameText(a.content, b.content) && sameText(a.imageHash, b.imageHash)
+                && sameText(a.anchor?.selectedText, b.anchor?.selectedText)
+                && sameText(a.anchor?.prefix, b.anchor?.prefix)
+                && sameText(a.anchor?.suffix, b.anchor?.suffix)
+                && sameText(a.anchor?.paragraphFingerprint, b.anchor?.paragraphFingerprint)
+        }
+    }
+}
+
 /// Partition only by ranges actually published into the current body text.
 /// A failed or unavailable inline placement remains a normal footer row.
 struct BearyCommentPlacement {
