@@ -574,10 +574,13 @@ extension BearySettingsViewController {
     }
 
     @objc func openEditorSettingsPage() {
-        let vc = BearyEditorSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
+        guard viewIfLoaded?.window != nil, !isPresentingSettingsPage,
+              presentedViewController == nil, !BearyMotion.isPageTransitionActive(self) else { return }
+        // 只挡加载、收键盘期间的同步重入。随后由 UIKit 的呈现关系挡连点，
+        // 不依赖转场完成回调解锁，取消或呈现失败后仍能重试。
+        isPresentingSettingsPage = true
+        defer { isPresentingSettingsPage = false }
+        BearySystemSheet.present(BearyEditorSettingsViewController(), from: self)
     }
 
     @objc func openNotificationSettingsPage() {
