@@ -23,7 +23,9 @@ final class BearyHeatmapScopeTouchTests: XCTestCase {
         let layout = try source("App/BearyProfileViewControllerLayout.swift")
         let body = String(layout[try XCTUnwrap(layout.range(of: "func layoutModuleLayer(")).lowerBound...])
         XCTAssertFalse(body.contains("moduleContentView.subviews.forEach { $0.removeFromSuperview() }"))
-        XCTAssertTrue(body.contains("if child.superview !== moduleContentView"))
+        let retain = try section(body, from: "func retain(_ child: UIView)", to: "func removeObsoleteViews()")
+        let compact = retain.filter { !$0.isWhitespace }
+        XCTAssertTrue(compact.contains("if!withdrawalOnly,child.superview!==moduleContentView{moduleContentView.addSubview(child)}"))
         XCTAssertTrue(body.contains("retain(modulesContainer)"))
         XCTAssertTrue(body.contains("!retainedViews.contains(where: { $0 === child })"))
         XCTAssertEqual(body.components(separatedBy: "removeObsoleteViews()").count - 1, 3)
