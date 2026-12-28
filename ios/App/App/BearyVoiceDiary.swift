@@ -522,10 +522,14 @@ enum BearyVoiceStore {
         }
     }
 
+    static func displayedSecond(_ seconds: TimeInterval) -> Int {
+        max(0, Int(seconds.rounded()))
+    }
+
     /// 时长文案：mm:ss（00:12；录音计时与播放行左右时长同款，
     /// 与视频的 m:ss 不是同一口径，见干净预览）。
     static func formattedRecordingTime(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
+        let total = displayedSecond(seconds)
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 }
@@ -2414,10 +2418,8 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         let hint = durationHint.flatMap { $0.isFinite && $0 > 0 && $0 < Double(Int.max / 10) ? $0 : nil }
         duration = hint ?? 0
         durationLabel.text = hint.map { BearyVoiceStore.formattedRecordingTime($0) } ?? "--:--"
-        currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         durationVerified = false
-        track.setProgress(0)
-        track.setTimeValue(currentLabel.text ?? "", duration: durationLabel.text ?? "")
+        updateProgress(seconds: 0, refreshDuration: true)
         setPlaying(false, animated: false)
         isHidden = false
         waveformSuspended = false
@@ -2448,7 +2450,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         duration = seconds
         durationVerified = true
         durationLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
-        updateProgress(seconds: player?.currentTime ?? 0)
+        updateProgress(seconds: player?.currentTime ?? 0, refreshDuration: true)
         applyPendingSeekIfAdmitted()
     }
 
@@ -2508,6 +2510,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         }
         if isPlaying, let player {
             player.pause()
+            updateProgress(seconds: player.currentTime)
             stopObservingPlaybackScope()
             BearySoundPlayer.restoreAmbientSession()
             setPlaying(false, animated: true)
@@ -2647,12 +2650,22 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         }
     }
 
-    private func updateProgress(seconds: TimeInterval) {
+    // Matches currentLabel's initial 00:00. Only updateProgress changes it after setup.
+    private var displayedSecond = 0
+
+    private func updateProgress(seconds: TimeInterval, refreshDuration: Bool = false) {
         guard seconds.isFinite else { return }
-        let time = BearyVoiceStore.formattedRecordingTime(seconds)
-        if currentLabel.text != time { currentLabel.text = time }
         track.setProgress(duration > 0 ? CGFloat(seconds / duration) : 0)
-        track.setTimeValue(time, duration: durationLabel.text ?? "")
+
+        let second = BearyVoiceStore.displayedSecond(seconds)
+        if second != displayedSecond {
+            displayedSecond = second
+            currentLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
+        } else if !refreshDuration {
+            return
+        }
+        // Metadata can change the seek value even while paused at the same second.
+        track.setTimeValue(currentLabel.text ?? "", duration: durationLabel.text ?? "")
     }
 
     private func setPlaying(_ playing: Bool, animated: Bool) {
