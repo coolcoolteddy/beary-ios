@@ -2,7 +2,7 @@ import Foundation
 
 /// A Settings-initiated icon request has one completion owner. UIKit's
 /// callback may be off-main; verify the actual icon on main, not just error.
-/// This gate is for Settings interactions, not backup or seasonal auto-apply.
+/// Settings and backup restore share this gate. Seasonal auto-apply stays separate.
 final class BearySettingsIconChange {
     enum Outcome: Equatable { case unchanged, changed, failed }
     static let shared = BearySettingsIconChange()

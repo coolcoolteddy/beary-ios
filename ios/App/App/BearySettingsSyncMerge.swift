@@ -191,3 +191,62 @@ enum BearySettingsSyncMerge {
         return Plan(toUpload: toUpload, toApply: toApply)
     }
 }
+
+/// Restore first validates the incoming versions with winners. Ordinary
+/// preferences then use last-write-wins, keeping the local value on a tie.
+enum BearySettingsBackupMerge {
+    /// Resolve the whole key before invoking any setter. An undated row
+    /// cannot safely lose to a dated row. Conflicts below the newest
+    /// version do not invalidate a later, unambiguous value.
+    static func winners(
+        _ entries: [(key: String, value: String, updatedAtMs: Int64?)],
+        exportedAtMs: Int64?, latestAllowedMs: Int64 = .max
+    ) -> [BearySettingsSyncEntry] {
+        var order: [String] = []
+        var newest: [String: BearySettingsSyncEntry] = [:]
+        var ambiguous = Set<String>()
+        var undated = Set<String>()
+        for entry in entries {
+            let key = entry.key
+            // The existing metadata store represents millisecond stamps as Double.
+            guard let stamp = entry.updatedAtMs ?? exportedAtMs,
+                  stamp > 0, stamp <= latestAllowedMs, stamp < (1 << 53) else {
+                undated.insert(key)
+                continue
+            }
+            if let prior = newest[key] {
+                if prior.updatedAtMs == stamp && prior.value != entry.value { ambiguous.insert(key) }
+                guard stamp > prior.updatedAtMs else { continue }
+            } else {
+                order.append(key)
+            }
+            ambiguous.remove(key)
+            newest[key] = BearySettingsSyncEntry(key: key, value: entry.value, updatedAtMs: stamp)
+        }
+        return order.compactMap { ambiguous.contains($0) || undated.contains($0) ? nil : newest[$0] }
+    }
+
+    static func stampToApply(localUpdatedAtMs: Int64,
+                             entryUpdatedAtMs: Int64?,
+                             exportedAtMs: Int64?) -> Int64? {
+        let effective = entryUpdatedAtMs ?? exportedAtMs ?? 0
+        if effective > localUpdatedAtMs { return effective }
+        if effective == 0, localUpdatedAtMs == 0 { return 0 }
+        return nil
+    }
+
+    /// 清单 exportedAt（ISO8601）转毫秒；解析不出回 nil，
+    /// 调用方按无上界处理，不猜时间。
+    static func exportedAtMs(fromISO8601 raw: String) -> Int64? {
+        // ISO8601DateFormatter accepts trailing junk and can roll a bad
+        // calendar day into the next month. Neither is a usable receipt.
+        let shape = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})\z"#
+        guard raw.range(of: shape, options: .regularExpression) != nil else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.isLenient = false
+        formatter.dateFormat = raw.contains(".") ? "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX" : "yyyy-MM-dd'T'HH:mm:ssXXXXX"
+        guard let date = formatter.date(from: raw) else { return nil }
+        return Int64((date.timeIntervalSince1970 * 1000).rounded())
+    }
+}

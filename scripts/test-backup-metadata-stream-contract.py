@@ -17,7 +17,7 @@ collections = (root / "BearyProfileAssetsSync.swift").read_text()
 payload_fields = {
     "diaries", "collections", "drafts", "trash", "templates", "settings", "media",
     "attachments", "voice", "draftFiles", "attachmentTombstones", "avatar",
-    "transcriptSidecars",
+    "transcriptSidecars", "songs", "draftSongs",
 }
 collection_fields = {
     "comments", "commentImageData", "snapshots", "books", "bookCoverImageData",
@@ -84,7 +84,14 @@ assert finish.index("writeMetadataFile(payload") < finish.index("attachments: pa
 assert "BearyBackupPackage.sha256(fileURL: staged.source)" in finish
 assert finish.index("BearyBackupPackage.nativeCapacity") < finish.index("hasDiskSpace(forBytes: requiredBytes)") < finish.index("BearyBackupPackage.writeZip")
 assert "NSFileWriteOutOfSpaceError" in finish and "ExportError.diskFull" in finish
-assert "decoder.decode(Payload.self, from: dataJSON)" in backup
+for key in ("songs", "draftSongs"):
+    assert f"case .{key}: return {key} != nil" in payload
+    assert f"case .{key}: try writer.array({key} ?? [])" in payload
+restore = backup.split("static func parseRestorePackage(", 1)[1].split("\n    }", 1)[0]
+assert restore.count("JSONDecoder()") == 1 and restore.count("from: dataJSON") == 1
+assert "decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value" in restore
+envelope = pkg.split("struct RestorePayload: Decodable {", 1)[1].split("\n    }", 1)[0]
+assert "value = try Payload(from: decoder)" in envelope and "JSONDecoder(" not in envelope
 assert "static let formatVersion = 2" in pkg
 
 # Synthetic model only: large records and literal dictionary keys go into one

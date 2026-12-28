@@ -227,3 +227,85 @@ final class BearyGuestBackupPromptTests: XCTestCase {
         XCTAssertFalse(show(count: 30, dismissals: 1, firstDismissedAt: 10, backedUp: true))
     }
 }
+
+/// 真备份恢复设置段逐键 LWW（专家 F 组 19-3）：旧包不回滚
+/// 本机较新的设置，旧包无时间戳以 exportedAt 为上界。
+final class BearySettingsBackupMergeTests: XCTestCase {
+    func testNewestUniqueValueWinsRegardlessOfOrder() {
+        let rows: [(String, String, Int64?)] = [
+            ("theme", "dark", 300), ("theme", "light", 200),
+            ("theme", "dark", 300), ("theme", "system", 200),
+        ]
+        for ordered in [rows, Array(rows.reversed())] {
+            XCTAssertEqual(BearySettingsBackupMerge.winners(ordered, exportedAtMs: 500),
+                           [BearySettingsSyncEntry(key: "theme", value: "dark", updatedAtMs: 300)])
+        }
+    }
+
+    func testAmbiguousTopVersionDoesNotFallBackOrBlockOtherKeys() {
+        let rows: [(String, String, Int64?)] = [
+            ("a", "x", nil), ("a", "y", 300), ("a", "x", 300), ("a", "x", 200),
+            ("b", "x", nil), ("b", "x", 300),
+        ]
+        XCTAssertEqual(BearySettingsBackupMerge.winners(rows, exportedAtMs: 300),
+                       [BearySettingsSyncEntry(key: "b", value: "x", updatedAtMs: 300)])
+    }
+
+    func testUnknownOrUnrepresentableVersionsKeepLocal() {
+        let rows: [(String, String, Int64?)] = [
+            ("a", "x", nil), ("a", "y", 300), ("b", "y", 0), ("c", "x", -1),
+            ("d", "x", Int64.max), ("e", "x", 1 << 53),
+        ]
+        XCTAssertTrue(BearySettingsBackupMerge.winners(rows, exportedAtMs: nil).isEmpty)
+    }
+
+    func testNewerEntryAppliesWithItsOwnStamp() {
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 100, entryUpdatedAtMs: 200, exportedAtMs: 300), 200)
+    }
+
+    func testOlderEntryDoesNotRollBackLocal() {
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 300, entryUpdatedAtMs: 200, exportedAtMs: 400))
+    }
+
+    func testTieKeepsLocal() {
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 200, entryUpdatedAtMs: 200, exportedAtMs: 400))
+    }
+
+    func testLegacyPackageUsesExportedAtAsUpperBound() {
+        // 旧包无逐键戳：本机在导出之后改过的键不盖，
+        // 导出之前就没动过的键照常带过去、按 exportedAt 记账。
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 500, entryUpdatedAtMs: nil, exportedAtMs: 400))
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 100, entryUpdatedAtMs: nil, exportedAtMs: 400), 400)
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 0, entryUpdatedAtMs: nil, exportedAtMs: 400), 400)
+    }
+
+    func testUnstampedBothSidesStillFillsFreshDevice() {
+        XCTAssertEqual(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 0, entryUpdatedAtMs: nil, exportedAtMs: nil), 0)
+        XCTAssertNil(BearySettingsBackupMerge.stampToApply(
+            localUpdatedAtMs: 100, entryUpdatedAtMs: nil, exportedAtMs: nil))
+    }
+
+    func testInvalidOrFutureLegacyDateDoesNotAuthorizeRestore() {
+        for raw in ["2026-12-20T00:00:00Zjunk", "2026-02-30T00:00:00Z"] {
+            XCTAssertNil(BearySettingsBackupMerge.exportedAtMs(fromISO8601: raw))
+        }
+        XCTAssertEqual(BearySettingsBackupMerge.exportedAtMs(fromISO8601: "2026-12-20T08:00:00.123+08:00"),
+                       1_797_724_800_123)
+        XCTAssertTrue(BearySettingsBackupMerge.winners([("a", "x", nil)], exportedAtMs: 400,
+                                                        latestAllowedMs: 300).isEmpty)
+    }
+
+    func testExportedAtParsing() {
+        XCTAssertEqual(
+            BearySettingsBackupMerge.exportedAtMs(fromISO8601: "2026-12-20T00:00:00Z"),
+            1_797_724_800_000)
+        XCTAssertNil(BearySettingsBackupMerge.exportedAtMs(fromISO8601: "not-a-date"))
+    }
+}
