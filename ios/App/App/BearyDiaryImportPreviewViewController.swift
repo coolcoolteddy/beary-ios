@@ -162,7 +162,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         let detail = BearySettingsUI.makeGroupCard(
             title: nil,
             rows: [
-                makeDetailRow(icon: "icon_diary",
+                makeDetailRow(icon: "icon_calendar",
                               titleKey: "settings.import.preview_detail_earliest",
                               valueLabel: detailEarliestValue),
                 makeDetailRow(icon: "icon_image",
