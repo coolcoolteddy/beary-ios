@@ -1838,14 +1838,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             if metaFlowView.superview != nil { refreshMetaRow() }
             updatePreferredContentSize()
         }
-        // 动态字号变化时标题字号跟随（原 UITextField 靠
-        // adjustsFontForContentSizeCategory 自动跟，UITextView 没有该属性，
-        // 故手动重建标题 attributed；字号没变时不动，不打断正在输入的标题）。
         if headlineField.font?.pointSize != headlineFont.pointSize {
-            headlineField.font = headlineFont
-            headlinePlaceholderLabel.font = headlinePlaceholderFont
-            setHeadlineText(headlineText)
-            updateHeadlineHeight()
+            refreshHeadlineAppearance()
         }
         // 正文动态字号跟随（UITextView 不自动跟档位，标题同款手动刷新）：
         // 字号变了才重设，不打断正在输入的正文；已有文本走回填同款重刷。
