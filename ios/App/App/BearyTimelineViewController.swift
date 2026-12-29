@@ -1058,6 +1058,7 @@ class BearyTimelineViewController: UIViewController {
         timelineSyncRefresh.cancelIdleRetry()
         responsePicker.presenterWillDisappear()
         lockMenu.leave()
+        calendarCard.invalidateHorizontalDrag()
     }
 
 
@@ -1174,6 +1175,7 @@ class BearyTimelineViewController: UIViewController {
         BearyShareImageOptionsViewController.retireHost(self)
         responsePicker.leave()
         lockMenu.leave()
+        calendarCard.invalidateHorizontalDrag()
         // 离页即收掉飘落，回来按判定重新决定（开发者指定会再飘，
         // 正常节日当天已记已飘、不会重复）。
         festivalFallOverlay?.dismiss()
