@@ -33,8 +33,11 @@ assert "label.setContentCompressionResistancePriority(.defaultHigh, for: .vertic
 # Selected song changes the presentation only. Same selection must not reset
 # artwork on weather/metadata reflow, old-document callbacks cannot land.
 assert "guard representedSong != song || representedGeneration != generation else { return }" in control
-assert "artworkTask?.cancel()" in control
-assert "self.artworkRequestID == requestID" in control
+artwork = song.split("final class BearySongArtwork {", 1)[1].split("private final class BearyEditorSongProgress", 1)[0]
+assert "playbackButton.cancelRequests()" in control and "artwork.cancel()" in song
+assert "task?.cancel()" in artwork and artwork.count("!Task.isCancelled, isCurrent()") == 2
+assert "playbackButton.artwork.loadOnTap(song.artworkURL, isCurrent: isCurrent)" in control
+assert "self.representedSong == song && authority()" in control
 assert "isCurrent(song, generation)" in control
 assert "artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor)" in control
 assert "self.draftDocumentIdentity.matches(generation) && self.selectedSong == song" in composer

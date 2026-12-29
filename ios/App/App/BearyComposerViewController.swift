@@ -1928,6 +1928,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        songMetaButton.composerVisible = false
         songMetaButton.stopPreview()
         retireRealtimeEditor()
         textView.fusion.cancel()
@@ -2303,6 +2304,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         handoffPresentationProof = nil
         composerDidAppear = true
+        songMetaButton.composerVisible = true
         #if DEBUG && targetEnvironment(simulator)
         installSongPreviewProbeIfRequested()
         #endif

@@ -529,6 +529,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        (cell as? BearyTimelineCell)?.receiveSongHost(self)
         (cell as? BearyTimelineCell)?.refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
         scheduleCardFooterProjection()
         // 110：相邻项图片预取——行将上屏时，把同组下一行与下一组首行

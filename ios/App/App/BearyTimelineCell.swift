@@ -736,6 +736,7 @@ final class BearyTimelineCell: UITableViewCell {
         titleGIFOverlay.setVisible(visible)
         bodyMoodOverlay.setVisible(visible)
         titleMoodOverlay.setVisible(visible)
+        if visible, let songHost { receiveSongHost(songHost) }
         if visible { refreshGIFOverlays() }
     }
 
@@ -914,9 +915,26 @@ final class BearyTimelineCell: UITableViewCell {
         thumbHeightConstraints = []
     }
 
+    private weak var songHost: BearyTimelineViewController?
+
+    func receiveSongHost(_ host: BearyTimelineViewController) {
+        songHost = host
+        for case let button as BearySongPlaybackButton in footStack.arrangedSubviews {
+            host.presentSongButton(button, in: self)
+        }
+    }
+
+    func cancelSongRequests() {
+        songHost = nil
+        for case let button as BearySongPlaybackButton in footStack.arrangedSubviews {
+            button.retireSongPresentation()
+        }
+    }
+
     override func prepareForReuse() {
         onMeasuredHeight = nil
         BearyBatchOperations.invalidateRowPresentation(self)
+        cancelSongRequests()
         super.prepareForReuse()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
@@ -1148,6 +1166,7 @@ final class BearyTimelineCell: UITableViewCell {
         stopWeatherLottie()
         weatherIconView = nil
         self.datePosition = datePosition
+        let previousEntry = currentEntry
         footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图不渲染。原地重配也要撤掉上一轮的照片。
         if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
@@ -1416,7 +1435,21 @@ final class BearyTimelineCell: UITableViewCell {
         // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
         refreshTimelineLocationRow(entry: entry)
         refreshTagsRow(tags: geometry.tags)
-        for arranged in footStack.arrangedSubviews {
+        // Ordinary in-place refreshes must not detach an equivalent button:
+        // didMoveToWindow(nil) revokes the exact preview and artwork task.
+        let oldButton = footStack.arrangedSubviews.first { $0 is BearySongPlaybackButton } as? BearySongPlaybackButton
+        var retained: BearySongPlaybackButton?
+        var replacement: BearySong?
+        if !locked, let song = BearySongStore.song(entryId: entry.id) {
+            if let oldButton, oldButton.canKeepTimelineSong(previous: previousEntry, next: entry,
+                                                            sourceOwner: footerSourceOwner, song: song) {
+                retained = oldButton
+            } else {
+                replacement = song
+            }
+        }
+        for arranged in footStack.arrangedSubviews where arranged !== retained {
+            (arranged as? BearySongPlaybackButton)?.retireSongPresentation()
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
@@ -1428,7 +1461,7 @@ final class BearyTimelineCell: UITableViewCell {
             chip.render(key: key, count: 1, mine: true)
             chip.overlayButton.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
             chip.overlayButton.bearyAddPressFeedback()
-            footStack.addArrangedSubview(chip)
+            footStack.insertArrangedSubview(chip, at: 0)
             responseChipView = chip
         } else {
             let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
@@ -1438,10 +1471,10 @@ final class BearyTimelineCell: UITableViewCell {
             }
             #endif
             add.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
-            footStack.addArrangedSubview(add)
+            footStack.insertArrangedSubview(add, at: 0)
             responseChipView = add
         }
-        if !locked, let song = BearySongStore.song(entryId: entry.id) {
+        if let song = replacement {
             let songButton = BearySongPlaybackButton(type: .system)
             songButton.setTitle(song.title, for: .normal)
             songButton.setTitleColor(BearyColors.gray, for: .normal)
@@ -1449,22 +1482,16 @@ final class BearyTimelineCell: UITableViewCell {
             songButton.titleLabel?.lineBreakMode = .byTruncatingTail
             songButton.bind(song: song, entryID: entry.id, showsTransportIcon: false)
             songButton.tag = 0
-            songButton.addTarget(self, action: #selector(songTapped(_:)), for: .touchUpInside)
+            songButton.addTarget(self, action: #selector(timelinePrimaryTap(_:)), for: .touchUpInside)
+            songButton.installArtworkAction { [weak self] button in self?.songTapped(button, artworkOnly: true) }
             songButton.bearyAddPressFeedback()
             footStack.addArrangedSubview(songButton)
-            if let raw = song.artworkURL, let url = URL(string: raw) {
-                URLSession.shared.dataTask(with: url) { data, _, _ in // local-first: allow song search/artwork
-                    guard let data, let img = UIImage(data: data) else { return }
-                    DispatchQueue.main.async {
-                        songButton.setImage(img.withRenderingMode(.alwaysOriginal), for: .normal)
-                        songButton.imageView?.layer.cornerRadius = BearyCorners.small
-                        songButton.imageView?.clipsToBounds = true
-                    }
-                }.resume()
-            } else {
-                songButton.setImage(BearyIconImages.image(named: "icon_music", pointSize: 16), for: .normal)
-                songButton.tintColor = BearyColors.gray
-            }
+            songHost?.presentSongButton(songButton, in: self)
+            let cached = songButton.cachedArtwork()
+            songButton.setImage(cached ?? BearyIconImages.image(named: "icon_music", pointSize: 16), for: .normal)
+            songButton.tintColor = BearyColors.gray
+            songButton.imageView?.layer.cornerRadius = BearyCorners.small
+            songButton.imageView?.clipsToBounds = true
         }
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -1708,6 +1735,10 @@ final class BearyTimelineCell: UITableViewCell {
         applyCommentCount(0)
         bookmarkIconView.setMarked(false)
         renderDateRow(entry, sealed: true)
+        // Keep the display host for a later in-place unlock, never its old actions.
+        let displayedHost = songHost
+        cancelSongRequests()
+        songHost = displayedHost
         for view in footStack.arrangedSubviews { view.removeFromSuperview() }
         footStack.isHidden = true
         lockBlurView.bind(entry, sealedMedia: hasMedia)

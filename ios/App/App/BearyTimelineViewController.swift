@@ -807,7 +807,16 @@ class BearyTimelineViewController: UIViewController {
     /// 同步完成时正在滚动：挂起自动刷新，停稳后消费一次。
     var timelineSyncRefresh = BearyEntrySyncStore.TimelineSyncRefreshGate()
     var syncRefreshAppearanceSuspended = true
-    var syncRefreshPageVisible = false
+    // Chrome's column policy already distinguishes an interactive iPad
+    // timeline from an edge-swipe underlay. Observe only real transitions.
+    var syncRefreshPageVisible = false {
+        didSet {
+            guard oldValue != syncRefreshPageVisible else { return }
+            if syncRefreshPageVisible { restoreVisibleSongActions() }
+            else { cancelVisibleSongRequests() }
+        }
+    }
+    private var songHostID = UUID()
     /// 置顶区分区标识：dayKey 哨兵（"__pinned__"），不与任何真实日期键
     /// "YYYY-MM-DD" 重叠。置顶区不另起 struct、不改 DaySection，沿现有分区
     /// 结构走；当日面板改按 dayKey 认（== selectedDayKey），不再按 section 0
@@ -1042,6 +1051,7 @@ class BearyTimelineViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         syncRefreshAppearanceSuspended = false
+        restoreVisibleSongActions()
         consumePendingSyncRefreshIfNeeded()
         consumeDeferredWelcomeBack()
     }
@@ -1054,6 +1064,7 @@ class BearyTimelineViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         syncRefreshAppearanceSuspended = true
+        cancelVisibleSongRequests()
         seamGeometry.suspend()
         timelineSyncRefresh.cancelIdleRetry()
         responsePicker.presenterWillDisappear()
@@ -1170,7 +1181,36 @@ class BearyTimelineViewController: UIViewController {
     }
 
 
+    func presentSongButton(_ button: BearySongPlaybackButton, in cell: BearyTimelineCell) {
+        guard syncRefreshPageVisible, !syncRefreshAppearanceSuspended else { return }
+        let id = songHostID
+        // willDisplay may precede attachment. Check the actual visible row at
+        // invocation and delivery, never infer authority from window alone.
+        button.presentTimelineSong(hostID: id) { [weak self, weak cell] in
+            guard let self, let cell, self.songHostID == id,
+                  self.syncRefreshPageVisible, !self.syncRefreshAppearanceSuspended,
+                  let host = self.viewIfLoaded, host.window != nil, !host.isHidden,
+                  host.isUserInteractionEnabled, !self.isBeingDismissed, !self.isMovingFromParent,
+                  cell.isDescendant(of: self.tableView) else { return false }
+            return self.tableView.visibleCells.contains { $0 === cell }
+        }
+    }
+
+    private func restoreVisibleSongActions() {
+        guard syncRefreshPageVisible, !syncRefreshAppearanceSuspended, isViewLoaded else { return }
+        for case let cell as BearyTimelineCell in tableView.visibleCells { cell.receiveSongHost(self) }
+    }
+
+    private func cancelVisibleSongRequests() {
+        songHostID = UUID()
+        guard isViewLoaded else { return }
+        for case let cell as BearyTimelineCell in tableView.visibleCells { cell.cancelSongRequests() }
+    }
+
     func pageDidLeave() {
+        // A true → false transition retires via didSet. An already hidden
+        // host must also invalidate any retained callbacks.
+        if !syncRefreshPageVisible { cancelVisibleSongRequests() }
         setSyncRefreshPageVisible(false)
         BearyShareImageOptionsViewController.retireHost(self)
         responsePicker.leave()
@@ -1267,6 +1307,7 @@ class BearyTimelineViewController: UIViewController {
 
     /// 动画批 11 号离屏停播：行离屏即停其全部表情（含心情位）。
     func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        (cell as? BearyTimelineCell)?.cancelSongRequests()
         cell.stopAllBearyEmotes()
     }
 
