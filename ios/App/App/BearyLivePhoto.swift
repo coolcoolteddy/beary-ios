@@ -448,12 +448,12 @@ final class BearyLivePhotoLoader {
     private static let diskQueue = DispatchQueue(label: "com.beary.live-disk", qos: .userInitiated)
     private let session = BearyPrivateImageSession.makeSession(maxConnectionsPerHost: 6)
     private let cache = NSCache<NSString, PHLivePhoto>()
-    private let diskCacheTracker = BearyDiskCacheBudget.Tracker()
+    private let diskCacheTracker = BearyDiskCacheBudget.tracker
     private let stateLock = NSLock()
-    private let diskWriteLock = NSLock()
+    private let diskWriteLock = BearyDiskCacheBudget.tracker.liveWriteLock
     private var generation: UInt64 = 0
     private var loads: [NSString: InFlight] = [:]
-    private let bucket = "local"
+    private let bucket = BearyDiskCacheBudget.bucket
 
     private static var inputDirectory: URL? {
         BearyPaths.caches?.appendingPathComponent("BearyLiveCache").appendingPathComponent("inflight-v1")
@@ -590,7 +590,7 @@ final class BearyLivePhotoLoader {
         if !Self.removeInputDirectory() {
             BearyLog.debug(tag: "BearyLivePhoto", message: "account input cleanup failed")
         }
-        diskCacheTracker.reset(bucket: bucket)
+        diskCacheTracker.reset()
     }
 
     private func current(_ request: Request) -> Bool {
@@ -604,8 +604,12 @@ final class BearyLivePhotoLoader {
     }
 
     private func cachedFile(key: String, ext: String) -> URL? {
-        guard let url = fileURL(key: key, ext: ext),
-              let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+        guard let url = fileURL(key: key, ext: ext) else { return nil }
+        return freshFile(url)
+    }
+
+    private func freshFile(_ url: URL) -> URL? {
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
               values.isRegularFile == true, let date = values.contentModificationDate,
               Date().timeIntervalSince(date) <= BearyDiskCacheBudget.maxAge else { return nil }
         return url
@@ -615,22 +619,24 @@ final class BearyLivePhotoLoader {
     /// only after the exact bytes have been materialized and verified.
     private func materialize(_ data: Data, key: String, ext: String, request: Request) -> URL? {
         guard !data.isEmpty, let url = fileURL(key: key, ext: ext) else { return nil }
-        let result = BearyLocalClearDurableState.withLocalMutation(request.ticket) { () -> Int64? in
+        let verified = BearyLocalClearDurableState.withLocalMutation(request.ticket) {
             diskWriteLock.lock()
             defer { diskWriteLock.unlock() }
-            guard current(request) else { return nil }
+            guard current(request) else { return false }
             do {
                 try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
                 let original = FileManager.default.fileSize(at: url) ?? 0
                 try data.writeAtomically(to: url)
-                guard try Data(contentsOf: url, options: .mappedIfSafe) == data else { return nil }
-                return Int64(data.count) - original
+                // Bytes exist even when verification or delivery subsequently fails.
+                if diskCacheTracker.noteWritten(writtenDelta: Int64(data.count) - original) {
+                    scheduleSweep(generation: request.generation)
+                }
+                return try Data(contentsOf: url, options: .mappedIfSafe) == data
             } catch {
-                return nil
+                return false
             }
         }
-        guard let result, let delta = result, current(request) else { return nil }
-        enforceDiskCacheCap(bucket: bucket, writtenDelta: delta)
+        guard verified == true, current(request) else { return nil }
         return url
     }
 
@@ -642,7 +648,10 @@ final class BearyLivePhotoLoader {
         return BearyLocalClearDurableState.withLocalMutation(request.ticket) { () -> URL? in
             diskWriteLock.lock()
             defer { diskWriteLock.unlock() }
+            // The cached MOV has no fallback bytes. Hold the same lock from
+            // its first freshness check through creation of the flight copy.
             guard current(request) else { return nil }
+            guard expected != nil || freshFile(file) != nil else { return nil }
             let copy = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(file.pathExtension)
             request.flight.inputs.append(copy)
             do {
@@ -674,13 +683,12 @@ final class BearyLivePhotoLoader {
         }
     }
 
-    private func enforceDiskCacheCap(bucket: String, writtenDelta: Int64) {
-        guard diskCacheTracker.noteWritten(bucket: bucket, writtenDelta: writtenDelta).needsScan else { return }
-        let stamp = stateLock.withLock { generation }
+    private func scheduleSweep(generation stamp: UInt64) {
         Self.diskQueue.async { [weak self] in
-            guard let self, self.stateLock.withLock({ self.generation == stamp }) else { return }
-            let swept = BearyDiskCacheBudget.enforceCombined(bucket: bucket)
-            if swept.ok { self.diskCacheTracker.recordSwept(bucket: bucket, total: swept.liveTotal) }
+            guard let self else { return }
+            self.diskCacheTracker.sweepIfNeeded {
+                self.stateLock.withLock { self.generation == stamp }
+            }
         }
     }
 
@@ -766,7 +774,7 @@ final class BearyLivePhotoLoader {
         guard current(request) else { finish(.cancelled); return }
         let key = request.movie
         let local = BearyCloudKitSync.isContentHash(key)
-        if let cached = cachedFile(key: request.movieCacheKey, ext: "mov"),
+        if let cached = fileURL(key: request.movieCacheKey, ext: "mov"),
            let file = pin(cached, request: request),
            !local || BearyCloudKitSync.verifyMediaFile(at: file, expectedHash: key) {
             readMovie(file, request: request, retryLegacy: !local, finish: finish)
@@ -860,8 +868,10 @@ final class BearyLivePhotoLoader {
         if BearyCloudKitSync.isContentHash(key) {
             // Old .jpg cache entries may already be stamped for a different
             // movie. Accept a byte-exact original only.
-            if let data = verifiedBytes(key) ?? cachedFile(key: key, ext: "jpg").flatMap({
-                BearyCloudKitSync.firstVerifiedMediaData(candidates: [$0], expectedHash: key)
+            if let data = verifiedBytes(key) ?? diskWriteLock.withLock({
+                cachedFile(key: key, ext: "jpg").flatMap {
+                    BearyCloudKitSync.firstVerifiedMediaData(candidates: [$0], expectedHash: key)
+                }
             }) {
                 assemble(data, request: request, movie: movie, id: id, finish: finish)
                 return
