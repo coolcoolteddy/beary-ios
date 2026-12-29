@@ -465,7 +465,23 @@ final class BearyTimelineCell: UITableViewCell {
     // TL-3 引用卡与私密操作行：C4 起复用公共 BearyQuoteCardView，
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
-    private var currentEntry: Entry?
+    private var currentEntry: Entry? {
+        didSet { inlineTokenPresence = nil }
+    }
+    // Cache only the marker check for this binding. Same-ID edits, sealing and
+    // reuse replace currentEntry. Never inspect sealed text during assignment.
+    private var inlineTokenPresence: Bool?
+
+    private func hasInlineTokens() -> Bool {
+        if let inlineTokenPresence { return inlineTokenPresence }
+        let titleText = currentEntry?.title ?? ""
+        let bodyText = currentEntry?.content ?? ""
+        let found = titleText.contains("[mood:") || titleText.contains("[gif:")
+            || bodyText.contains("[mood:") || bodyText.contains("[gif:")
+        inlineTokenPresence = found
+        return found
+    }
+
     private(set) var footerRenderedOwner: BearyBookmarkProjection.Owner?
     var footerProjectionEntry: Entry? { currentEntry }
     var onFooterNeedsProjection: (() -> Void)?
@@ -739,11 +755,7 @@ final class BearyTimelineCell: UITableViewCell {
             gifOverlaysHadTokens = false
             return
         }
-        let titleText = currentEntry?.title ?? ""
-        let bodyText = currentEntry?.content ?? ""
-        let hasTokens = titleText.contains("[mood:") || titleText.contains("[gif:")
-            || bodyText.contains("[mood:") || bodyText.contains("[gif:")
-        guard hasTokens else {
+        guard hasInlineTokens() else {
             if gifOverlaysHadTokens {
                 bodyGIFOverlay.clear()
                 titleGIFOverlay.clear()
