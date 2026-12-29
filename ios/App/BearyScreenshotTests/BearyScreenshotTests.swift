@@ -479,8 +479,78 @@ final class BearyScreenshotTests: XCTestCase {
 
     func test61SettingsEditor() {
         let app = launch(page: "settingsEditor", seeded: true)
-        waitFor(app, textContaining(app, "首行缩进"), name: "61-settings-editor", timeout: 60)
+        waitForHittable(app, app.switches["首行缩进"], name: "61-settings-editor", timeout: 60)
         capture(app, name: "61-settings-editor")
+    }
+
+    func test61EditorSettingsRoundTrip() throws {
+        let app = launch(page: "settings", seeded: true)
+        let entry = app.buttons["编辑器"]
+        waitFor(app, entry, name: "editor-entry", timeout: 60)
+        for _ in 0..<8 where !entry.isHittable { app.swipeUp() }
+        waitForHittable(app, entry, name: "editor-entry")
+        entry.tap()
+        let indent = app.switches["首行缩进"]
+        let smart = app.switches["智能算法"]
+        let preview = app.staticTexts["settings.editor.preview"]
+        let done = app.buttons["完成"]
+        waitForHittable(app, done, name: "editor-done")
+        XCTAssertGreaterThanOrEqual(done.frame.height, 44)
+        let initialText = preview.label
+        let initialIndent = try XCTUnwrap(indent.value as? String)
+        let initialSmart = try XCTUnwrap(smart.value as? String)
+        let scroll = app.scrollViews["settings.editor.scroll"]
+        func flipBoth(indentValue: String, smartValue: String) {
+            let beforeIndent = preview.label
+            if !indent.isHittable { scroll.swipeUp() }
+            waitForHittable(app, indent, name: "editor-indent")
+            indent.tap()
+            XCTAssertEqual(indent.value as? String, indentValue)
+            XCTAssertEqual(preview.label, beforeIndent)
+            if !smart.isHittable { scroll.swipeUp() }
+            waitForHittable(app, smart, name: "editor-calc")
+            smart.tap()
+            XCTAssertEqual(smart.value as? String, smartValue)
+            XCTAssertEqual(preview.label.contains("= 48"), smartValue == "1")
+        }
+        let nextIndent = initialIndent == "1" ? "0" : "1"
+        let nextSmart = initialSmart == "1" ? "0" : "1"
+        flipBoth(indentValue: nextIndent, smartValue: nextSmart)
+        done.tap()
+        waitForHittable(app, entry, name: "editor-return")
+        entry.tap()
+        waitForHittable(app, done, name: "editor-reopen")
+        XCTAssertEqual(indent.value as? String, nextIndent)
+        XCTAssertEqual(smart.value as? String, nextSmart)
+        XCTAssertEqual(preview.label.contains("= 48"), nextSmart == "1")
+        flipBoth(indentValue: initialIndent, smartValue: initialSmart)
+        XCTAssertEqual(preview.label, initialText)
+        done.tap()
+        waitForHittable(app, entry, name: "editor-restored")
+    }
+
+    func test61EditorSettingsSearchDarkAX3() {
+        let app = launch(page: "settings", seeded: true, language: "en", dark: true, ax3: true)
+        let search = app.textFields["Search Settings"]
+        waitFor(app, search, name: "editor-search", timeout: 60)
+        if !search.isHittable { app.swipeDown() }
+        waitForHittable(app, search, name: "editor-search")
+        search.tap()
+        search.typeText("indent")
+        let result = app.buttons["First-line indent"]
+        waitForHittable(app, result, name: "editor-result")
+        result.tap()
+        let done = app.buttons["Done"]
+        waitForHittable(app, done, name: "editor-search-done")
+        let smart = app.switches["Smart calculations"]
+        waitFor(app, smart, name: "editor-search-calc")
+        let scroll = app.scrollViews["settings.editor.scroll"]
+        for _ in 0..<4 where !smart.isHittable { scroll.swipeUp() }
+        waitForHittable(app, smart, name: "editor-search-calc")
+        XCTAssertTrue(done.isHittable)
+        capture(app, name: "61-settings-editor-dark-ax3")
+        done.tap()
+        waitForHittable(app, result, name: "editor-results-return")
     }
 
     /// 圣诞活动币 0 态（2026-12-23 真机）：主钮禁用态须可见、
