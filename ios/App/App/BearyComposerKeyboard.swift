@@ -118,6 +118,12 @@ extension BearyComposerViewController {
         return true
     }
 
+    // 只有用户接管外层滚动才废弃原位。正文和标题有各自的滚动区。
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === self.scrollView else { return }
+        keyboardSavedContentOffset = nil
+    }
+
     @objc func keyboardWillShow(_ notification: Notification) {
         BearyLog.debug(tag: "Diag", message: "composer-keyboard-willShow")
         applyKeyboard(notification, showing: true)
@@ -222,6 +228,8 @@ extension BearyComposerViewController {
             keyboardVisible = true
         } else if isHiding && wasVisible {
             keyboardVisible = false
+            // .onDrag 的收起通知也可能在拖动开始的同一轮送达。
+            if scrollView.isDragging { keyboardSavedContentOffset = nil }
         }
         // 2026-11-01：标题抵消逻辑已随标题滚动链删除，弹出前原位
         // 不再单独取一份；收起恢复仍走 keyboardSavedContentOffset 原逻辑。
