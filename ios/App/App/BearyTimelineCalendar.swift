@@ -695,8 +695,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         pan.delegate = self
         return pan
     }()
-    /// 本次拖拽是否已锁定为横向（横向即切周/切月的手势）。
-    private var calendarPanLockedHorizontal = false
     /// 跟手横滑阈值（28pt）：减动效时松手按它离散提交；列表滚动的小抖动不误触。
     private let calendarDragThreshold: CGFloat = 28
     /// 快速甩动的速度门（600pt/s）：横滑同向甩动即切页。
@@ -716,19 +714,19 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     var onPreviewStepDays: ((Int) -> [BearyCalendarDay]?)?
     /// 跟手横滑落点：滑过一半即切（与详情页右滑返回同款过半规则）。
     private let horizontalStepCommitProgress: CGFloat = 0.5
-    /// 跟手横滑状态：idle / 跟手中 / 此方向不可翻 / 减动效离散模式。
-    private enum HorizontalDragState {
+    /// 只有 dragging 持有已建好的预览。blocked 只记拒绝的方向，不持有网格或位移。
+    private enum HorizontalDragState: Equatable {
         case idle
-        case dragging
-        case blocked
+        case pending
+        case dragging(Int)
+        case blocked(Int)
         case reduceMotion
+        case settling
     }
     private var horizontalDragState: HorizontalDragState = .idle
-    /// 跟手横滑方向（+1 下一周/月、-1 上一周/月）与当前位移（已夹取到一页宽内）。
-    private var horizontalDragDirection: Int = 0
+    private var horizontalDragWidth: CGFloat = 0
     private var horizontalDragOffset: CGFloat = 0
-    /// 跟手收尾动画代次：新拖拽开始即 +1，在途收尾动画的 completion
-    /// 代次对不上即作废，不再提交翻页。
+    /// 撤销活动手势或收尾动画时推进代次，旧 completion 不再提交翻页。
     private var horizontalDragGeneration = 0
     /// R15-L1：日历失败行（文案 + 文字重试钮），默认隐藏；失败时由 VC 经
     /// setLoadFailed 显隐。行内重试钮是 BearyHit44Button，视觉小、热区 44。
@@ -911,6 +909,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         incomingGridStack.translatesAutoresizingMaskIntoConstraints = false
         incomingGridStack.axis = .vertical
         incomingGridStack.isHidden = true
+        incomingGridStack.isUserInteractionEnabled = false
+        incomingGridStack.accessibilityElementsHidden = true
         gridViewport.addSubview(gridStack)
         gridViewport.addSubview(incomingGridStack)
         // 非 arrangedSubview：不参与网格尺寸、布局或读屏，随主网格跟手移动。
@@ -1059,8 +1059,22 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         })
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { invalidateHorizontalDrag() }
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden { invalidateHorizontalDrag() }
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        if horizontalDragWidth != 0, gridViewport.bounds.width != horizontalDragWidth {
+            invalidateHorizontalDrag()
+        }
         todayButton.layer.cornerRadius = todayButton.bounds.height / 2
         gridStack.layoutIfNeeded()
         updateSelectionRing(animated: false)
@@ -1126,10 +1140,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     func prepareReturnToToday() {
         // 作废尚未提交的横滑收尾，避免旧 completion 将日期切回历史月份。
         returnTodaySnapshot?.removeFromSuperview()
-        horizontalDragGeneration += 1
-        horizontalDragState = .idle
-        calendarPanLockedHorizontal = false
-        resetHorizontalDragVisuals()
+        invalidateHorizontalDrag()
         returnTodayPending = true
     }
 
@@ -1174,6 +1185,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         let sameGrid = lastRenderedMode == mode && dayButtons.count == days.count && zip(dayButtons, days).allSatisfy { $0.0.dayValue?.key == $0.1.key }
         let oldSelection = selectedRingKey
         selectedRingKey = days.first { $0.isSelected && !$0.isOffMonth }?.key
+        // 换周/月、切模式或另选日期均使预览失效；同网格篇数回包不打断跟手。
+        if !sameGrid || oldSelection != selectedRingKey {
+            invalidateHorizontalDrag()
+        }
         lastRenderedDaysSignature = daysSignature
         lastRenderedMode = mode
         if sameGrid {
@@ -1330,155 +1345,138 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         switch gesture.state {
         case .began:
             returnTodaySnapshot?.removeFromSuperview()
-            // 新拖拽开始：作废在途的收尾动画（代次失效，其 completion 不再提交），
-            // 视口复位到当前月——提交尚未发生，状态仍是旧月。
-            horizontalDragGeneration += 1
-            calendarPanLockedHorizontal = false
-            resetHorizontalDragVisuals()
-            horizontalDragState = .idle
+            invalidateHorizontalDrag()
+            guard window != nil, !isHidden, !dayButtons.isEmpty, gridViewport.bounds.width > 0 else { return }
+            horizontalDragWidth = gridViewport.bounds.width
+            horizontalDragState = .pending
         case .changed:
+            guard horizontalDragState != .idle, horizontalDragState != .settling else { return }
             let translation = gesture.translation(in: self)
-            if !calendarPanLockedHorizontal, abs(translation.x) > abs(translation.y) {
-                calendarPanLockedHorizontal = true
-                beginHorizontalDrag(translationX: translation.x)
+            if horizontalDragState == .pending {
+                guard abs(translation.x) > abs(translation.y) else { return }
+                if UIAccessibility.isReduceMotionEnabled {
+                    horizontalDragState = .reduceMotion
+                }
             }
-            if calendarPanLockedHorizontal {
-                updateHorizontalDrag(translationX: translation.x)
-            }
+            updateHorizontalDrag(translationX: translation.x)
         case .ended:
-            if calendarPanLockedHorizontal {
-                endHorizontalDrag(velocityX: gesture.velocity(in: self).x)
-                return
-            }
-            // 未锁定横向即竖向为主的拖动：展开/收起已走按钮，竖向拖动
-            // 不再触发任何事，只算列表滚动。
-            return
+            guard horizontalDragState != .idle, horizontalDragState != .settling else { return }
+            endHorizontalDrag(translationX: gesture.translation(in: self).x, velocityX: gesture.velocity(in: self).x)
         case .cancelled, .failed:
-            if calendarPanLockedHorizontal, horizontalDragState == .dragging {
-                cancelHorizontalDrag()
+            if case let .dragging(direction) = horizontalDragState, gridViewport.bounds.width == horizontalDragWidth {
+                cancelHorizontalDrag(direction: direction)
+            } else if horizontalDragState != .settling {
+                invalidateHorizontalDrag()
             }
-            horizontalDragState = .idle
         default:
             break
         }
     }
 
-    /// 横向锁定时进入跟手：方向由首个横向位移定（左滑 +1 下一周/月、
-    /// 右滑 -1 上一周/月）；减动效时不做跟手，松手按阈值离散提交。
-    private func beginHorizontalDrag(translationX: CGFloat) {
-        let direction = translationX < 0 ? 1 : -1
-        horizontalDragDirection = direction
-        if UIAccessibility.isReduceMotionEnabled {
-            horizontalDragState = .reduceMotion
-            return
-        }
-        guard let days = onPreviewStepDays?(direction) else {
-            // 此方向不可翻（已到本周/本月）：横滑不做任何事，纵向判定也不管它。
-            horizontalDragState = .blocked
-            return
-        }
-        horizontalDragState = .dragging
-        buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
-        incomingGridStack.isHidden = false
-    }
-
-    /// 横向跟手驱动：只动 transform。方向中途反悔（越过 0 到另一边）时
-    /// 为新方向重备 incoming；位移夹取到一页宽内，不滑出第二页。
+    /// 首次横滑和越过原点共用准入。拒绝时同步撤下旧栈，反复同向移动不重建。
     private func updateHorizontalDrag(translationX: CGFloat) {
         let width = gridViewport.bounds.width
-        guard width > 0 else { return }
-        let dx = max(-width, min(width, translationX))
-        horizontalDragOffset = dx
-        if horizontalDragState != .dragging {
-            // 减动效时方向跟随最终位移，松手按它提交；此方向不可翻时
-            // （blocked），方向中途反悔到另一边时再试一次。
-            if translationX != 0 {
-                horizontalDragDirection = translationX < 0 ? 1 : -1
-                if horizontalDragState == .blocked {
-                    beginHorizontalDrag(translationX: translationX)
-                }
-            }
-            guard horizontalDragState == .dragging else { return }
-        }
-        let direction = translationX < 0 ? 1 : -1
-        if direction != horizontalDragDirection, translationX != 0 {
-            horizontalDragDirection = direction
-            if let days = onPreviewStepDays?(direction) {
-                buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
-            } else {
-                // 反向也不可翻：卡在 0，不跟过去。
-                horizontalDragOffset = 0
-                gridStack.transform = .identity
-                incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(direction) * width, y: 0)
-                return
-            }
-        }
-        gridStack.transform = CGAffineTransform(translationX: dx, y: 0)
-        // incoming 跟着走：dir +1 时从 +width 滑向 0，-1 时从 -width 滑向 0。
-        incomingGridStack.transform = CGAffineTransform(translationX: dx + CGFloat(horizontalDragDirection) * width, y: 0)
-    }
-
-    /// 横滑松手落点：过半切、没过弹回；同向甩速（方向与位移一致）也算切，
-    /// 反向甩是刹车，不算。减动效时无跟手，松手过 28pt 即离散提交。
-    private func endHorizontalDrag(velocityX: CGFloat) {
-        let state = horizontalDragState
-        horizontalDragState = .idle
-        switch state {
-        case .idle, .blocked:
+        guard width > 0, width == horizontalDragWidth else {
+            invalidateHorizontalDrag()
             return
-        case .reduceMotion:
-            guard abs(horizontalDragOffset) >= calendarDragThreshold else { return }
-            onStepCalendar?(horizontalDragDirection)
-        case .dragging:
-            let width = gridViewport.bounds.width
-            guard width > 0 else { return }
-            let progress = abs(horizontalDragOffset) / width
-            let flicked = abs(velocityX) >= calendarDragFlickVelocity && (velocityX < 0) == (horizontalDragDirection > 0)
-            if progress > horizontalStepCommitProgress || flicked {
-                commitHorizontalDrag()
-            } else {
-                cancelHorizontalDrag()
+        }
+        let dx = max(-width, min(width, translationX))
+        if horizontalDragState == .reduceMotion {
+            horizontalDragOffset = dx
+            return
+        }
+        if dx != 0 {
+            let direction = dx < 0 ? 1 : -1
+            if horizontalDragState == .blocked(direction) { return }
+            if horizontalDragState != .dragging(direction) {
+                let generation = horizontalDragGeneration
+                let days = onPreviewStepDays?(direction)
+                guard generation == horizontalDragGeneration else { return }
+                guard let days, !days.isEmpty else {
+                    resetHorizontalDragVisuals()
+                    horizontalDragState = .blocked(direction)
+                    return
+                }
+                buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
+                horizontalDragState = .dragging(direction)
+                incomingGridStack.isHidden = false
             }
+        }
+        guard case let .dragging(direction) = horizontalDragState else { return }
+        horizontalDragOffset = dx
+        gridStack.transform = CGAffineTransform(translationX: dx, y: 0)
+        incomingGridStack.transform = CGAffineTransform(translationX: dx + CGFloat(direction) * width, y: 0)
+    }
+
+    /// 末帧回零或跨向尚未准入的一侧，不用上一次 changed 的预览提交。
+    private func endHorizontalDrag(translationX: CGFloat, velocityX: CGFloat) {
+        let width = gridViewport.bounds.width
+        let dx = horizontalDragOffset
+        guard width > 0, width == horizontalDragWidth, dx != 0, translationX != 0, (dx < 0) == (translationX < 0) else {
+            invalidateHorizontalDrag()
+            return
+        }
+        if horizontalDragState == .reduceMotion {
+            invalidateHorizontalDrag()
+            if abs(dx) >= calendarDragThreshold {
+                onStepCalendar?(dx < 0 ? 1 : -1)
+            }
+            return
+        }
+        guard case let .dragging(direction) = horizontalDragState else {
+            invalidateHorizontalDrag()
+            return
+        }
+        let progress = abs(dx) / width
+        let flicked = abs(velocityX) >= calendarDragFlickVelocity && (velocityX < 0) == (direction > 0)
+        if progress > horizontalStepCommitProgress || flicked {
+            commitHorizontalDrag(direction: direction)
+        } else {
+            cancelHorizontalDrag(direction: direction)
         }
     }
 
-    /// 横滑提交：先快后慢滑到终点（当前网格滑出、incoming 落位），再调
-    /// onStepCalendar 提交翻页；VC 同步重建网格后复位视口。
-    /// 代次守卫：中途新拖拽开始即作废本次提交。
-    private func commitHorizontalDrag() {
-        let direction = horizontalDragDirection
-        let width = gridViewport.bounds.width
-        guard width > 0 else { return }
-        horizontalDragGeneration += 1
+    /// 只让当前代次的完整动画提交一次。先收回预览再同步翻页，避免覆盖回调里的新手势。
+    private func commitHorizontalDrag(direction: Int) {
+        let width = horizontalDragWidth
+        horizontalDragState = .settling
         let generation = horizontalDragGeneration
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             self.gridStack.transform = CGAffineTransform(translationX: -CGFloat(direction) * width, y: 0)
             self.incomingGridStack.transform = .identity
-        }, completion: { [weak self] _ in
+        }, completion: { [weak self] finished in
             guard let self, self.horizontalDragGeneration == generation else { return }
+            self.invalidateHorizontalDrag()
+            guard finished, self.gridViewport.bounds.width == width else { return }
             self.onStepCalendar?(direction)
-            // 提交后 VC 已同步重建网格（复用钮不重播错峰）；清掉滑入时
-            // 可能起的错峰动画，免得新网格又淡入一次。
+            // 提交后 VC 已同步重建网格，清掉滑入时可能起的错峰动画。
             for button in self.dayButtons {
                 button.layer.removeAllAnimations()
                 button.alpha = 1
                 button.transform = .identity
             }
-            self.resetHorizontalDragVisuals()
         })
     }
 
-    /// 横滑取消：先快后慢滑回后复位视口。代次守卫同提交。
-    private func cancelHorizontalDrag() {
-        horizontalDragGeneration += 1
+    private func cancelHorizontalDrag(direction: Int) {
+        horizontalDragState = .settling
         let generation = horizontalDragGeneration
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             self.gridStack.transform = .identity
-            self.incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(self.horizontalDragDirection) * self.gridViewport.bounds.width, y: 0)
+            self.incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(direction) * self.horizontalDragWidth, y: 0)
         }, completion: { [weak self] _ in
             guard let self, self.horizontalDragGeneration == generation else { return }
-            self.resetHorizontalDragVisuals()
+            self.invalidateHorizontalDrag()
         })
+    }
+
+    /// 撤销手势及收尾动画。后续 changed / ended 必须等新的 began 才能生效。
+    func invalidateHorizontalDrag() {
+        guard horizontalDragState != .idle else { return }
+        horizontalDragGeneration += 1
+        horizontalDragState = .idle
+        horizontalDragWidth = 0
+        resetHorizontalDragVisuals()
     }
 
     /// 跟手视口复位：两栈回正、incoming 藏起并清行（临时按钮拖拽结束即丢）。
@@ -1495,7 +1493,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             row.removeFromSuperview()
         }
         horizontalDragOffset = 0
-        horizontalDragDirection = 0
     }
 
     // MARK: - UIGestureRecognizerDelegate（日历拖拽）
