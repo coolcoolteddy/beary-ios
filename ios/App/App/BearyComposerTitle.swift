@@ -10,6 +10,43 @@ import CoreText
 extension BearyComposerViewController {
 
     // MARK: - 109 标题重写（从零新写，不复用 #244 前的旧标题实现）
+    /// 外观变化只更新属性。headlineText 是提交值，不能拿来覆盖正在编辑的原文。
+    func refreshHeadlineAppearance() {
+        guard !hasMarkedText, !writingToolsSessionActive else {
+            inlineMoodRefreshPending = true
+            return
+        }
+        let font = headlineFont
+        let selection = headlineField.selectedRange
+        let storage = headlineField.textStorage
+        let full = NSRange(location: 0, length: storage.length)
+        if full.length == 0 {
+            headlineField.font = font
+        } else {
+            let source = NSAttributedString(attributedString: storage)
+            storage.beginEditing()
+            storage.addAttribute(.font, value: font, range: full)
+            source.enumerateAttributes(in: full, options: []) { attrs, range, _ in
+                guard attrs[.attachment] != nil else { return }
+                let rebuilt: NSAttributedString?
+                if let key = attrs[BearyText.inlineMoodKeyAttribute] as? String {
+                    rebuilt = BearyText.inlineAttachment(for: key, font: font, dark: self.headlineIsDark)
+                } else if let rand = attrs[BearyText.inlineGifKeyAttribute] as? String {
+                    rebuilt = BearyText.inlineGIFAttachment(randKey: rand, font: font, firstFrame: self.gifFirstFrames[rand])
+                } else { return }
+                if let attachment = rebuilt?.attribute(.attachment, at: 0, effectiveRange: nil) {
+                    storage.addAttribute(.attachment, value: attachment, range: range)
+                }
+            }
+            storage.endEditing()
+        }
+        if headlineField.selectedRange != selection { headlineField.selectedRange = selection }
+        headlineField.typingAttributes = [.font: font, .foregroundColor: BearyColors.ink]
+        headlinePlaceholderLabel.font = headlinePlaceholderFont
+        updateHeadlineHeight()
+        refreshEditorGIFOverlays()
+    }
+
     /// 编辑器标题当前值（去首尾空白；空串 = 无标题，供各发送点按需取用）。
     var headlineText: String {
         BearyText.inlinePlainText(from: headlineField.attributedText).trimmed
