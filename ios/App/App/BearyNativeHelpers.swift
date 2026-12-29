@@ -97,6 +97,18 @@ enum BearyClipboard {
             options: [.localOnly: true])
     }
 
+    /// 完整密钥专用档（专家 G 组 28 MCP）：localOnly 之外设
+    /// 120 秒过期，密钥不无限期滞留系统剪贴板、被之后在别的
+    /// App 里误粘贴。普通文本复制仍走 copyLocalOnly 不过期。
+    static let secretClipboardLifetime: TimeInterval = 120
+
+    static func copySecretExpiring(_ text: String) {
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: text]],
+            options: [.localOnly: true,
+                      .expirationDate: Date().addingTimeInterval(secretClipboardLifetime)])
+    }
+
     /// 复制后回读核对（MCP 发送 pill 成功/失败判定用）：与直读
     /// UIPasteboard.general.string 逐字同义，收进本入口后全仓
     /// 只剩编辑器粘贴判定一处直读贴板（系统粘贴、非 App 复制）。
