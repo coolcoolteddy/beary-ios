@@ -306,6 +306,8 @@ extension BearyComposerViewController {
     /// 到期）即结束任务；版本未变说明冲刷后无新输入，不重复写盘。
     @objc func flushDraftBeforeBackground() {
         cancelImageReorderPreview()
+        // 组字尚未形成可提交的版本，保留上次落盘和待触发的防抖。
+        guard !hasMarkedText else { return }
         // 审计四轮增量 09：编辑模式不写草稿，但冲刷检查点（防最后 400ms
         // 窗口内切后台/被杀丢修改；与新建态同款后台任务兜底）。
         if isEditMode {
@@ -507,7 +509,7 @@ extension BearyComposerViewController {
             completion()
             return
         }
-        if draftTimer != nil {
+        if draftTimer != nil, !hasMarkedText {
             draftTimer?.invalidate()
             draftTimer = nil
             saveDraftNow { _ in completion() }
@@ -563,6 +565,12 @@ extension BearyComposerViewController {
             draftStatusLevel = 0
             updateDraftStatusLabel()
             completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: true))
+            return
+        }
+        // 组字可能替换整篇，去掉 marked 范围后的空串不能作为删除依据。
+        // 正文、标题落字后都会重新安排保存。未落盘时不放行依赖成功的操作。
+        guard !hasMarkedText else {
+            completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
             return
         }
         // clientReq 与 draftId 都是本篇草稿创建时生成一次，之后全程复用（含发布重试），
@@ -1017,6 +1025,11 @@ extension BearyComposerViewController {
         }
         // presented 守卫 + 在途标记（E4-3）：连点不叠开两个草稿箱。
         if presentedViewController != nil || isDraftBoxPresenting { return }
+        // 未选字时不能按空稿直接开箱，或预先分配切稿身份。
+        if hasMarkedText {
+            showToast(message: NSLocalizedString("composer.marked_text_unfinished", comment: ""))
+            return
+        }
         // 有内容先落盘当前篇，再开箱（箱内计数含当前篇）；空白编辑器不建空草稿。
         // 落盘已走后台队列，开箱等存完回调再 present，计数不滞后。
         let openBox: () -> Void = { [weak self] in
