@@ -75,7 +75,8 @@ final class BearyEmailLoginViewController: UIViewController {
 
     // MARK: - 状态
 
-    private var isSendingCode = false
+    private var pendingSendID: UUID?
+    private var isSendingCode: Bool { pendingSendID != nil }
     private var isVerifying = false
     private var isPasswordLoggingIn = false
     /// B14：结论只认第一个——关闭后成功回调、成功后关闭都不再发。
@@ -128,6 +129,15 @@ final class BearyEmailLoginViewController: UIViewController {
         if wide != emailColumnIsWide {
             emailColumnIsWide = wide
             contentWidthCap?.isActive = wide
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 欢迎页的边缘滑退不经关闭钮，展示协议页则保留当前挑战。
+        if isBeingDismissed {
+            didConclude = true
+            resetCodeChallenge()
         }
     }
 
@@ -484,13 +494,31 @@ final class BearyEmailLoginViewController: UIViewController {
     @objc private func closeButtonTapped() {
         guard !didConclude, !isLoginInFlight else { return }
         didConclude = true
+        resetCodeChallenge()
         onCancelled?()
     }
 
-    @objc private func changeEmailTapped() {
+    private func matchesSubmittedEmail() -> Bool {
+        return !submittedEmail.isEmpty && submittedEmail == normalizedEmail()
+    }
+
+    private func resetCodeChallenge() {
+        pendingSendID = nil
+        sendCodeTask?.cancel()
+        sendCodeTask = nil
         step = .email
+        submittedEmail = ""
+        codeField.text = nil
+        codeStatusLabel.text = nil
         countdownTimer?.invalidate()
         countdownTimer = nil
+        countdownSeconds = 0
+    }
+
+    @objc private func changeEmailTapped() {
+        guard !didConclude, !isLoginInFlight else { return }
+        resetCodeChallenge()
+        clearErrors()
         updateStepUI()
         emailField.becomeFirstResponder()
     }
@@ -536,11 +564,18 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     @objc private func passwordToggleTapped() {
+        guard !didConclude, !isLoginInFlight else { return }
         isPasswordMode.toggle()
+        // B15：密码模式可以改邮箱。切回时只恢复同一地址的验证码和倒计时。
+        if !isPasswordMode && !matchesSubmittedEmail() {
+            resetCodeChallenge()
+        }
         clearErrors()
         updateStepUI()
         if isPasswordMode {
             passwordField.becomeFirstResponder()
+        } else if step == .code {
+            codeField.becomeFirstResponder()
         } else {
             emailField.becomeFirstResponder()
         }
@@ -550,6 +585,14 @@ final class BearyEmailLoginViewController: UIViewController {
         // 改哪一格清哪一格的错误（改对了旧红字不留着）；其余格错误不动。
         switch sender {
         case emailField:
+            if isVerifying {
+                emailField.text = submittedEmail
+                return
+            }
+            if !isPasswordMode && (isSendingCode || step == .code) && !matchesSubmittedEmail() {
+                resetCodeChallenge()
+                updateStepUI()
+            }
             emailErrorLabel.text = nil
             emailErrorLabel.isHidden = true
             emailContainer.isError = false
@@ -670,6 +713,7 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     @objc private func actionButtonTapped() {
+        guard !didConclude, !isLoginInFlight else { return }
         guard hasAgreedToLegal else {
             agreeErrorLabel.text = NSLocalizedString("login.email.agree_required", comment: "")
             agreeErrorLabel.isHidden = false
@@ -693,64 +737,64 @@ final class BearyEmailLoginViewController: UIViewController {
     // MARK: - 发验证码（第一步）
 
     private func sendCodeTapped() {
+        guard !isSendingCode else { return }
         let email = normalizedEmail()
         guard isEmailValid(email) else {
             showError(NSLocalizedString("login.email.invalid_email", comment: ""), field: .email)
             emailField.becomeFirstResponder()
             return
         }
-        submittedEmail = email
-        isSendingCode = true
-        updateButtonStates()
-        sendCodeTask = BearyAPI.shared.sendCode(email: email) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                strongSelf.sendCodeTask = nil
-                strongSelf.isSendingCode = false
-                strongSelf.updateButtonStates()
-                switch result {
-                case .success:
-                    strongSelf.step = .code
-                    strongSelf.clearErrors()
-                    strongSelf.codeStatusLabel.text = String(format: NSLocalizedString("login.email.code_sent_to", comment: ""), strongSelf.maskedEmail(email))
-                    strongSelf.updateStepUI()
-                    strongSelf.startCountdown()
-                    strongSelf.codeField.becomeFirstResponder()
-                case .failure(.cancelled):
-                    break
-                case .failure(.server(let message, _)):
-                    strongSelf.showError(message, field: .email)
-                case .failure(.network):
-                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .email)
-                case .failure:
-                    strongSelf.showError(NSLocalizedString("login.email.send_code_failed", comment: ""), field: .email)
-                }
-            }
-        }
+        requestCode(email: email, isResend: false)
     }
 
     @objc private func resendButtonTapped() {
-        guard countdownSeconds <= 0, !submittedEmail.isEmpty, !isSendingCode else { return }
-        isSendingCode = true
+        guard !didConclude, !isLoginInFlight, !isPasswordMode, step == .code,
+              countdownSeconds <= 0, !isSendingCode else { return }
+        guard matchesSubmittedEmail() else {
+            changeEmailTapped()
+            return
+        }
+        requestCode(email: submittedEmail, isResend: true)
+    }
+
+    private func requestCode(email: String, isResend: Bool) {
+        // 取消后旧请求仍可能回调，A → B → A 时不能只按地址判断。
+        let requestID = UUID()
+        pendingSendID = requestID
+        submittedEmail = email
         updateButtonStates()
-        sendCodeTask = BearyAPI.shared.sendCode(email: submittedEmail) { [weak self] result in
+        sendCodeTask = BearyAPI.shared.sendCode(email: email) { [weak self] result in
             DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
+                guard let strongSelf = self, strongSelf.pendingSendID == requestID else { return }
+                strongSelf.pendingSendID = nil
                 strongSelf.sendCodeTask = nil
-                strongSelf.isSendingCode = false
+                guard !strongSelf.didConclude else { return }
+                if !strongSelf.isPasswordMode && !strongSelf.matchesSubmittedEmail() {
+                    strongSelf.changeEmailTapped()
+                    return
+                }
                 strongSelf.updateButtonStates()
+                let field: Field = isResend ? .code : .email
                 switch result {
                 case .success:
-                    strongSelf.codeStatusLabel.text = String(format: NSLocalizedString("login.email.code_sent_to", comment: ""), strongSelf.maskedEmail(strongSelf.submittedEmail))
+                    strongSelf.step = .code
+                    strongSelf.codeStatusLabel.text = String(format: NSLocalizedString("login.email.code_sent_to", comment: ""), strongSelf.maskedEmail(email))
                     strongSelf.startCountdown()
+                    guard !isResend, !strongSelf.isPasswordMode else { return }
+                    strongSelf.clearErrors()
+                    strongSelf.updateStepUI()
+                    strongSelf.codeField.becomeFirstResponder()
+                case .failure where strongSelf.isPasswordMode:
+                    // 迟到的发码错误不能覆盖密码页的提示或播报。
+                    break
                 case .failure(.cancelled):
                     break
                 case .failure(.server(let message, _)):
-                    strongSelf.showError(message, field: .code)
+                    strongSelf.showError(message, field: field)
                 case .failure(.network):
-                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .code)
+                    strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: field)
                 case .failure:
-                    strongSelf.showError(NSLocalizedString("login.email.send_code_failed", comment: ""), field: .code)
+                    strongSelf.showError(NSLocalizedString("login.email.send_code_failed", comment: ""), field: field)
                 }
             }
         }
@@ -786,7 +830,11 @@ final class BearyEmailLoginViewController: UIViewController {
     // MARK: - 验证码登录（第二步）
 
     private func loginTapped() {
-        let email = submittedEmail.isEmpty ? normalizedEmail() : submittedEmail
+        guard matchesSubmittedEmail() else {
+            changeEmailTapped()
+            return
+        }
+        let email = submittedEmail
         guard isEmailValid(email) else {
             showError(NSLocalizedString("login.email.invalid_email", comment: ""), field: .email)
             return
