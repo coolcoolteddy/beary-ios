@@ -115,6 +115,8 @@ extension BearyComposerViewController {
             completion?(false)
             return
         }
+        // 与草稿同一边界，组字快照也不能清除或覆盖原检查点。
+        guard !hasMarkedText else { completion?(false); return }
         guard isEditDirtyVsOriginal() else {
             clearCurrentEditCheckpointAsync(entryId: entryId, completion: completion)
             return
