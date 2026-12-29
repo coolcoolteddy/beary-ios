@@ -1238,14 +1238,18 @@ enum BearyHistoricalMediaMigration {
         }
         // 恢复路先行：已被旧服务端版盖回的哈希版先从 .bak 救回
         // 本地条目（置 localOrigin＋bump updatedAt），再扫待转换篇。
-        // 写盘与同步轮次串行（runDiaryDiskWrite），带超时防卡死。
+        // 下拉同时触发扫描和日记拉取。空扫不应作废在途页。
+        // 两项扫描在每次尝试 saveDay 前已累计修复篇数（包括写失败）。
+        // 与页合并、收尾同一串行队列，交还队列前为有写入尝试的扫描记代次。
+        let sync = BearyEntrySync.shared
         var recoveredCount = 0
         let recoverSem = DispatchSemaphore(value: 0)
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+        sync.runDiskWrite(accountId: accountId) {
             recoveredCount = BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: accountId)
+            if recoveredCount > 0 { sync.diaryWriteSequence += 1 }
             recoverSem.signal()
         }
-        _ = recoverSem.wait(timeout: .now() + 60)
+        guard recoverSem.wait(timeout: .now() + 60) == .success else { return }
         // 孤儿字节保全＋找回（142 旧图仍全失败）：.bak 引用也已被
         // 盖掉时只剩缓存孤儿字节与条目 imgDims。先把缓存哈希文件
         // 复制到非 Caches 保全区（防系统回收真丢），再按尺寸全局
@@ -1254,12 +1258,13 @@ enum BearyHistoricalMediaMigration {
         if !cacheHashDims.isEmpty {
             var rescue: (reattached: Int, broken: Int, orphans: Int) = (0, 0, 0)
             let rescueSem = DispatchSemaphore(value: 0)
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            sync.runDiskWrite(accountId: accountId) {
                 rescue = BearyEntrySyncStore.rescueOrphanHashMedia(
                     accountId: accountId, cacheHashDims: cacheHashDims)
+                if rescue.reattached > 0 { sync.diaryWriteSequence += 1 }
                 rescueSem.signal()
             }
-            _ = rescueSem.wait(timeout: .now() + 60)
+            guard rescueSem.wait(timeout: .now() + 60) == .success else { return }
             recoveredCount += rescue.reattached
             // 诊断计数（仅数字）：下一包真机仍失败时凭此分流——
             // 坏篇/孤儿/挂回各多少，决定人工认领还是字节已丢。
