@@ -472,7 +472,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             invalidateVideoPreview()
             draftTimer?.invalidate()
             draftTimer = nil
-            draftFirstDirtyAt = nil
+            draftFlight = nil
             pendingUndoTimer?.invalidate()
             pendingUndoTimer = nil
             pendingRemovedImage = nil
@@ -1208,26 +1208,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 标题行已去掉：进页拉回旗标与 ensureTitleRowVisibleOnEntry 已整段删除
     //（#219 只覆盖打字时、长草稿光标在末尾进页拉回故意不执行那 case 本就未解决；
     // 本批不修可见性、直接去掉标题行根除该问题，进页聚焦默认只走正文）。
-    var draftTimer: Timer?
-    /// 审计四轮 07：切后台冲刷用的后台任务句柄；.invalid = 未持有任务。
-    var backgroundDraftTask: UIBackgroundTaskIdentifier = .invalid
-    /// 审计四轮 07：上次后台冲刷时成功持久化的编辑版本——只在保存成功后
-    /// 推进；版本未变说明冲刷后无新输入，willResignActive 与 didEnterBackground
-    /// 两次触发只存一次，不重复写盘。失败时标记不动，下次切后台再冲刷同一版本。
-    var lastBackgroundFlushVersion = -1
-    /// R14 P1-7：在途草稿写盘计数（save/delete 两路入队时 +1，主线程回包时 −1；
-    /// 只在主线程读写，与 saveDraftNow 的调用方同线程）。退后台补存时若
-    /// 计时器已空、但仍有写盘在途，补存完成回调排进 draftSaveDrainCompletions，
-    /// 等计数归零再回（调用方据此持后台任务，不让写盘在后台被挂起）。
-    var draftSaveInFlightCount = 0
-    var draftSaveDrainCompletions: [() -> Void] = []
-    /// 后台冲刷在途：willResignActive 与 didEnterBackground 会连续触发两次，
-    /// 标记只在保存成功后推进，保存进行中第二次调用不再重复写盘；后台任务
-    /// 到期也会清掉（保存回调若随后才到，仍按其成败推进标记）。
-    var backgroundFlushInFlight = false
-    /// 后台冲刷失败待提示：保存回调在后台触发时 toast 用户看不到，记下来
-    /// 回前台时再提示；只记编辑模式——新建态失败已有失败红字状态行，不重复提示。
-    var backgroundFlushFailed = false
+    var draftTimer: DraftSaveTimer?
+    var draftFlight: DraftFlight?
+    // 部分媒体回调只调用 scheduleDraftSave，不一定改变 editorEditVersion。
+    var draftChangeSerial: UInt64 = 0
     var imageItems: [ComposerImageItem] = [] {
         didSet { editorEditVersion += 1 }
     }
@@ -1621,8 +1605,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let smartCalcLabel = UILabel()
     var smartCalcExpanded = false
     var smartCalcItems: [BearySmartCalcItem] = []
-    /// 自动保存安静化＋5 秒上限：首次变脏时刻、慢保存才显形的工作项。
-    var draftFirstDirtyAt: Date?
+    /// 慢保存才显形的工作项。
     var draftSavingShowWorkItem: DispatchWorkItem?
     var draftStatusHideWorkItem: DispatchWorkItem?
     var draftSavingShown = false

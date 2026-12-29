@@ -102,7 +102,7 @@ extension BearyComposerViewController {
 
     /// 立即写检查点（主线程只拍快照，写盘走 BearyDraftStore.ioQueue，主线程回传
     /// 真实成败）。与原文一致时不写盘、清掉旧检查点并回传成功。
-    func saveEditCheckpointNow(completion: ((Bool) -> Void)? = nil) {
+    func saveEditCheckpointNow(background: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); completion?(false); return }
         guard let entryId = editingEntry?.id, !entryId.isEmpty else {
             completion?(false)
@@ -117,19 +117,24 @@ extension BearyComposerViewController {
         }
         // 与草稿同一边界，组字快照也不能清除或覆盖原检查点。
         guard !hasMarkedText else { completion?(false); return }
+        let flight = beginDraftSaveFlight(background: background)
+        let finish: (Bool) -> Void = { ok in
+            guard flight.finish(ok) else { return }
+            completion?(ok)
+        }
         guard isEditDirtyVsOriginal() else {
-            clearCurrentEditCheckpointAsync(entryId: entryId, completion: completion)
+            clearCurrentEditCheckpointAsync(entryId: entryId, completion: finish)
             return
         }
         guard let accountId = editCheckpointAccountId() else {
-            completion?(false)
+            finish(false)
             return
         }
         let checkpoint = buildEditCheckpoint(entryId: entryId, accountId: accountId)
         // 空检查点（标题正文双空）不存盘：正文空时发布被禁、提交不到 PUT，
         // 快照无可恢复的修改；有旧检查点一并清掉，防它留到下次打开误弹恢复框。
         guard !checkpoint.isEmptyText else {
-            clearCurrentEditCheckpointAsync(entryId: entryId, completion: completion)
+            clearCurrentEditCheckpointAsync(entryId: entryId, completion: finish)
             return
         }
         let videoLease = videoItem?.draftMediaLease
@@ -144,7 +149,7 @@ extension BearyComposerViewController {
                 return BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: accountId)
             }
             DispatchQueue.main.async {
-                completion?(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
+                finish(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
             }
         }
     }
