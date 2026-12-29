@@ -2,18 +2,18 @@ import UIKit
 
 // O-2 拆分：时间线时间线预取与首屏缓存（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
 
-/// 112：时间线 willDisplay 预取的卡片首图下采样宽度（pt）——与卡片
-/// bearyStripWidth(forKey:dims:height:) 同公式：
-/// 216 × 宽高比，夹在 216×0.55…216×2.22，无 dims 时 280；调用方再 × scale。
+/// 相邻行预取只取原图。普通横排复用可见行的尺寸优先级。
+/// 轮播、网格和可能降格的路径保留旧宽度，不额外查盘或扫描正文。
 enum BearyTimelinePrefetchStrip {
     static func width(for entry: Entry) -> CGFloat {
-        let height: CGFloat = BearyImageStrip.height
-        if let dims = entry.imgDims, let firstKey = entry.images?.first,
-           let d = dims[firstKey], d.count >= 2, d[0] > 0, d[1] > 0 {
-            let raw = height * CGFloat(d[0]) / CGFloat(d[1])
-            return round(max(height * 0.55, min(height * 2.22, raw)))
+        guard let firstKey = entry.images?.first else { return 280 }
+        let height = BearyImageStrip.height
+        if BearyImageLayout.current == .row,
+           !BearyConnectivity.isConstrained, !BearyConnectivity.isOffline {
+            return bearyStripWidth(forKey: firstKey, dims: entry.imgDims, height: height)
         }
-        return 280
+        guard let d = entry.imgDims?[firstKey], d.count >= 2, d[0] > 0, d[1] > 0 else { return 280 }
+        return bearyStripWidth(forImageSize: CGSize(width: d[0], height: d[1]), height: height)
     }
 }
 
