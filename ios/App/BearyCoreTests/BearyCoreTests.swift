@@ -333,6 +333,46 @@ final class BearyProfilePhotoIdentityTests: XCTestCase {
 }
 
 final class BearyBatchRowBindingTests: XCTestCase {
+    private final class InvalidationOwner: BearyBatchRowInvalidationOwner {
+        var onRefresh: (() -> Void)?
+        func scheduleAccessibilityEntryRefresh() { onRefresh?() }
+    }
+
+    @MainActor
+    func testTableInvalidationNotifiesWeakOwnerAfterDetach() throws {
+        let cell = UITableViewCell(), stackRow = UIView()
+        var owner: InvalidationOwner? = InvalidationOwner()
+        weak var weakOwner = owner
+        let tableBinding = BearyBatchRowBinding.bind(cell, entryID: "A", owner: try XCTUnwrap(owner))
+        let stackBinding = BearyBatchRowBinding.bind(stackRow, entryID: "B", owner: try XCTUnwrap(owner))
+        let actionView = cell.contentView
+        actionView.accessibilityTraits = .header
+        tableBinding.update(actionView, name: "Select", selected: true, value: "picked") { true }
+        var notifications = 0
+        owner?.onRefresh = {
+            notifications += 1
+            XCTAssertNil(tableBinding.row)
+            XCTAssertEqual(actionView.accessibilityTraits, .header)
+            XCTAssertTrue(actionView.accessibilityCustomActions?.isEmpty ?? true)
+        }
+
+        BearyBatchRowBinding.invalidate(stackRow)
+        XCTAssertNil(stackBinding.row)
+        XCTAssertEqual(notifications, 0)
+        BearyBatchRowBinding.invalidate(cell)
+        XCTAssertEqual(notifications, 1)
+        BearyBatchRowBinding.invalidate(cell)
+        XCTAssertEqual(notifications, 1)
+
+        let fresh = BearyBatchRowBinding.bind(cell, entryID: "C", owner: try XCTUnwrap(owner))
+        owner = nil
+        XCTAssertNil(weakOwner)
+        BearyBatchRowBinding.invalidate(cell)
+        XCTAssertNil(fresh.row)
+        XCTAssertEqual(notifications, 1)
+    }
+
+
     @MainActor
     func testPinnedAndDatedRowsOwnIndependentChecksDuringInterruptedExit() throws {
         let owner = NSObject(), pinned = UIView(), dated = UIView()

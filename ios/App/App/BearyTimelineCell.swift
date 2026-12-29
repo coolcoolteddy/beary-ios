@@ -781,10 +781,56 @@ final class BearyTimelineCell: UITableViewCell {
         titleMoodOverlay.attach(to: titleLabel, dark: dark)
     }
 
+    /// 标题/正文富文本重建（configure 与字号档/粗体字切换共用一份）：
+    /// 字号/字重在建字时定档，attributed 内不随 adjustsFont 重解。
+    private func rebuildTitleBodyRichText(entry: Entry) {
+        // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
+        // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
+        // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
+        // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
+        // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
+        let body = entry.content ?? ""
+        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
+        paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
+        // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
+        paragraph.lineBreakStrategy = .pushOut
+        // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
+        let trimmedTitle = (entry.title ?? "").trimmed
+        // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * Geometry.titleSpacing
+        titleParagraph.lineBreakMode = .byTruncatingTail
+        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil
+            : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        titleLabel.isHidden = trimmedTitle.isEmpty
+        // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
+        // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
+        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : BearySpace.sm, after: titleLabel)
+        // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
+        let bodyDark = traitCollection.userInterfaceStyle == .dark
+        let bodySource = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink,
+            paragraphStyle: paragraph, dark: bodyDark, gifImageKeys: entry.images)
+        contentLabel.attributedText = BearyFusionLayout.label(bodySource, font: bodyFont, dark: bodyDark)
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         // 对称分割线式：内容列底色与分割线均走动态色（bg / line），
         // 深浅切换自动跟随，无外框 chrome 可刷。
+        // 字号档/粗体字切换：重建标题/正文富文本并撤实测行高缓存
+        // （行高 scope 本就含字号档/粗体字，估算随新档走）；上锁未揭示
+        // 的 sealed 格不重建，原文不进格。复用换篇由 configure 全量重配。
+        guard BearyDynamicType.richTextTraitsChanged(previous: previousTraitCollection,
+                                                    current: traitCollection),
+              let entry = currentEntry, !isLockFoamActive,
+              !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
+        rebuildTitleBodyRichText(entry: entry)
+        revokeMeasuredHeight()
+        refreshGIFOverlays()
+        setNeedsLayout()
     }
 
     /// 2026-11-14 Li 定：点按／长按不再给内容列变色——原 U14 的
@@ -1226,37 +1272,7 @@ final class BearyTimelineCell: UITableViewCell {
                 playWeatherLottie()
             }
         }
-        // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
-        // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
-        // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
-        // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
-        // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
-        let body = entry.content ?? ""
-        let bodyFont = locked ? BearyDynamicType.diaryBodyFont()
-            : BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
-        paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
-        // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
-        paragraph.lineBreakStrategy = .pushOut
-        // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
-        let trimmedTitle = geometry.title
-        // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
-        let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * Geometry.titleSpacing
-        titleParagraph.lineBreakMode = .byTruncatingTail
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil
-            : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
-        titleLabel.isHidden = trimmedTitle.isEmpty
-        // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
-        // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
-        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : BearySpace.sm, after: titleLabel)
-        // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
-        let bodyDark = traitCollection.userInterfaceStyle == .dark
-        let bodySource = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink,
-            paragraphStyle: paragraph, dark: bodyDark, gifImageKeys: entry.images)
-        contentLabel.attributedText = locked ? bodySource
-            : BearyFusionLayout.label(bodySource, font: bodyFont, dark: bodyDark)
+        rebuildTitleBodyRichText(entry: entry)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
         // B-G2 (privacy, server fields first): Quote.gone/locked ARE decoded

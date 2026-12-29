@@ -1532,6 +1532,9 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if hierarchySourceIsCurrent, !showingSkeleton {
+            batchSelect?.installAccessibilityEntry(on: cell, entryID: (cell as? BearyDiaryCardCell)?.currentEntry?.id)
+        }
         // 倒数第 3 行预取下一页（与首页同款分页口径）。
         if !hierarchicalLocalRoute, indexPath.row == entries.count - 3 {
             loadMore()
