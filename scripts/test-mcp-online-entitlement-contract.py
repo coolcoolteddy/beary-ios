@@ -143,7 +143,7 @@ class Contract(unittest.TestCase):
         self.assertLess(claim.index('guard favoriteScope.isCurrent()'),claim.index('BearyAPI.shared.mcpCommandsClaim'))
         self.assertIn('guard favoriteScope.accountId == accountId, favoriteScope.isCurrent() else { return nil }',MCP)
         self.assertIn('guard let result = BearyMCPCommandExecutor.execute(commandId:',execute)
-        self.assertIn('guard let result = executed else { self.finish(userId: userId); return }',execute)
+        self.assertIn('guard let result = executed else {',execute)
         self.assertIn('guard favoriteScope.isCurrent()',post.split('BearyAPI.shared.mcpCommandResult',1)[1])
         self.assertEqual(MCP.count('authorization: favoriteScope.authorization'),2)
         self.assertIn('origin.authorization(while: admitted)',SCOPE)
@@ -276,16 +276,16 @@ class Contract(unittest.TestCase):
             self.assertIn(token,clear)
 
     def test_finite_original_leases_end_before_network(self):
-        self.assertEqual(MCP.count('BearyLocalClearDurableState.withLocalMutation('),3)
+        self.assertEqual(MCP.count('BearyLocalClearDurableState.withLocalMutation('),4)
         for prefix,src,steps,after in [
             ('let complete = ','origin',['guard origin.canRun()', 'BearyCommitCompletion.run(primary:',
              'seedLocalCopyIfAbsent(', 'origin.canRun() && BearyDiaryBookStore.completeInboxAssignment('],
-             'guard origin.canRun() else { break }\n            if complete == true { landedIds.append(entryId) }'),
+             'guard origin.canRun() else { break }\n            if complete == true {'),
             ('let retired = ','origin',['guard origin.canRun()','Self.setServerListRetired('],
              'guard retired == true, origin.canRun() else {'),
             ('_ = ','favoriteScope.origin',['guard let result = BearyMCPCommandExecutor.execute(',
              'guard favoriteScope.receiptScopeIsCurrent()', 'Self.recordExecuted(', 'executed = result'],
-             'guard let result = executed else { self.finish(userId: userId); return }')]:
+             'guard let result = executed else {')]:
             marker=prefix+'BearyLocalClearDurableState.withLocalMutation('+src+'.localTicket) {'
             start=MCP.index(marker)
             indent=' '*(start-MCP.rindex('\n',0,start)-1)
@@ -349,7 +349,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(mutation.count('didWrite'),1)
         self.assertNotIn('if !committedFields.isEmpty || !uncertainFields.isEmpty {\n            scope.didWrite?()',MCP)
         self.assertIn('didWrite: {\n                        backedUp = true\n                        scope.didWrite?()',MCP)
-        self.assertEqual(MCP.count('primaryVerifiedRows: { _ in scope.didWrite?() }'),2)
+        self.assertEqual(MCP.count('primaryVerifiedRows: { _ in scope.didWrite?() }'),3)
         ledger=MCP.split('private static func recordExecuted(',1)[1].split('\n    }',1)[0]
         self.assertIn('guard mayRecord() else { return }\n        UserDefaults.standard.set(store,',ledger)
         self.assertLess(ledger.index('receiptLock.lock()'),ledger.index('guard mayRecord()'))
@@ -357,19 +357,20 @@ class Contract(unittest.TestCase):
 
     def test_mutation_boundaries_revalidate_without_refreshing_origin(self):
         for token in ['origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(',
-                      'mayStart() && BearyEntrySyncStore.upsertEntry(',
-                      'mayStart: { favoriteScope.origin.stillAdmitted }',
-                      'guard favoriteScope.origin.stillAdmitted else { return false }\n                started = true',
-                      'guard started else { return notFound }',
-                      'scope.origin.stillAdmitted && BearyTombstonePropagation.writeDeleteTombstone(',
-                      'scope.origin.stillAdmitted && BearyTombstonePropagation.writeRestore(',
+                      'guard scope.origin.stillAdmitted else { result = notFound; return false }',
+                      'exactEntryBaseline(current, original)',
+                      'removeFromOtherDays: dateMoved, primaryVerifiedRows: { _ in scope.didWrite?() }',
+                      'guard scope.origin.stillAdmitted else { outcome = notFound; return false }',
+                      'exactEntryBaseline(current, entry)',
+                      'BearyTombstonePropagation.writeDeleteTombstone(',
+                      'BearyTombstonePropagation.writeRestore(',
                       'guard scope.origin.stillAdmitted, let receipt = BearyProfileAssetsStore.commitMCPComment(\n            .add,',
                       'guard scope.origin.stillAdmitted, let receipt = BearyProfileAssetsStore.commitMCPComment(\n            .delete,',
                       'target == nil || books.books.contains(where: { $0.id == target }),\n                      scope.origin.stillAdmitted',
                       'guard scope.origin.stillAdmitted else { return false }\n                primaryAttempted = true']:
             self.assertIn(token,MCP)
-        self.assertEqual(MCP.count('scope.didWrite?()'),9)
-        self.assertEqual(MCP.count('favoriteScope.didWrite?()'),1)
+        self.assertEqual(MCP.count('scope.didWrite?()'),10)
+        self.assertEqual(MCP.count('favoriteScope.didWrite?()'),0)
 
     def ordered(self, source, *tokens):
         for token in tokens:
@@ -385,7 +386,7 @@ class Contract(unittest.TestCase):
             self.ordered(fn,'-> ResultDict?', 'guard visibleEntry(',
                 'guard scope.origin.stillAdmitted, let receipt = BearyProfileAssetsStore.commitMCPComment(',
                 '.'+method+', expected: '+proposal+', accountId: accountId, clearTicket: scope.origin.localTicket,',
-                'isAuthorized: { scope.origin.stillAdmitted }) else { return nil }',
+                'isAuthorized: { scope.origin.stillAdmitted\n                && visibleEntry(id: ',
                 'switch receipt {','case .conflict:', 'return ', 'case .changed', '.unchanged',
                 'if case .changed = receipt {\n                scope.didWrite?()',
                 'kickProfileAssets(accountId: accountId)','return ["ok": true,',reply)
@@ -397,7 +398,7 @@ class Contract(unittest.TestCase):
             'else { return notFound }','guard visibleEntry(id: record.entryId')
         self.ordered(MCP,'favoriteScope: commandScope) else { return }','favoriteScope.receiptScopeIsCurrent()',
                      'mayRecord: { didWrite || favoriteScope.origin.stillAdmitted }','executed = result',
-                     'guard let result = executed else { self.finish(userId: userId); return }')
+                     'guard let result = executed else {')
 
     def test_comment_original_ticket_and_commit_admission(self):
         commit=PROFILE.partition('static func commitMCPComment(')[2].partition('static func applyMCPComment(')[0]
@@ -439,8 +440,8 @@ class Contract(unittest.TestCase):
             'tombstone.deleted = true','tombstone.content = ""','tombstone.imageHash = nil','tombstone.anchor = nil')
 
     def test_mixed_and_snapshot_receipts_require_verified_writes(self):
-        self.ordered(MCP,'guard removed, localUpsert(updated, accountId: accountId) else',
-            'guard localUpsert(updated, accountId: accountId, mayStart:', 'favoriteScope.didWrite?()',
+        self.ordered(MCP,'return commitPlainUpdate(original: entry, updated: updated,',
+            'guard exactEntryBaseline(current, original) else',
             'removeFromOtherDays: dateMoved, primaryVerifiedRows: { _ in scope.didWrite?() }',
             'guard BearyDiaryBookStore.assign(accountId: accountId, entryId: id, bookId: target,',
             'didWrite: { scope.didWrite?() }','if !committedFields.isEmpty || !uncertainFields.isEmpty {',
@@ -465,10 +466,10 @@ class Contract(unittest.TestCase):
             'guard saveState(accountId: accountId, state: state) else { return false }\n        didWrite()')
 
     def test_trash_receipts_distinguish_verified_cleanup_and_noop(self):
-        self.ordered(MCP,'scope.origin.stillAdmitted && BearyTombstonePropagation.writeDeleteTombstone(',
-            'guard ok else { return failure("write_failed", "local write failed") }\n        scope.didWrite?()',
-            'scope.origin.stillAdmitted && BearyTombstonePropagation.writeRestore(',
-            'entry: entryToSave, didWrite: { scope.didWrite?() }')
+        self.ordered(MCP,'BearyTombstonePropagation.writeDeleteTombstone(',
+            'guard ok else { return outcome }\n        scope.didWrite?()',
+            'BearyTombstonePropagation.writeRestore(',
+            'accountId: accountId, entry: entry, didWrite: { scope.didWrite?() })')
         self.ordered(ROUTING,'static func writeDeleteTombstone(', 'createBucketIfMissing: true, forceLocalSnapshot: true)',
             'guard trashed else { return false }', 'guard BearyEntrySyncStore.removeEntry(', 'static func writeRestore(',
             'if existing.contains(', 'return BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId, didWrite: didWrite)',
