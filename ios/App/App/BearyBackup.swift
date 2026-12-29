@@ -1244,11 +1244,16 @@ enum BearyBackup {
                 return
             }
             draftsById = source.rows
+            let conflicts = BearyBackupPackage.draftConflicts(payload.drafts, local: source.rows)
+            report.failed += conflicts.count
             for var draft in payload.drafts {
-                // N112/N122：updatedAt 非有限/<=0/巨额补恢复时刻，开草稿箱不崩不显 1970。
-                if !draft.updatedAt.isFinite || draft.updatedAt <= 0 || draft.updatedAt > 4_102_444_800 {
+                guard !conflicts.contains(draft.draftId) else { continue }
+                // N112/N122 旧兼容补值仅限本机原库无同号稿，不能用于覆盖原稿。
+                if source.rows[draft.draftId] == nil, !BearyBackupPackage.validDraftVersion(draft.updatedAt) {
                     draft.updatedAt = Date().timeIntervalSince1970
                 }
+                if let local = draftsById[draft.draftId],
+                   local.updatedAt >= draft.updatedAt { continue }
                 if var attachments = draft.attachments {
                     for index in attachments.indices {
                         if let ref = payload.draftFiles.first(where: { $0.kind == "draft-attachment" && $0.name == attachments[index].storedName }),
@@ -1259,8 +1264,6 @@ enum BearyBackup {
                     }
                     draft.attachments = attachments
                 }
-                if let local = draftsById[draft.draftId],
-                   local.updatedAt >= draft.updatedAt { continue }
                 for index in draft.images.indices {
                     draft.images[index].serverKey = remap(draft.images[index].serverKey)
                     draft.images[index].liveVideoKey = remap(draft.images[index].liveVideoKey)

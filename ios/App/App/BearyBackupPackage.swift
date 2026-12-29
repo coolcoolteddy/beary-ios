@@ -87,6 +87,24 @@ enum BearyBackupPackage {
         var updatedAtMs: Int64? = nil
     }
 
+    static func validDraftVersion(_ seconds: TimeInterval) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds <= 4_102_444_800
+    }
+
+    /// 只判定与本机原稿的冲突。文件、转录及歌曲按稿号关联，
+    /// 同号备份中任一版本不可信就整组保留本机，只报一次失败。
+    static func draftConflicts(_ drafts: [BearyDraft], local: [String: BearyDraft]) -> Set<String> {
+        var conflicts = Set<String>()
+        for draft in drafts {
+            guard let current = local[draft.draftId] else { continue }
+            if !validDraftVersion(draft.updatedAt) || !validDraftVersion(current.updatedAt)
+                || (current.deviceOnly && !draft.deviceOnly && draft.updatedAt > current.updatedAt) {
+                conflicts.insert(draft.draftId)
+            }
+        }
+        return conflicts
+    }
+
     /// data.json 全文。Entry／TrashItem 走 snake_case 口径
     /// （BearyJSON），其余集合与各自落盘口径往返一致。
     struct Payload: Codable {
