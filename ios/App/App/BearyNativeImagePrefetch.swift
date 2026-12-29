@@ -28,7 +28,7 @@ struct BearyImagePrefetchBudget {
 }
 
 
-/// 下一屏缩略图预热：只下 thumb（key+'_t'），绝不预热原图；只走
+/// 下一屏图片预热：沿用卡片原图 URL 和下采样宽度，只走
 /// BearyImageLoader.loadDetailed，故内存/磁盘缓存、账号桶、在途合并、
 /// 重定向守门、HTTP/MIME 校验与 200MB 磁盘上限全部复用现行口径，
 /// 预热命中的图与 cell 按需加载走同一份磁盘数据。
@@ -61,9 +61,9 @@ final class BearyImagePrefetcher {
     private var reachabilityObserver: NSObjectProtocol?
     private var reachabilitySubscribed = false
     private var pathKnown = false
-    private var pathSatisfied = false
-    private var pathConstrained = false
-    private var pathWiFi = false
+    // Each loader admission counts once, including synchronous cache hits
+    // returning no task and completed requests. Reset only with generation.
+    private var admitted: Set<String> = []
     private var generation = 0
     /// 首报未到时被跳过的那一次预取请求（entries＋锚点＋viewerId），
     /// 连同存入时代次一起记下；首报到达时重放一次，代次已变（滚动/
@@ -112,7 +112,7 @@ final class BearyImagePrefetcher {
     }
 
     /// P0-3：接共享 reachability（抽取后 monitor 唯一归属 BearyReachability，
-    /// 此处只读快照、不再自起 monitor）。订阅前先按共享快照同步一次：
+    /// 此处只读快照、不再自起 monitor）。订阅后立即按共享快照同步一次：
     /// monitor 可能已由 SceneDelegate 在启动时起好、首报已到，订阅后
     /// 再等变化会永远拿不到首报。
     private func ensureMonitor() {
@@ -121,7 +121,6 @@ final class BearyImagePrefetcher {
         lock.unlock()
         if subscribed { return }
         BearyReachability.shared.start()
-        syncSnapshotFromShared()
         let observer = NotificationCenter.default.addObserver(forName: .bearyReachabilityDidChange, object: BearyReachability.shared, queue: .main) { [weak self] _ in
             self?.syncSnapshotFromShared()
         }
@@ -129,6 +128,7 @@ final class BearyImagePrefetcher {
         reachabilityObserver = observer
         reachabilitySubscribed = true
         lock.unlock()
+        syncSnapshotFromShared()
     }
 
     /// 从共享 reachability 同步路径快照。首报前 BearyReachability.isOnline
@@ -140,11 +140,7 @@ final class BearyImagePrefetcher {
     private func syncSnapshotFromShared() {
         lock.lock()
         let wasKnown = pathKnown
-        let shared = BearyReachability.shared
-        pathKnown = shared.isPathKnown
-        pathSatisfied = shared.isPathKnown && shared.isOnline
-        pathConstrained = shared.isConstrained
-        pathWiFi = shared.isWiFi
+        pathKnown = BearyReachability.shared.pathSnapshot.known
         let firstReport = !wasKnown && pathKnown
         let intent = firstReport ? pendingIntent : nil
         if firstReport { pendingIntent = nil }
@@ -161,11 +157,13 @@ final class BearyImagePrefetcher {
         }
     }
 
+    // Caller owns the prefetch lock. Reachability releases its own lock
+    // before notifying observers, and never calls into this queue under it.
     private func currentBudget() -> BearyImagePrefetchBudget {
-        lock.lock()
-        let budget = BearyImagePrefetchBudget.forNetwork(isSatisfied: pathSatisfied, isConstrained: pathConstrained, isWiFi: pathWiFi, pathKnown: pathKnown)
-        lock.unlock()
-        return budget
+        let path = BearyReachability.shared.pathSnapshot
+        return BearyImagePrefetchBudget.forNetwork(
+            isSatisfied: path.known && path.online, isConstrained: path.constrained,
+            isWiFi: path.wifi, pathKnown: path.known)
     }
 
     /// entries 为当前列表全量顺序；lastVisibleIndex 为最后可见行下标
@@ -173,40 +171,41 @@ final class BearyImagePrefetcher {
     ///游客传 nil（此时只预热公开篇）。
     func prefetch(entries: [Entry], lastVisibleIndex: Int, viewerId: Int?) {
         ensureMonitor()
+        lock.lock()
         let budget = currentBudget()
         guard budget.maxURLs > 0 else {
             // 首报未到（monitor 刚 start、pathUpdateHandler 尚未回调）：
             // 此时预算恒为零，本次触发直接跳过会永久丢失——把请求存
             // 为待处理意图，首报到达且预算非零时重放一次。已知路径
             // 下的零预算不存；重放仍按当时实际预算执行，不因等待放量。
-            lock.lock()
-            let known = pathKnown
-            if !known {
+            if !pathKnown {
                 pendingIntent = (entries: entries, lastVisibleIndex: lastVisibleIndex, viewerId: viewerId, generation: generation)
             }
             lock.unlock()
             return
         }
         let bucketKey = BearyImageLoader.shared.currentAccountId.map(String.init) ?? "local"
-        lock.lock()
         if warmedBucketKey != bucketKey {
             warmed.removeAll()
             pending.removeAll()
             warmedBucketKey = bucketKey
         }
+        let collectingGeneration = generation
         lock.unlock()
         // 本触发只收集、暂不记 pending：已完成（warmed）或已在途
         //（pending）的 URL 跳过；若收集为空则原触发原样保留、不取代。
-        var items: [(url: URL, downsampleToWidth: CGFloat, warmedKey: String)] = []
+        // Preserve positions before filtering. A URL skipped in a second
+        // slot may still qualify later as a different entry's first image.
+        var items: [(url: URL, downsampleToWidth: CGFloat, warmedKey: String, row: Int, slot: Int)] = []
         let start = lastVisibleIndex + 1
         guard start < entries.count else { return }
-        for entry in entries[start..<min(entries.count, start + budget.maxEntries)] {
+        for (row, entry) in entries[start..<min(entries.count, start + budget.maxEntries)].enumerated() {
             if items.count >= budget.maxURLs { break }
             guard !entry.isFaceLocked, entry.placeholder != true else { continue }
             let mine = entry.isMine == true || entry.authorId == SessionManager.localAccountId || (viewerId != nil && entry.authorId == viewerId)
             if entry.isPublic != true && !mine { continue }
             guard let keys = entry.images else { continue }
-            for key in keys.prefix(budget.maxThumbsPerEntry) {
+            for (slot, key) in keys.prefix(budget.maxThumbsPerEntry).enumerated() {
                 if items.count >= budget.maxURLs { break }
                 if key.isEmpty { continue }
                 // 卡片糊同款：预热与卡片同口径的全尺寸图，缩略图 URL 预热了卡片也用不上。
@@ -220,7 +219,7 @@ final class BearyImagePrefetcher {
                 lock.unlock()
                 if seen { continue }
                 let strip = bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
-                items.append((url: url, downsampleToWidth: strip * UIScreen.main.scale, warmedKey: warmedKey))
+                items.append((url: url, downsampleToWidth: strip * UIScreen.main.scale, warmedKey: warmedKey, row: row, slot: slot))
             }
         }
         guard !items.isEmpty else { return }
@@ -228,7 +227,12 @@ final class BearyImagePrefetcher {
         // 直接跳过；旧 pending 一并清除（旧回调因订阅摘除不会再到，
         // 不清则旧 URL 永久卡在排队态、再也排不进新触发）。
         lock.lock()
+        guard generation == collectingGeneration, warmedBucketKey == bucketKey else {
+            lock.unlock()
+            return
+        }
         generation += 1
+        admitted.removeAll()
         let gen = generation
         let oldTasks = inFlight
         inFlight.removeAll()
@@ -236,31 +240,36 @@ final class BearyImagePrefetcher {
         for item in items { pending.insert(item.warmedKey) }
         lock.unlock()
         for task in oldTasks { task.cancel() }
+        let lastIndex = Dictionary(items.enumerated().map { ($0.element.warmedKey, $0.offset) },
+                                   uniquingKeysWith: max)
         for (index, item) in items.enumerated() {
             let delay = 0.25 + 0.15 * Double(index)
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self = self else { return }
-                // 预算快照取在锁外（currentBudget 自带锁），代次判定在锁内：
-                // 先判代次再用预算结论——旧代次跳过时绝不碰 pending，
-                // 否则会误删新代次重排同一 URL 的排队记录。
-                let budgetNowEmpty = self.currentBudget().maxURLs == 0
                 self.lock.lock()
-                guard self.generation == gen else {
+                guard self.generation == gen, !self.admitted.contains(item.warmedKey) else {
                     self.lock.unlock()
                     return
                 }
-                // 流量口径中途变受限/断网/昂贵时，剩余错峰项直接停，
-                // 不再起新下载；本项排队记录清除，下次触发可重新排队。
-                if budgetNowEmpty {
-                    self.pending.remove(item.warmedKey)
+                let limit = self.currentBudget()
+                let currentBucket = BearyImageLoader.shared.currentAccountId.map(String.init) ?? "local"
+                guard currentBucket == bucketKey, self.warmedBucketKey == bucketKey,
+                      item.row < limit.maxEntries, item.slot < limit.maxThumbsPerEntry,
+                      self.admitted.count < limit.maxURLs else {
+                    if lastIndex[item.warmedKey] == index { self.pending.remove(item.warmedKey) }
                     self.lock.unlock()
                     return
                 }
+                self.admitted.insert(item.warmedKey)
                 // 建任务与登记同锁内完成：cancel 漏不掉刚起的任务。
                 // 下采样宽度传卡片同款，内存键与卡片显示一致。
                 let task = BearyImageLoader.shared.loadDetailed(url: item.url, downsampleToWidth: item.downsampleToWidth) { [weak self] result in
                     guard let self = self else { return }
                     self.lock.lock()
+                    guard self.generation == gen else {
+                        self.lock.unlock()
+                        return
+                    }
                     self.pending.remove(item.warmedKey)
                     // 成功才记完成；失败（含取消）只清排队记录。
                     // 切号后到的旧桶回包不记入新桶（键含桶前缀，兼防串桶）。
@@ -283,6 +292,7 @@ final class BearyImagePrefetcher {
     func cancel() {
         lock.lock()
         generation += 1
+        admitted.removeAll()
         let tasks = inFlight
         inFlight.removeAll()
         pending.removeAll()

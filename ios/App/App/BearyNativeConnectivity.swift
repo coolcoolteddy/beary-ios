@@ -400,6 +400,13 @@ final class BearyReachability {
     /// 当前路径是否走 Wi-Fi（预取预算分档用）。
     private(set) var isWiFi = false
 
+    /// Read one monitor update even if its main-thread notification is still queued.
+    var pathSnapshot: (known: Bool, online: Bool, constrained: Bool, wifi: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (isPathKnown, isOnline, isConstrained, isWiFi)
+    }
+
     private init() {}
 
     /// 幂等启动：App 启动（SceneDelegate）与首次预取（BearyImagePrefetcher）
