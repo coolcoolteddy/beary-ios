@@ -68,12 +68,49 @@ final class BearyIllustrationTests: XCTestCase {
     func testStaticDecorationAndReuse() throws {
         let bundle = Bundle(for: BearyIllustrationTests.self)
         let slot = BearyEmptyIllustration()
-        let wrap = UIView(frame: CGRect(x: 0, y: 0, width: 112, height: 96))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let host = UIViewController()
+        window.rootViewController = host
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let root = try XCTUnwrap(host.view)
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(wrap)
+        let width = wrap.widthAnchor.constraint(equalToConstant: 112)
+        let height = wrap.heightAnchor.constraint(equalToConstant: 96)
+        NSLayoutConstraint.activate([
+            width, height,
+            wrap.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            wrap.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+        ])
+        window.isHidden = false
+
+        @MainActor func layout(width w: CGFloat, height h: CGFloat) {
+            width.constant = w
+            height.constant = h
+            window.setNeedsLayout()
+            root.setNeedsLayout()
+            wrap.setNeedsLayout()
+            window.layoutIfNeeded()
+            root.layoutIfNeeded()
+            wrap.layoutIfNeeded()
+            XCTAssertTrue(wrap.window === window)
+            XCTAssertEqual(wrap.bounds.size, CGSize(width: w, height: h))
+        }
+
         for (art, side) in sizes {
+            window.overrideUserInterfaceStyle = .light
+            layout(width: 112, height: 96)
             slot.update(art, in: wrap, bundle: bundle)
             let view = try XCTUnwrap(wrap.subviews.first as? UIImageView)
             slot.update(art, in: wrap, bundle: bundle)
-            wrap.layoutIfNeeded()
+            layout(width: 112, height: 96)
+            XCTAssertTrue(view.window === window)
+            XCTAssertEqual(view.traitCollection.userInterfaceStyle, .light)
+            let light = try appearanceSample(XCTUnwrap(view.image), for: art)
             XCTAssertEqual(wrap.subviews.count, 1)
             XCTAssertTrue(view === wrap.subviews.first)
             XCTAssertEqual(view.center, CGPoint(x: wrap.bounds.midX, y: wrap.bounds.midY))
@@ -84,6 +121,15 @@ final class BearyIllustrationTests: XCTestCase {
             XCTAssertFalse(view.isUserInteractionEnabled)
             XCTAssertFalse(view.isAnimating)
             XCTAssertNil(view.layer.animationKeys())
+
+            window.overrideUserInterfaceStyle = .dark
+            layout(width: 144, height: 128)
+            XCTAssertTrue(view === wrap.subviews.first)
+            XCTAssertEqual(view.center, CGPoint(x: 72, y: 64))
+            XCTAssertEqual(view.bounds.size, CGSize(width: side, height: side))
+            XCTAssertEqual(view.traitCollection.userInterfaceStyle, .dark)
+            let dark = try appearanceSample(XCTUnwrap(view.image), for: art)
+            XCTAssertGreaterThan(art == .search || art == .clipnote ? light - dark : dark - light, 20, art.rawValue)
         }
         slot.update(nil, in: wrap, bundle: bundle)
         XCTAssertFalse(slot.isInstalled)
