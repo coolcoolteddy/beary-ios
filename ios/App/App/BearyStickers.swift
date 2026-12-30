@@ -28,14 +28,18 @@ private final class StampArt {
     static let side = 96
     init?(_ cg: CGImage) {
         let n = Self.side
-        var bits = [UInt8](repeating: 0, count: n*n)
-        let ok = bits.withUnsafeMutableBytes { bytes -> Bool in
+        // Explicit RGBA byte order keeps alpha at byte 3 on every CPU.
+        var rgba = [UInt8](repeating: 0, count: n*n*4)
+        let ok = rgba.withUnsafeMutableBytes { bytes -> Bool in
             guard let c = CGContext(data: bytes.baseAddress, width: n, height: n, bitsPerComponent: 8,
-                                    bytesPerRow: n, space: nil, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+                                    bytesPerRow: n*4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
             c.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
             return true
         }
         guard ok else { return nil }
+        let bits = (0..<(n*n)).map { rgba[$0 * 4 + 3] }
         var spans = [CGRect]()
         for y in 0..<n {
             var x = 0
@@ -899,7 +903,7 @@ private final class ShelfGate: @unchecked Sendable {
             DispatchQueue.main.async {
                 guard let self else { return }
                 defer { self.busy.remove(id) }
-                func admitted() -> Bool {
+                @MainActor func admitted() -> Bool {
                     self.job == token && self.document == doc && self.valid && owner.active &&
                     editor.editingEntry?.id == destination &&
                     editor.editingEntry.map({ [$0.archived,$0.archivedAt,$0.faceLocked,$0.faceLockedAt] }) == protection &&
@@ -909,7 +913,7 @@ private final class ShelfGate: @unchecked Sendable {
                 }
                 guard admitted() else { return }
                 guard let staged, let item = staged.publish(accountId: account,clearTicket: owner.clear,
-                    source: proof,authorized: admitted) else { self.fail(); return }
+                    source: proof,authorized: { admitted() }) else { self.fail(); return }
                 // The rename is the admission point. Consume the receipt in this
                 // same main turn without a second, fallible editor admission.
                 self.prepared[item.id] = art
