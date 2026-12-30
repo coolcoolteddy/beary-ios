@@ -14,8 +14,10 @@ extension BearySettingsViewController {
         loadPlusDetail()
     }
 
-    /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客只显
-    /// 登录引导行。MCP 行、注销末行、退出登录随登录态显隐（游客藏）。
+    var profileGroupKey: String {
+        SessionManager.shared.currentUser?.id == nil ? "settings.profile_privacy" : "settings.account_privacy_group"
+    }
+
     func refreshAccountCard() {
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
@@ -23,6 +25,7 @@ extension BearySettingsViewController {
         }
         // /me 的旧回包不能在退出后重新显示上一个账号。
         let user = SessionManager.shared.currentUser
+        profileGroupTitle?.text = NSLocalizedString(profileGroupKey, comment: "")
         let hasLiveAccount = user?.id != nil
         if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }
         if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
@@ -52,9 +55,11 @@ extension BearySettingsViewController {
             accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
             return
         }
-        let loginContent = makeRow(title: NSLocalizedString("common.login_action", comment: ""), detailLabel: nil, iconName: "icon_user", showChevron: true)
-        let loginButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("common.login_action", comment: ""), target: self, action: #selector(loginButtonTapped))
-        accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: loginContent, button: loginButton))
+        let title = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
+        let content = makeRow(title: title, detailLabel: nil, iconName: "icon_user", showChevron: true)
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: #selector(editLocalAvatar))
+        button.isEnabled = SessionManager.shared.isConfirmedLocalGuest
+        accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
     }
 
     /// 账号行和读屏共用同一份文案。不能用邮箱前缀补昵称，否则两行可拼回原地址。

@@ -61,6 +61,7 @@ class BearyEditProfileViewController: UIViewController {
     var avatarChanged = false
     /// 游客模式：只开头像入口（昵称／UID／签名无游客本地逻辑，
     /// 表单整组隐藏，保存只落本地头像）。容器按登录态置位。
+    let openingGeneration = SessionManager.shared.currentSessionGeneration
     var isGuestProfile = false
     var isSaving = false
     /// 第八轮审计 06：裁剪确认后的压缩在后台跑，期间的并发守门。

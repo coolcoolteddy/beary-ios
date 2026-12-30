@@ -14,8 +14,9 @@ extension BearySettingsViewController {
         loadAll()
     }
 
-    @objc func loginButtonTapped() {
-        onRequireLogin?()
+    @objc func editLocalAvatar() {
+        guard SessionManager.shared.isConfirmedLocalGuest else { return }
+        onEditProfile?()
     }
 
 

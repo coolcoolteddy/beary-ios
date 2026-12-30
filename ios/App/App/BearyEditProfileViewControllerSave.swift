@@ -12,6 +12,19 @@ extension BearyEditProfileViewController {
         // 保存；保存钮在压缩期间已禁用（见 updateSaveButtonState），
         // 这里是同一口径的兜底。
         guard !isSaving, !isCompressingImage else { return }
+        if isGuestProfile {
+            guard avatarChanged else { onCancel?(); return }
+            let session = SessionManager.shared
+            guard session.isConfirmedLocalGuest, session.currentSessionGeneration == openingGeneration,
+                  let data = pendingAvatarData, let hash = BearyProfileAssetsStore.storeAssetData(data) else {
+                presentSimpleAlert(message: NSLocalizedString("editprofile.avatar_save_failed", comment: ""))
+                return
+            }
+            BearyProfileAssetsStore.setAvatar(hash: hash, accountId: SessionManager.localAccountId)
+            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
+            onSaved?()
+            return
+        }
         let nameValue = (nameField.text ?? "").trimmed
         let handleValue = effectiveHandle // UID 不可更改，保存永不提交 handle 步
         if !nameValue.isEmpty && nameValue.utf16.count > 30 {
