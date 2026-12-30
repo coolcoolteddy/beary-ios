@@ -1,26 +1,6 @@
 import UIKit
 
 
-/// 信号量桥结果盒（14 L2）：超时后迟到回调写 captured var
-/// 是数据竞态且字节成孤儿。盒内锁＋finished 旗，超时先
-/// 封盒再取消任务，迟到回调直接丢弃。
-private final class BearySemaphoreBox<T> {
-    private let lock = NSLock()
-    private var value: T?
-    private var finished = false
-    func complete(_ newValue: T?) {
-        lock.lock()
-        if !finished { value = newValue; finished = true }
-        lock.unlock()
-    }
-    func sealAndTake() -> T? {
-        lock.lock()
-        finished = true
-        let taken = value
-        lock.unlock()
-        return taken
-    }
-}
 /// 第一次点按时拍下的不可变完整发布快照（quote-freeze）：正文、
 /// 天气、气温、引用、可见性、标题、位置、clientReq 全在点按瞬间
 /// 定格；发布在途期间用户改什么都不再进提交载荷，
