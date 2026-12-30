@@ -112,6 +112,7 @@ extension BearySettingsViewController {
 
 
     @objc func editProfileTapped() {
+        guard SessionManager.shared.currentUser?.id != nil else { return }
         onEditProfile?()
     }
 
