@@ -11,7 +11,7 @@ CACHE = (ROOT / "BearyCloudKitSync.swift").read_text()
 class MarkdownVoiceExportContract(unittest.TestCase):
     def test_preview_and_build_share_reference_resolver(self):
         self.assertEqual(EXPORT.count("exportVoiceSources("), 3)
-        resolver = EXPORT.split("private static func exportVoiceSources(", 1)[1].split("/// 本次导出", 1)[0]
+        resolver = EXPORT.split("private static func exportVoiceSources(", 1)[1].split("private final class Builder", 1)[0]
         self.assertIn("entry.voiceKey.flatMap", resolver)
         self.assertIn("BearyCloudKitSync.localMediaCandidates(forKey: hash, createDirectories: false)", resolver)
         self.assertIn("supported.contains(ext)", resolver)
@@ -32,7 +32,7 @@ class MarkdownVoiceExportContract(unittest.TestCase):
         self.assertNotIn("scheduleLegacyMediaMigration", cache)
 
     def test_metadata_not_orphan_authorizes_and_missing_id_reports(self):
-        resolver = EXPORT.split("private static func exportVoiceSources(", 1)[1].split("/// 本次导出", 1)[0]
+        resolver = EXPORT.split("private static func exportVoiceSources(", 1)[1].split("private final class Builder", 1)[0]
         self.assertLess(resolver.index("guard expectsExportVoice(entry)"), resolver.index("readOnlyDirectory(forAccount:"))
         self.assertIn("if entry.voiceKey?.isEmpty == false, hash == nil { return ([], nil, true) }", resolver)
         builder = EXPORT.split("let audioDir = stagingDir.appendingPathComponent", 1)[1]
