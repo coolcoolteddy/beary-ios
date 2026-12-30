@@ -76,7 +76,7 @@ extension BearyDiaryCardCell {
             recipientRow.isHidden = true
             recipientLabel.text = nil
         } else if let weatherKey = entry.weather, !weatherKey.isEmpty {
-            if let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
+            if let weatherImage = BearyWeatherLottie.image(BearyText.weatherArtwork(weatherKey, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone), pointSize: 15) {
                 weatherImageView.image = weatherImage
                 weatherImageView.isHidden = false
                 weatherWrapLabel.isHidden = false
@@ -204,7 +204,7 @@ extension BearyDiaryCardCell {
             recipientLabel.text = nil
         }
         // 天气图标（icon_wx_<key>，取不到图时隐藏、不留空）。
-        if !isLockFoamActive, let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
+        if !isLockFoamActive, let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherImage = BearyWeatherLottie.image(BearyText.weatherArtwork(weatherKey, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone), pointSize: 15) {
             weatherImageView.image = weatherImage
             weatherImageView.isHidden = false
             weatherWrapLabel.isHidden = false

@@ -2184,11 +2184,15 @@ extension BearyPublishCenter {
 
     /// 本地-only 创建时间：写一笔日期正午（条目时区），否则现在。
     private static func localOnlyCreatedAtMs(snapshot: PublishSnapshot) -> Int {
-        if let date = snapshot.date {
+        localOnlyCreatedAtMs(date: snapshot.date, tzName: snapshot.tzName)
+    }
+
+    static func localOnlyCreatedAtMs(date: String?, tzName: String?) -> Int {
+        if let date {
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd"
             formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = BearyBeijingDay.timeZone(tzName: snapshot.tzName)
+            formatter.timeZone = BearyBeijingDay.timeZone(tzName: tzName)
             if let day = formatter.date(from: date) {
                 return Int(day.timeIntervalSince1970 * 1000) + 12 * 60 * 60 * 1000
             }
