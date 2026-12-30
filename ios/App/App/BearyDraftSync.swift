@@ -878,7 +878,7 @@ final class BearyDraftSync {
             let ext = voice.fileExtension.lowercased()
             if ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
                 .contains(ext),
-               let base = BearyPaths.appSupport {
+               let base = BearyPaths.restoredStoreRoot {
                 let url = base.appendingPathComponent(
                     "beary_voice_-1", isDirectory: true)
                     .appendingPathComponent("\(voice.voiceId).\(ext)")
@@ -906,7 +906,7 @@ final class BearyDraftSync {
                BearyCloudKitSync.isContentHash(hash),
                BearyDiaryAttachmentStore.isValidSyncId(voice.voiceId),
                let cached = BearyCloudKitSync.localMediaFileURL(forKey: hash),
-               let base = BearyPaths.appSupport {
+               let base = BearyPaths.restoredStoreRoot {
                 let ext = voice.fileExtension.lowercased()
                 if ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
                     .contains(ext) {
@@ -1145,6 +1145,7 @@ final class BearyDraftSync {
                       bypassLaunchDedupe: Bool = false,
                       deletionOwner: BearyDraftExchangeOwner? = nil,
                       onWifiBlocked: (() -> Void)? = nil) {
+        guard !BearyPaths.restoreAdmission.blocked else { onWifiBlocked?(); return }
         if let deletionOwner, deletionOwner.accountId != userId { return }
         // 同步分片（2026-12-19）：草稿接四路 transport——选路与
         // 正文同一口径（resolveRoad 一次定路），非本地路跑交换腿；
