@@ -36,7 +36,7 @@ class DraftRestore(unittest.TestCase):
 
     def test_admission_media_then_metadata(self):
         start = backup.split("static func restore(", 1)[1]
-        self.ordered(start, "captureLocalMutation()", "DispatchQueue.global", "draftTicket: draftTicket")
+        self.ordered(start, "captureLocalMutation()", "restoreQueue.async", "draftTicket: draftTicket")
         self.assertEqual(section.count("restoreDraftFiles("), 1)
         self.assertEqual(section.count("BearyDraftStore.saveAll("), 1)
         self.ordered(section, "withLocalMutation(draftTicket)", "performAdmittedAsyncMutation(ticket: draftTicket)",
@@ -64,7 +64,12 @@ class DraftRestore(unittest.TestCase):
         self.assertNotIn("BearyTranscriptStore.receiptIsCurrent(", sidecars)
         self.assertNotIn("draftReceiptVersion", backup)
         files = backup.partition("private static func restoreDraftFiles(")[2]
-        self.ordered(files, "winningDraftIds", "copyItem(at: source, to: dest)", "report.missingMedia += 1")
+        self.ordered(files, "winningDraftIds", "BearyEditorPreparedFile.prepareRestore(",
+                     "sourceCurrent(), file.isUnchanged()", "report.missingMedia += 1")
+        self.assertNotIn("removeItem(at: dest)", files)
+        self.ordered(section, "journal.media = files", "BearyDraftStore.saveAll(",
+                     "journal.begin(index, current: { source.isCurrent() && isCurrent() })",
+                     "files.allSatisfy({ $0.restoreIntact })", "index.installRestore(")
 
 
 if __name__ == "__main__":

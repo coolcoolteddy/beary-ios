@@ -735,7 +735,9 @@ struct BearyDeviceOnlyConverter {
     /// 进内容缓存后改引用。逐项独立成败：补上的改哈希引用，补不上的
     /// 原样保留服务器 key 进 pendingKeys 待重试——已补项不因一项失败
     /// 被回滚，重试也不重复下载已补项。
-    static func convert(entry: Entry, markDeviceOnly: Bool = true, completion: @escaping (Result<Outcome, Failure>) -> Void) {
+    static func convert(entry: Entry, markDeviceOnly: Bool = true,
+                        historical: BearyCloudKitSync.HistoricalMediaScope? = nil,
+                        completion: @escaping (Result<Outcome, Failure>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             var converted = entry
             var keysToDelete: [String] = []
@@ -749,7 +751,7 @@ struct BearyDeviceOnlyConverter {
                     newImages.append(key)
                     continue
                 }
-                guard let hash = Self.localImageHash(for: key) else {
+                guard let hash = Self.localImageHash(for: key, historical: historical) else {
                     oldToNewImageKey[key] = key
                     newImages.append(key)
                     pendingKeys.append(key)
@@ -771,7 +773,7 @@ struct BearyDeviceOnlyConverter {
             var newLive: [String: String] = [:]
             for (imageKey, liveKey) in entry.liveVideos ?? [:] {
                 guard let newImageKey = oldToNewImageKey[imageKey] else { continue }
-                guard let liveHash = Self.localLiveHash(for: liveKey) else {
+                guard let liveHash = Self.localLiveHash(for: liveKey, historical: historical) else {
                     newLive[newImageKey] = liveKey
                     pendingKeys.append(liveKey)
                     continue
@@ -784,7 +786,7 @@ struct BearyDeviceOnlyConverter {
             }
             converted.liveVideos = newLive.nilIfEmpty
             if let videoKey = entry.videoKey, !videoKey.isEmpty {
-                if let videoHash = Self.localVideoHash(entry: entry) {
+                if let videoHash = Self.localVideoHash(entry: entry, historical: historical) {
                     converted.videoKey = videoHash
                     converted.videoUrl = nil
                     if videoHash != videoKey {
@@ -796,7 +798,7 @@ struct BearyDeviceOnlyConverter {
                 }
                 // 封面与视频本体独立成败，取不到进待补、联网后重试。
                 if let posterKey = entry.videoPosterKey, !posterKey.isEmpty {
-                    if let posterHash = Self.localImageHash(for: posterKey) {
+                    if let posterHash = Self.localImageHash(for: posterKey, historical: historical) {
                         converted.videoPosterKey = posterHash
                         converted.videoPosterUrl = nil
                         if posterHash != posterKey {
@@ -814,8 +816,30 @@ struct BearyDeviceOnlyConverter {
         }
     }
 
+    private static let historicalSession = BearyPrivateImageSession.makeSession(maxConnectionsPerHost: 6)
+
+    private static func historicalHash(_ key: String, image: Bool,
+                                       scope: BearyCloudKitSync.HistoricalMediaScope) -> String? {
+        guard scope.current() else { return nil }
+        if BearyCloudKitSync.isContentHash(key) {
+            return BearyCloudKitSync.editorLocalMediaURL(forKey: key, clearTicket: scope.ticket) == nil ? nil : key
+        }
+        guard let url = image ? BearyImageURLs.imageURL(key: key, thumb: false) : BearyImageURLs.liveVideoURL(liveKey: key),
+              let data = scope.fetch({ () -> Data? in
+                  if image, let cached = BearyImageLoader.shared.historicalImageBytes(url: url, accountId: scope.accountId) {
+                      return cached
+                  }
+                  guard scope.current() else { return nil }
+                  return downloadData(from: url, historical: scope, image: image)
+              }) else { return nil }
+        let hash = BearyCloudKitSync.cacheMediaData(data, historical: scope)
+        guard scope.current(), BearyCloudKitSync.editorLocalMediaURL(forKey: hash, clearTicket: scope.ticket) != nil else { return nil }
+        return hash
+    }
+
     /// 图片 key → 本地内容哈希：已是哈希且字节在缓存即原样；否则下载后进缓存。
-    private static func localImageHash(for key: String) -> String? {
+    private static func localImageHash(for key: String, historical: BearyCloudKitSync.HistoricalMediaScope?) -> String? {
+        if let historical { return historicalHash(key, image: true, scope: historical) }
         if BearyCloudKitSync.isContentHash(key),
            BearyCloudKitSync.localMediaFileURL(forKey: key) != nil {
             return key
@@ -828,7 +852,8 @@ struct BearyDeviceOnlyConverter {
     }
 
     /// 实况视频 key → 本地内容哈希（≤10MB，全量进内存无妨）。
-    private static func localLiveHash(for liveKey: String) -> String? {
+    private static func localLiveHash(for liveKey: String, historical: BearyCloudKitSync.HistoricalMediaScope?) -> String? {
+        if let historical { return historicalHash(liveKey, image: false, scope: historical) }
         if BearyCloudKitSync.isContentHash(liveKey),
            BearyCloudKitSync.localMediaFileURL(forKey: liveKey) != nil {
             return liveKey
@@ -840,8 +865,21 @@ struct BearyDeviceOnlyConverter {
     }
 
     /// 视频日记 key → 本地内容哈希：签名链接下载到临时文件、流式进缓存。
-    private static func localVideoHash(entry: Entry) -> String? {
+    private static func localVideoHash(entry: Entry, historical: BearyCloudKitSync.HistoricalMediaScope?) -> String? {
         guard let videoKey = entry.videoKey, !videoKey.isEmpty else { return nil }
+        if let historical {
+            guard historical.current() else { return nil }
+            if BearyCloudKitSync.isContentHash(videoKey) {
+                return BearyCloudKitSync.editorLocalMediaURL(forKey: videoKey, clearTicket: historical.ticket) == nil ? nil : videoKey
+            }
+            guard let raw = entry.videoUrl, let url = URL(string: raw),
+                  let temp = historical.fetch({ downloadToTempFile(from: url, historical: historical) },
+                                              discard: { try? FileManager.default.removeItem(at: $0) }) else { return nil }
+            defer { try? FileManager.default.removeItem(at: temp) }
+            guard let size = fileSize(of: temp), historical.current() else { return nil }
+            return try? BearyCloudKitSync.cacheMediaFile(at: temp, totalBytes: size, progress: nil,
+                isCancelled: { !historical.current() }, historical: historical)
+        }
         if BearyCloudKitSync.isContentHash(videoKey),
            BearyCloudKitSync.localMediaFileURL(forKey: videoKey) != nil {
             return videoKey
@@ -867,15 +905,22 @@ struct BearyDeviceOnlyConverter {
     }
 
     /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，60 秒超时）。
-    private static func downloadData(from url: URL) -> Data? {
+    private static func downloadData(from url: URL, historical: BearyCloudKitSync.HistoricalMediaScope? = nil, image: Bool = false) -> Data? {
         let box = BearySemaphoreBox<Data>()
         let sem = DispatchSemaphore(value: 0)
-        let task = URLSession.shared.dataTask(with: url) { data, response, _ in
-            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+        let session = historical == nil ? URLSession.shared : historicalSession
+        let task = session.dataTask(with: url) { data, response, error in
+            defer { sem.signal() }
+            if let historical {
+                guard historical.current(), error == nil, let data, !data.isEmpty,
+                      let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                      !image || (http.mimeType?.hasPrefix("image/") == true && BearyImageLoader.isDecodableImageData(data)) else { return }
+                box.complete(data)
+            } else if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
                 box.complete(data)
             }
-            sem.signal()
         }
+        guard historical?.current() != false else { task.cancel(); return nil }
         task.resume()
         if sem.wait(timeout: .now() + 60) == .timedOut {
             task.cancel()
@@ -884,23 +929,29 @@ struct BearyDeviceOnlyConverter {
     }
 
     /// URLSession 下载到临时文件（视频日记可达 100MB，不进内存）。
-    private static func downloadToTempFile(from url: URL) -> URL? {
+    private static func downloadToTempFile(from url: URL, historical: BearyCloudKitSync.HistoricalMediaScope? = nil) -> URL? {
         let tempURL = BearyPaths.temporary.appendingPathComponent("beary-deviceonly-\(UUID().uuidString).tmp")
         let box = BearySemaphoreBox<URL>()
         let sem = DispatchSemaphore(value: 0)
-        let task = URLSession.shared.downloadTask(with: url) { location, response, _ in
+        let session = historical == nil ? URLSession.shared : historicalSession
+        let task = session.downloadTask(with: url) { location, response, error in
             defer { sem.signal() }
-            guard let location = location,
+            guard historical == nil || (historical?.current() == true && error == nil), let location = location,
                   let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
             // move 失败不报成功（14 L2）：此前 tempURL 不存在
             // 也赋值，调用方拿坏路径当下载完成。
             do {
-                try FileManager.default.moveItem(at: location, to: tempURL)
-                box.complete(tempURL)
+                if let historical {
+                    guard historical.install(staged: location, destination: tempURL) else { return }
+                } else {
+                    try FileManager.default.moveItem(at: location, to: tempURL)
+                }
+                if !box.complete(tempURL) { try? FileManager.default.removeItem(at: tempURL) }
             } catch {
                 box.complete(nil)
             }
         }
+        guard historical?.current() != false else { task.cancel(); return nil }
         task.resume()
         if sem.wait(timeout: .now() + 300) == .timedOut {
             task.cancel()
@@ -1170,18 +1221,38 @@ enum BearyHistoricalMediaMigration {
     static func run(accountId: Int) {
         // 登录账号与游客本地桶（-1）都扫；其余负数不是真桶。
         guard accountId > 0 || accountId == BearyEntrySyncStore.localBucketAccountId else { return }
-        queue.async { sweep(accountId: accountId) }
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        let session = SessionManager.shared
+        let generation = session.currentSessionGeneration
+        let retirement = BearyEntrySyncStore.RowSnapshot.exportRetirement
+        let epoch = accountId > 0 ? session.currentAuthEpoch : 0
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        queue.async {
+            func authorized() -> Bool {
+                guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                      BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge else { return false }
+                return accountId < 0 || (BearyEntrySyncStore.RowSnapshot.exportRetirement == retirement &&
+                    session.currentSessionGeneration == generation &&
+                    session.isCurrentAuthSession(accountId: accountId, epoch: epoch) &&
+                    session.identityResolved && !session.authUnknown && !session.cloudSessionExpired)
+            }
+            guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge else { return }
+            sweep(accountId: accountId, ticket: ticket, authorized: authorized)
+        }
     }
 
     /// 先把旧 Caches／保全区字节校验迁入持久目录（迁好才清旧、
     /// 失败留原地双读），再扫持久目录哈希文件尺寸，返回
     /// hash -> [宽, 高]（读不出尺寸的跳过，如视频字节）。
-    private static func preserveAndScanMediaCache() -> [String: [Int]] {
-        _ = BearyCloudKitSync.migrateLegacyMedia()
+    private static func preserveAndScanMediaCache(authorized: () -> Bool) -> [String: [Int]] {
+        _ = BearyCloudKitSync.migrateLegacyMedia(shouldContinue: authorized)
+        guard authorized() else { return [:] }
         let mediaDir = BearyCloudKitSync.mediaCacheDirectory()
         let names = FileManager.default.fileNames(in: mediaDir)
         var dims: [String: [Int]] = [:]
         for name in names where BearyCloudKitSync.isContentHash(name) {
+            guard authorized() else { return [:] }
             let source = mediaDir.appendingPathComponent(name)
             guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
                   let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
@@ -1206,7 +1277,8 @@ enum BearyHistoricalMediaMigration {
         return false
     }
 
-    private static func sweep(accountId: Int) {
+    private static func sweep(accountId: Int, ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                              authorized: @escaping () -> Bool) {
         lock.lock()
         guard !running else { lock.unlock(); return }
         running = true
@@ -1225,24 +1297,32 @@ enum BearyHistoricalMediaMigration {
         var recoveredCount = 0
         let recoverSem = DispatchSemaphore(value: 0)
         sync.runDiskWrite(accountId: accountId) {
-            recoveredCount = BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: accountId)
+            defer { recoverSem.signal() }
+            guard authorized() else { return }
+            recoveredCount = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: accountId, authorized: authorized)
+            } ?? 0
             if recoveredCount > 0 { sync.diaryWriteSequence += 1 }
-            recoverSem.signal()
         }
         guard recoverSem.wait(timeout: .now() + 60) == .success else { return }
         // 孤儿字节保全＋找回（142 旧图仍全失败）：.bak 引用也已被
         // 盖掉时只剩缓存孤儿字节与条目 imgDims。先把缓存哈希文件
         // 复制到非 Caches 保全区（防系统回收真丢），再按尺寸全局
         // 唯一解挂回（口径见 rescueOrphanHashMedia，撞尺寸不挂）。
-        let cacheHashDims = preserveAndScanMediaCache()
+        guard authorized(), let cacheHashDims = BearyLocalClearDurableState.withLocalMutation(ticket, {
+            preserveAndScanMediaCache(authorized: authorized)
+        }), authorized() else { return }
         if !cacheHashDims.isEmpty {
             var rescue: (reattached: Int, broken: Int, orphans: Int) = (0, 0, 0)
             let rescueSem = DispatchSemaphore(value: 0)
             sync.runDiskWrite(accountId: accountId) {
-                rescue = BearyEntrySyncStore.rescueOrphanHashMedia(
-                    accountId: accountId, cacheHashDims: cacheHashDims)
+                defer { rescueSem.signal() }
+                guard authorized() else { return }
+                rescue = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                    BearyEntrySyncStore.rescueOrphanHashMedia(
+                        accountId: accountId, cacheHashDims: cacheHashDims, authorized: authorized)
+                } ?? (0, 0, 0)
                 if rescue.reattached > 0 { sync.diaryWriteSequence += 1 }
-                rescueSem.signal()
             }
             guard rescueSem.wait(timeout: .now() + 60) == .success else { return }
             recoveredCount += rescue.reattached
@@ -1265,55 +1345,60 @@ enum BearyHistoricalMediaMigration {
         }
         // 用可读快照不用全量完整性口径：待同步篇使总数与标记对不上时
         // loadAllEntries 恒 nil，迁移会永远扫不到历史篇。
-        guard let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) else { return }
-        var batch: [Entry] = []
-        for entry in entries where needsMigration(entry) {
-            guard let entryId = entry.id else { continue }
-            let attemptKey = "\(accountId)|\(entryId)"
-            lock.lock()
-            let seen = attempted.contains(attemptKey)
-            if !seen { attempted.insert(attemptKey) }
-            lock.unlock()
-            if seen { continue }
-            batch.append(entry)
-            if batch.count >= maxEntriesPerRound { break }
-        }
+        guard authorized(), var source = BearyEntrySyncStore.RowSnapshot.capture(),
+              let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId),
+              source.current() else { return }
+        let historical = BearyCloudKitSync.HistoricalMediaScope(accountId: accountId, ticket: ticket, authorized: authorized)
         var convertedAny = recoveredCount > 0
-        for entry in batch {
-            guard entry.id != nil else { continue }
-            let outcomeBox = BearySemaphoreBox<BearyDeviceOnlyConverter.Outcome>()
+        var attempts = 0
+        for entry in entries where needsMigration(entry) {
+            guard attempts < maxEntriesPerRound, authorized(), source.current() else { break }
+            guard let entryId = entry.id, !entryId.isEmpty, entry.authorId == accountId,
+                  entry.isContentExposable, entry.isLocked != true else { continue }
+            let attemptKey = "\(accountId)|\(entryId)"
+            guard attempted.insert(attemptKey).inserted else { continue }
+            attempts += 1
+            let mappingBox = BearySemaphoreBox<[String: String]>()
             let sem = DispatchSemaphore(value: 0)
-            BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false) { result in
-                if case .success(let value) = result { outcomeBox.complete(value) }
+            BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false, historical: historical) { result in
+                if case .success(let value) = result { mappingBox.complete(value.replacements) }
+                else { mappingBox.complete(nil) }
                 sem.signal()
             }
-            _ = sem.wait(timeout: .now() + 300)
-            guard let outcome = outcomeBox.sealAndTake(),
-                  !outcome.replacements.isEmpty else { continue }
-            var converted = outcome.entry
-            converted.updatedAt = Date.nowMs
-            // 本地独有保护：转换版只在本机与 iCloud／局域网／WebDAV
-            // 路上存在，服务端还是旧 key 版——置 localOrigin 后同步
-            // 收尾不把它当已删清掉、mergeDayPage 的 LWW 不被旧版
-            // 盖回；哈希版推到对端并拉回同版时标记自动清除。
-            converted.localOrigin = true
-            let upsertedBox = BearySemaphoreBox<Bool>()
-            let writeSem = DispatchSemaphore(value: 0)
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                upsertedBox.complete(
-                    BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: converted))
-                writeSem.signal()
+            // Do not inspect a late callback's result on timeout.
+            let waited = sem.wait(timeout: .now() + 300)
+            let mapping = mappingBox.sealAndTake()
+            guard waited == .success, let replacements = mapping, !replacements.isEmpty else { continue }
+            // Hash large files off the diary writer. Never publish a failed conversion.
+            guard authorized(), source.current(), Set(replacements.values).allSatisfy({ hash in
+                guard let url = BearyCloudKitSync.editorLocalMediaURL(forKey: hash, clearTicket: ticket) else { return false }
+                return BearyCloudKitSync.verifyMediaFile(at: url, expectedHash: hash)
+            }) else {
+                attempted.remove(attemptKey)
+                continue
             }
-            // runDiaryDiskWrite 代际不符时 work 不执行，带超时防扫一遍卡死。
-            // 超时封盒后迟到的落盘结果丢弃，不误判已落盘去 kick 同步。
-            _ = writeSem.wait(timeout: .now() + 60)
-            guard upsertedBox.sealAndTake() == true else { continue }
+            let expected = source
+            var receipt: BearyEntrySyncStore.RowReceipt?
+            let installed = sync.runDiaryDiskWriteSync(accountId: accountId) {
+                guard authorized(), expected.current() else { return false }
+                return BearyLocalClearDurableState.withLocalMutation(ticket) {
+                    receipt = BearyEntrySyncStore.commitHistoricalMedia(
+                        accountId: accountId, original: entry, replacements: replacements,
+                        source: expected, authorized: authorized)
+                    return receipt != nil
+                } ?? false
+            }
+            guard installed, let receipt else {
+                attempted.remove(attemptKey)
+                continue
+            }
+            // Advance only through our own verified publication, never a concurrent writer.
+            source = .init(publication: receipt.publication, trash: expected.trash, tombstones: expected.tombstones)
             convertedAny = true
-            // 止血：不删服务端副本（outcome.keysToDelete 不再使用）。
-            // 转换只落本地，服务端旧副本留作兜底——见本枚举头注释。
         }
         if convertedAny {
             DispatchQueue.main.async {
+                guard authorized() else { return }
                 BearyEntrySync.shared.kickForCurrentUser()
             }
         }

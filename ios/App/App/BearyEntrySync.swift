@@ -253,6 +253,9 @@ final class BearyEntrySync {
     /// 本轮有日记／回收站腿真跑过的账号：上次同步时间与同步日志
     /// 只认这类轮次的收尾跳变，设置等单腿轮次不冒充整轮同步。
     var diaryTrashRoundAccounts: Set<Int> = []
+    // Sync queue only. Registered legs retain their existing watchdog and run ID.
+    var pendingLANTrash: [Int: () -> Void] = [:]
+    var pendingLANExports: [Int: [(leg: BearySyncLeg, runId: Int, start: (Bool) -> Void)]] = [:]
     /// 手动同步（force）轮次的账号（只在同步串行队列上读写）：
     /// 手动轮次同步条照常显正在同步，不走 iCloud 无变化抑制。
     var manualSyncAccounts: Set<Int> = []
@@ -415,6 +418,8 @@ final class BearyEntrySync {
     /// Test seam: when set, the next kick uses this transport for both legs
     /// instead of resolving a road (loopback tests inject the harness
     /// client here). Production never sets it. Tests clear it in tearDown.
+    // Queue-confined observation only. Real timers always run.
+    var testWatchdogScheduled: ((String, TimeInterval) -> Void)?
     var testTransportOverride: BearySyncTransport?
 
     /// The background task attached to a user-tapped manual LAN sync
@@ -480,6 +485,7 @@ final class BearyEntrySync {
         /// 退出清理代次（kick 时捕获）：回调/收尾执行时复核——快照已在退出时
         /// 被清掉时，本轮回包不得再写盘重建，丢弃旧任务。
         var purgeGeneration = 0
+        var committedLANRows = false
 
         init(accountId: Int, identity: BearySyncTaskIdentity, transportKind: BearySyncTransportKind, transport: BearySyncTransport?) {
             self.accountId = accountId
@@ -519,6 +525,7 @@ final class BearyEntrySync {
         var seenIds: Set<String> = []
         /// 退出清理代次（kick 时捕获，同日记腿）。
         var purgeGeneration = 0
+        var committedLANRows = false
 
         init(accountId: Int, identity: BearySyncTaskIdentity, transportKind: BearySyncTransportKind, transport: BearySyncTransport?) {
             self.accountId = accountId
@@ -558,9 +565,41 @@ final class BearyEntrySync {
 
     init() {}
 
-    /// The beginBackgroundTask id from the fallback path (.invalid = none).
-    /// Main thread only.
-    var manualFallbackTaskId: UIBackgroundTaskIdentifier = .invalid
+    // Only the sync queue changes the binding. UIKit and the end closure
+    // stay on main. Object identity survives reuse of a system task ID.
+    var manualFallback: ManualFallback?
+
+    final class ManualFallback {
+        let accountId: Int
+        let epoch: Int
+        let purge: Int
+        private var end: (() -> Void)?
+        private var finished = false
+        var expiredOnSyncQueue = false // Access only on the sync queue.
+
+        init(accountId: Int, epoch: Int, purge: Int) {
+            self.accountId = accountId
+            self.epoch = epoch
+            self.purge = purge
+        }
+
+        func install(_ release: () -> (() -> Void)?) -> Bool {
+            dispatchPrecondition(condition: .onQueue(.main))
+            guard let action = release() else { return false }
+            if finished { action(); return false }
+            end = action
+            return true
+        }
+
+        func finish() {
+            dispatchPrecondition(condition: .onQueue(.main))
+            guard !finished else { return }
+            finished = true
+            let action = end
+            end = nil
+            action?()
+        }
+    }
 
     /// Last combined state as computed on the sync queue (publishCombinedSyncState).
     /// Lets the BG launch handler report the true outcome when it fires

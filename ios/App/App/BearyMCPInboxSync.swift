@@ -23,6 +23,22 @@ import UIKit
 // 时间线照旧读服务器列表——App 支可先合，服务端部署须 Li 点头。
 // 失败静默下次 kick 重试（登录／切号／回前台），不弹 toast。
 
+/// MCP 全部 UserDefaults 持久键前缀的唯一登记处（2026-12-30
+/// 专家 A 组）：三本账都含日记衍生标识，清本机与注销都必须
+/// 全清。新增 MCP 持久键先在此登记、键构造只许拼这里的前缀，
+/// 两处清除都遍历 allPrefixes 自动跟上，不靠人记清单；
+/// scripts/test-expert-a-sync-privacy-contract.py 钉住
+/// 「源码里每个 beary.mcp. 字面量都在登记内」。
+enum BearyMCPPersistentKeys {
+    static let executedPrefix = "beary.mcp.executed."
+    static let inboxDeadLettersPrefix = "beary.mcp.inboxDeadLetters."
+    // Legacy cleanup only. No failed landing may be acknowledged through this counter.
+    static let inboxLandFailuresPrefix = "beary.mcp.inboxLandFailures."
+    static let allPrefixes = [
+        executedPrefix, inboxDeadLettersPrefix, inboxLandFailuresPrefix,
+    ]
+}
+
 /// One immutable origin per kick. Never adopt the foreground account or a
 /// later SDK login to finish old work. The server may grant Plus independently.
 private final class BearyMCPExecutionGate {
@@ -102,6 +118,13 @@ private final class BearyMCPExecutionGate {
         return true
     }
 
+    // A short writer-side check; no bookmark/token/network operation while
+    // the physical writer or book lock is held.
+    var inboxWriteStillAdmitted: Bool {
+        stillAdmitted && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch &&
+            BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
+    }
+
     // Only outside the bookmark lock. The ledger also uses this lifetime,
     // independently of permission to send a result.
     var storageIsCurrent: Bool {
@@ -120,6 +143,45 @@ private final class BearyMCPExecutionGate {
         BearyAPI.MCPRequestAuthorization(epoch: owner.epoch) {
             guard admitted() else { return nil }
             return self.validatedToken()
+        }
+    }
+
+    func submitResult(preparedToken: String, proof: BearyMCPCommandExecutor.ResultProof,
+                      resume: () -> Void) -> Bool {
+        guard validatedToken() == preparedToken, accountId == proof.accountId else { return false }
+        return proof.submit { self.submitAuthorized(resume) }
+    }
+
+    // Request and explicit credential are already staged. Revalidate them
+    // outside locks, then admit only the actual synchronous task.resume.
+    // All inverted-order authority acquisitions are try-only.
+    func submitInboxAck(preparedToken: String, receipt: BearyEntrySyncStore.MCPInboxReceipt,
+                        bookReceipt: BearyDiaryBookStore.InboxAssignmentProof,
+                        resume: () -> Void) -> Bool {
+        guard validatedToken() == preparedToken, receipt.current(), bookReceipt.isCurrent else { return false }
+        return receipt.submitIfCurrent {
+            bookReceipt.submitIfCurrent {
+                submitAuthorized(resume)
+            }
+        }
+    }
+
+    private func submitAuthorized(_ resume: () -> Void) -> Bool {
+        SessionManager.shared.submitIfCurrentMCPRevision(sessionRevision, accountId: accountId) {
+            guard cancellationLock.try() else { return false }
+            defer { cancellationLock.unlock() }
+            guard !cancelled else { return false }
+            return BearyMCPCommandSync.submitIfDeletionCurrent(accountId: accountId, expected: deletion) {
+                if source.store == nil {
+                    guard source.permits(at: Date()) else { return false }
+                    resume()
+                    return true
+                }
+                return BearyRevenueCat.shared.submitIfCurrentMCPGrant(source) {
+                    resume()
+                    return true
+                }
+            }
         }
     }
 
@@ -266,6 +328,7 @@ final class BearyMCPInboxSync {
         }
         BearyAPI.shared.mcpInboxList(limit: 50, authorization: origin.authorization()) { [weak self] result in
             guard let self = self else { return }
+            self.queue.async {
             switch result {
             case .failure(let error):
                 // 服务端未部署（404）／离线：静默，不置退役标记。
@@ -284,11 +347,12 @@ final class BearyMCPInboxSync {
                 }
                 let landed = self.land(entries, origin: origin)
                 let landedIds = landed.ackIds
+                let hasFailedLanding = landedIds.count + landed.deadSkipped != entries.count
                 guard !landedIds.isEmpty else {
                     if landed.deadSkipped == entries.count {
                         // 整页都是已记死信的毒丸（无 id 不可 ACK）：
                         // 跳过本页接存量扫入，不再堵死队列。
-                        self.sweepLegacyIfNeeded(origin: origin, landedAny: landedAny)
+                        self.sweepLegacyIfNeeded(origin: origin, landedAny: landedAny, mayRetire: false)
                     } else {
                         // 整页落盘失败：不 ACK、不死循环，下轮 kick 重试。
                         self.finish(origin: origin, landedAny: landedAny)
@@ -301,17 +365,28 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: true)
                     return
                 }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization()) { [weak self] ackResult in
+                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: {
+                    landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true
+                }), submit: { token, resume in
+                    guard let row = landed.receipt, let book = landed.bookReceipt else { return false }
+                    return origin.submitInboxAck(preparedToken: token, receipt: row, bookReceipt: book, resume: resume)
+                }) { [weak self] ackResult in
                     guard let self = self else { return }
                     switch ackResult {
                     case .failure(let error):
                         BearyLog.debug(tag: "BearyMCPInboxSync", "inbox ack failed error=%@", error.localizedDescription)
                         self.finish(origin: origin, landedAny: true)
                     case .success:
-                        // 继续拉下一页，直到队列空。
-                        self.drainInbox(origin: origin, landedAny: true)
+                        // 本轮只确认已落盘项。有未完成的有效项则等下次 kick，
+                        // 不因同一条写盘失败连续拉取，也不删服务端原件。
+                        if hasFailedLanding {
+                            self.finish(origin: origin, landedAny: true)
+                        } else {
+                            self.drainInbox(origin: origin, landedAny: true)
+                        }
                     }
                 }
+            }
             }
         }
     }
@@ -319,17 +394,20 @@ final class BearyMCPInboxSync {
     /// 逐篇落本地，返回可 ACK 的 id 与死信跳过数（专家 G 组
     /// 28 MCP 毒丸隔离）：落盘成功才 ACK；无 id／不可落项记
     /// 本地死信指纹跳过——无 id 的服务端无从 ACK，靠指纹让
-    /// drain／sweep 不再被同一页堵死；有 id 的连续落盘失败
-    /// 满 3 次记死信并 ACK 跳过，服务端删项。瞬时失败（未满
-    /// 3 次）不 ACK，下轮 kick 重试。
+    /// drain／sweep 不再被同一页堵死。有 id 的项不论失败次数，
+    /// 未取得完整落盘证明都不能 ACK；旧版本的 id: 死信也不作
+    /// 已落盘的凭据，下轮 kick 重新尝试。
     /// MCP create 的 date／book_name／location_name 在此认：
     /// date 改 createdAt 到指定日（保留原时刻，北京日界）、
     /// location_name 已在 Entry 里直解随篇落盘、book 按 id／名
     /// 找本机日记本指派（无此本落未分类，不新建本）。
     private func land(_ items: [MCPInboxItem], origin: BearyMCPExecutionGate)
-        -> (ackIds: [String], deadSkipped: Int) {
+        -> (ackIds: [String], deadSkipped: Int, receipt: BearyEntrySyncStore.MCPInboxReceipt?, bookReceipt: BearyDiaryBookStore.InboxAssignmentProof?) {
         var ackIds: [String] = []
+        var assignmentRequests = [BearyDiaryBookStore.InboxAssignmentRequest]()
         var deadSkipped = 0
+        let duplicates = Set(Dictionary(grouping: items.compactMap { $0.entry.id }.filter { !$0.isEmpty },
+                                        by: { $0 }).filter { $0.value.count > 1 }.keys)
         for item in items {
             var entry = item.entry
             guard let entryId = entry.id, !entryId.isEmpty else {
@@ -338,11 +416,7 @@ final class BearyMCPInboxSync {
                 deadSkipped += 1
                 continue
             }
-            if Self.isDeadLettered(accountId: origin.accountId, fingerprint: "id:\(entryId)") {
-                ackIds.append(entryId)
-                deadSkipped += 1
-                continue
-            }
+            guard !duplicates.contains(entryId) else { continue }
             // N106/N108/N110/N111：MCP 落篇边界归一（标签/天气/气温/空图 key）。
             entry.tags = entry.tags?.normalizedTags
             if !BearyText.isValidWeatherKey(entry.weather) { entry.weather = nil }
@@ -354,39 +428,42 @@ final class BearyMCPInboxSync {
                 if entry.publishAt != nil { entry.publishAt = moved }
             }
             guard origin.canRun() else { break }
-            let complete = BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
-                guard origin.canRun() else { return false }
-                return BearyCommitCompletion.run(primary: {
-                    origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: origin.accountId, entry: entry)
-                }, sidecars: [{
-                    origin.canRun() && BearyDiaryBookStore.completeInboxAssignment(accountId: origin.accountId,
-                        entryId: entryId, bookId: item.bookId, bookName: item.bookName)
-                }])
+            let complete = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: origin.accountId) {
+                // Use the same serialized diary writer as MCP update and normal edits.
+                BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
+                    guard origin.canRun() else { return false }
+                    return BearyCommitCompletion.run(primary: {
+                        origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(
+                            accountId: origin.accountId, entry: entry, requirePrimaryReceipt: true,
+                            inboxAuthorized: { origin.inboxWriteStillAdmitted })
+                    }, sidecars: [{
+                        origin.canRun() && BearyDiaryBookStore.completeInboxAssignment(accountId: origin.accountId,
+                            entryId: entryId, bookId: item.bookId, bookName: item.bookName,
+                            ownerIsCurrent: { origin.inboxWriteStillAdmitted })
+                    }])
+                } ?? false
             }
             guard origin.canRun() else { break }
             if complete == true {
                 ackIds.append(entryId)
-                Self.clearLandFailures(accountId: origin.accountId, entryId: entryId)
-            } else if Self.noteLandFailure(accountId: origin.accountId, entryId: entryId) >= 3 {
-                // 连续 3 次落盘失败按永久失败隔离：记死信＋ACK
-                // 跳过，不让一条坏项堵死整队与存量扫入。
-                Self.recordDeadLetter(accountId: origin.accountId, fingerprint: "id:\(entryId)")
-                Self.clearLandFailures(accountId: origin.accountId, entryId: entryId)
-                ackIds.append(entryId)
-                deadSkipped += 1
+                assignmentRequests.append(.init(entryId: entryId, bookId: item.bookId, bookName: item.bookName))
             }
         }
-        return (ackIds, deadSkipped)
+        guard !ackIds.isEmpty, Set(ackIds).count == ackIds.count else { return ([], deadSkipped, nil, nil) }
+        guard origin.canRun(), let receipt = BearyEntrySyncStore.mcpInboxReceipt(
+            accountId: origin.accountId, ids: Set(ackIds)),
+              let bookReceipt = BearyDiaryBookStore.confirmInboxAssignments(accountId: origin.accountId, requests: assignmentRequests,
+                  ownerIsCurrent: { origin.inboxWriteStillAdmitted }),
+              receipt.current(), bookReceipt.isCurrent, origin.canRun() else {
+            return ([], deadSkipped, nil, nil)
+        }
+        return (ackIds, deadSkipped, receipt, bookReceipt)
     }
 
     // MARK: - 收件箱死信（毒丸隔离账本）
 
     private static func deadLetterKey(accountId: Int) -> String {
-        "beary.mcp.inboxDeadLetters.\(accountId)"
-    }
-
-    private static func landFailureKey(accountId: Int) -> String {
-        "beary.mcp.inboxLandFailures.\(accountId)"
+        BearyMCPPersistentKeys.inboxDeadLettersPrefix + "\(accountId)"
     }
 
     /// 无 id 项的指纹：整篇编码哈希，只存哈希不存正文。
@@ -395,11 +472,6 @@ final class BearyMCPInboxSync {
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(entry) else { return "unencodable" }
         return "fp:" + BearyCrypto.sha256Hex(data)
-    }
-
-    private static func isDeadLettered(accountId: Int, fingerprint: String) -> Bool {
-        (UserDefaults.standard.array(forKey: deadLetterKey(accountId: accountId)) as? [String] ?? [])
-            .contains(fingerprint)
     }
 
     private static func recordDeadLetter(accountId: Int, fingerprint: String) {
@@ -411,41 +483,29 @@ final class BearyMCPInboxSync {
         UserDefaults.standard.set(letters, forKey: deadLetterKey(accountId: accountId))
     }
 
-    private static func noteLandFailure(accountId: Int, entryId: String) -> Int {
-        var failures = UserDefaults.standard.dictionary(forKey: landFailureKey(accountId: accountId)) as? [String: Int] ?? [:]
-        let count = (failures[entryId] ?? 0) + 1
-        failures[entryId] = count
-        UserDefaults.standard.set(failures, forKey: landFailureKey(accountId: accountId))
-        return count
-    }
-
-    private static func clearLandFailures(accountId: Int, entryId: String) {
-        var failures = UserDefaults.standard.dictionary(forKey: landFailureKey(accountId: accountId)) as? [String: Int] ?? [:]
-        guard failures.removeValue(forKey: entryId) != nil else { return }
-        UserDefaults.standard.set(failures, forKey: landFailureKey(accountId: accountId))
-    }
-
     // MARK: - 存量扫入与退役
 
     /// 未退役账号：分页读服务器时间线列表逐篇落本地＋ACK，扫完置
     /// 退役标记。任一页失败即停（不置标记），下轮从头重扫（seed 与
     /// ACK 均幂等，已 ACK 的篇服务端已立刻删、不再进队列也不在
     /// 列表里，重扫落盘是空操作）。
-    private func sweepLegacyIfNeeded(origin: BearyMCPExecutionGate, landedAny: Bool) {
+    private func sweepLegacyIfNeeded(origin: BearyMCPExecutionGate, landedAny: Bool, mayRetire: Bool = true) {
         guard !Self.isServerListRetired(userId: origin.accountId) else {
             finish(origin: origin, landedAny: landedAny)
             return
         }
-        sweepLegacyPage(origin: origin, before: nil, beforeId: nil, landedAny: landedAny)
+        sweepLegacyPage(origin: origin, before: nil, beforeId: nil, landedAny: landedAny, mayRetire: mayRetire)
     }
 
-    private func sweepLegacyPage(origin: BearyMCPExecutionGate, before: Int?, beforeId: String?, landedAny: Bool) {
+    private func sweepLegacyPage(origin: BearyMCPExecutionGate, before: Int?, beforeId: String?,
+                                 landedAny: Bool, mayRetire: Bool) {
         guard origin.canRun() else {
             finish(origin: origin, landedAny: landedAny)
             return
         }
         BearyAPI.shared.mcpLegacyPage(before: before, beforeId: beforeId, authorization: origin.authorization()) { [weak self] result in
             guard let self = self else { return }
+            self.queue.async {
             switch result {
             case .failure(let error):
                 BearyLog.debug(tag: "BearyMCPInboxSync", "legacy sweep failed error=%@", error.localizedDescription)
@@ -455,9 +515,14 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: landedAny)
                     return
                 }
-                let entries = list.entries ?? []
+                guard let entries = list.entries else {
+                    self.finish(origin: origin, landedAny: landedAny)
+                    return
+                }
                 let landed = self.land(entries.map { MCPInboxItem(entry: $0) }, origin: origin)
                 let landedIds = landed.ackIds
+                let hasFailedLanding = landedIds.count + landed.deadSkipped != entries.count
+                let pageMayRetire = mayRetire && landed.deadSkipped == 0
                 let isLastPage = entries.count < 50
                 let nextBefore = entries.last?.createdAt
                 let nextBeforeId = entries.last?.id
@@ -467,7 +532,15 @@ final class BearyMCPInboxSync {
                         self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
                         return
                     }
-                    if isLastPage || nextBefore == nil || nextBeforeId == nil {
+                    guard !hasFailedLanding else {
+                        self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
+                        return
+                    }
+                    if isLastPage {
+                        guard pageMayRetire else {
+                            self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
+                            return
+                        }
                         let retired = BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
                             guard origin.canRun() else { return false }
                             Self.setServerListRetired(userId: origin.accountId)
@@ -481,15 +554,18 @@ final class BearyMCPInboxSync {
                         BearyMCPCommandSync.shared.stopPollingIfNoActiveKey(userId: origin.accountId)
                         self.finish(origin: origin, landedAny: true)
                     } else {
+                        guard nextBefore != nil, nextBeforeId?.isEmpty == false else {
+                            self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
+                            return
+                        }
                         self.sweepLegacyPage(
                             origin: origin, before: nextBefore, beforeId: nextBeforeId,
-                            landedAny: landedAny || !landedIds.isEmpty)
+                            landedAny: landedAny || !landedIds.isEmpty, mayRetire: pageMayRetire)
                     }
                 }
                 guard !landedIds.isEmpty else {
-                    // 本页无可落（空页／全失败／全死信）：空页与全
-                    // 死信即扫完本页继续；有篇却全落盘失败则停下
-                    // 不置标记，下轮重试。
+                    // 无 id 的指纹仍允许跳过，但不是已确认空页；
+                    // 有有效 id 未完成则停下，不置标记，下轮重试。
                     if entries.isEmpty || landed.deadSkipped == entries.count {
                         proceed()
                     } else {
@@ -501,7 +577,12 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: true)
                     return
                 }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization()) { [weak self] ackResult in
+                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: {
+                    landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true
+                }), submit: { token, resume in
+                    guard let row = landed.receipt, let book = landed.bookReceipt else { return false }
+                    return origin.submitInboxAck(preparedToken: token, receipt: row, bookReceipt: book, resume: resume)
+                }) { [weak self] ackResult in
                     guard let self = self else { return }
                     switch ackResult {
                     case .failure(let error):
@@ -511,6 +592,7 @@ final class BearyMCPInboxSync {
                         proceed()
                     }
                 }
+            }
             }
         }
     }
@@ -722,10 +804,12 @@ final class BearyMCPCommandSync {
             // Only the synchronous local command and its executed receipt
             // share a lease. A clear drains both before removing either.
             var executed: [String: Any]?
+            var readProof: BearyMCPCommandExecutor.ResultProof?
             var didWrite = false
             _ = BearyLocalClearDurableState.withLocalMutation(favoriteScope.origin.localTicket) {
                 var commandScope = favoriteScope
                 commandScope.didWrite = { didWrite = true }
+                commandScope.didRead = { readProof = $0 }
                 guard let result = BearyMCPCommandExecutor.execute(commandId: command.id, type: command.type,
                     payload: command.payload, accountId: userId, favoriteScope: commandScope) else { return }
                 // A completed local write stays idempotent after a 401 or
@@ -759,7 +843,7 @@ final class BearyMCPCommandSync {
                 return
             }
             guard favoriteScope.isCurrent() else { self.finish(userId: userId); return }
-            self.post(command: command, result: result, userId: userId, favoriteScope: favoriteScope, includeContent: true) { [weak self] in
+            self.post(command: command, result: result, userId: userId, favoriteScope: favoriteScope, includeContent: true, readProof: readProof) { [weak self] in
                 self?.execute(commands, index: index + 1, userId: userId, favoriteScope: favoriteScope,
                               consecutiveFailures: 0)
             }
@@ -768,6 +852,7 @@ final class BearyMCPCommandSync {
 
     private func post(command: Command, result: [String: Any], userId: Int,
                       favoriteScope: BearyMCPCommandExecutor.FavoriteCommandScope, includeContent: Bool,
+                      readProof: BearyMCPCommandExecutor.ResultProof? = nil,
                       completion: @escaping () -> Void) {
         guard favoriteScope.isCurrent() else { finish(userId: userId); return }
         var result = result
@@ -845,25 +930,40 @@ final class BearyMCPCommandSync {
                 result = ["ok": false, "error": "not_found", "message": "entry not found"]
             }
         }
-        // 发送边界复核推广到全部命令（专家 G 组 28 MCP）：收藏／
-        // 快照已有 proof，上面的分支已复核；其余命令结果里涉及
-        // 的 entry id 在真正发出前逐个重查仍可见——执行后、
-        // post 前被移入暗格／上锁／改仅本机的，整条降 not_found
-        // 与不存在不可区分，正文不随 result 发往服务端暂存。
-        // executed 重发走同一 post，同样覆盖。
+        var submission: BearyAPI.MCPSubmission?
         if !BearyMCPCommandExecutor.isFavoriteUpdate(type: command.type, payload: command.payload),
-           !BearyMCPCommandExecutor.isSnapshotCommand(type: command.type),
-           (result["ok"] as? Bool) == true {
-            guard favoriteScope.isCurrent(), Self.hasActiveKey(userId: userId) else {
-                finish(userId: userId)
-                return
+           !BearyMCPCommandExecutor.isSnapshotCommand(type: command.type) {
+            guard favoriteScope.isCurrent() else { finish(userId: userId); return }
+            let proof: BearyMCPCommandExecutor.ResultProof
+            if let readProof {
+                proof = readProof
+            } else {
+                let unsupported = result["error"] as? String == "unsupported" && result["ok"] as? Bool == false
+                guard let fresh = BearyMCPCommandExecutor.ResultProof.capture(
+                    accountId: userId, command: unsupported ? nil : command.type) else {
+                    finish(userId: userId)
+                    return
+                }
+                proof = fresh
+                if !includeContent, let build = BearyMCPCommandExecutor.reader(
+                    type: command.type, payload: command.payload, accountId: userId) {
+                    // Rebuild even aggregate totals on retry. Never re-execute a write.
+                    guard let rows = fresh.entries(),
+                          let redacted = Self.sanitizedForStorage(build(rows)) as? [String: Any] else {
+                        finish(userId: userId)
+                        return
+                    }
+                    result = redacted
+                } else if (result["ok"] as? Bool) == true {
+                    guard let rows = fresh.entries() else { finish(userId: userId); return }
+                    if !BearyMCPCommandExecutor.resultEntriesStillVisible(result, rows: rows, accountId: userId) {
+                        result = ["ok": false, "error": "not_found", "message": "entry not found"]
+                    }
+                }
             }
-            if !BearyMCPCommandExecutor.resultEntriesStillVisible(result, accountId: userId) {
-                result = ["ok": false, "error": "not_found", "message": "entry not found"]
-            }
-            guard favoriteScope.isCurrent(), Self.hasActiveKey(userId: userId) else {
-                finish(userId: userId)
-                return
+            submission = { token, resume in
+                guard favoriteScope.isCurrent() else { return false }
+                return favoriteScope.origin.submitResult(preparedToken: token, proof: proof, resume: resume)
             }
         }
         // Defense in depth: internal restore proof is ledger-only, never wire data.
@@ -877,7 +977,8 @@ final class BearyMCPCommandSync {
         }
         guard favoriteScope.isCurrent() else { finish(userId: userId); return }
         BearyAPI.shared.mcpCommandResult(id: command.id, status: ok ? "done" : "failed",
-                                         result: result, authorization: favoriteScope.authorization) { postResult in
+                                         result: result, authorization: favoriteScope.authorization,
+                                         submit: submission) { postResult in
             if case .failure(.unauthorized) = postResult { self.finish(userId: userId); return }
             if case .failure(.cancelled) = postResult { self.finish(userId: userId); return }
             if case .failure(let error) = postResult {
@@ -900,15 +1001,28 @@ final class BearyMCPCommandSync {
         receiptLock.withLock { deletions[accountId] }
     }
 
+    fileprivate static func submitIfDeletionCurrent(accountId: Int, expected: UUID?,
+                                                     _ start: () -> Bool) -> Bool {
+        guard receiptLock.try() else { return false }
+        defer { receiptLock.unlock() }
+        guard deletions[accountId] == expected else { return false }
+        return start()
+    }
+
+    /// 注销清 MCP 全部持久账本（executed 防重＋收件箱死信＋
+    /// 落盘失败计数）：都含日记衍生标识，遍历登记处前缀全清，
+    /// 新增账本登记后自动跟上。
     static func clearExecutedForDeletedAccount(accountId: Int) {
         receiptLock.withLock {
             deletions[accountId] = UUID()
-            UserDefaults.standard.removeObject(forKey: executedKey(accountId: accountId))
+            for prefix in BearyMCPPersistentKeys.allPrefixes {
+                UserDefaults.standard.removeObject(forKey: prefix + "\(accountId)")
+            }
         }
     }
 
     private static func executedKey(accountId: Int) -> String {
-        "beary.mcp.executed.\(accountId)"
+        BearyMCPPersistentKeys.executedPrefix + "\(accountId)"
     }
 
     private static func executedResult(accountId: Int, commandId: String) -> [String: Any]? {
@@ -981,6 +1095,7 @@ enum BearyMCPCommandExecutor {
         // Installed only on a single synchronous command's copy of the scope.
         // Includes partially applied writes. Never infer this from a wire result.
         fileprivate var didWrite: (() -> Void)?
+        fileprivate var didRead: ((ResultProof) -> Void)?
         var accountId: Int { origin.accountId }
         let owner: BearyBookmarkProjection.Owner
         let admission: UUID
@@ -1044,20 +1159,29 @@ enum BearyMCPCommandExecutor {
         type == "list_snapshots" || type == "restore_snapshot"
     }
 
+    static func reader(type: String, payload: ResultDict, accountId: Int) -> (([Entry]) -> ResultDict)? {
+        switch type {
+        case "search", "search_diary_entries": return { search(payload: payload, accountId: accountId, rows: $0) }
+        case "get", "get_entry": return { get(payload: payload, accountId: accountId, rows: $0) }
+        case "list_books": return { listBooks(accountId: accountId, entries: $0) }
+        case "list_tags": return { listTags(entries: $0) }
+        case "stats": return { stats(accountId: accountId, entries: $0) }
+        case "list_comments": return { listComments(payload: payload, accountId: accountId, rows: $0) }
+        default: return nil
+        }
+    }
+
     static func execute(commandId: String, type: String, payload: [String: Any],
                         accountId: Int, favoriteScope: FavoriteCommandScope) -> ResultDict? {
         guard favoriteScope.accountId == accountId, favoriteScope.isCurrent() else { return nil }
+        if let build = reader(type: type, payload: payload, accountId: accountId) {
+            guard let proof = ResultProof.capture(accountId: accountId, command: type), let rows = proof.entries() else {
+                return notFound
+            }
+            favoriteScope.didRead?(proof)
+            return build(rows)
+        }
         switch type {
-        case "search", "search_diary_entries":
-            return search(payload: payload, accountId: accountId)
-        case "get", "get_entry":
-            return get(payload: payload, accountId: accountId)
-        case "list_books":
-            return listBooks(accountId: accountId)
-        case "list_tags":
-            return listTags(accountId: accountId)
-        case "stats":
-            return stats(accountId: accountId)
         case "update", "update_entry":
             return update(payload: payload, accountId: accountId, favoriteScope: favoriteScope)
         case "delete", "delete_entry":
@@ -1066,8 +1190,6 @@ enum BearyMCPCommandExecutor {
             return restore(payload: payload, accountId: accountId, scope: favoriteScope)
         case "add_comment":
             return addComment(commandId: commandId, payload: payload, accountId: accountId, scope: favoriteScope)
-        case "list_comments":
-            return listComments(payload: payload, accountId: accountId)
         case "delete_comment":
             return deleteComment(payload: payload, accountId: accountId, scope: favoriteScope)
         case "list_snapshots":
@@ -1129,37 +1251,38 @@ enum BearyMCPCommandExecutor {
     /// 可见篇：本地全量滤仅本机／暗格／上锁／示例，按 createdAt
     /// 倒序。回收站篇不在本地日文件里，天然不进。专家48第三批
     /// 隐私 d（Li 2026-12-20 定）：仅本机篇与暗格／上锁同口径，
-    /// MCP 出口一律过滤，查／改／删／评论／快照全走本入口，
-    /// 计数类（books／tags／stats）同样不含。
-    private static func visibleEntries(accountId: Int) -> [Entry] {
-        BearyMCPEntryVisibility.visibleEntries(
-            from: BearyDiaryBookStore.localEntries(accountId: accountId),
-            sampleEntryIds: Entry.sampleEntryIds)
-    }
+    typealias ResultProof = BearyEntrySyncStore.MCPResultProof
 
     private static func visibleEntry(id: String, accountId: Int) -> Entry? {
-        visibleEntries(accountId: accountId).first(where: { $0.id == id })
+        ResultProof.capture(accountId: accountId)?.entries()?.first(where: { $0.id == id })
     }
 
-    /// 发送边界复核：结果里出现的 entry id（entry／entries／
-    /// comment／comments）此刻须仍全部可见，任一已上锁／暗格／
-    /// 仅本机／删除即整条不可发。聚合类（books／tags／stats）
-    /// 无 entry id，不在此列，其计数执行时已按可见集算。
-    static func resultEntriesStillVisible(_ result: ResultDict, accountId: Int) -> Bool {
-        var ids: [String] = []
-        if let entry = result["entry"] as? ResultDict,
-           let id = entry["id"] as? String, !id.isEmpty { ids.append(id) }
-        if let entries = result["entries"] as? [ResultDict] {
-            ids += entries.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+    // Only mutation receipts reach this point. A prior body cannot be
+    // authorized by a different, currently visible row with the same ID.
+    static func resultEntriesStillVisible(_ result: ResultDict, rows: [Entry], accountId: Int) -> Bool {
+        if Set(result.keys) == ["ok", "entry"],
+           let entry = result["entry"] as? ResultDict, let id = entry["id"] as? String,
+           let row = rows.first(where: { $0.id == id }) {
+            let fresh = entryDict(row, accountId: accountId, includeContent: true)
+            return matchesReceipt(entry, current: fresh)
         }
-        if let comment = result["comment"] as? ResultDict,
-           let id = comment["entry_id"] as? String, !id.isEmpty { ids.append(id) }
-        if let comments = result["comments"] as? [ResultDict] {
-            ids += comments.compactMap { $0["entry_id"] as? String }.filter { !$0.isEmpty }
+        if Set(result.keys) == ["ok", "comment"],
+           let comment = result["comment"] as? ResultDict, let id = comment["entry_id"] as? String,
+           rows.contains(where: { $0.id == id }), let uuid = comment["id"] as? String,
+           let live = BearyProfileAssetsStore.strictMCPComments(entryId: id, accountId: accountId)?
+               .first(where: { $0.uuid == uuid }) {
+            return matchesReceipt(comment, current: commentDict(live))
         }
-        guard !ids.isEmpty else { return true }
-        let visible = Set(visibleEntries(accountId: accountId).compactMap { $0.id })
-        return ids.allSatisfy { visible.contains($0) }
+        return result["deleted"] as? Bool == true && result["id"] is String
+            && Set(result.keys) == ["ok", "id", "deleted"]
+    }
+
+    private static func matchesReceipt(_ stored: ResultDict, current: ResultDict) -> Bool {
+        var expected = current
+        for key in ["content", "location_name", "title"] where stored[key] == nil {
+            expected.removeValue(forKey: key)
+        }
+        return NSDictionary(dictionary: stored).isEqual(to: expected)
     }
 
     /// Only actual current primary, unique live occurrence and authoritative
@@ -1224,7 +1347,8 @@ enum BearyMCPCommandExecutor {
         return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
     }
 
-    private static func entryDict(_ entry: Entry, accountId: Int, includeContent: Bool, confirmedFavorite: Bool? = nil) -> ResultDict {
+    private static func entryDict(_ entry: Entry, accountId: Int, includeContent: Bool, confirmedFavorite: Bool? = nil,
+                                  sourceBooks: BearyDiaryBookStore.State? = nil) -> ResultDict {
         var dict: ResultDict = [
             "id": entry.id ?? "",
             "title": entry.title ?? "",
@@ -1245,10 +1369,10 @@ enum BearyMCPCommandExecutor {
         if let weather = entry.weather, !weather.isEmpty { dict["weather"] = weather }
         if let temperature = entry.temperatureC { dict["temperature_c"] = temperature }
         if let entryId = entry.id,
-           let bookId = BearyDiaryBookStore.loadState(accountId: accountId).assignments[entryId] {
+           let source = sourceBooks ?? BearyDiaryBookStore.completeExportState(accountId: accountId),
+           let bookId = source.assignments[entryId] {
             dict["book_id"] = bookId
-            if let book = BearyDiaryBookStore.loadBooks(accountId: accountId)
-                .first(where: { $0.id == bookId }) {
+            if let book = source.books.first(where: { $0.id == bookId }) {
                 dict["book_name"] = book.name
             }
         }
@@ -1271,8 +1395,9 @@ enum BearyMCPCommandExecutor {
 
     // MARK: 查类
 
-    private static func search(payload: [String: Any], accountId: Int) -> ResultDict {
-        var entries = visibleEntries(accountId: accountId)
+    private static func search(payload: [String: Any], accountId: Int, rows: [Entry]) -> ResultDict {
+        guard let sourceBooks = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return notFound }
+        var entries = rows
         if let query = string(payload, ["query", "keyword", "q"])?.lowercased(),
            !query.isEmpty {
             entries = entries.filter { entry in
@@ -1288,10 +1413,10 @@ enum BearyMCPCommandExecutor {
             }
         }
         if let bookId = string(payload, ["book_id", "bookId"]), !bookId.isEmpty {
-            let assignments = BearyDiaryBookStore.loadState(accountId: accountId).assignments
+            let assignments = sourceBooks.assignments
             entries = entries.filter { assignments[$0.id ?? ""] == bookId }
         } else if let bookName = string(payload, ["book_name", "bookName"]), !bookName.isEmpty {
-            let state = BearyDiaryBookStore.loadState(accountId: accountId)
+            let state = sourceBooks
             let bookId = state.books.first(where: { $0.name == bookName })?.id
             entries = entries.filter {
                 bookId != nil && state.assignments[$0.id ?? ""] == bookId
@@ -1322,31 +1447,32 @@ enum BearyMCPCommandExecutor {
             "ok": true,
             "total": total,
             "offset": offset,
-            "entries": page.map { entryDict($0, accountId: accountId, includeContent: true) },
+            "entries": page.map { entryDict($0, accountId: accountId, includeContent: true, sourceBooks: sourceBooks) },
         ]
     }
 
-    private static func get(payload: [String: Any], accountId: Int) -> ResultDict {
+    private static func get(payload: [String: Any], accountId: Int, rows: [Entry]) -> ResultDict {
+        guard let sourceBooks = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return notFound }
         guard let id = string(payload, ["entry_id", "id"]), !id.isEmpty else {
             return failure("invalid_argument", "entry_id required")
         }
-        guard let entry = visibleEntry(id: id, accountId: accountId) else { return notFound }
-        return ["ok": true, "entry": entryDict(entry, accountId: accountId, includeContent: true)]
+        guard let entry = rows.first(where: { $0.id == id }) else { return notFound }
+        return ["ok": true, "entry": entryDict(entry, accountId: accountId, includeContent: true, sourceBooks: sourceBooks)]
     }
 
-    private static func listBooks(accountId: Int) -> ResultDict {
-        let entries = visibleEntries(accountId: accountId)
-        let assignments = BearyDiaryBookStore.loadState(accountId: accountId).assignments
-        let books = BearyDiaryBookStore.loadBooks(accountId: accountId).map { book -> ResultDict in
+    private static func listBooks(accountId: Int, entries: [Entry]) -> ResultDict {
+        guard let sourceBooks = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return notFound }
+        let assignments = sourceBooks.assignments
+        let books = sourceBooks.books.map { book -> ResultDict in
             let count = entries.filter { assignments[$0.id ?? ""] == book.id }.count
             return ["id": book.id, "name": book.name, "entry_count": count]
         }
         return ["ok": true, "books": books]
     }
 
-    private static func listTags(accountId: Int) -> ResultDict {
+    private static func listTags(entries: [Entry]) -> ResultDict {
         var counts: [String: Int] = [:]
-        for entry in visibleEntries(accountId: accountId) {
+        for entry in entries {
             for tag in entry.tags ?? [] where !tag.isEmpty {
                 counts[tag, default: 0] += 1
             }
@@ -1362,8 +1488,8 @@ enum BearyMCPCommandExecutor {
         return ["ok": true, "tags": tags]
     }
 
-    private static func stats(accountId: Int) -> ResultDict {
-        let entries = visibleEntries(accountId: accountId)
+    private static func stats(accountId: Int, entries: [Entry]) -> ResultDict {
+        guard let sourceBooks = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return notFound }
         let days = Set(entries.compactMap { dayKey(of: $0) })
         let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
         // 连续天数锚点与 dayKey 同源：最新可见篇时区（R3-05-01，
@@ -1392,7 +1518,7 @@ enum BearyMCPCommandExecutor {
             "total_chars": totalChars,
             "days_written": days.count,
             "current_streak_days": streak,
-            "book_count": BearyDiaryBookStore.loadBooks(accountId: accountId).count,
+            "book_count": sourceBooks.books.count,
             "tag_count": Set(entries.flatMap { $0.tags ?? [] }).count,
             "pinned_count": entries.filter { $0.isPinned }.count,
             "favorite_count": entries.filter {
@@ -1444,7 +1570,8 @@ enum BearyMCPCommandExecutor {
         // 置顶名额（免费 3 篇，与批量置顶同口径）。
         if let pinned = bool(patch, ["pinned"]), pinned, !entry.isPinned,
            !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            let pinnedCount = visibleEntries(accountId: accountId).filter { $0.isPinned }.count
+            guard let eligible = ResultProof.capture(accountId: accountId)?.entries() else { return notFound }
+            let pinnedCount = eligible.filter { $0.isPinned }.count
             if pinnedCount >= BearyDiaryPin.maxPinnedCount {
                 return failure("pin_limit", "pinned limit reached")
             }
@@ -1761,8 +1888,9 @@ enum BearyMCPCommandExecutor {
         var wroteRestore = false
         let ok = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
             guard scope.origin.stillAdmitted else { outcome = notFound; return false }
-            if let live = BearyDiaryBookStore.localEntries(accountId: accountId)
-                .first(where: { $0.id == id }) {
+            guard let primary = BearyEntrySyncStore.strictOrdinaryExportOwners(accountId: accountId,
+                isCurrent: { scope.origin.stillAdmitted }) else { outcome = notFound; return false }
+            if let live = primary.first(where: { $0.id == id }) {
                 guard BearyMCPEntryVisibility.isVisible(live, sampleEntryIds: Entry.sampleEntryIds) else {
                     outcome = notFound
                     return false
@@ -1857,12 +1985,12 @@ enum BearyMCPCommandExecutor {
         }
     }
 
-    private static func listComments(payload: [String: Any], accountId: Int) -> ResultDict {
+    private static func listComments(payload: [String: Any], accountId: Int, rows: [Entry]) -> ResultDict {
         guard let entryId = string(payload, ["entry_id", "id"]), !entryId.isEmpty else {
             return failure("invalid_argument", "entry_id required")
         }
-        guard visibleEntry(id: entryId, accountId: accountId) != nil else { return notFound }
-        let comments = BearyProfileAssetsStore.liveComments(entryId: entryId, accountId: accountId)
+        guard rows.contains(where: { $0.id == entryId }) else { return notFound }
+        guard let comments = BearyProfileAssetsStore.strictMCPComments(entryId: entryId, accountId: accountId) else { return notFound }
         return ["ok": true, "comments": comments.map { commentDict($0) }]
     }
 

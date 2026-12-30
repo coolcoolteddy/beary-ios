@@ -5,6 +5,46 @@ import XCTest
 // 只碰 BearyProfileAssetsSync.swift 的符号（双 target），不引用 app-only 类型。
 
 final class BearyMCPCommentReceiptTests: XCTestCase {
+    func testMCPCommentReceiptRejectsReplacementAndDeleteBeforeStart() throws {
+        typealias Store = BearyProfileAssetsStore
+        typealias Proof = BearyEntrySyncStore.MCPResultProof
+        let account = 987654321
+        let key = Store.key(accountId: account)
+        let defaults = UserDefaults.standard
+        try XCTSkipIf(defaults.object(forKey: key) != nil || BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: key),
+                      "Requires a clean isolated test container")
+        defer {
+            defaults.removeObject(forKey: key)
+            BearyAuxStoreGuard.clearDefaultsGuard(forKey: key)
+        }
+        var row = try XCTUnwrap(Store.addComment(entryId: "row", content: "old", imageHash: nil,
+                                                 accountId: account, uuid: "fixture", createdAtMs: 1000))
+        var sent = [[String]]()
+        func attempt(_ change: () -> Void) throws -> Bool {
+            let proof = try XCTUnwrap(Proof.capture(accountId: account, command: "list_comments"))
+            let rows = try XCTUnwrap(Store.strictMCPComments(entryId: "row", accountId: account))
+            let bodies = rows.map { $0.content }
+            change()
+            let dispatch: BearyAPI.MCPSubmission = { _, resume in proof.submit { resume(); return true } }
+            return dispatch("fixture") { sent.append(bodies) }
+        }
+        var remote = BearyProfileAssetsSet.empty
+        XCTAssertFalse(try attempt {
+            row.content = "replacement"
+            row.createdAt += 1
+            remote.comments = [row]
+            XCTAssertTrue(Store.applyRemote(remote, accountId: account))
+        })
+        XCTAssertTrue(try attempt { XCTAssertFalse(Store.applyRemote(remote, accountId: account)) })
+        XCTAssertFalse(try attempt { Store.removeComment(uuid: row.uuid, entryId: "row", accountId: account) })
+        XCTAssertTrue(try attempt {})
+        XCTAssertEqual(sent, [["replacement"], []])
+        defaults.set(Data("bad".utf8), forKey: key)
+        XCTAssertNil(Store.strictMCPComments(entryId: "row", accountId: account))
+        XCTAssertEqual(defaults.data(forKey: key), Data("bad".utf8))
+    }
+
+
     private typealias Store = BearyProfileAssetsStore
     private let row = BearyCommentSyncRecord(uuid: "mcp-fake", entryId: "entry-A",
         content: "fixture", imageHash: nil, createdAt: 11, deleted: false)

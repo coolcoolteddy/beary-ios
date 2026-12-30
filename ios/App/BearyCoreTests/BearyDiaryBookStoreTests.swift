@@ -1,3 +1,4 @@
+import CloudKit
 import XCTest
 
 // ===== 日记本存储核单测 =====
@@ -14,6 +15,109 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     private let testAccountId = 987654321
     private let lifeName = NSLocalizedString("books.default.life", comment: "")
     private let workName = NSLocalizedString("books.default.work", comment: "")
+
+    func testMCPBookReceiptRejectsRenameReassignmentAndClearBeforeStart() throws {
+        typealias Store = BearyDiaryBookStore
+        typealias Proof = BearyEntrySyncStore.MCPResultProof
+        var state = Store.State()
+        state.books = [BearyDiaryBook(id: "a", name: "synthetic", coverTheme: "sky", createdAt: 1)]
+        state.assignments["row"] = "a"
+        XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        var sent = [String]()
+        func attempt(_ command: String, change: () -> Void) throws -> Bool {
+            let proof = try XCTUnwrap(Proof.capture(accountId: testAccountId, command: command))
+            let snapshot = try XCTUnwrap(Store.completeExportState(accountId: testAccountId))
+            let name = try XCTUnwrap(snapshot.books.first?.name)
+            change()
+            let dispatch: BearyAPI.MCPSubmission = { _, resume in proof.submit { resume(); return true } }
+            return dispatch("fixture") { sent.append(name) }
+        }
+        XCTAssertFalse(try attempt("get") {
+            state.books[0].name = "renamed"
+            XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        })
+        XCTAssertFalse(try attempt("search") {
+            state.assignments.removeValue(forKey: "row")
+            XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        })
+        XCTAssertFalse(try attempt("stats") {
+            Store.beginEditorClear()
+            defer { Store.endEditorClear() }
+            XCTAssertNil(Proof.capture(accountId: testAccountId, command: "list_books"))
+        })
+        XCTAssertTrue(try attempt("list_books") {})
+        XCTAssertEqual(sent, ["renamed"])
+    }
+
+    func testPublicationRequiresDurableDeletionAndIntactCatalog() throws {
+        typealias Store = BearyDiaryBookStore
+        let id = 976543219
+        let url = try XCTUnwrap(Store.fileURL(accountId: id))
+        let ledger = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_book_sync_\(id).json")
+        guard !FileManager.default.fileExists(atPath: ledger.path) else {
+            return XCTFail("Expected isolated sync fixture")
+        }
+        defer { try? FileManager.default.removeItem(at: ledger) }
+        let admission = try XCTUnwrap(Store.editorAdmission())
+        func finish() -> Bool {
+            Store.completePublicationBook(accountId: id, entryId: "row", bookId: "gone",
+                                          admission: admission, ownerIsCurrent: { true })
+        }
+        let live = BearyDiaryBook(id: "gone", name: "A", coverTheme: "china", createdAt: 1)
+        XCTAssertTrue(Store.saveState(accountId: id, state: Store.State(books: [live])))
+        XCTAssertFalse(Store.deletedDraftBook(accountId: id, bookId: live.id, ownerIsCurrent: { true }))
+        // The catalog changes after admission but before the async stamp lands.
+        XCTAssertTrue(Store.saveState(accountId: id, state: Store.State(books: [])))
+        let original = try Data(contentsOf: url)
+        XCTAssertFalse(finish())
+        for (pending, retained, accepted) in [(0, 0, false), (-1, 1, false), (1, 0, true), (0, 2, true)] {
+            let object: [String: Any] = [
+                "lastPullMs": 0, "lastPushMs": 0,
+                "pendingDeletes": pending == 0 ? [:] : ["gone": pending],
+                "retainedDeletes": retained == 0 ? [:] : ["gone": retained]
+            ]
+            try JSONSerialization.data(withJSONObject: object).write(to: ledger, options: .atomic)
+            XCTAssertEqual(Store.deletedDraftBook(accountId: id, bookId: "gone", ownerIsCurrent: { true }), accepted)
+            XCTAssertEqual(finish(), accepted)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+        }
+        try FileManager.default.removeItem(at: url)
+        XCTAssertFalse(finish())
+        let corrupt = Data([0xff])
+        try corrupt.write(to: url)
+        XCTAssertFalse(finish())
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+        try original.write(to: url, options: .atomic)
+        try corrupt.write(to: ledger, options: .atomic)
+        XCTAssertFalse(finish())
+        XCTAssertEqual(try Data(contentsOf: ledger), corrupt)
+    }
+
+    func testPublicationKeepsLaterAssignmentAndRejectsRetiredOwner() throws {
+        typealias Store = BearyDiaryBookStore
+        let id = testAccountId
+        let admission = try XCTUnwrap(Store.editorAdmission())
+        func finish(_ current: Bool = true) -> Bool {
+            Store.completePublicationBook(accountId: id, entryId: "row", bookId: "original",
+                                          admission: admission, ownerIsCurrent: { current })
+        }
+        let book = BearyDiaryBook(id: "original", name: "A", coverTheme: "china", createdAt: 1)
+        let later = BearyDiaryBook(id: "later", name: "B", coverTheme: "china", createdAt: 2)
+        XCTAssertTrue(Store.saveState(accountId: id, state: Store.State(books: [book, later])))
+        XCTAssertFalse(finish(false))
+        XCTAssertNil(Store.completeExportState(accountId: id)?.assignments["row"])
+        XCTAssertTrue(finish())
+        XCTAssertEqual(Store.completeExportState(accountId: id)?.assignments["row"], book.id)
+        XCTAssertTrue(Store.assign(accountId: id, entryId: "row", bookId: later.id))
+        XCTAssertTrue(finish())
+        XCTAssertEqual(Store.completeExportState(accountId: id)?.assignments["row"], later.id)
+        XCTAssertTrue(Store.assign(accountId: id, entryId: "row", bookId: nil))
+        XCTAssertTrue(finish())
+        XCTAssertNil(Store.completeExportState(accountId: id)?.assignments["row"])
+        Store.beginEditorClear()
+        Store.endEditorClear()
+        XCTAssertFalse(finish())
+    }
 
     override func setUp() {
         super.setUp()
@@ -98,6 +202,70 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(actual.name, BearyDiaryBookStore.duplicateBookName("fixture", suffix: 2))
         XCTAssertEqual(state.books.count, 2)
         XCTAssertEqual(commits, 1)
+    }
+
+    func testLatePhotoCropCannotReplaceAnotherRequestOrColor() {
+        typealias Cover = BearyDiaryBookStore.EditorCover
+        let first = UUID()
+        let next = UUID()
+        XCTAssertTrue(Cover.acceptsPhotoResult(first, active: first, ownerIsCurrent: true, hasPlus: true))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: first, ownerIsCurrent: false, hasPlus: true))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: first, ownerIsCurrent: true, hasPlus: false))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: next, ownerIsCurrent: true, hasPlus: true))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: nil, ownerIsCurrent: true, hasPlus: true))
+    }
+
+    func testPhotoCoverPreservationAndReplacement() throws {
+        typealias Cover = BearyDiaryBookStore.EditorCover
+        func save(_ book: BearyDiaryBook, _ cover: Cover, plus: Bool) throws -> BearyDiaryBook {
+            let transaction = BearyDiaryBookStore.EditorTransaction(book: book, admission: 0)
+            var state = BearyDiaryBookStore.State(books: [book])
+            var files: [String: Data] = [:]
+            return try XCTUnwrap(transaction.commit(name: "renamed", theme: book.coverTheme,
+                font: nil, cover: cover,
+                isCurrent: {
+                    guard case .image = cover else { return true }
+                    return Cover.permitsPhotoWrite(ownerIsCurrent: true, hasPlus: plus)
+                },
+                load: { state }, stage: { files[$0] = $1; return true },
+                publish: { _, proposed in state = proposed; return .confirmed },
+                readCover: { files[$0] }, didCommit: { _ in }))
+        }
+        var photo = BearyDiaryBook(id: "fixture", name: "old", coverTheme: "china", createdAt: 1)
+        photo.customCoverImageKey = "remote"
+        XCTAssertEqual(try save(photo, .preserve, plus: false).customCoverImageKey, "remote")
+        photo.customCoverImageFileName = "local.jpg"
+        let retained = try save(photo, .preserve, plus: false)
+        XCTAssertEqual(retained.customCoverImageFileName, "local.jpg")
+        XCTAssertEqual(retained.customCoverImageKey, "remote")
+        let replacement = try save(photo, .image(Data([1])), plus: true)
+        XCTAssertNotNil(replacement.customCoverImageFileName)
+        XCTAssertNotEqual(replacement.customCoverImageFileName, "local.jpg")
+        XCTAssertNil(replacement.customCoverImageKey)
+    }
+
+    func testEditorPhotoPermissionIsLiveThroughStaging() {
+        typealias Cover = BearyDiaryBookStore.EditorCover
+        let photo = Cover.image(Data([1]))
+        XCTAssertFalse(Cover.permitsPhotoWrite(ownerIsCurrent: true, hasPlus: false))
+        XCTAssertFalse(Cover.permitsPhotoWrite(ownerIsCurrent: false, hasPlus: true))
+        for revokePlus in [true, false] {
+            var plus = true
+            var owner = true
+            var staged = false
+            let transaction = BearyDiaryBookStore.EditorTransaction(book: nil, admission: 0)
+            XCTAssertNil(transaction.commit(name: "fixture", theme: "none", font: nil, cover: photo,
+                isCurrent: { Cover.permitsPhotoWrite(ownerIsCurrent: owner, hasPlus: plus) },
+                load: { BearyDiaryBookStore.State(books: []) },
+                stage: { _, _ in
+                    staged = true
+                    if revokePlus { plus = false } else { owner = false }
+                    return true
+                },
+                publish: { _, _ in XCTFail("published after revocation"); return .confirmed },
+                readCover: { _ in nil }, didCommit: { _ in XCTFail("reported success") }))
+            XCTAssertTrue(staged)
+        }
     }
 
     func testEditorRejectsDeletedOrChangedBookBeforeStaging() {
@@ -217,12 +385,31 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         let id = UUID().uuidString
         let file = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: testAccountId))
         let original = try Data(contentsOf: file)
+        let lastGood = BearyAuxStoreGuard.lastGoodURL(for: file)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lastGood.path))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertFalse(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        try original.write(to: file)
+        let corrupt = URL(fileURLWithPath: file.path + ".corrupt-inbox-fixture")
+        try Data([0]).write(to: corrupt)
+        XCTAssertFalse(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
+        try FileManager.default.removeItem(at: corrupt)
         try Data("{\"schemaVersion\":999}".utf8).write(to: file)
         XCTAssertFalse(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
         try original.write(to: file)
         XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
         XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: id, accountId: testAccountId), book.id)
+        let requests: [BearyDiaryBookStore.InboxAssignmentRequest] = [.init(entryId: id, bookId: book.id, bookName: nil)]
+        let proof = try XCTUnwrap(BearyDiaryBookStore.confirmInboxAssignments(accountId: testAccountId,
+            requests: requests, ownerIsCurrent: { true }))
+        XCTAssertTrue(proof.isCurrent)
+        var starts = 0
+        XCTAssertTrue(proof.submitIfCurrent { starts += 1; return true })
         XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: id, bookId: nil))
+        XCTAssertFalse(proof.isCurrent)
+        XCTAssertFalse(proof.submitIfCurrent { starts += 1; return true })
+        XCTAssertEqual(starts, 1)
         XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
         XCTAssertNil(BearyDiaryBookStore.bookId(forEntryId: id, accountId: testAccountId))
         XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: "missing", bookId: "missing", bookName: nil))
@@ -339,6 +526,170 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         let merged = BearyDiaryBookStore.mergedExportEntries(serverEntries: [sample, genuine], localEntries: [sample])
         XCTAssertEqual(merged.compactMap { $0.id }, [genuine.id].compactMap { $0 })
         XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([sample, genuine]).compactMap { $0.id }, [genuine.id].compactMap { $0 })
+    }
+
+    func testOrdinaryExportRejectsProtectedAndAmbiguousRows() {
+        var normal = BearySyncTestHelpers.makeEntry(id: "ordinary", createdAtMs: 1735689600000)
+        normal.localOrigin = true
+        var locked = normal
+        locked.faceLocked = 1
+        var vault = normal
+        vault.archived = 1
+        var device = normal
+        device.deviceOnly = true
+        var invalid = normal
+        invalid.faceLocked = 2
+        var ambiguous = normal
+        ambiguous.faceLockedAt = 123
+        var missing = normal
+        missing.id = nil
+        var stale = normal
+        stale.updatedAt = 0
+        let excluded = [locked, vault, device, invalid, ambiguous, missing, stale]
+        XCTAssertTrue(BearyDiaryBookStore.jsonShareEntries(excluded).isEmpty)
+        XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([normal]).first?.id, normal.id)
+    }
+
+    func testOrdinaryExportSeparatesLocalArchiveAndServerOwnership() throws {
+        var original = BearySyncTestHelpers.makeEntry(id: "ordinary-owner", createdAtMs: 1735689600000)
+        original.authorId = 42
+        original.faceLocked = 0
+        original.archived = 0
+        original.images = [String(repeating: "a", count: 64)]
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(for: original))
+        let local = try XCTUnwrap(BearyCloudKitRecord.entry(from: record))
+        XCTAssertNil(local.authorId)
+        XCTAssertEqual(local.images, original.images)
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(local))
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(local, accountId: 42))
+
+        var former = original
+        former.authorId = 77
+        var guest = original
+        guest.authorId = -1
+        for row in [former, guest] {
+            let decoded = try JSONDecoder().decode(Entry.self, from: JSONEncoder().encode(row))
+            XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(decoded))
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(decoded, accountId: 42))
+        }
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportServerAllows(original, accountId: 42))
+        var otherViewer = original
+        otherViewer.isMine = false
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(otherViewer, accountId: 42))
+
+        let trash = TrashItem(id: "ordinary-owner", content: original.content,
+                              createdAt: original.createdAt, publishAt: nil, deletedAt: 1735689600001,
+                              daysLeft: nil, entrySnapshot: original)
+        let trashRecord = try XCTUnwrap(BearyCloudKitRecord.record(forTrash: trash))
+        let snapshot = try XCTUnwrap(BearyCloudKitRecord.trashItem(from: trashRecord)?.entrySnapshot)
+        XCTAssertNil(snapshot.authorId)
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(snapshot))
+
+        var locked = local
+        locked.faceLocked = 1
+        var vaulted = local
+        vaulted.archived = 1
+        var deviceOnly = local
+        deviceOnly.deviceOnly = true
+        for row in [locked, vaulted, deviceOnly] {
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportAllows(row))
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(row, accountId: 42))
+        }
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: nil) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: []) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local, local], complete: [local, local]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) { false })
+        var newer = local
+        newer.updatedAt = (local.updatedAt ?? 1735689600000) + 1
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [newer]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [locked]) { true })
+        var checks = 0
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) {
+            checks += 1
+            return checks == 1
+        })
+    }
+
+    func testCommentExportChecksActualBytesWithoutRepairingSource() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let good = root.appendingPathComponent("ordinary")
+        let corrupt = root.appendingPathComponent("swapped")
+        let visible = Data("visible-comment".utf8)
+        let secret = Data("excluded-image".utf8)
+        try visible.write(to: good)
+        try secret.write(to: corrupt)
+        let hash = BearyBackupPackage.sha256(data: visible)
+        let row = BearyCommentSyncRecord(uuid: "fixture", entryId: "normal", content: "note",
+                                         imageHash: hash, createdAt: 1, deleted: false)
+        var legacy = row
+        legacy.imageHash = "unverified"
+        var deleted = row
+        deleted.deleted = true
+        XCTAssertTrue(BearyExportCollections.verifiedCommentImages([legacy, deleted]) { _ in
+            XCTFail("Untrusted references must not request bytes")
+            return [good]
+        }.isEmpty)
+        XCTAssertTrue(BearyExportCollections.verifiedCommentImages([row]) { _ in [corrupt] }.isEmpty)
+        let images = BearyExportCollections.verifiedCommentImages([row, row]) { _ in [corrupt, good] }
+        XCTAssertEqual(images, [hash: visible.base64EncodedString()])
+        XCTAssertEqual(try Data(contentsOf: corrupt), secret)
+        XCTAssertEqual(try Data(contentsOf: good), visible)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
+    func testOrdinaryArchiveRejectsSwappedPhotoAndKeepsSharedBytes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("source")
+        let dest = dir.appendingPathComponent("staged")
+        let shared = Data("ordinary-shared".utf8)
+        let hidden = Data("private-only".utf8)
+        try shared.write(to: src)
+        let hash = try XCTUnwrap(BearyBackupPackage.sha256(fileURL: src)?.hex)
+        var attempted = false
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash) {
+            _, output in
+            attempted = true
+            try hidden.write(to: output)
+            XCTAssertEqual(try Data(contentsOf: output), hidden)
+        })
+        XCTAssertTrue(attempted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertEqual(try Data(contentsOf: src), shared)
+        // Retry with the very same URL, after a rejected file of a different length.
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash))
+        XCTAssertEqual(try Data(contentsOf: dest), shared)
+        XCTAssertEqual(try Data(contentsOf: src), shared)
+        XCTAssertEqual(BearyBackupPackage.sha256(fileURL: dest)?.hex, hash)
+        let zip = dir.appendingPathComponent("out.zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: [("media/1", .file(dest))], to: zip))
+        let result = try Data(contentsOf: zip)
+        XCTAssertNotNil(result.range(of: shared))
+        XCTAssertNil(result.range(of: hidden))
+    }
+
+    func testOrdinaryMediaVerificationReadsCurrentFileAtReusedURL() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("reused")
+        let bytes = Data("ordinary-shared".utf8)
+        let hash = BearyBackupPackage.sha256(data: bytes)
+        try Data("private-only".utf8).write(to: url)
+        let old = try url.resourceValues(forKeys: [.fileSizeKey])
+        XCTAssertEqual(old.fileSize, 12)
+        try bytes.write(to: url, options: .atomic)
+        XCTAssertEqual(BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: hash), Int64(bytes.count))
+        try Data(repeating: 0x78, count: bytes.count).write(to: url, options: .atomic)
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: hash))
+        let link = dir.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: url)
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: link, expectedHash: nil))
     }
 
     func testLocalExportEntriesEmptyBucketIsComplete() {
@@ -610,3 +961,355 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     }
 }
 
+
+final class BearyRestoreSwapTests: XCTestCase {
+    func testPendingRestoreExplicitClearFailureAndRetry() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("beary_entry_attachments_-1.restore-intent")
+        let draft = root.appendingPathComponent("beary_draft_v3_-1.json")
+        try Data("fixture".utf8).write(to: draft)
+        try Data("pending".utf8).write(to: url)
+        let admission = BearyRestoreAdmission(url: url)
+        let original = try XCTUnwrap(BearyEditorPreparedFile.stamp(url))
+        XCTAssertNil(admission.resolve(root))
+        XCTAssertFalse(BearyRestoreJournal.retireAfterClear(url, prior: original, failures: 1) {
+            XCTFail("A partial clear cannot retire the recovery evidence")
+            return true
+        })
+        XCTAssertFalse(admission.reconcile())
+        XCTAssertEqual(try Data(contentsOf: url), Data("pending".utf8))
+        try FileManager.default.removeItem(at: draft)
+        XCTAssertFalse(BearyRestoreJournal.retireAfterClear(url, prior: original, failures: 0) { false })
+        XCTAssertTrue(admission.blocked)
+        XCTAssertTrue(BearyRestoreJournal.retireAfterClear(url, prior: original, failures: 0) {
+            do { try FileManager.default.removeItem(at: url); return true } catch { return false }
+        })
+        XCTAssertTrue(admission.blocked)
+        XCTAssertTrue(admission.reconcile())
+        XCTAssertEqual(admission.resolve(root), root)
+    }
+
+    func testUnsignedBackupDeletionCannotAcquireFreshTimestamp() throws {
+        let local = BearyDiaryAttachment(id: "same", fileName: "live", storedName: "a.txt",
+                                         size: 5, mimeType: nil, updatedAt: 400)
+        var stale = local
+        stale.updatedAt = 100
+        var legacy = stale
+        legacy.updatedAt = nil
+        var package = BearyBackupPackage.Payload()
+        package.attachmentTombstones = [stale, legacy].map { .init(entryId: "fixture", item: $0) }
+        let decoded = try JSONDecoder().decode(BearyBackupPackage.Payload.self,
+                                               from: JSONEncoder().encode(package))
+        XCTAssertEqual(decoded.deferredAttachmentDeletes(installed: []), 2)
+        XCTAssertEqual(decoded.deferredAttachmentDeletes(installed: [local.id]), 0)
+        XCTAssertEqual(decoded.attachmentTombstones.map { $0.item.updatedAt }, [100, nil])
+    }
+
+    func testOnlyNewIDsCanUseCreationAsRevision() {
+        XCTAssertNil(BearyEntrySyncStore.restoreRevision(updated: nil, created: 99, existing: true, latest: 100))
+        XCTAssertNil(BearyEntrySyncStore.restoreRevision(updated: 101, created: 99, existing: true, latest: 100))
+        XCTAssertNil(BearyEntrySyncStore.restoreRevision(updated: 0, created: 99, existing: true, latest: 100))
+        XCTAssertEqual(BearyEntrySyncStore.restoreRevision(updated: nil, created: 99, existing: false, latest: 100), 99)
+        XCTAssertEqual(BearyEntrySyncStore.restoreRevision(updated: 70, created: 50, existing: true, latest: 100), 70)
+    }
+
+    func testRestoreIntentDiskFullAndRollbackConflict() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let intent = root.appendingPathComponent("intent")
+        let tx = BearyRestoreJournal(url: intent, owner: 1, epoch: 2, kind: .day, ids: ["fixture"])
+        func plan(_ name: String) throws -> BearyEditorPreparedFile {
+            let source = root.appendingPathComponent("src-" + name)
+            let dest = root.appendingPathComponent(name)
+            try Data("old".utf8).write(to: dest)
+            try Data("new".utf8).write(to: source)
+            return try XCTUnwrap(BearyEditorPreparedFile.prepareRestore(
+                source: source, target: dest, isCurrent: { true }))
+        }
+        let file = try plan("file"), row = try plan("row")
+        tx.media = [file]
+        XCTAssertFalse(tx.begin(row, current: { true }, beforeIntentSync: {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: intent.path))
+        XCTAssertEqual(try Data(contentsOf: file.target), Data("old".utf8))
+        XCTAssertFalse(tx.admission.blocked)
+        XCTAssertTrue(tx.begin(row, current: { true }, checkpoint: { _ in
+            XCTAssertNil(tx.admission.resolve(root))
+            XCTAssertFalse(tx.admission.permitsPublication(nil))
+            XCTAssertFalse(tx.admission.permitsPublication(UUID()))
+            XCTAssertTrue(tx.admission.permitsPublication(tx.publicationToken))
+            XCTAssertFalse(tx.admission.reconcile())
+            return true
+        }))
+        XCTAssertTrue(tx.admission.blocked)
+        try Data("concurrent".utf8).write(to: file.target, options: .atomic)
+        tx.finish(false)
+        XCTAssertFalse(BearyRestoreJournal.replay(url: intent, owner: 1, epoch: 2,
+                                                   current: { true }, authorize: { _ in true }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: intent.path))
+        XCTAssertEqual(try Data(contentsOf: file.target), Data("concurrent".utf8))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(file.temporary)), Data("old".utf8))
+        XCTAssertEqual(try Data(contentsOf: row.target), Data("old".utf8))
+    }
+
+    func testTransportPrimaryRejectsRepairEvidenceWithoutMutatingFiles() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let meta = dir.appendingPathComponent("meta.json")
+        let backup = BearyAuxStoreGuard.lastGoodURL(for: meta)
+        let name = UUID().uuidString + ".pdf"
+        let bytes = Data("only-primary".utf8)
+        let file = dir.appendingPathComponent(name)
+        let row = BearyDiaryAttachment(id: UUID().uuidString, fileName: "ordinary.pdf",
+            storedName: name, size: bytes.count, mimeType: nil, updatedAt: 123)
+        let raw = try JSONEncoder().encode([row])
+        func read(_ current: () -> Bool = { true }) -> [BearyAttachmentSyncRecord]? {
+            BearyDiaryAttachmentStore.primaryTransportRows(directory: dir, entryId: "owner", current: current)
+        }
+        XCTAssertEqual(read(), [])
+        try bytes.write(to: file)
+        XCTAssertNil(read())
+        var incoming = BearyAttachmentSyncRecord(attachmentId: row.id, entryId: "owner",
+            contentHash: BearyCrypto.sha256Hex(bytes), fileName: row.fileName,
+            storedName: name, size: Int64(bytes.count), mimeType: nil, updatedAt: 123, deleted: 0)
+        XCTAssertEqual(BearyDiaryAttachmentStore.primaryTransportRows(
+            directory: dir, entryId: "owner", incoming: [incoming], current: { true }), [])
+        incoming.contentHash = String(repeating: "0", count: 64)
+        XCTAssertNil(BearyDiaryAttachmentStore.primaryTransportRows(
+            directory: dir, entryId: "owner", incoming: [incoming], current: { true }))
+        try raw.write(to: backup)
+        XCTAssertNil(read())
+        XCTAssertFalse(fm.fileExists(atPath: meta.path))
+        try raw.write(to: meta)
+        let first = try XCTUnwrap(read()?.first)
+        XCTAssertEqual(first.updatedAt, 123)
+        XCTAssertEqual(first.contentHash, BearyCrypto.sha256Hex(bytes))
+        XCTAssertEqual(try Data(contentsOf: meta), raw)
+        XCTAssertNil(read { false })
+        for invalid in ["{", "[{}]", #"{"schemaVersion":99999,"items":[]}"#] {
+            let bad = Data(invalid.utf8)
+            try bad.write(to: meta, options: .atomic)
+            XCTAssertNil(read())
+            XCTAssertEqual(try Data(contentsOf: meta), bad)
+        }
+        try raw.write(to: meta, options: .atomic)
+        var checks = 0
+        XCTAssertNil(read {
+            checks += 1
+            if checks == 3 { try? raw.write(to: meta, options: .atomic) }
+            return true
+        })
+        XCTAssertGreaterThanOrEqual(checks, 3)
+        XCTAssertEqual(try Data(contentsOf: backup), raw)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).count, 3)
+    }
+
+    func testAttachmentTransportPinsBytesAndRejectsExpiredInventory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = BearyRestoreAdmission(url: root.appendingPathComponent("intent"))
+        let source = root.appendingPathComponent("old")
+        let old = Data("oldA".utf8)
+        let swapped = Data("swap".utf8)
+        try old.write(to: source)
+        let digest = try XCTUnwrap(BearyEditorPreparedFile.hashFile(source, isCurrent: { true }))
+        var revision = try XCTUnwrap(gate.withAttachmentRead { $0 })
+        var opens = 0
+        func stage(_ hash: String, _ check: () -> Bool = { true }) -> BearyEditorPreparedFile? {
+            BearyDiaryAttachmentStore.stageTransportFile(admission: gate, revision: revision,
+                hash: hash, size: 4, resolve: { opens += 1; return source }, current: check)
+        }
+        let token = UUID()
+        XCTAssertTrue(gate.enter(token))
+        XCTAssertNil(stage(digest))
+        XCTAssertNil(gate.withAttachmentRead { _ in [String]() })
+        gate.leave(token)
+        XCTAssertNil(stage(digest))
+        XCTAssertEqual(opens, 0)
+        XCTAssertEqual(gate.withAttachmentRead { _ in [String]() }, [])
+        revision = try XCTUnwrap(gate.withAttachmentRead { $0 })
+        XCTAssertNil(stage(""))
+        var checks = 0
+        XCTAssertNil(stage(digest) { checks += 1; return checks < 3 })
+        try swapped.write(to: source, options: .atomic)
+        XCTAssertNil(stage(digest))
+        try old.write(to: source, options: .atomic)
+        var prepared = stage(digest)
+        let url = try XCTUnwrap(prepared?.temporary)
+        XCTAssertNotEqual(url, source)
+        let asset = CKAsset(fileURL: url)
+        let handle = try FileHandle(forReadingFrom: url)
+        XCTAssertTrue(prepared?.isUnchanged() == true)
+        try swapped.write(to: source, options: .atomic)
+        XCTAssertFalse(prepared?.isUnchanged() == true)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(asset.fileURL)), old)
+        XCTAssertEqual(try handle.read(upToCount: 4), old)
+        try handle.close()
+        prepared = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try Data(contentsOf: source), swapped)
+    }
+
+    func testAttachmentReaderFenceAndCorruptIntent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let intent = root.appendingPathComponent("intent")
+        let gate = BearyRestoreAdmission(url: intent)
+        let revision = try XCTUnwrap(gate.beginAttachmentRead())
+        let token = UUID()
+        XCTAssertFalse(gate.enter(token))
+        gate.endAttachmentRead()
+        XCTAssertTrue(gate.enter(token))
+        XCTAssertNil(gate.beginAttachmentRead(matching: revision))
+        gate.leave(token)
+        XCTAssertNil(gate.beginAttachmentRead(matching: revision))
+        XCTAssertNotNil(gate.beginAttachmentRead())
+        gate.endAttachmentRead()
+        let corrupt = Data("{bad".utf8)
+        try corrupt.write(to: intent)
+        let launch = BearyRestoreAdmission(url: intent)
+        XCTAssertTrue(launch.needsRecovery)
+        XCTAssertFalse(BearyRestoreJournal.replay(url: intent, owner: 7, epoch: 3,
+                                                  current: { true }, authorize: { _ in true }))
+        XCTAssertFalse(launch.reconcile())
+        XCTAssertNil(launch.beginAttachmentRead())
+        XCTAssertEqual(try Data(contentsOf: intent), corrupt)
+    }
+
+    func testInterruptedRestoreReplaysExactPairsOnly() throws {
+        typealias J = BearyRestoreJournal
+        for kind in [J.Kind.day, .draft, .trash, .retry] {
+            for cut in 0...4 {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: root) }
+                let intent = root.appendingPathComponent("intent")
+                let tx = J(url: intent, owner: 7, epoch: 3, kind: kind, ids: ["fixture"])
+                let plans = try (0..<3).map { i -> BearyEditorPreparedFile in
+                    let src = root.appendingPathComponent("src-\(i)")
+                    let dst = root.appendingPathComponent("dst-\(i)")
+                    try Data("new-\(i)".utf8).write(to: src)
+                    if i != 0 { try Data("old-\(i)".utf8).write(to: dst) }
+                    return try XCTUnwrap(BearyEditorPreparedFile.prepareRestore(
+                        source: src, target: dst, isCurrent: { true }))
+                }
+                tx.media = Array(plans.prefix(2))
+                let gate = tx.admission
+                let captured = try XCTUnwrap(gate.resolve(root)).appendingPathComponent("dst-1")
+                let revision = try XCTUnwrap(gate.beginAttachmentRead())
+                XCTAssertFalse(tx.begin(plans[2], current: { true }))
+                XCTAssertEqual(try Data(contentsOf: captured), Data("old-1".utf8))
+                XCTAssertFalse(FileManager.default.fileExists(atPath: intent.path))
+                gate.endAttachmentRead()
+                XCTAssertEqual(tx.begin(plans[2], current: { true }, checkpoint: { stage in
+                    DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                        XCTAssertNil(tx.admission.resolve(root))
+                        XCTAssertNil(gate.beginAttachmentRead())
+                        XCTAssertNil(gate.beginAttachmentRead(matching: revision))
+                        XCTAssertNil(gate.withAttachmentRead { _ -> Data in
+                            XCTFail("Repair reached a pre-resolved path during swap")
+                            return (try? Data(contentsOf: captured)) ?? Data()
+                        })
+                        XCTAssertNil(gate.withAttachmentRead { _ in "cached sync records" })
+                        XCTAssertNil(gate.withAttachmentRead(matching: revision) { _ in "detail rows" })
+                        XCTAssertFalse(tx.admission.permitsPublication(nil))
+                    }
+                    return stage != cut
+                }), cut > 2)
+                if cut == 3 { XCTAssertTrue(plans[2].installRestore { true }) }
+                func recover(_ owner: Int = 7, _ epoch: Int = 3, _ active: Bool = true,
+                             _ allowed: Bool = true) -> Bool {
+                    J.replay(url: intent, owner: owner, epoch: epoch, current: { active }, authorize: { _ in allowed })
+                }
+                let launch = BearyRestoreAdmission(url: intent)
+                XCTAssertTrue(launch.blocked)
+                XCTAssertFalse(recover(8))
+                XCTAssertFalse(recover(7, 4))
+                XCTAssertFalse(recover(7, 3, false))
+                XCTAssertFalse(recover(7, 3, true, false))
+                XCTAssertFalse(launch.reconcile())
+                DispatchQueue.concurrentPerform(iterations: 32) { _ in
+                    XCTAssertTrue(launch.blocked)
+                    let peer = launch.resolve(root)?.appendingPathComponent("dst-1")
+                    XCTAssertNil(peer)
+                    if let peer {
+                        XCTFail("Pending media became visible to a repair writer")
+                        try? Data("peer repair".utf8).write(to: peer, options: .atomic)
+                    }
+                }
+                if cut == 4 {
+                    try Data("later".utf8).write(to: plans[2].target, options: .atomic)
+                    XCTAssertFalse(recover())
+                    XCTAssertEqual(try Data(contentsOf: plans[2].target), Data("later".utf8))
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: intent.path))
+                    continue
+                }
+                XCTAssertTrue(recover())
+                XCTAssertTrue(launch.reconcile())
+                XCTAssertFalse(launch.blocked)
+                XCTAssertEqual(launch.resolve(root), root)
+                XCTAssertFalse(BearyRestoreAdmission(url: intent).blocked)
+                XCTAssertTrue(recover())
+                for (i, plan) in plans.enumerated() {
+                    if cut != 3 && i == 0 {
+                        XCTAssertFalse(FileManager.default.fileExists(atPath: plan.target.path))
+                    } else {
+                        let value = cut == 3 ? "new-\(i)" : "old-\(i)"
+                        XCTAssertEqual(try Data(contentsOf: plan.target), Data(value.utf8))
+                    }
+                }
+            }
+        }
+    }
+
+    func testRollbackAndRetry() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("package")
+        let target = dir.appendingPathComponent("media")
+        let old = Data("original".utf8), new = Data("replacement".utf8)
+        try new.write(to: source)
+        try old.write(to: target)
+        var injected = false
+        XCTAssertNil(BearyEditorPreparedFile.prepareRestore(source: source, target: target,
+            beforeSync: { _ in
+                injected = true
+                throw CocoaError(.fileWriteOutOfSpace)
+            }, isCurrent: { true }))
+        XCTAssertTrue(injected)
+        XCTAssertEqual(try Data(contentsOf: target), old)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 2)
+        for commit in [false, true] {
+            let file = try XCTUnwrap(BearyEditorPreparedFile.prepareRestore(
+                source: source, target: target, isCurrent: { true }))
+            XCTAssertFalse(file.installRestore { false })
+            XCTAssertEqual(try Data(contentsOf: target), old)
+            XCTAssertTrue(file.installRestore { true })
+            XCTAssertEqual(try Data(contentsOf: target), new)
+            XCTAssertTrue(file.finishRestore(commit: commit))
+            XCTAssertEqual(try Data(contentsOf: target), commit ? new : old)
+            XCTAssertEqual(try Data(contentsOf: source), new)
+        }
+        let addition = dir.appendingPathComponent("new")
+        let fresh = try XCTUnwrap(BearyEditorPreparedFile.prepareRestore(
+            source: source, target: addition, isCurrent: { true }))
+        XCTAssertTrue(fresh.installRestore { true })
+        XCTAssertTrue(fresh.finishRestore(commit: false))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: addition.path))
+        let stale = try XCTUnwrap(BearyEditorPreparedFile.prepareRestore(
+            source: source, target: addition, isCurrent: { true }))
+        try old.write(to: addition)
+        XCTAssertFalse(stale.installRestore { true })
+        XCTAssertEqual(try Data(contentsOf: addition), old)
+    }
+}

@@ -72,7 +72,9 @@ struct PublishSnapshot {
     /// 同口径（见 succeed 的 voice 补丁）。须是 var，同 attachments。
     var voice: BearyDraftVoiceItem? = nil
     var bookId: String? = nil
-    /// Original editor clear generation, used only for song sidecar cleanup.
+    let bookOwner = BearyBookmarkStore.currentOwner()
+    let bookAdmission = BearyDiaryBookStore.editorAdmission()
+    /// Original editor clear generation for book and song sidecars.
     var songClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
@@ -863,6 +865,10 @@ final class BearyPublishCenter {
                         expected.locationRegion = snapshot.locationRegion
                         expected.locationCity = snapshot.locationCity
                         expected.locationStreet = snapshot.locationStreet
+                        if resp.deduped != true, let time = resp.publishAt {
+                            runningJob.sproutReceipt.commit(entryId, time: time,
+                                owner: snapshot.accountId ?? SessionManager.localAccountId, ticket: snapshot.songClearTicket)
+                        }
                         self.succeed(runningJob, entryId: entryId, expectedEntry: expected, requireExistingPrimary: resp.deduped == true)
                     } else {
                         // 成功回包无 id：按旧口径发布失败，草稿保留。
@@ -937,7 +943,6 @@ final class BearyPublishCenter {
                           receipt.permitsSidecarRetry(accountId: accountId, clientReq: snapshot.clientReq,
                             draftFingerprint: runningJob.draftFingerprint, current: entries.first, resolvedId: entryId,
                             trashed: false, purged: false),
-                          BearyDiaryBookStore.permitsPublicationRetry(accountId: accountId, entryId: entryId, bookId: snapshot.bookId),
                           BearyDiaryAttachmentStore.permitsPublicationRetry(snapshot.attachments, entryId: entryId, accountId: accountId),
                           BearyVoiceStore.permitsPublicationRetry(voice: snapshot.voice, entryId: entryId, accountId: accountId)
                     else { return false }
@@ -945,7 +950,16 @@ final class BearyPublishCenter {
                 let success = BearyCommitCompletion.run(primary: { true }, sidecars: [
                     {
                         guard let bookId = snapshot.bookId else { return true }
-                        return BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookId)
+                        return BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket) {
+                            BearyDiaryBookStore.completePublicationBook(
+                                accountId: accountId, entryId: entryId, bookId: bookId,
+                                admission: snapshot.bookAdmission
+                            ) {
+                                snapshot.bookOwner.accountId == accountId &&
+                                    snapshot.bookOwner == BearyBookmarkStore.currentOwner() &&
+                                    BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket)
+                            }
+                        } ?? false
                     },
                     {
                         BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: accountId).isEmpty
@@ -1708,6 +1722,7 @@ final class BearyPublishCenter {
     /// 路数，uploadFinished 是已落袋张数（含已有 key 不用传的）；
     /// imageKeys／liveVideos 在全部落袋后按序组装（见 finishUploadsAndPost）。
     private final class RunningJob {
+        let sproutReceipt = SproutReceipt()
         let job: BearyPublishJob
         let key: String
         /// 本轮的路（start 时选一次并冻结，整轮不变）。transport 路
@@ -1897,7 +1912,14 @@ extension BearyPublishCenter {
                    BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: snapshot.localBucket, hasSession: BearyAPI.shared.authAccountId != nil) {
                     BearyAPI.shared.deleteImages(keys: built.keysToDelete, entryId: nil) { _ in }
                 }
+                let publication = BearyPeoplePublicationFence.shared.committedRevisionFloor
+                let created = entry.createdAt
+                let readable = entry.isContentExposable
                 DispatchQueue.main.async {
+                    if safeToCreate, readable, let created {
+                        runningJob.sproutReceipt.commit(entryId, time: created, owner: diskAccountId,
+                                                      ticket: snapshot.songClearTicket, revision: publication)
+                    }
                     self.succeed(runningJob, entryId: entryId, retryReceipt: receipt)
                 }
             }
@@ -2164,11 +2186,15 @@ extension BearyPublishCenter {
 
     /// 本地-only 创建时间：写一笔日期正午（条目时区），否则现在。
     private static func localOnlyCreatedAtMs(snapshot: PublishSnapshot) -> Int {
-        if let date = snapshot.date {
+        localOnlyCreatedAtMs(date: snapshot.date, tzName: snapshot.tzName)
+    }
+
+    static func localOnlyCreatedAtMs(date: String?, tzName: String?) -> Int {
+        if let date {
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd"
             formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = BearyBeijingDay.timeZone(tzName: snapshot.tzName)
+            formatter.timeZone = BearyBeijingDay.timeZone(tzName: tzName)
             if let day = formatter.date(from: date) {
                 return Int(day.timeIntervalSince1970 * 1000) + 12 * 60 * 60 * 1000
             }

@@ -61,6 +61,16 @@ final class BearyResumeOnceBox<T>: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Claim the terminal state before canceling the provider. Some providers
+    /// synchronously invoke their error callback during cancellation; that
+    /// callback must not turn a timeout or cancellation into a successful result.
+    @discardableResult
+    func resumeBeforeCancellation(returning value: T, cancel: () -> Void) -> Bool {
+        guard resume(returning: value) else { return false }
+        cancel()
+        return true
+    }
+
     @discardableResult
     func resume(returning value: T) -> Bool {
         lock.lock()

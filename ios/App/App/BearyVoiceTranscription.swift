@@ -601,8 +601,9 @@ enum BearyTranscriptService {
         let timeoutTask = Task {
             try? await Task.sleep(for: .seconds(deadline))
             guard !Task.isCancelled else { return }
-            task.cancel()
-            box.resume(returning: .failure(.onDeviceUnavailable))
+            box.resumeBeforeCancellation(returning: .failure(.onDeviceUnavailable)) {
+                task.cancel()
+            }
         }
         defer { timeoutTask.cancel() }
         return await withTaskCancellationHandler {
@@ -610,8 +611,9 @@ enum BearyTranscriptService {
                 box.attach(continuation)
             }
         } onCancel: {
-            task.cancel()
-            box.resume(returning: .failure(.onDeviceUnavailable))
+            box.resumeBeforeCancellation(returning: .failure(.onDeviceUnavailable)) {
+                task.cancel()
+            }
         }
     }
 

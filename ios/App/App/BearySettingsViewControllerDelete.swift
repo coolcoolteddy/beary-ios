@@ -323,6 +323,9 @@ extension BearySettingsViewController {
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
     /// 所有入口经 performClearLocalDataShared 单一防重入/失败标记，清除范围不变。
     private static func clearSingleBucketLocalData() -> Int {
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              let intentURL = BearyPaths.restoreIntent,
+              let prior = BearyEditorPreparedFile.stamp(intentURL) else { return 1 }
         // Retire existing book editors before touching book files; a new
         // editor receipt may not enter until this actual clear returns.
         BearyDiaryBookStore.beginEditorClear()
@@ -342,6 +345,7 @@ extension BearySettingsViewController {
         // 人物档案（beary.people.v1）与人脸组文件同样不在前缀
         // 表／键表里：走人物 store 自己的清除入口（递增代次挡
         // 在途扫描写回＋删组文件＋清档案键＋撤生日提醒）。
+        if !SproutLocal.clear() { failures += 1 }
         if !BearyPeopleStore.clearAllLocalData() {
             failures += 1
         }
@@ -375,7 +379,7 @@ extension BearySettingsViewController {
         ]
         if let base = BearyPaths.appSupport,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
-            for name in names where filePrefixes.contains(where: { name.hasPrefix($0) }) {
+            for name in names where name != intentURL.lastPathComponent && filePrefixes.contains(where: { name.hasPrefix($0) }) {
                 do {
                     try FileManager.default.removeItem(at: base.appendingPathComponent(name))
                 } catch {
@@ -398,15 +402,18 @@ extension BearySettingsViewController {
             defaults.removeObject(forKey: key)
         }
         // 用户文字残留键（第三轮审计第 15 项）：评论草稿按篇存明文、
-        // MCP 去重记录含日记衍生标识（删后外部重试同指令可能重执行，
-        // 清除本机即接受此代价）、最近搜索含 legacy/guest/旧账号桶、
+        // MCP 全部持久账本含日记衍生标识（去重记录删后外部重试
+        // 同指令可能重执行，清除本机即接受此代价；死信/落盘失败
+        // 账本不清会让清后拉回的同 id 篇被 ACK 跳过永远落不回。
+        // 前缀遍历 BearyMCPPersistentKeys 登记处，新增账本自动
+        // 跟上）、最近搜索含 legacy/guest/旧账号桶、
         // 已删功能的存量键含旧账号桶、.bak 与墓碑台账。MCP key
         // 元数据是账号资产的本地
         // 缓存，账号不在清除范围，注销时才失效，不在此清。
         for key in Array(defaults.dictionaryRepresentation().keys)
         where key.hasPrefix("beary.commentDraft.")
             || key.hasPrefix("beary.commentInputReceipt.revision.")
-            || key.hasPrefix("beary.mcp.executed.")
+            || BearyMCPPersistentKeys.allPrefixes.contains(where: { key.hasPrefix($0) })
             || key.hasPrefix("bearyRecentSearches")
             || key.hasPrefix("beary.pastSelf.") {
             defaults.removeObject(forKey: key)
@@ -422,6 +429,13 @@ extension BearySettingsViewController {
             || key.hasPrefix("beary.v2.profileAssets.commentMigratedEntries.") {
             defaults.removeObject(forKey: key)
         }
-        return failures
+        // Last destructive step, still under the existing clear claim.
+        guard failures == 0 else { return failures }
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              BearyRestoreJournal.retireAfterClear(intentURL, prior: prior, failures: failures, remove: {
+                  Darwin.unlink(intentURL.path) == 0
+              })
+        else { return 1 }
+        return 0
     }
 }

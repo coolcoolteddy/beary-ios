@@ -66,6 +66,35 @@ final class BearyAsyncBridgeTests: XCTestCase {
         XCTAssertFalse(box.resume(returning: 999))
     }
 
+    func testTimeoutAndExternalCancellationClaimBeforeSynchronousProviderError() async {
+        for terminal in ["timeout", "external cancellation"] {
+            let box = BearyResumeOnceBox<String>()
+            var cancellationCount = 0
+            XCTAssertTrue(box.resumeBeforeCancellation(returning: terminal) {
+                cancellationCount += 1
+                // SFSpeech cancellation may synchronously deliver an error.
+                // The existing ASR error branch maps it to empty success.
+                XCTAssertFalse(box.resume(returning: "empty success"))
+            })
+            XCTAssertEqual(cancellationCount, 1)
+            let result: String = await withCheckedContinuation { box.attach($0) }
+            XCTAssertEqual(result, terminal)
+            XCTAssertFalse(box.resumeBeforeCancellation(returning: "other terminal") {
+                XCTFail("Losing terminal must not cancel the provider again")
+            })
+        }
+    }
+
+    func testCompletedRecognitionDoesNotCancelProviderAfterSuccess() async {
+        let box = BearyResumeOnceBox<String>()
+        XCTAssertTrue(box.resume(returning: "recognized"))
+        XCTAssertFalse(box.resumeBeforeCancellation(returning: "timeout") {
+            XCTFail("Completed recognition must not be canceled by the late timer")
+        })
+        let result: String = await withCheckedContinuation { box.attach($0) }
+        XCTAssertEqual(result, "recognized")
+    }
+
     func testResumeOnceBoxDeliversResultThatArrivedBeforeAttach() async {
         // The recognition task starts before the waiting side
         // attaches its continuation; an early terminal callback

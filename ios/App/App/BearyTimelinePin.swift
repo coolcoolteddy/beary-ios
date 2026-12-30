@@ -16,22 +16,68 @@ extension BearyTimelineViewController {
     /// 未置顶篇：已满 3 篇时只弹 toast“最多置顶 3 篇”，不调接口、不改本地态；
     /// 未满直接置顶。置顶 3 篇人人可用，不走 Plus 门（2026-12-08 改定；
     /// 旧的“第二篇起走 Plus 门／替换确认”随单槽位一起作废）。
-    func handlePinToggle(entry: Entry) {
+    func acceptPaperPinProof(_ proof: BearyEntrySyncStore.RowSnapshot,
+                             authority: BearyEntrySyncStore.TimelineRead, bucket: String,
+                             days: [String: [Entry]]) {
+        BearyDiaryPin.currentPinnedEntryIds = Set(days.values.joined().compactMap { row in
+            row.isPinned && !row.isArchived ? row.id : nil
+        })
+        paperPinsCurrent = { [weak self] in
+            guard let self else { return false }
+            return proof.current() && authority.admits(self.timelineReadContext(bucket))
+        }
+    }
+
+    func handlePinToggle(entry: Entry, receipt: BearyEntrySyncStore.PaperPinReceipt? = nil) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         guard BearyDiaryPin.isOwn(entry) else { return }
         guard !pinBusy else { return }
         if entry.isPinned {
-            performPinToggle(entry: entry, pinning: false)
+            performPinToggle(entry: entry, pinning: false, receipt: receipt)
+        } else if paperPinsCurrent?() != true && !BearyDevPreviewState.fakeEntriesEnabled {
+            verifyPaperPinTarget(entry, receipt: receipt)
         } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: allPinEntries) {
             // 置顶达上限 warning（2026-12-20 Li 批准）：与上限 toast 同发，只震一次。
             BearyHaptics.rejectionWarning()
             BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
         } else {
-            performPinToggle(entry: entry, pinning: true)
+            performPinToggle(entry: entry, pinning: true, receipt: receipt)
         }
     }
 
-    func performPinToggle(entry: Entry, pinning: Bool) {
+    private func verifyPaperPinTarget(_ entry: Entry, receipt: BearyEntrySyncStore.PaperPinReceipt?) {
+        guard let id = entry.id, let stamp = entry.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: stamp, tzName: entry.tzName),
+              let bucket = BearyLocalBucket.confirmedBucket(),
+              let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)),
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        let epoch = paperPinEpoch
+        pinBusy = true
+        dayDiskReadQueue.async { [weak self] in
+            let days = BearyEntrySyncStore.paperPinDays(accountId: owner.accountId, proof: proof,
+                                                        previous: [day], active: { true })
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pinBusy = false
+                guard owner == BearyBookmarkStore.currentOwner(), self.paperPinEpoch == epoch,
+                      authority.admits(self.timelineReadContext(bucket)), proof.current(),
+                      !BearyAppLockManager.shared.isLocked else { return }
+                guard let days, let target = days[day]?.first(where: { $0.id == id }),
+                      !target.isPinned, BearyDiaryPin.isOwn(target),
+                      target.isFaceLocked == entry.isFaceLocked else {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("diary.pin.failed", comment: ""))
+                    return
+                }
+                self.acceptPaperPinProof(proof, authority: authority, bucket: bucket, days: days)
+                self.handlePinToggle(entry: target, receipt: receipt)
+            }
+        }
+    }
+
+    func performPinToggle(entry: Entry, pinning: Bool, receipt: BearyEntrySyncStore.PaperPinReceipt?) {
+        let requestOwner = BearyBookmarkStore.currentOwner()
+        guard receipt == nil || receipt?.owner == requestOwner else { return }
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // 第九轮 01：发起时捕获账号，回包先复核仍是同一账号——切号后旧号的
         // 置顶回包不得改新号页面的列表与置顶记忆。
@@ -41,8 +87,10 @@ extension BearyTimelineViewController {
         var optimistic = entry
         optimistic.pinned = pinning ? 1 : 0
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
-        updatePinInModels(entry: optimistic)
-        if !BearyDiaryPin.needsServer(entry) {
+        let local = !BearyDiaryPin.needsServer(entry)
+        let offline = BearyConnectivity.isOffline
+        updatePinInModels(entry: optimistic, receipt: local || offline ? receipt : nil)
+        if local {
             // 本地独有／只留本机／游客篇置顶只落本地（批量同口径）：
             // 服务端无此篇，不调服务端、不进离线 outbox。落盘在
             // updatePinInModels 内统一做。
@@ -53,7 +101,7 @@ extension BearyTimelineViewController {
             BearyHaptics.selection()
             return
         }
-        if BearyConnectivity.isOffline {
+        if offline {
             // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
             // pinBusy 复位，否则置顶钮永久卡住。
             pinBusy = false
@@ -66,13 +114,13 @@ extension BearyTimelineViewController {
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 strongSelf.pinBusy = false
-                guard SessionManager.shared.currentUser?.id == requestAccountId else { return }
+                guard requestOwner == BearyBookmarkStore.currentOwner(), SessionManager.shared.currentUser?.id == requestAccountId else { return }
                 switch result {
                 case .success(let resp):
                     var updated = optimistic
                     if let pinned = resp.pinned { updated.pinned = pinned ? 1 : 0 }
                     if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
-                    strongSelf.updatePinInModels(entry: updated)
+                    strongSelf.updatePinInModels(entry: updated, receipt: receipt)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                     BearyHaptics.selection()
                 case .failure(let err):
@@ -95,13 +143,13 @@ extension BearyTimelineViewController {
                                 fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
                                 matches: { $0.isPinned == pinning }
                             ) { [weak strongSelf] server in
-                                guard let strongSelf = strongSelf,
+                                guard let strongSelf = strongSelf, requestOwner == BearyBookmarkStore.currentOwner(),
                                       SessionManager.shared.currentUser?.id == requestAccountId else { return }
                                 if let server = server {
                                     var updated = optimistic
                                     updated.pinned = server.isPinned ? 1 : 0
                                     updated.pinnedAt = server.pinnedAt
-                                    strongSelf.updatePinInModels(entry: updated)
+                                    strongSelf.updatePinInModels(entry: updated, receipt: receipt)
                                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                                     BearyHaptics.selection()
                                     // 复核成功即静默保留成功态（审阅 #6「不提示」）：
@@ -130,11 +178,13 @@ extension BearyTimelineViewController {
     /// 只改置顶两字段（pinned / pinnedAt）：三处模型同改、首屏快照写回、
     /// 置顶区 ↔ 日期分区行移动（飞入／淡入降级／瞬时落位，见
     /// animatePinSectionChange）。
-    func updatePinInModels(entry: Entry) {
+    func updatePinInModels(entry: Entry, receipt: BearyEntrySyncStore.PaperPinReceipt? = nil) {
         guard let entryId = entry.id else { return }
         // 飞入动效（预览定版①）：改模型前先拍旧分区快照，改完与新分区
         // 做受限 diff，只动目标行（＋跨 id 副本行）的分区迁移；diff 超出
         // 预期（同步刷新等另一路更新交错）时整表对齐，不冒 batch 风险。
+        paperPinScan?.cancel()
+        paperPinEpoch &+= 1
         let oldSections = currentSections()
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
             timelineEntries[index].pinned = entry.pinned
@@ -157,7 +207,9 @@ extension BearyTimelineViewController {
             }
         }
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst && !timelineEntries.isEmpty {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         // 分区快照显式失效：该篇只在日缓存里时 timelineEntries／dayEntries
         // 无下标改写、didSet 不触发，快照不清会拿旧分区渲染（置顶区不出
@@ -167,9 +219,21 @@ extension BearyTimelineViewController {
         // 盘上无此篇回落整篇 upsert；乐观／成功／回滚三路都经本函数，
         // 落盘态与内存态恒一致，重启不丢、本地读侧看得到。
         let pinAccount = BearyDiaryPin.pinAccountId(for: entry)
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) {
-            if !BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: entryId, pinned: entry.pinned, pinnedAt: entry.pinnedAt) {
-                _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
+        let epoch = paperPinEpoch
+        let owner = BearyBookmarkStore.currentOwner()
+        paperPinsCurrent = nil
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) { [weak self] in
+            let saved = BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: entryId,
+                pinned: entry.pinned, pinnedAt: entry.pinnedAt) ||
+                BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
+            let proof = saved ? BearyEntrySyncStore.RowSnapshot.capture() : nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, owner == BearyBookmarkStore.currentOwner() else { return }
+                if epoch == self.paperPinEpoch { self.refreshPaperPins(includingAscending: true) }
+                guard let receipt, receipt.owner.accountId == pinAccount,
+                      receipt.accepts(owner: owner, version: receipt.version, entry: entry,
+                                      authorized: saved && proof?.current() == true) else { return }
+                self.onPaperPinCommitted?(receipt)
             }
         }
         animatePinSectionChange(entryId: entryId, oldSections: oldSections)
@@ -245,7 +309,7 @@ extension BearyTimelineViewController {
             if wasPinned != isPinned,
                tableView.indexPathsForVisibleRows?.contains(oldPath) == true {
                 tableView.reloadRows(at: [oldPath], with: BearyMotion.rowAnimation)
-                if isPinned { twistVisiblePin(entryId: entryId) }
+                twistVisiblePin(entryId: entryId, pinned: isPinned)
             }
             return
         }
@@ -393,8 +457,8 @@ extension BearyTimelineViewController {
                 guard let self = self else { return }
                 if fly { self.reloadVisibleTimelineRow(entryId: entryId) }
                 // 置顶落位图钉微转一次（取消置顶不播）；布局落定后按 id 找行。
-                if self.currentSections().flatMap(\.entries).first(where: { $0.id == entryId })?.isPinned == true {
-                    self.twistVisiblePin(entryId: entryId)
+                if let pinned = self.currentSections().flatMap(\.entries).first(where: { $0.id == entryId })?.isPinned {
+                    self.twistVisiblePin(entryId: entryId, pinned: pinned)
                 }
                 // 跨屏不飞（目标不在屏/瞬时落位）补目标行短高亮；
                 // 本页不在屏（详情页置顶）记待高亮，返回时再闪。
@@ -427,12 +491,12 @@ extension BearyTimelineViewController {
     }
 
     /// 对可见行里该篇的图钉播微转（cell 内守同篇/置顶/减动效）。
-    func twistVisiblePin(entryId: String) {
+    func twistVisiblePin(entryId: String, pinned: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.view.window != nil, !self.view.isHidden else { return }
             self.tableView.layoutIfNeeded()
             for cell in self.tableView.visibleCells {
-                (cell as? BearyTimelineCell)?.playPinTwist(entryId: entryId)
+                (cell as? BearyTimelineCell)?.playPinTwist(entryId: entryId, pinned: pinned)
             }
         }
     }

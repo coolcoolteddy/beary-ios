@@ -228,6 +228,7 @@ extension BearyEntrySync {
         }
         diaryWatchdogWorkItems[run.accountId] = work
         queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
+        testWatchdogScheduled?("diary", Self.legTimeoutSeconds)
     }
 
     func scheduleTrashWatchdog(run: TrashSyncRun) {
@@ -243,6 +244,7 @@ extension BearyEntrySync {
         }
         trashWatchdogWorkItems[run.accountId] = work
         queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
+        testWatchdogScheduled?("trash", Self.legTimeoutSeconds)
     }
 
     /// 组合态纯判定（七条腿取较差者）：任一腿在途即同步中，
@@ -284,6 +286,7 @@ extension BearyEntrySync {
     /// 按当前账号算组合状态并推到主线程快照＋广播。
     /// 在同步串行队列上调用；切号后到达的旧账号状态不覆盖新账号快照。
     func publishCombinedSyncState(for accountId: Int) {
+        resumeLANExportsIfReady(accountId: accountId)
         let extraSyncing = extraLegSyncing[accountId] ?? []
         let extraFailed = extraLegFailed[accountId] ?? []
         let state = Self.combinedSyncState(
@@ -325,6 +328,9 @@ extension BearyEntrySync {
         // LAN piece 2: a manual round finished — complete its background
         // task (success = synced). Only when the state leaves .syncing;
         // 外腿在途时状态仍是 syncing，后台任务等整轮收尾。
+        if state != .syncing, manualFallback?.accountId == accountId {
+            retireManualFallback()
+        }
         if state != .syncing, let task = manualBackgroundTask {
             manualBackgroundTask = nil
             let success = state == .synced
@@ -415,13 +421,6 @@ extension BearyEntrySync {
         }.map { $0.title }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            // LAN piece 2: manual sync fallback task — the round is over,
-            // release the background time (before the account guard: the
-            // task belongs to the finished round, not to the current user).
-            if self.manualFallbackTaskId != .invalid {
-                UIApplication.shared.endBackgroundTask(self.manualFallbackTaskId)
-                self.manualFallbackTaskId = .invalid
-            }
             // 组合态发布广播先于 currentUser 守卫发出（带账号，页面自行
             // 过滤）：游客轮次 accountId 为 -1，守卫会把旧广播与快照更新
             // 一并挡下。守卫后的副作用（currentFailedLegTitles /
@@ -499,15 +498,26 @@ extension BearyEntrySync {
 
     /// 收藏／profile-assets 腿在同步串行队列上直接登记（不绕一圈
     /// async，kick 末尾的 publish 当场就能算进这两条腿）。
-    func noteLegStartedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int, roadKind: BearySyncTransportKind) {
+    func noteLegStartedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int, roadKind: BearySyncTransportKind,
+                               waitingForRows: Bool = false) {
         let key = extraLegKey(leg, accountId)
         extraLegRunIds[key] = runId
         extraLegRoadKinds[key] = roadKind
         extraLegSyncing[accountId, default: []].insert(leg)
         extraLegFailed[accountId]?.remove(leg)
-        // 腿看门狗：与日记／回收站同上限，超时判失败落终态并清
-        // 该腿在途标志，迟到回包凭 runId 对账不改回新登记。
-        extraLegWatchdogs[key]?.cancel()
+        // Serial LAN writers have their own watchdogs. Keep the run visible
+        // while waiting without spending its execution budget.
+        extraLegWatchdogs.removeValue(forKey: key)?.cancel()
+        if !waitingForRows {
+            _ = armLegWatchdogOnQueue(leg, accountId: accountId, runId: runId)
+        }
+        publishCombinedSyncState(for: accountId)
+    }
+
+    func armLegWatchdogOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int) -> Bool {
+        let key = extraLegKey(leg, accountId)
+        guard extraLegRunIds[key] == runId, extraLegSyncing[accountId]?.contains(leg) == true,
+              extraLegWatchdogs[key] == nil else { return false }
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.queue.async { [weak self] in
@@ -527,7 +537,8 @@ extension BearyEntrySync {
         }
         extraLegWatchdogs[key] = work
         queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds, execute: work)
-        publishCombinedSyncState(for: accountId)
+        testWatchdogScheduled?(leg.rawValue, Self.legTimeoutSeconds)
+        return true
     }
 
     func noteLegFinishedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int, succeeded: Bool) {
@@ -547,6 +558,12 @@ extension BearyEntrySync {
     func noteLegClearedOnQueue(_ leg: BearySyncLeg, accountId: Int, runId: Int?) {
         let key = extraLegKey(leg, accountId)
         if let runId = runId, extraLegRunIds[key] != runId { return }
+        if let registered = extraLegRunIds[key],
+           pendingLANExports[accountId]?.contains(where: { $0.leg == leg && $0.runId == registered }) == true {
+            pendingLANExports[accountId]?.removeAll { $0.leg == leg && $0.runId == registered }
+            if pendingLANExports[accountId]?.isEmpty == true { pendingLANExports[accountId] = nil }
+            abandonStuckLegOnQueue(leg, accountId: accountId, runId: registered)
+        }
         extraLegWatchdogs[key]?.cancel()
         extraLegWatchdogs[key] = nil
         extraLegRunIds[key] = nil

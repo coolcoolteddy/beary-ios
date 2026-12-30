@@ -151,7 +151,7 @@ extension BearyDetailViewController {
 
     /// 天气动态图标：底层静态图作 fallback（卡片落点行 playWeatherLottie 同款）。
     func playWeatherLottie() {
-        BearyWeatherLottie.play(weatherKey: entry.weather, iconView: weatherImageView, overlay: &weatherEmoteView)
+        BearyWeatherLottie.play(weatherKey: entry.weather.map { BearyText.weatherArtwork($0, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone) }, iconView: weatherImageView, overlay: &weatherEmoteView)
     }
 
     func stopWeatherLottie() {
@@ -164,7 +164,7 @@ extension BearyDetailViewController {
         // 复用／重刷先停旧播放器（卡片 configure 同款），再按新天气重建。
         stopWeatherLottie()
         if let weatherKey = entry.weather, !weatherKey.isEmpty,
-           let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
+           let weatherImage = BearyWeatherLottie.image(BearyText.weatherArtwork(weatherKey, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone), pointSize: 15) {
             weatherImageView.image = weatherImage
             BearyMotion.setHidden(false, on: weatherImageView)
             BearyMotion.setHidden(false, on: weatherWrapLabel)

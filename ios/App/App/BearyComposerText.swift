@@ -122,7 +122,8 @@ extension BearyComposerViewController: NSTextStorageDelegate {
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard textStorage === textView.textStorage, editedMask.contains(.editedCharacters) else { return }
         // 组词、粘贴、占位填入与程序化回填也先撤掉天气，不等高度或保存回调。
-        if textStorage.length > 0 { stopWeatherIntro() }
+        // 换稿时系统也会清空旧正文，不能把这次清空记作新稿输入。
+        if textStorage.length > 0 { stopWeatherForInput() }
         indentationEdits.recordCharacters(in: editedRange)
         textView.fusion.edited(range: editedRange, delta: delta)
     }
@@ -171,7 +172,7 @@ extension BearyComposerViewController {
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        stopWeatherIntro()
+        stopWeatherForInput()
         if textView === self.textView {
             self.textView.fusion.changed(font: effectiveBodyFont, composing: writingToolsSessionActive)
         }
@@ -246,6 +247,7 @@ extension BearyComposerViewController {
     /// 内容坐标、覆盖视图随内容一起滚，滚动不用重算位置。外层 scrollView
     /// 也会进本回调，只认正文 textView（`===` 守卫）。
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === self.scrollView { checkWeatherViewport() }
         guard scrollView === textView else { return }
         bodyGIFOverlay.updateVisibility()
         bodyMoodOverlay.updateVisibility()
@@ -285,6 +287,7 @@ extension BearyComposerViewController {
 
     @available(iOS 18.0, *)
     func textViewWritingToolsWillBegin(_ textView: UITextView) {
+        stopWeatherIntro()
         self.textView.fusion.cancel()
     }
 
@@ -995,6 +998,7 @@ extension BearyComposerViewController {
         failStack.addArrangedSubview(failLabel)
         failView.addSubview(failStack)
         let removeButton = BearyHit44Button(type: .system)
+        removeButton.isHidden = !uploading
         removeButton.translatesAutoresizingMaskIntoConstraints = false
         // I6：图片移除改用 icon_close 资产（不再用文字 ×）。
         // D-G16：网页 .thumb-x 22×22、top 4、right 4；原 20/top 2/right -2 改齐，
@@ -1102,6 +1106,7 @@ extension BearyComposerViewController {
         item.progressView.setProgress(0, animated: false)
         BearyMotion.setHidden(true, on: item.progressView)
         // 审计-编辑器详情：上传中 × 即取消入口，VoiceOver 明说。
+        item.removeButton.isHidden = false
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.cancel_upload", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
@@ -1140,6 +1145,7 @@ extension BearyComposerViewController {
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
         BearyMotion.setHidden(true, on: item.progressView)
+        item.removeButton.isHidden = true
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
@@ -1158,6 +1164,7 @@ extension BearyComposerViewController {
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
         BearyMotion.setHidden(true, on: item.progressView)
+        item.removeButton.isHidden = true
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
@@ -1168,6 +1175,7 @@ extension BearyComposerViewController {
     func refreshAttachmentAccessibilityLabels() {
         let scope = currentImageReorderScope()
         let order = imageItems.map { ObjectIdentifier($0) }
+        let removalScope = currentPickerPreviewScope()
         let canReorder = canUseAccessibleImageReorder(scope: scope)
         for (index, item) in imageItems.enumerated() {
             item.removeButton.accessibilityLabel = item.uploading ? String(format: NSLocalizedString("composer.cancel_upload_indexed_accessibility", comment: ""), index + 1) : String(format: NSLocalizedString("composer.delete_image_indexed_accessibility", comment: ""), index + 1)
@@ -1201,6 +1209,18 @@ extension BearyComposerViewController {
                     return self.moveImageForAccessibility(item, element: element, direction: direction,
                                                           scope: scope, expectedOrder: order)
                 }
+            }
+            if let removalScope, !item.uploading {
+                let action = UIAccessibilityCustomAction(name: NSLocalizedString("composer.delete_image", comment: "")) {
+                    [weak self, weak item, weak element] _ in
+                    guard let self, let item, let element, element.reorderBinding == binding,
+                          self.imageItems.map({ ObjectIdentifier($0) }) == order,
+                          self.draggingImageItem == nil, self.canDropImage(item, scope: removalScope) else { return false }
+                    self.deleteImageItemWithUndo(item, referenceScope: removalScope)
+                    UIAccessibility.post(notification: .layoutChanged, argument: self.imageUndoButton)
+                    return true
+                }
+                element.accessibilityCustomActions = (element.accessibilityCustomActions ?? []) + [action]
             }
         }
     }
@@ -1395,7 +1415,16 @@ extension BearyComposerViewController {
         finishImageReorder(ended: false)
     }
 
+    private func canDropImage(_ item: ComposerImageItem, scope: BearyPickerPreviewScope) -> Bool {
+        canMutateImageReorder && currentPickerPreviewScope() == scope && presentedViewController == nil
+            && view.window?.isKeyWindow == true && view.window?.windowScene?.activationState == .foregroundActive
+            && !item.uploading && !pendingChoiceAwaiting.contains(where: { $0 === item })
+            && imageItems.contains(where: { $0 === item })
+    }
+
     private func finishImageReorder(ended: Bool) {
+        imageDrop?.clear()
+        imageDrop = nil
         guard let item = draggingImageItem else { return }
         let identities = imageItems.map { ObjectIdentifier($0) }
         let scope = currentImageReorderScope()
@@ -1451,9 +1480,13 @@ extension BearyComposerViewController {
         let liftScale: CGFloat = reduceMotion ? 1 : 1.06
         switch gesture.state {
         case .began:
-            guard imageItems.count > 1, draggingImageItem == nil,
-                  canMutateImageReorder,
-                  !item.removeButton.frame.contains(gesture.location(in: container)) else { return }
+            guard draggingImageItem == nil, gesture.numberOfTouches == 1,
+                  canMutateImageReorder, let scope = currentPickerPreviewScope(),
+                  item.removeButton.isHidden || !item.removeButton.frame.contains(gesture.location(in: container)) else { return }
+            if canDropImage(item, scope: scope) {
+                imageDrop = BearyImageDrop(view: view, image: item.imageView.image, scope: scope,
+                                           start: gesture.location(in: view))
+            } else if imageItems.count == 1 { return }
             imageReorderTransaction = BearyImageReorderTransaction(
                 original: imageItems.map { ObjectIdentifier($0) }, scope: currentImageReorderScope())
             draggingImageItem = item
@@ -1475,6 +1508,12 @@ extension BearyComposerViewController {
                   canMutateImageReorder else {
                 cancelImageReorderPreview()
                 return
+            }
+            guard gesture.numberOfTouches == 1 else { cancelImageReorderPreview(); return }
+            if let drop = imageDrop {
+                guard drop.scope == currentPickerPreviewScope(), canDropImage(item, scope: drop.scope),
+                      drop.stable(in: view) else { cancelImageReorderPreview(); return }
+                if drop.update(gesture.location(in: view)) { return }
             }
             let translation = CGPoint(x: gesture.location(in: imageStackView).x - imageDragStartX, y: 0)
             container.transform = CGAffineTransform(translationX: translation.x, y: 0)
@@ -1504,6 +1543,16 @@ extension BearyComposerViewController {
             BearyHaptics.press()
         case .ended:
             guard draggingImageItem === item else { return }
+            if let drop = imageDrop, drop.intent.vertical {
+                let remove = drop.canRemove(gesture.location(in: view)) && drop.stable(in: view)
+                    && imageReorderTransaction?.matches(current: imageItems.map { ObjectIdentifier($0) },
+                                                        scope: currentImageReorderScope()) == true
+                cancelImageReorderPreview()
+                if remove, canDropImage(item, scope: drop.scope) {
+                    deleteImageItemWithUndo(item, referenceScope: drop.scope)
+                }
+                return
+            }
             finishImageReorder(ended: true)
         default:
             break
@@ -1612,7 +1661,7 @@ extension BearyComposerViewController {
     /// C11：删图不再弹确认：先入单槽缓冲、条内即时消失、撤销条可见 10 秒。
     /// 期间草稿已按删除后状态落盘（scheduleDraftSave），本地文件暂不删；
     /// 点撤销即按原位恢复（含 key/localFile/上传态），恢复后重新落盘。
-    func deleteImageItemWithUndo(_ item: ComposerImageItem) {
+    func deleteImageItemWithUndo(_ item: ComposerImageItem, referenceScope: BearyPickerPreviewScope? = nil) {
         cancelImageReorderPreview()
         // 审计-编辑器详情：删图即取消在途上传（网络任务不继续跑、回包不回写）。
         cancelUpload(for: item)
@@ -1636,7 +1685,7 @@ extension BearyComposerViewController {
         imageStackView.removeArrangedSubview(item.container)
         item.container.removeFromSuperview()
         refreshAttachmentAccessibilityLabels()
-        pendingRemovedImage = PendingRemovedImage(item: item, index: index)
+        pendingRemovedImage = PendingRemovedImage(item: item, index: index, referenceScope: referenceScope)
         pendingUndoTimer = Timer.scheduledTimer(withTimeInterval: Self.imageUndoSeconds, repeats: false) { [weak self] _ in
             self?.commitPendingRemoval()
         }
@@ -1658,6 +1707,7 @@ extension BearyComposerViewController {
             return
         }
         guard let pending = pendingRemovedImage else { return }
+        if let scope = pending.referenceScope, scope != currentPickerPreviewScope() { return }
         // 满 9 张时不插回：撤销即确认删除，缓冲提交、toast 提示。
         if albumPickerCapacity.imageSlots == 0 {
             commitPendingRemoval()
@@ -1739,7 +1789,7 @@ extension BearyComposerViewController {
             return
         }
         pendingRemovedImage = nil
-        if let name = pending.item.localFile {
+        if pending.referenceScope == nil, let name = pending.item.localFile {
             // P2-11：删图走后台队列；本篇记录随后由 saveDraftNow 按删除后状态
             // 重写，内存态里该文件已无引用，见 deletePairsIfUnreferencedAsync。
             BearyDraftImageStore.deletePairsIfUnreferencedAsync([name], excludingDraftId: currentDraftId, forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
@@ -1817,5 +1867,63 @@ extension BearyComposerViewController {
                 return
             }
         }
+    }
+}
+
+
+@MainActor
+final class BearyImageDrop {
+    let scope: BearyPickerPreviewScope
+    private(set) var intent: BearyDropIntent
+    private let target = UIView()
+    private let ghost = UIImageView()
+    private let icon = UIImageView(image: BearyIconImages.image(named: "icon_trash", pointSize: 26)?.withRenderingMode(.alwaysTemplate))
+
+    private static func frame(in view: UIView) -> CGRect {
+        let bottom = min(view.safeAreaLayoutGuide.layoutFrame.maxY, view.keyboardLayoutGuide.layoutFrame.minY)
+        return CGRect(x: view.bounds.minX, y: bottom - 60, width: view.bounds.width, height: 60)
+    }
+
+    init(view: UIView, image: UIImage?, scope: BearyPickerPreviewScope, start: CGPoint) {
+        self.scope = scope
+        intent = BearyDropIntent(start: start)
+        target.frame = Self.frame(in: view)
+        target.isUserInteractionEnabled = false
+        target.backgroundColor = .secondarySystemBackground
+        icon.frame = target.bounds
+        icon.contentMode = .center
+        icon.tintColor = .systemRed
+        target.addSubview(icon)
+        view.addSubview(target)
+        ghost.image = image
+        ghost.bounds = CGRect(x: 0, y: 0, width: 72, height: 72)
+        ghost.layer.cornerRadius = BearyCorners.single
+        ghost.clipsToBounds = true
+        ghost.contentMode = .scaleAspectFill
+        ghost.isHidden = true
+        view.addSubview(ghost)
+    }
+
+    func stable(in view: UIView) -> Bool { target.frame == Self.frame(in: view) }
+
+    func update(_ point: CGPoint) -> Bool {
+        let prior = intent.armed
+        intent.update(point, in: target.frame)
+        guard intent.vertical else { return false }
+        ghost.center = CGPoint(x: point.x, y: point.y - 68)
+        ghost.isHidden = false
+        if prior != intent.armed {
+            if intent.armed { BearyHaptics.press() }
+            target.backgroundColor = intent.armed ? .systemRed : .secondarySystemBackground
+            icon.tintColor = intent.armed ? .white : .systemRed
+        }
+        return true
+    }
+
+    func canRemove(_ point: CGPoint) -> Bool { intent.canRemove(at: point, in: target.frame) }
+
+    func clear() {
+        target.removeFromSuperview()
+        ghost.removeFromSuperview()
     }
 }
