@@ -47,6 +47,27 @@ struct BearyReviewPrintState<ID: Hashable> {
     }
 }
 
+/// Own only the loader's per-subscriber proxies. Cache hits have no handle.
+final class BearyReviewPrintSubscriptions {
+    private var pending: [Int: URLSessionDataTask] = [:]
+
+    func track(_ task: URLSessionDataTask?, slot: Int) {
+        pending[slot] = task
+    }
+
+    func finish(slot: Int) {
+        pending[slot] = nil
+    }
+
+    func cancelAll() {
+        let tasks = pending.values
+        pending.removeAll()
+        for task in tasks { task.cancel() }
+    }
+
+    deinit { cancelAll() }
+}
+
 enum BearyReviewMidnight {
     static func next(after date: Date, in calendar: Calendar) -> Date? {
         calendar.dateInterval(of: .day, for: date)?.end
