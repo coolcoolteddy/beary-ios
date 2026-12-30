@@ -65,6 +65,7 @@ extension BearySearchViewController {
     func makeEntryRow(entry: Entry, query: String) -> UIButton? {
         guard let entryId = entry.id else { return nil }
         let row = BearySearchBookmarkRow(type: .custom)
+        BearyPaperFace.install(in: row, id: entryId)
         row.translatesAutoresizingMaskIntoConstraints = false
 
         let metaStack = UIStackView()

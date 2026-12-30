@@ -20,10 +20,14 @@ CACHE = TABLE.split("struct BearyTimelineHeights {", 1)[1].split("extension Bear
 class GeometryTests(unittest.TestCase):
     def test_shared_geometry_and_no_ghost_rows(self):
         for term in ("Geometry(entry)", "Geometry.inset", "Geometry.bottom", "Geometry.titleLines",
-                     "Geometry.titleSpacing", "Geometry.textGap", "Geometry.pinGap", "Geometry.tagMinimum",
+                     "Geometry.titleSpacing", "Geometry.textGap", "PaperMarks.inset", "Geometry.tagMinimum",
                      "geometry.title", "geometry.weatherText", "geometry.tags", "geometry.stripHeight("):
             self.assertIn(term, CELL)
             self.assertIn(term, EST)
+        self.assertIn("Geometry.pinGap", CELL)
+        self.assertIn("pinRow.isHidden = paperMarks != nil || !entry.isPinned", CELL)
+        self.assertIn("height += PaperMarks.inset - BearySpace.sm", EST)
+        self.assertNotIn("Geometry.pinGap", EST)
         for term in ("BearyTimelineDateRow.Layout(", "BearyDiaryCardDashedAddButton.responseSide",
                      "DiaryLocation(entry: entry).hasCoordinates", "BearyLocationDisplay.display(entry:",
                      "BearyText.effectiveBodyFont(", "BearyDynamicType.bodyLineSpacing("):

@@ -494,6 +494,7 @@ extension BearyTimelineViewController {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
         guard !seamGeometry.applying else { return }
+        paperArrival.scroll(scrollView)
         BearySealedMotion.shared.scrolled(tableView)
         // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
         if scrollView.isDragging {
@@ -600,6 +601,7 @@ extension BearyTimelineViewController {
         // 不再单独占一行恒占位，表头高度不再随计数写入变化。
 
         calendarCard.translatesAutoresizingMaskIntoConstraints = false
+        updatePaperOrder()
         calendarCard.onSelectDay = { [weak self] day in
             self?.didSelectCalendarDay(day)
         }

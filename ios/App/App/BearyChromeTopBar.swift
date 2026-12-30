@@ -288,9 +288,21 @@ extension BearyChromeViewController {
         let drawerMenu = makeTopIconButton(imageName: "icon_menu", officialFallback: "icon_menu", tint: gray, action: #selector(didTapDrawerMenu))
         drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")
         drawerMenuButton = drawerMenu
+        drawerMenu.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("search.placeholder.diary_or_user", comment: "")) { [weak self] _ in
+                self?.didTapSearch()
+                return true
+            }
+        ]
+        drawerMenu.menu = UIMenu(children: [
+            UIAction(title: NSLocalizedString("search.placeholder.diary_or_user", comment: "")) { [weak self] _ in
+                self?.didTapSearch()
+            }
+        ])
         let search = makeTopIconButton(imageName: "icon_search", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
+        search.isHidden = true
         // 圣诞活动入口（2026-12-22 Li 定）：原邀请好友礼盒位，
         // 官方 icon_gift，活动期（12月22–28日）才显，活动后
         // 已集齐未领保留至 1月4日，其余撤下。游客可点可参加，
@@ -1689,6 +1701,7 @@ extension BearyChromeViewController {
     func applyHeaderTopInsetForPage(_ page: ContainerPage) {
         switch page {
         case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
+        case .today: break
         case .memory: memoryVC?.applyHeaderTopInset(visible: false)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
@@ -1730,7 +1743,7 @@ extension BearyChromeViewController {
         if user == nil && SessionManager.shared.authUnknown { return }
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
-        setTopButtonVisible(searchButton, visible: true)
+        searchButton.isHidden = true
         if let christmasActivityButton {
             setTopButtonVisible(christmasActivityButton,
                                 visible: BearyChristmasActivityStore.shouldShowEntry)
@@ -1761,7 +1774,7 @@ extension BearyChromeViewController {
     /// 不改 currentPage、不留选中态。
     @objc func didTapCompose() {
         BearySoundPlayer.play(.fabPop)
-        presentComposer()
+        presentComposer(todayOrigin: currentPage == .today)
     }
 
     // F4 深链入口（SceneDelegate 调用）：BearyRoute.parse 命中则 navigator.open，
