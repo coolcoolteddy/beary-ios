@@ -340,7 +340,13 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         let text = NSLocalizedString("settings.security.mcp_send_body", comment: "")
             + NSLocalizedString("settings.security.mcp_send_guide_url", comment: "")
             + "\n" + keyLine
-        BearyClipboard.copyLocalOnly(text)
+        // 整段含完整 key 时走密钥档（120 秒过期）；无 key 的
+        // 引导文案不含密钥，普通复制不变。
+        if freshKey != nil {
+            BearyClipboard.copySecretExpiring(text)
+        } else {
+            BearyClipboard.copyLocalOnly(text)
+        }
         let copied = BearyClipboard.copiedTextEquals(text)
         if copied { BearyHaptics.selection() }
         flashSendPill(sender, success: copied)
@@ -370,7 +376,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     @objc private func freshKeyCopyTapped(_ sender: UIButton) {
         guard let freshKey = freshKey else { return }
-        BearyClipboard.copyLocalOnly(freshKey)
+        BearyClipboard.copySecretExpiring(freshKey)
         BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
     }
 

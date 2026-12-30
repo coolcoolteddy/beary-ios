@@ -597,41 +597,135 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
 
 // MARK: - 编辑器设置（2026-12-22 Li 定：首行缩进＋智能算法，默认关）
 
-final class BearyEditorSettingsViewController: BearySettingsSubpageViewController {
+final class BearyEditorSettingsViewController: UIViewController, BearySystemSheetSizing {
+    private let contentStack = UIStackView()
     private let previewLabel = UILabel()
-
-    init() {
-        super.init(title: NSLocalizedString("settings.editor.title", comment: ""))
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    private let doneButton = BearyButton.sheetPrimary()
+    private let heightCache = BearySystemSheet.HeightCache()
+    private var previewCategory: UIContentSizeCategory?
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        let scrollView = UIScrollView()
+        scrollView.accessibilityIdentifier = "settings.editor.scroll"
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scrollView)
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.spacing = BearySpace.sm
+        contentStack.isLayoutMarginsRelativeArrangement = true
+        contentStack.insetsLayoutMarginsFromSafeArea = false
+        scrollView.addSubview(contentStack)
+
+        let titleLabel = UILabel()
+        BearySheetChrome.configureTitle(titleLabel)
+        titleLabel.numberOfLines = 0
+        titleLabel.text = NSLocalizedString("settings.editor.title", comment: "")
+        contentStack.addArrangedSubview(titleLabel)
+
+        previewLabel.accessibilityIdentifier = "settings.editor.preview"
         previewLabel.numberOfLines = 0
-        previewLabel.font = BearyDynamicType.diaryBodyFont()
         previewLabel.adjustsFontForContentSizeCategory = true
         previewLabel.textColor = BearyColors.ink
         refreshPreview()
-        let previewCard = makeGroupCard(title: nil, rows: [previewLabel])
-        let indentRow = BearySettingsUI.makeSwitchRow(
+        let previewCard = BearySettingsUI.makeGroupCard(title: nil, rows: [previewLabel]).card
+        previewCard.backgroundColor = BearyColors.sheetCard
+        contentStack.addArrangedSubview(previewCard)
+
+        let indentRow = switchRow(
             title: NSLocalizedString("settings.editor.first_line_indent", comment: ""),
             detail: NSLocalizedString("settings.editor.first_line_indent_detail", comment: ""),
-            isOn: BearyEditorPrefs.firstLineIndent,
-            target: self, action: #selector(indentSwitchChanged(_:))).row
-        let smartRow = BearySettingsUI.makeSwitchRow(
+            isOn: BearyEditorPrefs.firstLineIndent, action: #selector(indentSwitchChanged(_:)))
+        let smartRow = switchRow(
             title: NSLocalizedString("settings.editor.smart_calc", comment: ""),
             detail: NSLocalizedString("settings.editor.smart_calc_detail", comment: ""),
-            isOn: BearyEditorPrefs.smartCalc,
-            target: self, action: #selector(smartSwitchChanged(_:))).row
-        let group = makeGroupCard(title: nil, rows: [indentRow, smartRow])
-        contentStack.addArrangedSubview(previewCard)
-        contentStack.addArrangedSubview(group)
+            isOn: BearyEditorPrefs.smartCalc, action: #selector(smartSwitchChanged(_:)))
+        let group = BearySettingsUI.makeGroupCard(title: nil, rows: [indentRow, smartRow])
+        group.card.backgroundColor = BearyColors.sheetCard
+        for wrapper in group.wrappers {
+            wrapper.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySwitchStyle.rowMinHeight).isActive = true
+        }
+        contentStack.addArrangedSubview(group.card)
+
+        doneButton.translatesAutoresizingMaskIntoConstraints = false
+        doneButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
+        doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
+        doneButton.bearyAddPressFeedback()
+        view.addSubview(doneButton)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            doneButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: BearySpace.lg),
+            doneButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -BearySpace.lg),
+            doneButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+        ])
+        let bottom = scrollView.bottomAnchor.constraint(equalTo: doneButton.topAnchor)
+        bottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: scrollView, contentView: contentStack, in: view, bottom: bottom)
+    }
+
+    private func switchRow(title: String, detail: String, isOn: Bool, action: Selector) -> UIView {
+        let (row, toggle) = BearySettingsUI.makeSwitchRow(
+            title: title, detail: detail, isOn: isOn, target: self, action: action)
+        toggle.accessibilityHint = detail
+        row.accessibilityElements = [toggle]
+        return row
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let safe = view.safeAreaInsets
+        let margins = UIEdgeInsets(top: max(safe.top, BearySheetChrome.titleTopInset),
+                                   left: safe.left + BearySpace.lg, bottom: BearySpace.lg,
+                                   right: safe.right + BearySpace.lg)
+        if contentStack.layoutMargins != margins {
+            contentStack.layoutMargins = margins
+            heightCache.invalidate()
+        }
+        // 富文本的首行缩进随正文字号重算。
+        if previewCategory != traitCollection.preferredContentSizeCategory {
+            refreshPreview()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.performWithoutAnimation { self.updatePreferredContentSize() }
+        } else {
+            updatePreferredContentSize()
+        }
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        let margins = contentStack.layoutMargins
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache, contentKey: previewLabel.font.pointSize,
+            segments: [.init(contentStack), .init(doneButton, widthInset: margins.left + margins.right)],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
+            extraBottomInset: extraBottomInset
+        )
+    }
+
+    @objc private func doneTapped() {
+        closeSheet()
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        closeSheet()
+    }
+
+    @discardableResult
+    private func closeSheet() -> Bool {
+        guard presentingViewController != nil, presentedViewController == nil,
+              !BearyMotion.isPageTransitionActive(self) else { return false }
+        dismiss(animated: BearyMotion.animated(true))
+        return true
     }
 
     private func refreshPreview() {
+        previewCategory = traitCollection.preferredContentSizeCategory
+        previewLabel.font = BearyDynamicType.diaryBodyFont()
         var text = NSLocalizedString("settings.editor.preview", comment: "")
         if BearyEditorPrefs.smartCalc {
             text += "\n" + BearySmartCalc.summarize("5km + 500m\n(18+6)*2").map { $0.summary }.joined(separator: " · ")
@@ -642,6 +736,8 @@ final class BearyEditorSettingsViewController: BearySettingsSubpageViewControlle
         ])
         BearyEditorPrefs.applyFirstLineIndent(attr, font: previewLabel.font)
         previewLabel.attributedText = attr
+        heightCache.invalidate()
+        view.setNeedsLayout()
     }
 
     @objc private func indentSwitchChanged(_ sender: UISwitch) {

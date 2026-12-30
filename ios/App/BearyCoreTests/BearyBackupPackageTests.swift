@@ -1439,3 +1439,41 @@ extension BearyBackupPackageTests {
         XCTAssertEqual(decoded.draftSongs, payload.draftSongs)
     }
 }
+
+final class BearyBackupDraftConflictTests: XCTestCase {
+    private func draft(_ time: TimeInterval, id: String = "d", deviceOnly: Bool = false) -> BearyDraft {
+        BearyDraft(draftId: id, content: "fixture", images: [], clientReq: "req",
+                   updatedAt: time, weather: nil, recipientId: nil, recipientName: nil,
+                   recipientAvatar: nil, quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+                   quoteCreatedAt: nil, quoteContent: nil, quoteImages: [], quoteIsPublic: nil,
+                   quoteDeleted: false, deviceOnly: deviceOnly)
+    }
+
+    func testOriginalRangeDoesNotDependOnRestoreClock() {
+        let now = Date().timeIntervalSince1970
+        for time in [1, now.nextUp, now + 1, 4_102_444_800] {
+            XCTAssertTrue(BearyBackupPackage.validDraftVersion(time))
+            XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(time)], local: ["d": draft(now)]).isEmpty)
+        }
+    }
+
+    func testUnversionedConflictInEitherDirectionRequiresAnExistingRow() {
+        for invalid in [0.0, -1, .nan, .infinity, -.infinity, 4_102_444_801] {
+            XCTAssertEqual(BearyBackupPackage.draftConflicts([draft(invalid)], local: ["d": draft(1)]), ["d"])
+            XCTAssertEqual(BearyBackupPackage.draftConflicts([draft(1)], local: ["d": draft(invalid)]), ["d"])
+            XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(invalid)], local: [:]).isEmpty)
+        }
+    }
+
+    func testAmbiguousDuplicateOrDeviceOnlyDowngrade() {
+        let rows = [draft(2), draft(0), draft(-1), draft(2, id: "ok")]
+        for batch in [rows, Array(rows.reversed())] {
+            XCTAssertEqual(BearyBackupPackage.draftConflicts(
+                batch, local: ["d": draft(1), "ok": draft(1, id: "ok")]), ["d"])
+        }
+        let local = ["d": draft(2, deviceOnly: true)]
+        XCTAssertEqual(BearyBackupPackage.draftConflicts([draft(3)], local: local), ["d"])
+        XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(3, deviceOnly: true)], local: local).isEmpty)
+        XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(1)], local: local).isEmpty)
+    }
+}

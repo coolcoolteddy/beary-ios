@@ -40,6 +40,30 @@ extension BearyDetailViewController {
         updateDiaryStackSpacing()
     }
 
+    /// 字号档/粗体字运行中切换：重建标题/正文富文本（新字号/字重在
+    /// 建字时定档），滚动位按重建前 contentOffset 占内容高比例恢复，
+    /// 钳进新可滚范围；顶部（比例 0）恒停顶部。
+    func rebuildRichTextPreservingScroll() {
+        let oldHeight = scrollView.contentSize.height
+        let ratio = oldHeight > 0 ? scrollView.contentOffset.y / oldHeight : 0
+        let trimmedTitle = (entry.title ?? "").trimmed
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
+        titleParagraph.lineBreakMode = .byWordWrapping
+        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        titleLabel.isHidden = trimmedTitle.isEmpty
+        refreshBodyAnnotations()
+        refreshGIFOverlays()
+        view.layoutIfNeeded()
+        let newHeight = scrollView.contentSize.height
+        guard newHeight > 0, ratio > 0 else { return }
+        let minY = -scrollView.adjustedContentInset.top
+        let maxY = max(minY, newHeight - scrollView.bounds.height
+            + scrollView.adjustedContentInset.bottom)
+        scrollView.contentOffset.y = min(max(ratio * newHeight, minY), maxY)
+    }
+
     /// 正文 attributed 串：内联 [mood:]/[gif:] 记号转图。
     /// 旧日记心情改位：心情不再单独贴在作者行，改跟在正文最后一个字
     /// 后面——用静态熊图附件直接缀在正文 attributed 串末尾（紧贴末字、

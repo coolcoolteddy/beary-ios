@@ -622,6 +622,8 @@ struct BearyAnnotationInputs: Equatable {
     var owner: BearyBookmarkProjection.Owner?
     var style: Int
     var category: String
+    // 粗体字档：与 category 同理进签名，开关切换时正文富文本重建。
+    var legibility: Int = 0
     var contrast: Int
     var indent: Bool
     var zone: String
@@ -644,7 +646,8 @@ struct BearyAnnotationInputs: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.page == rhs.page, lhs.clear == rhs.clear, lhs.owner == rhs.owner,
               lhs.style == rhs.style,
-              lhs.category == rhs.category, lhs.contrast == rhs.contrast,
+              lhs.category == rhs.category, lhs.legibility == rhs.legibility,
+              lhs.contrast == rhs.contrast,
               lhs.indent == rhs.indent, lhs.zone == rhs.zone else { return false }
         return lhs.comments.elementsEqual(rhs.comments) { a, b in
             a == b && sameText(a.uuid, b.uuid) && sameText(a.entryId, b.entryId)

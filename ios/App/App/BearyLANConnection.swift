@@ -30,7 +30,7 @@ final class BearyLANConnection {
     private let queue = BearyLANSync.queue
     private var decoder = BearyLANFrameDecoder()
     private var pendingRequests: [String: (completion: (Result<BearyLANMessage, APIError>) -> Void, timeout: DispatchWorkItem)] = [:]
-    private var pendingPartAcks: [String: (completion: (Result<String, APIError>) -> Void, timeout: DispatchWorkItem)] = [:]
+    private var pendingPartAcks: [String: (token: UUID, completion: (Result<String, APIError>) -> Void)] = [:]
     private let lock = NSLock()
     private var closed = false
     private var readyFired = false
@@ -138,7 +138,6 @@ final class BearyLANConnection {
             pending.completion(.failure(error))
         }
         for (_, pending) in acks {
-            pending.timeout.cancel()
             pending.completion(.failure(error))
         }
     }
@@ -192,26 +191,27 @@ final class BearyLANConnection {
         sendFrame(.mediaPart(header: headerData, bytes: bytes), completion: completion)
     }
 
-    /// Registers an awaited part ack (id "<uploadId>:<partNumber>") before
-    /// the part is sent, so a fast ack cannot be missed.
-    func awaitPartAck(
+    /// Register before sending. The serial upload queue owns the only deadline.
+    /// Retries reuse the wire id, so cleanup must belong to this attempt alone.
+    func registerPartAck(
         uploadId: String,
         partNumber: Int,
-        timeout: TimeInterval = BearyLANConstants.partTimeoutSeconds,
         completion: @escaping (Result<String, APIError>) -> Void
-    ) {
+    ) -> (() -> Void)? {
         let key = "\(uploadId):\(partNumber)"
-        let timeoutItem = DispatchWorkItem { [weak self] in
+        let token = UUID()
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed, !failedFired, pendingPartAcks[key] == nil else { return nil }
+        pendingPartAcks[key] = (token, completion)
+        return { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            let pending = self.pendingPartAcks.removeValue(forKey: key)
-            self.lock.unlock()
-            pending?.completion(.failure(.network(URLError(.timedOut))))
+            defer { self.lock.unlock() }
+            if self.pendingPartAcks[key]?.token == token {
+                self.pendingPartAcks[key] = nil
+            }
         }
-        lock.lock()
-        pendingPartAcks[key] = (completion, timeoutItem)
-        lock.unlock()
-        queue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
     }
 
     private func sendFrame(_ frame: BearyLANFrame, completion: ((Bool) -> Void)?) {
@@ -285,7 +285,6 @@ final class BearyLANConnection {
                 let pending = pendingPartAcks.removeValue(forKey: message.id)
                 lock.unlock()
                 if let pending {
-                    pending.timeout.cancel()
                     if let errorCode = message.errorCode {
                         pending.completion(.failure(BearyLANSync.apiError(for: errorCode)))
                     } else if let sha = (message.payload?["sha256"] as? String) {

@@ -223,12 +223,8 @@ enum BearyPrivateImageSession {
 }
 
 
-/// 图片与实况两路磁盘缓存的单账号总盘点（第二批体验检查第 6 项）：
-/// 此前图片桶（BearyImageCache）与实况桶（BearyLiveCache）各有自己的
-/// 200MB 上限，单账号合计可占 400MB；现合并为单账号合计 200MB——
-/// 两桶共用一个上限，超了按修改时间删最旧文件直至回落，不分桶删别人的文件。
-/// 两加载器各自的触发逻辑（累计值、首写校准）不动，只把“枚举＋淘汰”这一步
-/// 收敛到这里：淘汰决策永远用枚举出的真实总量，累计值只作触发依据。
+/// Only the two disposable local directories share this logical byte budget.
+/// Account/session identity still belongs to each loader, never to the counter.
 enum BearyDiskCacheBudget {
     static let totalCapBytes: Int64 = 200 * 1024 * 1024
     static let imageDirName = "BearyImageCache"
@@ -239,58 +235,53 @@ enum BearyDiskCacheBudget {
     /// 再活 24 小时，之后强制走网络、服务端按最新可见性判定）。
     static let maxAge: TimeInterval = 24 * 3600
 
-    /// 两桶共用的写盘累计记账器（可复用资源第十四批第 1 项）：
-    /// 图片桶与实况桶此前各有一份按桶累计字典＋首写校准＋越限判定＋
-    /// 扫盘后写回，四处行文逐字同义、只差写回字段（图片桶／实况桶
-    /// 各自的真实总量）与执行上下文（图片同步扫盘／实况 diskQueue
-    /// 异步扫盘＋代次门）；记账这一步收进这里，两加载器各持一个实例
-    /// ——两桶同名桶的累计值各自记，不可共用一个实例。本类只护累计值
-    /// 字典本身；扫盘执行、锁范围与代次门仍归各加载器，行为一律不动
-    ///（见各加载器 enforceDiskCacheCap 注释）。
+    static let bucket = "local"
+    static let tracker = Tracker()
+
     final class Tracker {
-
+        // Each loader keeps its own write/purge lock. Scans run off-main
+        // outside both writers and take at most one writer lock at a time.
+        fileprivate let sweepLock = NSLock()
+        let imageWriteLock = NSLock()
+        let liveWriteLock = NSLock()
         private let lock = NSLock()
+        private var total: Int64?
+        private var revision: UInt64 = 0
+        fileprivate var stamp: UInt64 { lock.withLock { revision } }
 
-        private var totals: [String: Int64] = [:]
-
-        /// 记一笔写入，返回是否需要扫盘与此前累计值是否已知。
-        /// 本进程首写（累计值未知）时置为越限值并返回 needsScan=true，
-        /// 迫使本次即枚举校准一次；已知时累计后越限才扫盘。
-        func noteWritten(bucket: String, writtenDelta: Int64) -> (needsScan: Bool, hadKnownTotal: Bool) {
-            lock.lock()
-
-            defer { lock.unlock() }
-
-            if let known = totals[bucket] {
-                let tracked = known + writtenDelta
-
-                totals[bucket] = tracked
-
-                return (tracked > BearyDiskCacheBudget.totalCapBytes, true)
+        // Called under the corresponding writer lock, after atomic replacement.
+        // Unknown includes first write, purge and incomplete enumeration.
+        func noteWritten(writtenDelta: Int64) -> Bool {
+            lock.withLock {
+                revision &+= 1
+                if let known = total { total = known + writtenDelta }
+                return needsScan
             }
-
-            totals[bucket] = BearyDiskCacheBudget.totalCapBytes + 1
-
-            return (true, false)
         }
 
-        /// 扫盘成功后写回本桶淘汰后的真实总量；枚举失败时不调用，
-        /// 累计值保持越限、下次写重试（两桶原口径一致）。
-        func recordSwept(bucket: String, total: Int64) {
-            lock.lock()
-
-            defer { lock.unlock() }
-
-            totals[bucket] = total
+        private var needsScan: Bool {
+            guard let total else { return true }
+            return total > totalCapBytes
         }
 
-        /// purgeAccount 删目录时累计值随之作废，下次写该桶时重新校准。
-        func reset(bucket: String) {
-            lock.lock()
+        func reset() {
+            lock.withLock {
+                revision &+= 1
+                total = nil
+            }
+        }
 
-            defer { lock.unlock() }
-
-            totals[bucket] = nil
+        // Never wait for a sweep inside a writer or clear admission.
+        func sweepIfNeeded(isCurrent: () -> Bool) {
+            sweepLock.lock()
+            defer { sweepLock.unlock() }
+            let start = stamp
+            guard isCurrent(), lock.withLock({ needsScan }) else { return }
+            let swept = BearyDiskCacheBudget.sweep(bucket: bucket, cap: totalCapBytes, start: start)
+            lock.withLock {
+                guard revision == start else { return }
+                total = swept.ok ? swept.imageTotal + swept.liveTotal : nil
+            }
         }
     }
 
@@ -313,18 +304,34 @@ enum BearyDiskCacheBudget {
         var ok = true
         for (index, name) in [imageDirName, liveDirName].enumerated() {
             guard let dir = dirURL(name: name, bucket: bucket) else { ok = false; continue }
-            guard FileManager.default.fileExists(atPath: dir.path) else { continue }
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
-                // 目录存在但枚举失败：不静默低估，调用方凭 ok=false 保留越限累计值、下次写重试。
+            let names: [String]
+            do {
+                // Do not follow a replaced cache root or local directory into other storage.
+                for folder in [dir.deletingLastPathComponent(), dir] {
+                    let attrs = try FileManager.default.attributesOfItem(atPath: folder.path)
+                    guard attrs[.type] as? FileAttributeType == .typeDirectory else {
+                        return ([], 0, 0, false)
+                    }
+                }
+                names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                continue
+            } catch {
                 ok = false
                 continue
             }
             for fileName in names {
                 let url = dir.appendingPathComponent(fileName)
-                guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-                      let size = values.fileSize, let mtime = values.contentModificationDate else { continue }
-                entries.append(CacheEntry(url: url, size: Int64(size), mtime: mtime, dirIndex: index))
-                totals[index] += Int64(size)
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      let type = attrs[.type] as? FileAttributeType else { ok = false; continue }
+                guard type == .typeRegular else { continue }
+                guard let size = (attrs[.size] as? NSNumber)?.int64Value,
+                      let mtime = attrs[.modificationDate] as? Date else {
+                    ok = false
+                    continue
+                }
+                entries.append(CacheEntry(url: url, size: size, mtime: mtime, dirIndex: index))
+                totals[index] += size
             }
         }
         return (entries, totals[0], totals[1], ok)
@@ -333,16 +340,38 @@ enum BearyDiskCacheBudget {
     /// 两桶合计超限时删最旧文件直至回落；返回两桶各自淘汰后的真实总量。
     /// ok=false 表示某已存在目录枚举失败，总量不可信，调用方应保留越限累计值、下次写重试。
     static func enforceCombined(bucket: String) -> (imageTotal: Int64, liveTotal: Int64, ok: Bool) {
+        tracker.sweepLock.withLock {
+            sweep(bucket: bucket, cap: totalCapBytes, start: tracker.stamp)
+        }
+    }
+
+    private static func sweep(bucket: String, cap: Int64, start: UInt64)
+        -> (imageTotal: Int64, liveTotal: Int64, ok: Bool) {
+        guard bucket == self.bucket else { return (0, 0, false) }
         let scanned = enumerate(bucket: bucket)
         guard scanned.ok else { return (scanned.imageTotal, scanned.liveTotal, false) }
+        // A replacement may be between rename and noteWritten. Wait for
+        // any such writer before trusting the unlocked directory snapshot.
+        guard tracker.imageWriteLock.withLock({ tracker.stamp == start }),
+              tracker.liveWriteLock.withLock({ tracker.stamp == start }) else { return (0, 0, false) }
         var total = scanned.imageTotal + scanned.liveTotal
         var imageTotal = scanned.imageTotal
         var liveTotal = scanned.liveTotal
-        guard total > totalCapBytes else { return (imageTotal, liveTotal, true) }
+        guard total > cap else { return (imageTotal, liveTotal, true) }
         let sorted = scanned.entries.sorted { $0.mtime < $1.mtime }
         for entry in sorted {
-            if total <= totalCapBytes { break }
+            if total <= cap { break }
+            let writer = entry.dirIndex == 0 ? tracker.imageWriteLock : tracker.liveWriteLock
+            writer.lock()
+            defer { writer.unlock() }
+            guard tracker.stamp == start else { return (0, 0, false) }
             do {
+                // A cache clear outside these loaders can remove a candidate.
+                // Never recursively remove a directory in its place.
+                let attrs = try FileManager.default.attributesOfItem(atPath: entry.url.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular,
+                      (attrs[.size] as? NSNumber)?.int64Value == entry.size,
+                      attrs[.modificationDate] as? Date == entry.mtime else { return (0, 0, false) }
                 try FileManager.default.removeItem(at: entry.url)
                 total -= entry.size
                 if entry.dirIndex == 0 { imageTotal -= entry.size } else { liveTotal -= entry.size }
@@ -747,7 +776,7 @@ final class BearyImageLoader {
         cancelInFlight(forBucket: id)
         cache.removeAllObjects()
         let dir = BearyPaths.caches?
-            .appendingPathComponent("BearyImageCache").appendingPathComponent("local")
+            .appendingPathComponent("BearyImageCache").appendingPathComponent(BearyDiskCacheBudget.bucket)
         // 代次推进与目录删除在 diskWriteLock 内原子完成（见本方法注释）；
         // 写盘侧的校验＋落盘在同一锁内，两者互斥，旧写入不再重建目录。
         diskWriteLock.lock()
@@ -755,6 +784,7 @@ final class BearyImageLoader {
         if let dir = dir {
             try? FileManager.default.removeItem(at: dir)
         }
+        diskCacheTracker.reset()
         // 本地化批4支17：本人媒体持久库同桶整清（注销路径）。
         BearyOwnMediaStore.purge(accountId: id)
         diskWriteLock.unlock()
@@ -762,10 +792,6 @@ final class BearyImageLoader {
         if (UserDefaults.standard.object(forKey: Self.pendingOwnMediaPurgeKey) as? Int) == id {
             UserDefaults.standard.removeObject(forKey: Self.pendingOwnMediaPurgeKey)
         }
-        // 审计三轮 23 项：目录已删，累计字节随之作废（下次写该桶时重新校准一次）。
-        diskCacheLock.lock()
-        diskCacheTracker.reset(bucket: "\(id)")
-        diskCacheLock.unlock()
     }
 
     /// B3-3 显式并发上限：图片下载每 host 最多 6 并发（URLSession 层排队，
@@ -801,14 +827,14 @@ final class BearyImageLoader {
     // 返回的原始字节，与下采样参数无关，同一 URL 的完整图与下采样图共用
     // 一份磁盘数据、解码时再按需下采样。审计 B 批：每账号磁盘上限 200MB，
     // 与实况桶（BearyLiveCache）共用单账号总盘点（BearyDiskCacheBudget），
-    // 写时合计超了删最旧文件直至回落（enforceDiskCacheCap，简单 sweep，不新增清理状态机）。
+    // 写时合计超了删最旧文件直至回落（按两个 local 目录合计）。
     // 顺序：内存 NSCache → 磁盘 → 网络；网络成功后同时写内存与磁盘。
     // 内存 NSCache 的上限与行为保持原样（G23 的 totalCostLimit 不动）。
     /// S2：bucket 由调用方在请求发起时固定后传入，不在异步执行时再读
     /// currentAccountId——切号夹在请求与回包之间时不再写进新号桶。
     private func diskFileURL(for url: URL, bucket: Int?) -> URL? {
         guard let caches = BearyPaths.caches else { return nil }
-        let bucket = "local"
+        let bucket = BearyDiskCacheBudget.bucket
         let key = BearyCrypto.sha256Hex(url.absoluteString)
         return caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucket).appendingPathComponent(key)
     }
@@ -920,18 +946,8 @@ final class BearyImageLoader {
         deleteDiskFilesAsync(urls.compactMap { diskFileURL(for: $0, bucket: bucket) })
     }
 
-    /// 审计三轮 23 项：磁盘累计字节（按桶）。本进程内每桶只在首次写入时
-    /// 枚举校准一次，之后写盘只做单文件 stat + 累加（O(1)），不再每写必扫
-    /// 目录；只有累计值越过上限时才重新枚举、按真实大小与修改时间淘汰。
-    /// 累计值只可能高估（系统清缓存删文件、purgeAccount 删目录时已重置或
-    /// 下次越限即重校准），高估只会提前触发一次校准，淘汰决策永远用枚举
-    /// 出的真实值，故不会误删；低估时至多延迟到下一次越限校准即纠正。
-    /// 读写线程：writeDisk 仍在 URLSession 回调（非主线程）执行，枚举与
-    /// 删除也在同一把锁内、同一非主线程完成，绝不上主线程。
-    /// 记账本体已收进 BearyDiskCacheBudget.Tracker（与实况桶同款）；
-    /// 本锁仍护 deletedDiskFiles 与同步扫盘范围，不动。
     private let diskCacheLock = NSLock()
-    private let diskCacheTracker = BearyDiskCacheBudget.Tracker()
+    private let diskCacheTracker = BearyDiskCacheBudget.tracker
 
     /// 审计 r1-images 第 4 项：待删磁盘文件路径集（由 diskCacheLock 守卫）。
     /// 逐出删除已改后台队列，删除完成前本集仍记该文件，diskData 视之为
@@ -957,70 +973,25 @@ final class BearyImageLoader {
         }
     }
 
-    /// 审计 r1-images 第 5 项：写盘串行锁。stat→原子写→stat 的计量三段
-    /// 必须相对其他写盘调用原子，否则同文件并发写会重复累计 delta
-    /// （两次 oldSize 均为 0、两次 delta 均为 N，累计多算 N）。
-    /// 与 diskCacheLock 分开：本锁释放后才调 enforceDiskCacheCap（其内
-    /// 持 diskCacheLock），两锁永不嵌套，无死锁。
-    /// 第十轮 08：本锁同时是写盘与清理的共享锁——代次校验与落盘在同一
-    /// 临界区内完成（调用方传入发起时代次，过期即弃写、不建目录、不调
-    /// 用量淘汰）；purgeAccount 在同一锁内先推进代次再删目录。网络回调
-    /// 处的校验仍保留作廉价前置过滤，权威门控在本函数内。
-    /// 锁顺序：本锁 → generationLock（校验时代次读），与 purgeAccount
-    /// 一致；generationLock 内不取任何其他锁，无反向嵌套，无死锁。
-    private let diskWriteLock = NSLock()
+    private let diskWriteLock = BearyDiskCacheBudget.tracker.imageWriteLock
 
     private func writeDisk(data: Data, for url: URL, bucket: Int?, generation: UInt64) {
         guard let file = diskFileURL(for: url, bucket: bucket) else { return }
-        diskWriteLock.lock()
-        // 第十轮 08：权威代次门控——校验与落盘同一临界区，过期写入在
-        // 建目录之前即被丢弃，不会重建刚被 purge 删掉的桶目录。
-        guard generation == self.generation(for: bucket) else {
-            diskWriteLock.unlock()
-            return
+        // Keep generation check, replacement and accounting atomic with purge.
+        let needsScan = diskWriteLock.withLock {
+            guard generation == self.generation(for: bucket) else { return false }
+            do {
+                try FileManager.ensureDirectory(at: file.deletingLastPathComponent())
+                let original = FileManager.default.fileSize(at: file) ?? 0
+                try data.writeAtomically(to: file)
+                return diskCacheTracker.noteWritten(writtenDelta: Int64(data.count) - original)
+            } catch {
+                return false
+            }
         }
-        try? FileManager.ensureDirectory(at: file.deletingLastPathComponent())
-        let oldSize = FileManager.default.fileSize(at: file) ?? 0
-        try? data.writeAtomically(to: file)
-        // 原子写失败时旧文件仍在，newSize == oldSize，delta 为 0，不污染累计值。
-        let newSize = FileManager.default.fileSize(at: file) ?? 0
-        let delta = newSize - oldSize
-        diskWriteLock.unlock()
-        enforceDiskCacheCap(bucket: bucket, writtenDelta: delta)
-    }
-
-    /// 审计 B 批：图片磁盘缓存上限 200MB——与实况桶共用单账号总盘点
-    ///（BearyDiskCacheBudget：两桶合计 200MB，不再各算各的 200MB）。
-    /// 上限语义与淘汰策略不变：合计超了按修改时间升序删最旧文件直至回落，
-    /// 刚写入的最新文件天然在最后、不会被误删；简单 sweep，不新增清理状态机。
-    /// 审计三轮 23 项改动只在触发时机：稳态写盘不枚举，仅累计值越限（或本进程
-    /// 首写校准）时枚举一次，枚举出的真实总量写回累计值。
-    private func enforceDiskCacheCap(bucket: Int?, writtenDelta: Int64) {
-        guard let caches = BearyPaths.caches else { return }
-
-        let bucketName = "local"
-
-        let dir = caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucketName)
-
-        diskCacheLock.lock()
-
-        defer { diskCacheLock.unlock() }
-
-        // 记账与越限判定已收进 BearyDiskCacheBudget.Tracker（与实况桶同款）；
-        // 同步扫盘仍在 diskCacheLock 内、同一非主线程完成（原口径，不改异步）。
-        // 首写时枚举值已含本次写入，不再另加 writtenDelta；越限时枚举值同样
-        // 是写后真实总量。枚举失败时累计值保持越限，下次写重试。
-        let noted = diskCacheTracker.noteWritten(bucket: bucketName, writtenDelta: writtenDelta)
-
-        guard noted.needsScan else { return }
-
-        guard FileManager.default.fileExists(atPath: dir.path) || noted.hadKnownTotal else { return }
-
-        let swept = BearyDiskCacheBudget.enforceCombined(bucket: bucketName)
-
-        guard swept.ok else { return }
-
-        diskCacheTracker.recordSwept(bucket: bucketName, total: swept.imageTotal)
+        if needsScan {
+            diskCacheTracker.sweepIfNeeded { generation == self.generation(for: bucket) }
+        }
     }
 
     /// 内存键：账号隔离 4 号——键首含账号维度（未登录为 local），同 URL

@@ -39,9 +39,16 @@
 - host: itunes.apple.com
 - trigger: 选歌页输入非空搜索词，防抖 350ms 且任务未取消后，调用 `searchCatalog`。按当前地区、中文再试 TW/HK、最后 US 的顺序请求；某一地区已有结果即停止。
 - send: `GET https://itunes.apple.com/search`，查询参数 `term`（用户输入的搜索词）、`media=music`、`entity=song`、`country`（上述地区码）、`limit=20`。走 `URLSession.shared`，不带日记正文、附件或账号资料。
-- receive: JSON `results` 中的 `trackId`、`trackName`、`artistName`、`artworkUrl100`、`previewUrl`、`trackViewUrl`。没有 `trackName` 的条目丢弃。封面图随后按返回的 `artworkUrl100` 另拉，该 URL 不是 `itunes.apple.com` 本登记的检索请求。
+- receive: JSON `results` 中的 `trackId`、`trackName`、`artistName`、`artworkUrl100`、`previewUrl`、`trackViewUrl`。没有 `trackName` 的条目丢弃。封面 URL 仅作元数据保存，检索返回不触发封面下载。
 - fallback: 非 200、解码失败或该地区空结果时继续下一地区。全部地区都失败则抛出最后一次错误，选歌页显示搜索失败并清空列表。全部地区成功但无结果则返回空列表，显示无结果。封面加载失败时保留占位图标。
 
+
+## 直连例外：歌曲封面和点播
+
+- 游客与登录用户相同。打开选歌页、展示最近或搜索结果、绑定编辑器或时间线、复用和回到前台只查本机缓存，缺图显示占位，不预取、不自动重试。
+- 在选歌列表、时间线或编辑器，只有封面可用的歌曲由原播放控件提供「加载封面」。同时有播放或跳转入口时，可从控件长按菜单或 VoiceOver 自定操作单独加载，不播放、不跳转。编辑器左侧仍用于换歌或删除。
+- 主动播放预览可补图。暂停、单独打开 Apple Music 不补图。只使用该曲 HTTPS 封面 URL，不附加日记或身份字段，不带 Cookie。播放沿用单个 AVPlayer。时间线在同一会话、同一篇和同一首歌的普通刷新中保留原按钮，不重启播放或下载。
+- 离页、行离屏或复用、会话失效、重新上锁时取消对应请求，旧回调不得更新新行。选歌页退出时也取消目录查询与识曲。歌曲元数据的保存、同步与备份独立于加载。
 
 ## 直连例外：ShazamKit 听歌识曲（选歌）
 

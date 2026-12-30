@@ -317,6 +317,7 @@ class BearyEditProfileViewController: UIViewController {
         BearyFormField.configure(
             fieldValue,
             placeholder: NSLocalizedString("profile.edit.name_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("editprofile.name_label", comment: ""),
             clearButtonMode: .whileEditing
         )
         return fieldValue
@@ -334,6 +335,7 @@ class BearyEditProfileViewController: UIViewController {
         BearyFormField.configure(
             fieldValue,
             placeholder: NSLocalizedString("login.profile.bio_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("editprofile.signature_label", comment: ""),
             clearButtonMode: .whileEditing
         )
         return fieldValue

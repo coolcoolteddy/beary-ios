@@ -137,6 +137,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         BearyFormField.configure(
             searchField,
             placeholder: NSLocalizedString("location_picker.search_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("location_picker.search_placeholder", comment: ""),
             autocapitalizationType: .none,
             returnKeyType: .search,
             clearButtonMode: .whileEditing,

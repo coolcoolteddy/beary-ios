@@ -568,17 +568,15 @@ extension BearyComposerViewController {
         // 经 inlinePlainText 丢掉，还会把选区压成光标；只有真有熊脸附件
         // 时才需要换深浅变体（动态墨色本身随主题自动解析，无需重建）。
         // GIF 同款守门：首帧到站后也靠这次重建把占位换成首帧（见 didSelectGIF）。
-        guard containsInlineMood(textView.attributedText)
+        if headlineField.font?.pointSize != headlineFont.pointSize
             || containsInlineMood(headlineField.attributedText)
-            || containsInlineGIF(textView.attributedText)
-            || containsInlineGIF(headlineField.attributedText) else { return }
+            || containsInlineGIF(headlineField.attributedText) {
+            refreshHeadlineAppearance()
+        }
+        guard containsInlineMood(textView.attributedText) || containsInlineGIF(textView.attributedText) else { return }
         let bodySelection = textView.selectedRange
-        let headlineSelection = headlineField.selectedRange
         setBodyAttributedText(committedContent())
-        setHeadlineText(headlineText)
-        // 审计二轮 07：选区长度按新文本长度裁定、不写死 0，选中一段文字切主题后仍是选区。
         textView.selectedRange = clampedSelection(bodySelection, in: textView.attributedText.length)
-        headlineField.selectedRange = clampedSelection(headlineSelection, in: headlineField.attributedText.length)
     }
 
     /// 选区按新文本长度裁定（位置与长度都夹在文本内；UTF-16 单位，与 selectedRange 一致）。

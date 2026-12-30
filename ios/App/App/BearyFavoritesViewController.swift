@@ -71,6 +71,25 @@ final class BearyFavoritesViewController: UIViewController {
         loadFavorites()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 字号档/粗体字切换：摘要富文本按新档重建（签名含两档，renderList
+        // 只重建签名变了的行），滚动位按比例保住；不播逐行淡入。
+        guard BearyDynamicType.richTextTraitsChanged(previous: previousTraitCollection,
+                                                    current: traitCollection),
+              isViewLoaded else { return }
+        let oldHeight = scrollView.contentSize.height
+        let ratio = oldHeight > 0 ? scrollView.contentOffset.y / oldHeight : 0
+        renderList(animatedRows: false)
+        view.layoutIfNeeded()
+        let newHeight = scrollView.contentSize.height
+        guard newHeight > 0, ratio > 0 else { return }
+        let minY = -scrollView.adjustedContentInset.top
+        let maxY = max(minY, newHeight - scrollView.bounds.height
+            + scrollView.adjustedContentInset.bottom)
+        scrollView.contentOffset.y = min(max(ratio * newHeight, minY), maxY)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateColumnWidth()
@@ -280,7 +299,7 @@ final class BearyFavoritesViewController: UIViewController {
         }
     }
 
-    private func renderList() {
+    private func renderList(animatedRows: Bool = true) {
         // Same-signature rows stay attached. Removing a bookmark only removes
         // its row, rather than taking down the entire list and rebuilding it.
         var desiredSignatures: [String: String] = [:]
@@ -307,10 +326,12 @@ final class BearyFavoritesViewController: UIViewController {
                     listStack.removeArrangedSubview(reused)
                     listStack.insertArrangedSubview(reused, at: targetIndex)
                 }
+                batchSelect?.installAccessibilityEntry(on: reused, entryID: entryId)
             } else {
                 guard let rowView = makeRowView(entry: entry) else { continue }
                 newRows.append(rowView)
                 listStack.insertArrangedSubview(rowView, at: targetIndex)
+                batchSelect?.installAccessibilityEntry(on: rowView, entryID: entryId)
             }
             targetIndex += 1
         }
@@ -318,7 +339,7 @@ final class BearyFavoritesViewController: UIViewController {
         let hasItems = !favoriteEntries.isEmpty
         let emptyToggled = listStack.isHidden == hasItems
         // 整页转场期新行只落终值，逐行淡入错峰不与右滑入叠播。
-        if !newRows.isEmpty, BearyMotion.animated(true), listStack.window != nil,
+        if animatedRows, !newRows.isEmpty, BearyMotion.animated(true), listStack.window != nil,
            BearyMotion.isPageTransitionActive(self) == false {
             for (index, row) in newRows.enumerated() {
                 row.alpha = 0
@@ -347,7 +368,8 @@ final class BearyFavoritesViewController: UIViewController {
         [entry.title ?? "", entry.content ?? "", String(entry.createdAt ?? 0),
          entry.tzName ?? "", (entry.images ?? []).joined(separator: ","),
          String(traitCollection.userInterfaceStyle.rawValue),
-         traitCollection.preferredContentSizeCategory.rawValue].joined(separator: "\u{1}")
+         traitCollection.preferredContentSizeCategory.rawValue,
+         String(traitCollection.legibilityWeight.rawValue)].joined(separator: "\u{1}")
     }
 
     /// 行卡片（暗格页 makeRowView 同款结构：摘要＋写于日期；无操作钮行，

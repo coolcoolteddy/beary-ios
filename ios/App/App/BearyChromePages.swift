@@ -192,7 +192,7 @@ extension BearyChromeViewController {
         case .settingsNotif:
             presentScreenshotSubpage(BearyNotificationSettingsViewController())
         case .settingsEditor:
-            presentScreenshotSubpage(BearyEditorSettingsViewController())
+            BearySystemSheet.present(BearyEditorSettingsViewController(), from: self)
         case .settingsSyncDeleteData:
             // 同步页＋删除数据三选弹窗同框：先全屏呈现同步页，
             // 入场落定后走行点按同款入口弹三选（只弹不删，默认不选）。

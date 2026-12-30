@@ -985,6 +985,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         BearyFormField.configure(
             codeField,
             placeholder: NSLocalizedString("settings.lan_sync.enter_code_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("settings.lan_sync.enter_code_title", comment: ""),
             keyboardType: .numberPad,
             autocapitalizationType: .none,
             returnKeyType: .done,
@@ -993,7 +994,6 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             changeTarget: self,
             changeAction: #selector(codeFieldChanged)
         )
-        codeField.accessibilityLabel = NSLocalizedString("settings.lan_sync.enter_code_title", comment: "")
         let fieldContainer = BearyInputContainer(content: codeField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         self.fieldContainer = fieldContainer
