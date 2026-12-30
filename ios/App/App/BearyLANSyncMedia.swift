@@ -16,6 +16,7 @@ extension BearyLANSync {
     /// part acks arrive on the connection queue, so blocking this queue on a
     /// semaphore is safe). Mirrors BearyVideoChunkedUpload.upload's flow.
     func runMediaSession(
+        submission: BearyLANMessage.Submission? = nil,
         totalSize: Int, mimeType: String, width: Int, height: Int,
         fingerprint: String?, previewData: Data?,
         profileAssetHash: String? = nil,
@@ -54,12 +55,12 @@ extension BearyLANSync {
                 completion(.failure(.cancelled))
                 return
             }
-            let initResult = self.sendRequestSync(connection: connection, op: Self.opMediaInit, payload: initPayload)
+            let initResult = self.sendRequestSync(submission: submission, connection: connection, op: Self.opMediaInit, payload: initPayload)
             switch initResult {
             case .failure(let error):
                 if case .http(404, _) = error {
                     // Unknown session (peer restarted): start over fresh.
-                    self.runMediaSession(
+                    self.runMediaSession(submission: submission,
                         totalSize: totalSize, mimeType: mimeType, width: width, height: height,
                         fingerprint: fingerprint, previewData: previewData,
                         profileAssetHash: profileAssetHash, readChunk: readChunk,
@@ -138,7 +139,7 @@ extension BearyLANSync {
                         guard !isCancelled() else { break }
                         self.metrics.noteRetry(partNumber: partNumber, attempt: attempt)
                     }
-                    let ack = self.sendPartSync(connection: connection, header: header, chunk: chunk)
+                    let ack = self.sendPartSync(submission: submission, connection: connection, header: header, chunk: chunk)
                     switch ack {
                     case .success(let ackSha):
                         if ackSha == sha {
@@ -196,7 +197,7 @@ extension BearyLANSync {
                 completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN media parts incomplete at complete")))))
                 return
             }
-            let completeResult = self.sendRequestSync(
+            let completeResult = self.sendRequestSync(submission: submission,
                 connection: connection, op: Self.opMediaComplete,
                 payload: ["uploadId": confirmedUploadId, "parts": parts]
             )
@@ -217,14 +218,16 @@ extension BearyLANSync {
     /// Synchronous request wrapper for the upload queue: blocks the upload
     /// queue (never the connection queue) until the response arrives.
     func sendRequestSync(
+        submission: BearyLANMessage.Submission? = nil,
         connection: BearyLANConnection, op: String, payload: [String: Any]
     ) -> Result<BearyLANMessage, APIError> {
         guard isLifecycleActive, liveConnection() === connection else { return .failure(.cancelled) }
         let semaphore = DispatchSemaphore(value: 0)
         var result: Result<BearyLANMessage, APIError>?
-        let message = BearyLANMessage(
+        var message = BearyLANMessage(
             id: UUID().uuidString, kind: BearyLANMessage.Kind.request, op: op, payload: payload
         )
+        message.submission = submission
         let submitted = transportLifetime.performIfActive {
             guard isLifecycleActive, liveConnection() === connection else { return false }
             connection.request(message) { outcome in
@@ -243,6 +246,7 @@ extension BearyLANSync {
 
     /// Sends one part and waits for its ack (upload queue only).
     func sendPartSync(
+        submission: BearyLANMessage.Submission? = nil,
         connection: BearyLANConnection, header: BearyLANMediaPartHeader, chunk: Data
     ) -> Result<String, APIError> {
         guard isLifecycleActive, liveConnection() === connection else { return .failure(.cancelled) }
@@ -257,7 +261,7 @@ extension BearyLANSync {
                 semaphore.signal()
             }
             guard discard != nil else { return }
-            connection.sendMediaPart(header: header, bytes: chunk)
+            connection.sendMediaPart(header: header, bytes: chunk, admission: submission)
         }
         guard let discard else { return .failure(.cancelled) }
         let wait = semaphore.wait(timeout: deadline)

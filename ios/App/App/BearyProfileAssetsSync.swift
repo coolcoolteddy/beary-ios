@@ -694,6 +694,22 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
+    func exportPartition(proof: BearyEntrySync.DiaryAdmission?)
+        -> (records: [String: Self], deferred: Set<String>) {
+        var records: [String: Self] = [:]
+        if avatar != .empty { records["profile-part-v1-avatar"] = Self(avatar: avatar, comments: []) }
+        var deferred = Set<String>()
+        for (owner, rows) in Dictionary(grouping: comments, by: { $0.entryId }) {
+            guard proof?.permits(.comment, owner) == true else {
+                deferred.insert(owner)
+                continue
+            }
+            records["profile-part-v1-comments-" + BearyCrypto.sha256Hex(owner)] =
+                Self(avatar: .empty, comments: rows)
+        }
+        return (records, deferred)
+    }
+
     static let empty = BearyProfileAssetsSet(avatar: .empty, comments: [])
 
     init(avatar: BearyAvatarSyncRecord, comments: [BearyCommentSyncRecord]) {

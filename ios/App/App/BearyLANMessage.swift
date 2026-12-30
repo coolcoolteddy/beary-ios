@@ -29,6 +29,9 @@ struct BearyLANMessage {
 
     /// Request/response correlation. Media-part acks reuse
     /// "<uploadId>:<partNumber>" as the id.
+    // Local only. Never decoded from the peer or included in dictionary encoding.
+    typealias Submission = (() -> Void) -> Bool
+    var submission: Submission? = nil
     var id: String
     var kind: String
     /// Operation for requests ("fetchEntries", "publishEntry", "media-init",

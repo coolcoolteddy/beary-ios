@@ -115,6 +115,8 @@ extension BearyLANSync {
         uploadProgress: ((Int64, Int64) -> Void)?,
         completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
     ) {
+        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
+        let ticket = exportSubmission(on: connection, rows: true)
         let body = BearyLANPublishBody.publish(
             content: content, images: images, weather: weather, quoteId: quoteId,
             published: published, mentionedUserId: mentionedUserId, title: title,
@@ -126,7 +128,7 @@ extension BearyLANSync {
             liveVideos: liveVideos, imgDims: imgDims, visibility: visibility, tags: tags,
             date: date, timeZoneName: timeZoneName, video: video, publishQuote: publishQuote
         )
-        sendRequest(op: Self.opPublishEntry, payload: body) { result in
+        sendRequest(op: Self.opPublishEntry, submission: ticket, payload: body) { result in
             switch result {
             case .success(let reply):
                 guard let response = reply.decodePayload(BearyPublishResult.self) else {
@@ -153,6 +155,8 @@ extension BearyLANSync {
         video: EntryVideo?, clearVideo: Bool,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
+        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
+        let ticket = exportSubmission(on: connection, rows: true)
         let body = BearyLANPublishBody.update(
             id: id, content: content, images: images, weather: weather,
             quoteId: quoteId, title: title, mentionedUserId: mentionedUserId,
@@ -168,7 +172,7 @@ extension BearyLANSync {
             baselineUpdatedAt: baselineUpdatedAt, force: force,
             silentImageSwap: silentImageSwap, video: video, clearVideo: clearVideo
         )
-        sendRequest(op: Self.opUpdateEntry, payload: body) { result in
+        sendRequest(op: Self.opUpdateEntry, submission: ticket, payload: body) { result in
             switch result {
             case .success: completion(.success(()))
             case .failure(let error): completion(.failure(error))
@@ -264,6 +268,8 @@ extension BearyLANSync {
     /// 在途期间组合态停同步中，同步条即进度。
     func syncAttachments(_ local: [BearyAttachmentSyncRecord],
                          completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
+        let ticket = exportSubmission(on: connection, rows: true)
         if !local.isEmpty {
             guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
                   local.allSatisfy({ proof.permits(.attachment, $0.entryId) }), proof.current
@@ -288,7 +294,7 @@ extension BearyLANSync {
                     $0, accountId: accountId) != nil
             }
             .map { $0.contentHash })).sorted()
-        sendRequest(op: Self.opSyncAttachments, payload: [
+        sendRequest(op: Self.opSyncAttachments, submission: ticket, payload: [
             "attachments": dicts, "phase": "negotiate",
             "presentHashes": present,
         ]) { [weak self] result in
@@ -315,7 +321,7 @@ extension BearyLANSync {
                     completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
                     return
                 }
-                self.pushAttachmentBytes(
+                self.pushAttachmentBytes(ticket: ticket,
                     records: want.compactMap { byHash[$0] }
                         .filter { !excludedNow.contains($0.entryId) },
                     index: 0
@@ -324,8 +330,8 @@ extension BearyLANSync {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success:
-                        self.pullAttachmentBytes(hashes: offer, index: 0) {
-                            self.commitAttachments(
+                        self.pullAttachmentBytes(ticket: ticket, hashes: offer, index: 0) {
+                            self.commitAttachments(ticket: ticket,
                                 local: local, dicts: dicts,
                                 completion: completion)
                         }
@@ -336,6 +342,7 @@ extension BearyLANSync {
     }
 
     private func commitAttachments(
+        ticket: @escaping BearyLANMessage.Submission,
         local: [BearyAttachmentSyncRecord], dicts: [[String: Any]],
         completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void
     ) {
@@ -356,7 +363,7 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments local records do not encode")))))
             return
         }
-        sendRequest(op: Self.opSyncAttachments, payload: [
+        sendRequest(op: Self.opSyncAttachments, submission: ticket, payload: [
             "attachments": dicts, "phase": "commit",
         ]) { [weak self] result in
             guard let self else { return }
@@ -397,7 +404,7 @@ extension BearyLANSync {
     }
 
     /// 逐份推附件字节：媒体会话分块读文件，大附件不进内存。
-    private func pushAttachmentBytes(
+    private func pushAttachmentBytes(ticket: @escaping BearyLANMessage.Submission,
         records: [BearyAttachmentSyncRecord], index: Int,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -414,11 +421,11 @@ extension BearyLANSync {
                 record, accountId: accountId),
               let handle = try? FileHandle(forReadingFrom: fileURL)
         else {
-            pushAttachmentBytes(records: records, index: index + 1,
+            pushAttachmentBytes(ticket: ticket, records: records, index: index + 1,
                                 completion: completion)
             return
         }
-        runMediaSession(
+        runMediaSession(submission: ticket,
             totalSize: Int(record.size),
             mimeType: record.mimeType ?? "application/octet-stream",
             width: 0, height: 0,
@@ -445,7 +452,7 @@ extension BearyLANSync {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN attachment media key mismatch")))))
                     return
                 }
-                self.pushAttachmentBytes(
+                self.pushAttachmentBytes(ticket: ticket,
                     records: records, index: index + 1,
                     completion: completion)
             }
@@ -455,25 +462,27 @@ extension BearyLANSync {
     /// 逐份拉附件字节：请对端走媒体会话推回，单份失败先
     /// 继续拉其余份；commit 后复算缺字节，仍缺整腿报失败
     /// （09 主要5），不记本启动已同步。
-    private func pullAttachmentBytes(
+    private func pullAttachmentBytes(ticket: @escaping BearyLANMessage.Submission,
         hashes: [String], index: Int, completion: @escaping () -> Void
     ) {
         guard index < hashes.count else {
             completion()
             return
         }
-        sendRequest(op: Self.opFetchAttachmentBytes,
+        sendRequest(op: Self.opFetchAttachmentBytes, submission: ticket,
                     payload: ["hash": hashes[index]]) { [weak self] _ in
             guard let self else {
                 completion()
                 return
             }
-            self.pullAttachmentBytes(
+            self.pullAttachmentBytes(ticket: ticket,
                 hashes: hashes, index: index + 1, completion: completion)
         }
     }
 
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
+        let ticket = exportSubmission(on: connection, rows: true)
         if !local.isEmpty {
             guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
                   local.allSatisfy({ proof.permits(.bookmark, $0.entryId) }), proof.current
@@ -483,7 +492,7 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBookmarks local records do not encode")))))
             return
         }
-        sendRequest(op: Self.opSyncBookmarks, payload: ["bookmarks": dicts]) { result in
+        sendRequest(op: Self.opSyncBookmarks, submission: ticket, payload: ["bookmarks": dicts]) { result in
             switch result {
             case .success(let reply):
                 guard let list = reply.decodePayload(BearyBookmarkSyncList.self) else {
@@ -692,6 +701,8 @@ extension BearyLANSync {
     }
 
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
+        let ticket = exportSubmission(on: connection, rows: true)
         if !local.assignments.isEmpty {
             guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
                   local.assignments.allSatisfy({ proof.permits(.assignment, $0.entryId) }), proof.current
@@ -701,7 +712,7 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBooks local set does not encode")))))
             return
         }
-        sendRequest(op: Self.opSyncBooks, payload: ["books": dict]) { result in
+        sendRequest(op: Self.opSyncBooks, submission: ticket, payload: ["books": dict]) { result in
             switch result {
             case .success(let reply):
                 guard let payload = reply.payload,
@@ -718,6 +729,8 @@ extension BearyLANSync {
     }
 
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
+        let ticket = exportSubmission(on: connection, rows: true, profile: true)
         if !local.comments.isEmpty {
             guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
                   local.comments.allSatisfy({ proof.permits(.comment, $0.entryId) }), proof.current
@@ -741,7 +754,7 @@ extension BearyLANSync {
             "phase": "negotiate",
             "presentEmojiHashes": present,
         ]
-        sendRequest(op: Self.opSyncProfileAssets, payload: negotiatePayload) { [weak self] result in
+        sendRequest(op: Self.opSyncProfileAssets, submission: ticket, payload: negotiatePayload) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let error):
@@ -764,13 +777,13 @@ extension BearyLANSync {
                     completion(.success(remote))
                     return
                 }
-                self.pushProfileAssetBytes(hashes: want, index: 0) { pushResult in
+                self.pushProfileAssetBytes(ticket: ticket, hashes: want, index: 0) { pushResult in
                     switch pushResult {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success:
-                        self.pullProfileAssetBytes(hashes: offer, index: 0) {
-                            self.commitProfileAssets(local: local, dict: dict, completion: completion)
+                        self.pullProfileAssetBytes(ticket: ticket, hashes: offer, index: 0) {
+                            self.commitProfileAssets(ticket: ticket, local: local, dict: dict, completion: completion)
                         }
                     }
                 }
@@ -781,6 +794,7 @@ extension BearyLANSync {
     /// commit 阶段：字节已补齐，正式交换全集＋头像内联字节；
     /// 对端回带的头像字节先验哈希落盘，再把记录集交腿合并。
     private func commitProfileAssets(
+        ticket: @escaping BearyLANMessage.Submission,
         local: BearyProfileAssetsSet, dict: [String: Any],
         completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void
     ) {
@@ -794,7 +808,7 @@ extension BearyLANSync {
            let data = BearyProfileAssetsStore.assetData(forHash: hash) {
             payload["avatarDataBase64"] = data.base64EncodedString()
         }
-        sendRequest(op: Self.opSyncProfileAssets, payload: payload) { result in
+        sendRequest(op: Self.opSyncProfileAssets, submission: ticket, payload: payload) { result in
             switch result {
             case .failure(let error):
                 completion(.failure(error))
@@ -819,7 +833,7 @@ extension BearyLANSync {
     /// （init 带 profileAssetHash，对端 complete 验总哈希后落
     /// 小资产持久目录）。串行推，任一份失败整腿失败、下轮重试
     /// （记录尚未 commit，不会留下指向空气的记录）。
-    private func pushProfileAssetBytes(
+    private func pushProfileAssetBytes(ticket: @escaping BearyLANMessage.Submission,
         hashes: [String], index: Int,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -834,12 +848,12 @@ extension BearyLANSync {
               BearyProfileAssetsStore.syncSet(accountId: accountId).liveCommentImageHashes.contains(hash)
         else { completion(.failure(.cancelled)); return }
         guard let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
-            pushProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
+            pushProfileAssetBytes(ticket: ticket, hashes: hashes, index: index + 1, completion: completion)
             return
         }
         let isGIF = data.count >= 4 && data[0] == 0x47 && data[1] == 0x49
             && data[2] == 0x46 && data[3] == 0x38
-        runMediaSession(
+        runMediaSession(submission: ticket,
             totalSize: data.count, mimeType: isGIF ? "image/gif" : "image/jpeg",
             width: 0, height: 0,
             fingerprint: nil, previewData: nil,
@@ -862,14 +876,14 @@ extension BearyLANSync {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN profile-asset media key mismatch")))))
                     return
                 }
-                self.pushProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
+                self.pushProfileAssetBytes(ticket: ticket, hashes: hashes, index: index + 1, completion: completion)
             }
         }
     }
 
     /// 逐份拉对端表情／评论图字节：单份 fetch、验哈希落持久目录；
     /// 单份失败静默继续（记录照常 commit、显示占位，下轮再补）。
-    private func pullProfileAssetBytes(
+    private func pullProfileAssetBytes(ticket: @escaping BearyLANMessage.Submission,
         hashes: [String], index: Int, completion: @escaping () -> Void
     ) {
         guard index < hashes.count else {
@@ -877,7 +891,7 @@ extension BearyLANSync {
             return
         }
         let hash = hashes[index]
-        sendRequest(op: Self.opFetchProfileAsset, payload: ["hash": hash]) { [weak self] result in
+        sendRequest(op: Self.opFetchProfileAsset, submission: ticket, payload: ["hash": hash]) { [weak self] result in
             if case .success(let reply) = result,
                let base64 = reply.payload?["dataBase64"] as? String,
                let data = Data(base64Encoded: base64) {
@@ -887,7 +901,7 @@ extension BearyLANSync {
                 completion()
                 return
             }
-            self.pullProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
+            self.pullProfileAssetBytes(ticket: ticket, hashes: hashes, index: index + 1, completion: completion)
         }
     }
 

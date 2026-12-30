@@ -34,6 +34,35 @@ DELETE = read('BearySettingsViewControllerDelete.swift')
 
 
 class SharedExclusionSet(unittest.TestCase):
+    def test_final_lan_handoff(self):
+        outgoing = read('BearyLANSyncTransport.swift')
+        for op, count in [('Bookmarks', 1), ('Books', 1), ('Attachments', 2), ('ProfileAssets', 2)]:
+            self.assertEqual(outgoing.count(f'sendRequest(op: Self.opSync{op}, submission: ticket,'), count)
+        incoming = read('BearyLANSyncIncoming.swift')
+        self.assertIn('response.submission = request.submission', incoming)
+        self.assertIn('source?.submitExport(send)', incoming)
+        self.assertIn('peer.isCurrentLANPeer()', incoming)
+        self.assertIn('profile: op == Self.opFetchProfileAsset', incoming)
+        connection = read('BearyLANConnection.swift')
+        self.assertIn('admission: message.submission', connection)
+        self.assertLess(connection.index('BearyLANFrameCodec.encode(frame)'), connection.index('guard admission(submit)'))
+        media = read('BearyLANSyncMedia.swift')
+        self.assertIn('bytes: chunk, admission: submission', media)
+        self.assertIn('sendPartSync(submission: submission', media)
+
+    def test_cloud_split_and_retry(self):
+        ck = read('BearyCloudKitSync.swift')
+        self.assertIn('let split = merged.exportPartition(proof: proof)', ck)
+        self.assertIn('profileParts = restoredMirrors["profileAssets"]', ck)
+        self.assertIn('withdrawnSaves.insert(id)', ck)
+        self.assertIn('syncEngine.state.remove(pendingRecordZoneChanges: blocked)', ck)
+        self.assertIn('!withdrawnSaves.contains(id)', ck)
+        self.assertIn('guard !ready.isEmpty || !active.isEmpty', ck)
+        self.assertIn('if merged != legacy || needsAvatarAsset', ck)
+        self.assertIn('hasDeferredProfileComments', read('BearyEntrySyncProfileAssets.swift'))
+        self.assertNotIn('diaryAdmission(', BOOK.split('private func pushAssignmentList(', 1)[1])
+
+
     def test_shared_set_covers_live_trash_and_purge_fail_closed(self):
         body = section(BOOKMARK, 'static func syncExcludedEntryIds',
                        'func runAttachmentLeg')

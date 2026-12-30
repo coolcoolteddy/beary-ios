@@ -149,7 +149,7 @@ final class BearyLANConnection {
             completion?(false)
             return
         }
-        sendFrame(.json(data), completion: completion)
+        sendFrame(.json(data), admission: message.submission, completion: completion)
     }
 
     /// Sends a request and matches the response by id. Times out with a
@@ -183,12 +183,12 @@ final class BearyLANConnection {
         }
     }
 
-    func sendMediaPart(header: BearyLANMediaPartHeader, bytes: Data, completion: ((Bool) -> Void)? = nil) {
+    func sendMediaPart(header: BearyLANMediaPartHeader, bytes: Data, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)? = nil) {
         guard let headerData = try? JSONSerialization.data(withJSONObject: header.dictionary) else {
             completion?(false)
             return
         }
-        sendFrame(.mediaPart(header: headerData, bytes: bytes), completion: completion)
+        sendFrame(.mediaPart(header: headerData, bytes: bytes), admission: admission, completion: completion)
     }
 
     /// Register before sending. The serial upload queue owns the only deadline.
@@ -214,17 +214,22 @@ final class BearyLANConnection {
         }
     }
 
-    private func sendFrame(_ frame: BearyLANFrame, completion: ((Bool) -> Void)?) {
+    private func sendFrame(_ frame: BearyLANFrame, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)?) {
         let data = BearyLANFrameCodec.encode(frame)
+        let submit = { [self] in
+            nwConnection.send(content: data, completion: .contentProcessed { [weak self] error in
+                if error != nil {
+                    self?.failAllPending(with: .network(URLError(.notConnectedToInternet)))
+                }
+                completion?(error == nil)
+            })
+        }
+        if let admission {
+            guard admission(submit) else { completion?(false); return }
+        } else { submit() }
         lock.lock()
         metrics.noteBytesSent(data.count)
         lock.unlock()
-        nwConnection.send(content: data, completion: .contentProcessed { [weak self] error in
-            if error != nil {
-                self?.failAllPending(with: .network(URLError(.notConnectedToInternet)))
-            }
-            completion?(error == nil)
-        })
     }
 
     // MARK: Receiving

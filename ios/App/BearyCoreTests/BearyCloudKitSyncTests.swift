@@ -402,9 +402,26 @@ final class BearyCloudKitSyncTests: XCTestCase {
         let original = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
         XCTAssertTrue(original.permits(.attachment, id))
         XCTAssertFalse(original.permits(nil, id))
+        let frame = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        var sent = 0
+        XCTAssertTrue(frame.submitExport { sent += 1 })
+        let aggregate = BearyProfileAssetsSet(
+            avatar: BearyAvatarSyncRecord(hash: nil, updatedAt: 12, deviceId: "fixture"),
+            comments: [id, "unknown"].map {
+                BearyCommentSyncRecord(uuid: $0, entryId: $0, content: "fixture",
+                                       imageHash: nil, createdAt: 11, deleted: false)
+            })
+        let split = aggregate.exportPartition(proof: original)
+        XCTAssertEqual(split.deferred, ["unknown"])
+        XCTAssertEqual(split.records["profile-part-v1-avatar"]?.avatar, aggregate.avatar)
+        XCTAssertEqual(split.records.values.flatMap { $0.comments.map { $0.entryId } }, [id])
+        XCTAssertEqual(aggregate.comments.count, 2)
         row.deviceOnly = true
         row.updatedAt = date + 1
         XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: row))
+        XCTAssertFalse(frame.submitExport { sent += 1 })
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(aggregate.exportPartition(proof: original).records.count, 1)
         XCTAssertFalse(original.permits(.attachment, id))
         let local = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
         XCTAssertFalse(local.permits(.assignment, id))

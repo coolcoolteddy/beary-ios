@@ -51,6 +51,11 @@ extension BearyEntrySync {
                         self.abandonProfileAssetsLeg(accountId: accountId, runId: identity.generation, succeeded: false)
                     case .success(let remote):
                         _ = BearyProfileAssetsStore.applyRemote(remote, accountId: accountId)
+                        if (transport as? BearyCloudKitSync)?.hasDeferredProfileComments == true {
+                            self.profileAssetsSyncedAccountIdThisLaunch = nil
+                            self.abandonProfileAssetsLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
+                            return
+                        }
                         self.profileAssetsSyncedAccountIdThisLaunch = accountId
                         self.abandonProfileAssetsLeg(accountId: accountId, runId: identity.generation, succeeded: true)
                     }

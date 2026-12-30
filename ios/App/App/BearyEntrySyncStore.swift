@@ -2616,6 +2616,15 @@ enum BearyEntrySyncStore {
                         tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
         }
 
+        func submitExport(_ send: () -> Void) -> Bool {
+            guard current() else { return false }
+            var sent = false
+            let admitted = BearyTombstoneStore.performIfPeopleExposureCurrent(tombstones) {
+                sent = BearyPeoplePublicationFence.shared.performIfCurrent(publication, send)
+            }
+            return admitted && sent
+        }
+
         func admitsCommentCallback(_ permitted: () -> Bool) -> Bool {
             let fence = BearyPeoplePublicationFence.shared
             let checked = fence.beforeRowCheck
