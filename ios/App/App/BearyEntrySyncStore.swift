@@ -1444,6 +1444,21 @@ enum BearyEntrySyncStore {
         return current.isEmpty && previous.isEmpty
     }
 
+    /// Sync ownership needs a physical primary, even for zero rows. A
+    /// display projection may collapse two same-ID rows with opposite flags.
+    static func strictSyncOwners(accountId: Int) -> [Entry]? {
+        guard let marker = loadStrictLocalCompletionMarker(accountId: accountId),
+              let dir = accountDir(accountId: accountId),
+              let rows = strictReceiptEntries(in: dir, matching: nil, allowMissing: false),
+              rows.count == marker.entryCount,
+              rows.allSatisfy({ $0.id?.isEmpty == false }),
+              Set(rows.compactMap { $0.id }).count == rows.count,
+              let after = loadStrictLocalCompletionMarker(accountId: accountId),
+              after.entryCount == marker.entryCount, after.syncedAtMs == marker.syncedAtMs
+        else { return nil }
+        return rows
+    }
+
     private static func strictReceiptEntries(in dir: URL, matching ids: Set<String>?, allowMissing: Bool) -> [Entry]? {
         let names: [String]
         do {
@@ -2599,6 +2614,15 @@ enum BearyEntrySyncStore {
             guard let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
             return Self(publication: publication, trash: BearyTrashSyncStore.currentWriteSequence(),
                         tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        }
+
+        func submitExport(_ send: () -> Void) -> Bool {
+            guard current() else { return false }
+            var sent = false
+            let admitted = BearyTombstoneStore.performIfPeopleExposureCurrent(tombstones) {
+                sent = BearyPeoplePublicationFence.shared.performIfCurrent(publication, send)
+            }
+            return admitted && sent
         }
 
         func admitsCommentCallback(_ permitted: () -> Bool) -> Bool {
