@@ -206,6 +206,12 @@ enum BearyScreenshotSeed {
         case "error": BearyDevPreviewState.forcedTimeline = .error
         default: break
         }
+        // Dedicated simulator uses the confirmed local guest. Never install
+        // screenshot credentials, clear cookies or pump the /me run loop.
+        if isPDFNativeProbe {
+            BearyDevPreviewState.screenshotSeedMeJSON = nil
+            return
+        }
         if isSeedEnabled {
             seedAll()
             // 会话必须在建窗前立起来：容器 viewDidLoad 里各页已做一次首载
@@ -576,7 +582,7 @@ enum BearyScreenshotSeed {
             func row(_ suffix: String, _ body: String, _ age: Int) -> Entry {
                 var entry = Entry()
                 entry.id = "seed-pdf-" + suffix
-                entry.authorId = seedUserId
+                entry.authorId = SessionManager.localAccountId
                 entry.isMine = true
                 entry.content = body
                 entry.createdAt = 1_705_708_800_000 + age
@@ -688,15 +694,12 @@ enum BearyScreenshotSeed {
         guard isPDFNativeProbe, !pdfAuthorityObservers.isEmpty,
               chrome.viewIfLoaded?.window === window, window.rootViewController === chrome else { return }
         let session = SessionManager.shared
-        guard session.currentUser?.id == seedUserId else {
-            chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-fixture-profile"
+        guard session.isConfirmedLocalGuest, session.currentSessionToken() == nil,
+              session.handoffLocalOwner() == SessionManager.localAccountId else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.unexpected-session"
             return
         }
-        guard session.currentSessionToken() == seedToken, session.handoffLocalOwner() == seedUserId else {
-            chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-bound-local-owner"
-            return
-        }
-        let appOwner = BearyAppLockOwner(id: seedUserId, generation: session.currentSessionGeneration)
+        let appOwner = BearyAppLockOwner(id: SessionManager.localAccountId, generation: session.currentSessionGeneration)
         guard window.windowScene?.activationState == .foregroundActive,
               UIApplication.shared.applicationState == .active,
               let permit = BearyAppLockManager.shared.capturePrivateRead(on: window, owner: appOwner),
@@ -704,7 +707,7 @@ enum BearyScreenshotSeed {
             chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-real-permit"
             return
         }
-        guard let owner = BearyDiaryLock.MutationIdentity(), owner.accountId == seedUserId, owner.active else {
+        guard let owner = BearyDiaryLock.MutationIdentity(), owner.accountId == SessionManager.localAccountId, owner.active else {
             chrome.view.accessibilityIdentifier = "pdf62.native.seed.mutation-identity-denied"
             return
         }
@@ -718,7 +721,8 @@ enum BearyScreenshotSeed {
     @MainActor private static func installPDFNativePrimary(chrome: BearyChromeViewController,
                                                             owner: BearyDiaryLock.MutationIdentity,
                                                             permit: BearyAppLockReadAuthority.Permit) {
-        guard isPDFNativeProbe, SessionManager.shared.handoffLocalOwner() == seedUserId,
+        guard isPDFNativeProbe, SessionManager.shared.isConfirmedLocalGuest,
+              SessionManager.shared.handoffLocalOwner() == SessionManager.localAccountId,
               owner.active, permit.isCurrent else {
             chrome.view.accessibilityIdentifier = "pdf62.native.seed.admission-retired"
             return
@@ -729,7 +733,7 @@ enum BearyScreenshotSeed {
               ids.allSatisfy({ $0.hasPrefix("seed-pdf-") }),
               let first = entries.first, let firstDate = first.createdAt,
               let key = BearyBeijingDay.dayKey(ofMs: firstDate, tzName: first.tzName),
-              let url = BearyEntrySyncStore.dayFileURL(accountId: seedUserId, dayKey: key),
+              let url = BearyEntrySyncStore.dayFileURL(accountId: SessionManager.localAccountId, dayKey: key),
               let photo = pdfProbePNG, first.images == [BearyCrypto.sha256Hex(photo)] else {
             chrome.view.accessibilityIdentifier = "pdf62.native.seed.invalid-fixture"
             return
@@ -802,16 +806,7 @@ enum BearyScreenshotSeed {
         // 直接回这份 200 体（见 BearyDevPreviewState.screenshotSeedMeJSON），
         // 使启动期 /me 走 refreshMe 成功分支立起会话、触发 onUserChanged、
         // 确认身份，各页才读种子缓存；其余请求仍按离线失败。
-        // A synthetic successful /me deliberately cannot confirm a real
-        // credential. Applying it retires the locally restored binding.
-        // PDF acceptance must exercise the genuine offline local-owner path:
-        // restore the fixture's isolated vault/cookie, then let ordinary
-        // offline refresh fail as network-unavailable, without minting proof.
-        if isPDFNativeProbe {
-            BearyDevPreviewState.screenshotSeedMeJSON = nil
-        } else {
-            BearyDevPreviewState.screenshotSeedMeJSON = "{\"user\":{\"id\":\(seedUserId),\"email\":\"screenshot@beary.test\",\"displayName\":\"截图用户\",\"handle\":\"screenshot_user\"}}"
-        }
+        BearyDevPreviewState.screenshotSeedMeJSON = "{\"user\":{\"id\":\(seedUserId),\"email\":\"screenshot@beary.test\",\"displayName\":\"截图用户\",\"handle\":\"screenshot_user\"}}"
         let saved = BearyAccountVault.shared.save(user: user, token: seedToken, tokenExpiresAtMs: tokenExpiry.timeIntervalSince1970 * 1000)
         // save 失败也照常 restore：模拟器复用时上一轮的保管库条目可能还在，
         // restore 仍能立起会话；成败都打日志，下一轮跑完读日志确认哪条路
@@ -820,10 +815,6 @@ enum BearyScreenshotSeed {
         seedDiagnosis = "save=\(saved) restored=\(restored?.id ?? -1) current=\(SessionManager.shared.currentUser?.id ?? -1) cookie=\(SessionManager.shared.hasCachedSession)"
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
         UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
-        if isPDFNativeProbe {
-            // Dedicated primary fixture is admitted after real root recovery.
-            return
-        }
         let entries = makeEntries()
         if let first = entries.first, let id = first.id, paperFault("-PaperRecovery", first),
            SessionManager.shared.currentUser?.id == seedUserId {

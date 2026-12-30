@@ -47,21 +47,20 @@ class SourceContract(unittest.TestCase):
         self.assertIn("self.restoredLocalProfileBinding = nil", applied)
         offline = request.split("func performIsolated(", 1)[1].split("guard var url", 1)[0]
         self.assertIn("completion(nil, 0, URLError(.notConnectedToInternet))", offline)
-        # Dedicated fixture must retain an actual preexisting restored local
-        # binding; it cannot use a successful in-memory /me as authority.
-        self.assertRegex(seed, r"if isPDFNativeProbe \{\s*BearyDevPreviewState.screenshotSeedMeJSON = nil\s*\} else \{")
-        # Root initialization restores the vault; the later dedicated
-        # physical install requires the actual owner and must complete a
-        # primary receipt before the native test can touch the menu.
+        # PDF launch must exit before generic screenshot credentials or /me.
+        launch = screenshot.split("static func prepareIfNeeded()", 1)[1].split("seedAll()", 1)[0]
+        self.assertRegex(launch, r"if isPDFNativeProbe \{\s*BearyDevPreviewState.screenshotSeedMeJSON = nil\s*return\s*\}")
+        self.assertNotIn("refreshMe {", launch)
+        self.assertIn("entry.authorId = SessionManager.localAccountId", screenshot)
         primary = screenshot.split("private static func installPDFNativePrimary(", 1)[1].split("static func seedAll()", 1)[0]
         self.assertIn("restoreCachedUserFromVault()", seed)
         self.assertIn("awaitPDFNativeAuthority(chrome: chrome)", screenshot)
         activation = screenshot.split("private static func awaitPDFNativeAuthority(", 1)[1].split("private static func installPDFNativePrimary(", 1)[0]
         self.assertIn("BearyAppLockManager.privateReadsActivated", activation)
-        self.assertLess(activation.index("session.handoffLocalOwner() == seedUserId"), activation.index("capturePrivateRead(on: window"))
+        self.assertLess(activation.index("session.handoffLocalOwner() == SessionManager.localAccountId"), activation.index("capturePrivateRead(on: window"))
         self.assertLess(activation.index("capturePrivateRead(on: window"), activation.index("BearyDiaryLock.MutationIdentity()"))
         self.assertLess(activation.rindex("pdfAuthorityObservers.removeAll()"), activation.index("installPDFNativePrimary(chrome: chrome, owner: owner, permit: permit)"))
-        self.assertLess(primary.index("handoffLocalOwner() == seedUserId"), primary.index("runDiaryDiskWriteResult"))
+        self.assertLess(primary.index("handoffLocalOwner() == SessionManager.localAccountId"), primary.index("runDiaryDiskWriteResult"))
         self.assertLess(primary.index("saveDay(accountId:"), primary.index("strictReceiptEntries"))
         self.assertLess(primary.index("strictReceiptEntries"), primary.index('return "ready"'))
         for required in ("marker.entryCount >= ids.count", "faceLocked == 1", "archived == 1",
@@ -69,11 +68,15 @@ class SourceContract(unittest.TestCase):
                          "privateVerifiedLocalMediaData", "owner.active", "target-not-fixture"):
             self.assertIn(required, primary)
         self.assertNotIn("BearyTimelineCache.save(", primary)
-        self.assertRegex(seed, r"if isPDFNativeProbe \{\s*//[^\n]+\s*return\s*\}")
+        self.assertIn("session.isConfirmedLocalGuest", activation)
+        self.assertIn("session.currentSessionToken() == nil", activation)
+        self.assertIn("owner.accountId == SessionManager.localAccountId", activation)
+        self.assertIn("SessionManager.shared.isConfirmedLocalGuest", primary)
+        self.assertNotIn("seedToken", activation + primary)
         ui = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
         test = ui.split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[1]
         self.assertLess(test.index("pdf62.native.seed.ready"), test.index('menu.tap()'))
-        # Production real handoff remains the token-bound owner, never the fixture flag.
+        # Production signed-in handoff remains token-bound, never the fixture flag.
         handoff = session.split("func handoffLocalOwner()", 1)[1].split("private func expireCloudSession", 1)[0]
         self.assertIn("restoredLocalProfileBinding?.token == token", handoff)
         self.assertNotIn("usesScreenshotSeed", handoff)
