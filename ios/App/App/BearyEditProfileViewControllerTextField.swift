@@ -51,7 +51,8 @@ extension BearyEditProfileViewController: UITextFieldDelegate {
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField === nameField {
-            signatureField.becomeFirstResponder()
+            if isGuestProfile { textField.resignFirstResponder() }
+            else { signatureField.becomeFirstResponder() }
         } else if textField === signatureField {
             textField.resignFirstResponder()
         }

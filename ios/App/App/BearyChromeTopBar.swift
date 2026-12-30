@@ -288,34 +288,6 @@ extension BearyChromeViewController {
         let drawerMenu = makeTopIconButton(imageName: "icon_menu", officialFallback: "icon_menu", tint: gray, action: #selector(didTapDrawerMenu))
         drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")
         drawerMenuButton = drawerMenu
-        // 栏内按钮：顶栏登录 pill，玻璃范围 Token 允许（栏内），点亮橙色与功能不动。
-        let login = BearyGlassButton(type: .custom)
-        login.glassTint = BearyColors.ink
-        login.setTitle(NSLocalizedString("login.email.login", comment: ""), for: .normal)
-        // 网页登录 pill：14 semibold，走 buttonCompactFont，跟随系统字号缩放（L7/N4）。
-        login.titleLabel?.font = BearyDynamicType.buttonCompactFont()
-        login.titleLabel?.adjustsFontForContentSizeCategory = true
-        login.titleLabel?.numberOfLines = 1
-        login.titleLabel?.lineBreakMode = .byTruncatingTail
-        login.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        login.setTitleColor(BearyColors.bg, for: .normal)
-        login.backgroundColor = .clear
-        login.layer.cornerRadius = BearyCorners.single
-        login.addTarget(self, action: #selector(didTapLogin), for: .touchUpInside)
-        login.bearyAddPressFeedback()
-        login.translatesAutoresizingMaskIntoConstraints = false
-        login.sizeToFit()
-        // 高度扫查：登录 pill 与同行许愿墙／搜索图标钮（makeTopIconButton，40×40）
-        // 同处 actionsStack，旧 32 比邻钮矮 8pt、一边高一边矮；改 40 与邻钮等高
-        //（个人页头行编辑 pill／齿轮钮同为 40 的同款口径）；字号／圆角／宽度不动。
-        // 宽下限降 defaultHigh：窄屏／大字号时胶囊可收窄、文字截断，不挤 logo 与搜索钮。
-        let loginMinWidth = login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30)
-        loginMinWidth.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            login.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            loginMinWidth,
-        ])
-        loginButton = login
         let search = makeTopIconButton(imageName: "icon_search", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
@@ -330,15 +302,10 @@ extension BearyChromeViewController {
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
         // 顶栏右钮剩登录／搜索两钮，trailing 锚不变、两钮自动右移贴右边缘。
         let spacer = UIView()
-        // 顶栏钮间距 8（规范 §3）：右侧登录／搜索两钮另建 8pt 水平栈；
-        // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
-        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋搜索 40
-        // ＝约 179，组内一档 8pt，合计约 187 ≤ 288，spacer 吸约 101，不溢出。
-        let actionsStack = UIStackView(arrangedSubviews: [login, christmas, search])
+        let actionsStack = UIStackView(arrangedSubviews: [christmas, search])
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = BearySpace.sm
-        topActionsStack = actionsStack
         let topStack = UIStackView(arrangedSubviews: [drawerMenu, logo, spacer, actionsStack])
         topStack.setCustomSpacing(BearySpace.sm, after: drawerMenu)
         topStack.axis = .horizontal
@@ -1544,7 +1511,6 @@ extension BearyChromeViewController {
         if visible {
             let wasHidden = button.isHidden
             button.isHidden = false
-            syncActionsStackSpacing()
             if UIAccessibility.isReduceMotionEnabled {
                 button.alpha = 1
                 return
@@ -1558,25 +1524,16 @@ extension BearyChromeViewController {
             if UIAccessibility.isReduceMotionEnabled {
                 button.alpha = 0
                 button.isHidden = true
-                syncActionsStackSpacing()
                 return
             }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState], animations: {
                 button.alpha = 0
-            }) { [weak self] _ in
+            }) { _ in
                 if button.alpha == 0 {
                     button.isHidden = true
-                    self?.syncActionsStackSpacing()
                 }
             }
         }
-    }
-
-    /// 顶栏操作组间距：登录→搜索固定 8pt（许愿墙钮已随 1.0 撤出，不再有藏钮补间距的逻辑）。
-    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响。
-    func syncActionsStackSpacing() {
-        guard let actionsStack = topActionsStack, let loginButton = loginButton else { return }
-        actionsStack.setCustomSpacing(8, after: loginButton)
     }
 
     /// F5 回顶：我页/搜索页均无公开回顶方法（不编方法名），容器内 BFS 找页级滚动视图——
@@ -1765,13 +1722,12 @@ extension BearyChromeViewController {
     /// 直接 applyChromeHideProgress 逐帧落位）。
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
-    /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
+    /// 本地日记始终保留搜索，账号变化时刷新活动入口与同步状态。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     func applyLoginState(_ user: MeUser?) {
         // G26：登录态未知（网络失败）时保持旧顶栏，不按未登录渲染。
         // 401 与显式退出都会先清 authUnknown，故此守卫不影响真实登出/过期路径。
         if user == nil && SessionManager.shared.authUnknown { return }
-        setTopButtonVisible(loginButton, visible: user == nil)
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: true)
@@ -1784,8 +1740,6 @@ extension BearyChromeViewController {
     }
 
     @objc func didTapLogo() { showPage(.timeline) }
-    // 顶栏入口：登录弹原生登录页，搜索走 tab 页。
-    @objc func didTapLogin() { presentLogin() }
     @objc func didTapSearch() { showPage(.search) }
 
     /// 圣诞活动页：全屏视差同设置页；点进活动页当天首次给 1 币
@@ -1803,7 +1757,7 @@ extension BearyChromeViewController {
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }
-    /// 悬浮写日记钮：点按直接开编辑器（音效＋presentComposer 内含登录门），
+    /// 悬浮写日记钮：点按直接开编辑器，
     /// 不改 currentPage、不留选中态。
     @objc func didTapCompose() {
         BearySoundPlayer.play(.fabPop)
