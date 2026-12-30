@@ -2216,36 +2216,11 @@ enum BearyBackup {
         // R2 P1-16：段前查账号，切号后后续段不再写入。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
 
-        // 模板：按 id 以 updatedAt（回落 createdAt）新者为准。
-        if let state = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) {
-            var templatesById: [String: BearyDiaryTemplate] = [:]
-            for template in state.templates { templatesById[template.id] = template }
-            for var template in payload.templates
-            where !template.id.hasPrefix("preset-") {
-                // N107：空白名/正文模板不恢复，存 trimmed 值与本地口径一致。
-                guard let name = template.name.nonBlank, let body = template.body.nonBlank else { continue }
-                template.name = name
-                template.body = body
-                if !template.createdAt.isFinite || template.createdAt <= 0 { template.createdAt = Date().timeIntervalSince1970 }
-                if !template.updatedAt.isFinite || template.updatedAt < 0 { template.updatedAt = 0 }
-                if let local = templatesById[template.id],
-                   max(local.updatedAt, local.createdAt)
-                       >= max(template.updatedAt, template.createdAt) { continue }
-                templatesById[template.id] = template
-                report.templates += 1
-            }
-            if report.templates > 0 {
-                var newState = state
-                newState.templates = Array(templatesById.values)
-                    .sorted { $0.createdAt < $1.createdAt }
-                if !BearyDiaryTemplateStore.saveState(
-                    accountId: accountId, state: newState) {
-                    report.failed += 1
-                }
-            }
-        } else if !payload.templates.isEmpty {
-            report.failed += 1
-        }
+        guard let restored = BearyLocalClearDurableState.withLocalMutation(draftTicket, {
+            BearyBackupPackage.restoreTemplates(payload.templates, accountId: accountId, shouldContinue: shouldContinue)
+        }), shouldContinue() else { report.cancelled = true; return (report, []) }
+        report.templates += restored.saved
+        report.failed += restored.failed
 
         // 头像：LWW 合并（旧备份不盖更新的头像）；有 hash 却
         // 包内无字节时不落记录（缺失已在导出计数明说），墓碑

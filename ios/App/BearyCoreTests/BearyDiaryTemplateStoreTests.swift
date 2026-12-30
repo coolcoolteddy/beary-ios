@@ -39,6 +39,127 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
 
     // MARK: - 存／改名／删
 
+    func testRestoreUsesSyncDeletionTieBreakAndKeepsWinningVersionOnReplay() throws {
+        typealias Store = BearyDiaryTemplateStore
+        let account = testAccountId
+        var state = Store.State()
+        state.tombstones = [.init(id: "gone", deletedAt: 200), .init(id: "gone", deletedAt: 120)]
+        XCTAssertTrue(Store.saveState(accountId: account, state: state))
+        let url = try XCTUnwrap(Store.fileURL(accountId: account))
+        let before = try Data(contentsOf: url)
+        func row(_ time: Double) -> BearyDiaryTemplate {
+            BearyDiaryTemplate(id: "gone", name: "fixture", body: "restored", createdAt: 100, updatedAt: time)
+        }
+        for time in [150.0, 200, 200.0009] {
+            let result = BearyBackupPackage.restoreTemplates([row(time)], accountId: account, shouldContinue: { true })
+            XCTAssertEqual(result.saved, 0)
+            XCTAssertEqual(result.failed, 0)
+            XCTAssertTrue(Store.loadTemplates(accountId: account).isEmpty)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+        let newer = row(201)
+        let result = BearyBackupPackage.restoreTemplates([newer], accountId: account, shouldContinue: { true })
+        XCTAssertEqual(result.saved, 1)
+        XCTAssertEqual(result.failed, 0)
+        XCTAssertEqual(Store.loadTemplates(accountId: account), [newer])
+        let installed = try Data(contentsOf: url)
+        let replay = BearyBackupPackage.restoreTemplates([row(150), newer], accountId: account, shouldContinue: { true })
+        XCTAssertEqual(replay.saved, 0)
+        XCTAssertEqual(try Data(contentsOf: url), installed)
+        XCTAssertEqual(Store.loadStateStrict(accountId: account)?.tombstones, state.tombstones)
+    }
+
+    func testRestoreRejectsUnknownDeletionAndExpiredAdmission() throws {
+        typealias Store = BearyDiaryTemplateStore
+        let account = testAccountId
+        let row = BearyDiaryTemplate(id: "gone", name: "fixture", body: "restore", createdAt: 300)
+        var state = Store.State()
+        let url = try XCTUnwrap(Store.fileURL(accountId: account))
+        for time in [0.0, -1, 1e18] {
+            state.tombstones = [.init(id: row.id, deletedAt: time)]
+            XCTAssertTrue(Store.saveState(accountId: account, state: state))
+            let before = try Data(contentsOf: url)
+            let result = BearyBackupPackage.restoreTemplates([row], accountId: account, shouldContinue: { true })
+            XCTAssertEqual(result.failed, 1)
+            XCTAssertEqual(result.saved, 0)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+        state.tombstones = []
+        XCTAssertTrue(Store.saveState(accountId: account, state: state))
+        let before = try Data(contentsOf: url)
+        // Reject at locked load, before save, inside the writer, and immediately before install.
+        for limit in 0...3 {
+            var checks = 0
+            let result = BearyBackupPackage.restoreTemplates([row], accountId: account) {
+                checks += 1
+                return checks <= limit
+            }
+            XCTAssertEqual(checks, limit + 1)
+            XCTAssertEqual(result.saved, 0)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+    }
+
+    func testRestoreNeverPromotesInvalidTemplateTimeOverLocalBody() throws {
+        typealias Store = BearyDiaryTemplateStore
+        let local = BearyDiaryTemplate(id: "same", name: "local", body: "keep", createdAt: 100, updatedAt: 200)
+        var state = Store.State()
+        state.templates = [local]
+        XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        let url = try XCTUnwrap(Store.fileURL(accountId: testAccountId))
+        let before = try Data(contentsOf: url)
+        for created in [0.0, -1, .infinity, .nan] {
+            let stale = BearyDiaryTemplate(id: local.id, name: "backup", body: "old", createdAt: created, updatedAt: 50)
+            let result = BearyBackupPackage.restoreTemplates([stale], accountId: testAccountId, shouldContinue: { true })
+            XCTAssertEqual(result.saved, 0)
+            XCTAssertEqual(result.failed, 1)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+    }
+
+    func testUndatedTemplateMayOnlyUseClockWithoutACompetingVersion() throws {
+        typealias Store = BearyDiaryTemplateStore
+        var state = Store.State()
+        state.tombstones = [.init(id: "deleted", deletedAt: 100)]
+        XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        func undated(_ id: String) -> BearyDiaryTemplate {
+            BearyDiaryTemplate(id: id, name: "fixture", body: "legacy", createdAt: 0)
+        }
+        let rows = [undated("deleted"), undated("duplicate"), undated("duplicate"), undated("new")]
+        let result = BearyBackupPackage.restoreTemplates(rows, accountId: testAccountId, shouldContinue: { true })
+        XCTAssertEqual(result.failed, 2)
+        XCTAssertEqual(result.saved, 1)
+        let saved = try XCTUnwrap(Store.loadStateStrict(accountId: testAccountId))
+        XCTAssertEqual(saved.templates.map { $0.id }, ["new"])
+        XCTAssertGreaterThan(try XCTUnwrap(saved.templates.first?.createdAt), 0)
+        XCTAssertEqual(saved.tombstones, state.tombstones)
+    }
+
+    func testTemplateRestoreMixedBatchAndReplay() throws {
+        typealias Store = BearyDiaryTemplateStore
+        var state = Store.State()
+        let local = BearyDiaryTemplate(id: "same", name: "local", body: "keep", createdAt: 100, updatedAt: 200)
+        state.templates = [local]
+        XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        var stale = local
+        stale.createdAt = 0
+        stale.updatedAt = 0
+        stale.body = "stale"
+        var newer = local
+        newer.updatedAt = 300
+        newer.body = "new"
+        let added = BearyDiaryTemplate(id: "second", name: " new ", body: " body ", createdAt: 400)
+        let mixed = BearyBackupPackage.restoreTemplates([stale, added], accountId: testAccountId, shouldContinue: { true })
+        XCTAssertEqual(mixed.failed, 1)
+        XCTAssertEqual(mixed.saved, 1)
+        let saved = try XCTUnwrap(Store.loadStateStrict(accountId: testAccountId))
+        XCTAssertEqual(saved.templates.first, local)
+        XCTAssertEqual(saved.templates.last?.body, "body")
+        XCTAssertEqual(BearyBackupPackage.restoreTemplates([newer], accountId: testAccountId, shouldContinue: { true }).saved, 1)
+        XCTAssertEqual(BearyBackupPackage.restoreTemplates([newer, added], accountId: testAccountId, shouldContinue: { true }).saved, 0)
+        XCTAssertEqual(Store.loadStateStrict(accountId: testAccountId)?.templates.first, newer)
+    }
+
     func testSaveTemplateRoundTrip() throws {
         let template = try XCTUnwrap(BearyDiaryTemplateStore.saveTemplate(accountId: testAccountId, name: "Morning", body: "Today\n\nMood"))
         XCTAssertEqual(template.name, "Morning")
