@@ -420,6 +420,17 @@ final class BearyEntrySync {
     /// client here). Production never sets it. Tests clear it in tearDown.
     // Queue-confined observation only. Real timers always run.
     var testWatchdogScheduled: ((String, TimeInterval) -> Void)?
+    #if DEBUG
+    // Hostless tests supply both roads, never a preselected winner.
+    struct TestRoads {
+        let cloud: BearySyncTransport
+        let lan: BearySyncTransport
+        let pairing: BearyLANPairingManager
+        let peer: String
+        let resolved: () -> Void
+    }
+    var testRoads: TestRoads?
+    #endif
     var testTransportOverride: BearySyncTransport?
 
     /// The background task attached to a user-tapped manual LAN sync

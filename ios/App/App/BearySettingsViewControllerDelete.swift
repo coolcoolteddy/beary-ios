@@ -323,6 +323,9 @@ extension BearySettingsViewController {
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
     /// 所有入口经 performClearLocalDataShared 单一防重入/失败标记，清除范围不变。
     private static func clearSingleBucketLocalData() -> Int {
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              let intentURL = BearyPaths.restoreIntent,
+              let prior = BearyEditorPreparedFile.stamp(intentURL) else { return 1 }
         // Retire existing book editors before touching book files; a new
         // editor receipt may not enter until this actual clear returns.
         BearyDiaryBookStore.beginEditorClear()
@@ -376,7 +379,7 @@ extension BearySettingsViewController {
         ]
         if let base = BearyPaths.appSupport,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
-            for name in names where filePrefixes.contains(where: { name.hasPrefix($0) }) {
+            for name in names where name != intentURL.lastPathComponent && filePrefixes.contains(where: { name.hasPrefix($0) }) {
                 do {
                     try FileManager.default.removeItem(at: base.appendingPathComponent(name))
                 } catch {
@@ -426,6 +429,13 @@ extension BearySettingsViewController {
             || key.hasPrefix("beary.v2.profileAssets.commentMigratedEntries.") {
             defaults.removeObject(forKey: key)
         }
-        return failures
+        // Last destructive step, still under the existing clear claim.
+        guard failures == 0 else { return failures }
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              BearyRestoreJournal.retireAfterClear(intentURL, prior: prior, failures: failures, remove: {
+                  Darwin.unlink(intentURL.path) == 0
+              })
+        else { return 1 }
+        return 0
     }
 }

@@ -213,3 +213,14 @@ struct BearyReminderRouteQueue<Route> {
         return route
     }
 }
+
+/// Run on the notification commit queue after the asynchronous pending read.
+enum BearyReminderPendingDiff {
+    static func removeStale(pending: Set<String>, desired: Set<String>,
+                            current: () -> Bool, remove: ([String]) -> Void) -> Bool {
+        let stale = pending.subtracting(desired)
+        guard current() else { return false }
+        if !stale.isEmpty { remove(Array(stale)) }
+        return true
+    }
+}

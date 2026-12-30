@@ -100,7 +100,8 @@ class BearyTimelineViewController: UIViewController {
             // Every replacement or in-place edit is a new source revision, even
             // when id/updatedAt did not change. Reject pending fits as well.
             timelineHeights.invalidate()
-            if cachedSections == nil { batchSelect?.scheduleSourceChange() }
+            batchSelect?.invalidatePaperPaths()
+            if oldValue != nil { batchSelect?.scheduleSourceChange() }
         }
     }
 
@@ -114,6 +115,7 @@ class BearyTimelineViewController: UIViewController {
         let tag: String
         let bookId: String?
         let accountId: Int
+        let marker: BearyEntrySyncStore.TagMarkerIdentity
         let revision: Int
         let bookStamp: String
         let owner: BearyBookmarkProjection.Owner
@@ -126,6 +128,7 @@ class BearyTimelineViewController: UIViewController {
     var tagFilterSnapshotPending = false
     var tagFilterLoadSeq = 0
     var tagFilterLoadKey: String?
+    var tagFilterUnavailableMarker: BearyEntrySyncStore.TagMarkerIdentity?
     var tagFilterUnavailableKey: String?
     var tagFilterRetryScheduled = false
 
@@ -490,6 +493,7 @@ class BearyTimelineViewController: UIViewController {
         tagFilterSnapshotPending = false
         tagFilterLoadSeq += 1
         tagFilterLoadKey = nil
+        tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         selectedBookId = nil
         if selectedTagFilter != nil {
@@ -526,6 +530,7 @@ class BearyTimelineViewController: UIViewController {
         guard selectedTagFilter != tag else { return }
         let direction: CGFloat = entryDirection ?? (tag == nil ? -1 : 1)
         selectedTagFilter = tag
+        tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagFilterLoadSeq += 1
         tagFilterLoadKey = nil
@@ -907,6 +912,7 @@ class BearyTimelineViewController: UIViewController {
                 // count immediately; ordinary asset/marker changes keep the
                 // current row stable until the latest projection arrives.
                 if name == .bearyUserDidChange || name == .bearyLocalDataDidClear {
+                    self?.batchSelect?.leavePapers()
                     self?.footerCorpusIdentity = nil
                     self?.footerCorpusRows.removeAll()
                 }
@@ -926,6 +932,7 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleLocalDataDidClear), name: .bearyLocalDataDidClear, object: nil)
         for name in [BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification] { // local-first: allow local invalidation
             NotificationCenter.default.addObserver(self, selector: #selector(retireTagFilterProjectionForSourceChange), name: name, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(retirePaperSelection), name: name, object: nil)
         }
 
         // 游客备份卡：在同步页开了 iCloud 后关页不走 viewWillAppear，
@@ -1213,7 +1220,12 @@ class BearyTimelineViewController: UIViewController {
         for case let cell as BearyTimelineCell in tableView.visibleCells { cell.cancelSongRequests() }
     }
 
+    @objc private func retirePaperSelection() {
+        batchSelect?.leavePapers()
+    }
+
     func pageDidLeave() {
+        batchSelect?.leavePapers()
         paperArrival.stop()
         // A true → false transition retires via didSet. An already hidden
         // host must also invalidate any retained callbacks.
@@ -1369,21 +1381,25 @@ extension BearyTimelineViewController {
             host: self, actions: BearyBatchOperations.standardActions(),
             allowsSelectAll: true, // 全选动态图标组（Li 2026-12-13：今天新做了要用）
             entries: { [weak self] in
-                self?.currentSections().flatMap { $0.entries } ?? []
+                self?.currentSections().flatMap { $0.entries }.filter { $0.canJoinPaperSelection } ?? []
             },
             visibleRows: { [weak self] in
                 guard let self = self else { return [] }
                 let sections = self.currentSections()
                 return BearyBatchOperations.tableVisibleRows(
                     tableView: self.tableView, hostView: self.view) { indexPath in
-                    guard indexPath.section < sections.count,
-                          let row = self.entryRow(forTableRow: indexPath.row, section: indexPath.section),
-                          row < sections[indexPath.section].entries.count else { return nil }
-                    return sections[indexPath.section].entries[row].id
+                    guard let path = self.batchSelect?.paperSourcePath(indexPath),
+                          sections.indices.contains(path.section),
+                          sections[path.section].entries.indices.contains(path.row),
+                          sections[path.section].entries[path.row].canJoinPaperSelection else { return nil }
+                    return sections[path.section].entries[path.row].id
                 }
             },
             reload: { [weak self] in self?.reloadTimeline(keepSelectedDay: true) })
         batchSelect = controller
+        controller.installPapers(in: tableView) { [weak self] in
+            self?.currentSections().map { $0.entries } ?? []
+        }
         controller.installEntryGesture()
     }
 }

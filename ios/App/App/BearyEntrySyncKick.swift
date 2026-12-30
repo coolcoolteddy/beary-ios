@@ -39,6 +39,10 @@ extension BearyEntrySync {
     /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
     func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?,
                  fallback: ManualFallback? = nil) {
+        guard !BearyPaths.restoreAdmission.blocked else {
+            if let fallback { DispatchQueue.main.async { fallback.finish() } }
+            return
+        }
         // 仅 WiFi：自动轮次整轮不跑（手动 force 不拦）；被拦也要
         // 广播一次，待同步靠状态广播刷同步条。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
@@ -51,6 +55,9 @@ extension BearyEntrySync {
         // 选路只选一次：本轮七条腿共用，不中途换路。
         let road = resolveRoad(accountId: userId, preferLAN: preferLAN)
         kickIfNeeded(userId: userId, force: force, preferLAN: preferLAN, road: road, fallback: fallback)
+        #if DEBUG
+        if testRoads != nil { return } // No unrelated singleton sync legs in hostless tests.
+        #endif
         if userId != BearyGuestLANIdentity.accountId {
             BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
             BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
@@ -82,11 +89,31 @@ extension BearyEntrySync {
     /// a keep-alive, never the trigger.
     /// Must be called on the main thread (currentUser read + background task).
     func syncNow(preferLAN: Bool = true) {
+        guard !BearyPaths.restoreAdmission.blocked else { return }
         // 游客手动同步也走哨兵 -1；没连上对端时 kickIfNeeded 内直接拦掉，不走云。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         // Manual sync bypasses the first-sync gate: check availability on
         // the raw transport (override first in tests), confirm the peer,
         // then let the forced kick resolve the road (now confirmed).
+        let fallback = prepareManualLAN(uid: uid)
+        // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
+        // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
+        // 手动同步整轮八条腿一起跑（此前只跑日记侧四腿，草稿等
+        // 失败了点重试也带不上）。迁移重试钩子原随回前台 kick 触发，
+        // 回前台自动同步删掉后改挂手动入口，点同步即一并重试。
+        if SessionManager.shared.currentUser != nil {
+            BearyEntrySync.onKickForLoggedInUser?(uid)
+        }
+        kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId, fallback: fallback)
+    }
+
+    private func prepareManualLAN(uid: Int) -> ManualFallback? {
+        #if DEBUG
+        if let roads = testRoads {
+            if roads.lan.isAvailable { roads.pairing.markFirstSyncConfirmed(peerDeviceId: roads.peer) }
+            return nil
+        }
+        #endif
         var fallback: ManualFallback?
         let lan: BearyLANSync?
         if let override = testTransportOverride as? BearyLANSync {
@@ -107,15 +134,7 @@ extension BearyEntrySync {
                 }
             }
         }
-        // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
-        // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
-        // 手动同步整轮八条腿一起跑（此前只跑日记侧四腿，草稿等
-        // 失败了点重试也带不上）。迁移重试钩子原随回前台 kick 触发，
-        // 回前台自动同步删掉后改挂手动入口，点同步即一并重试。
-        if SessionManager.shared.currentUser != nil {
-            BearyEntrySync.onKickForLoggedInUser?(uid)
-        }
-        kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId, fallback: fallback)
+        return fallback
     }
 
     /// Attaches a continued task to the in-flight manual round (called from
@@ -291,6 +310,10 @@ extension BearyEntrySync {
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
                       road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
                       fallback: ManualFallback? = nil) {
+        guard !BearyPaths.restoreAdmission.blocked else {
+            if let fallback { DispatchQueue.main.async { fallback.finish() } }
+            return
+        }
         // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
         // 不拦）；被拦的轮次等回 WiFi 后下一次 kick 自然补上。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {

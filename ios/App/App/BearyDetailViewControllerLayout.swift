@@ -377,12 +377,16 @@ extension BearyDetailViewController {
     /// 附件区刷新（标签行同款）：读日记 sidecar meta.json，只留磁盘上还在
     /// 的文件（文件不在即丢项，不谎称有）；无附件时整区隐藏、不占位。
     func renderAttachments() {
+        let admission = BearyPaths.restoreAdmission
+        attachmentReadRevision = admission.beginAttachmentRead()
+        let read = attachmentReadRevision
+        defer { if read != nil { admission.endAttachmentRead() } }
         for view in detailAttachmentRowsStack.arrangedSubviews {
             detailAttachmentRowsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         let accountId = BearyDraftStore.currentAccountId
-        guard let entryId = entry.id, !entryId.isEmpty else {
+        guard read != nil, let entryId = entry.id, !entryId.isEmpty else {
             detailAttachments = []
             detailAttachmentsStack.isHidden = true
             bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
@@ -474,6 +478,10 @@ extension BearyDetailViewController {
 
     /// 附件预览入口（点按手势与 VoiceOver 激活共用）。
     func openDetailAttachment(index: Int) {
+        let admission = BearyPaths.restoreAdmission
+        guard let revision = attachmentReadRevision,
+              admission.beginAttachmentRead(matching: revision) != nil else { return }
+        defer { admission.endAttachmentRead() }
         guard detailAttachments.indices.contains(index) else { return }
         let preview = QLPreviewController()
         preview.dataSource = self
@@ -484,6 +492,10 @@ extension BearyDetailViewController {
     /// 附件行移除钮（仅作者可见）：危险操作走确认底 sheet（删除后无法恢复）。
     /// 确认后先重写 meta.json、再删盘、再刷新；空列时整目录随 meta 一起清掉。
     @objc func detailAttachmentDeleteTapped(_ sender: UIButton) {
+        let admission = BearyPaths.restoreAdmission
+        guard let revision = attachmentReadRevision,
+              admission.beginAttachmentRead(matching: revision) != nil else { return }
+        defer { admission.endAttachmentRead() }
         let index = sender.tag
         guard detailAttachments.indices.contains(index), let entryId = entry.id, !entryId.isEmpty else { return }
         let item = detailAttachments[index]
@@ -495,6 +507,11 @@ extension BearyDetailViewController {
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self else { return }
+                    guard self.attachmentReadRevision == revision,
+                          admission.beginAttachmentRead(matching: revision) != nil else { return }
+                    defer { admission.endAttachmentRead() }
+                    guard self.detailAttachments.indices.contains(index),
+                          self.detailAttachments[index] == item else { return }
                     var remaining = self.detailAttachments
                     remaining.remove(at: index)
                     BearyDiaryAttachmentStore.saveEntryAttachments(remaining, entryId: entryId, accountId: accountId)
@@ -511,10 +528,19 @@ extension BearyDetailViewController {
     // MARK: - QLPreviewControllerDataSource（附件预览）
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
-        detailAttachments.count
+        guard let revision = attachmentReadRevision else { return 0 }
+        return BearyPaths.restoreAdmission.withAttachmentRead(matching: revision) { _ in
+            detailAttachments.count
+        } ?? 0
     }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        let admission = BearyPaths.restoreAdmission
+        guard let revision = attachmentReadRevision, detailAttachments.indices.contains(index),
+              admission.beginAttachmentRead(matching: revision) != nil else {
+            return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) as QLPreviewItem
+        }
+        defer { admission.endAttachmentRead() }
         let item = detailAttachments[index]
         let accountId = BearyDraftStore.currentAccountId
         if let entryId = entry.id, let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {

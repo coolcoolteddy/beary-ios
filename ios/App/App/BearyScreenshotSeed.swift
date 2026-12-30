@@ -540,6 +540,20 @@ enum BearyScreenshotSeed {
         e1.isPublic = true
         e1.visibility = "public"
         e1.tzName = "Asia/Shanghai"
+        #if DEBUG && targetEnvironment(simulator)
+        if isSeedEnabled, requestedPage == .timeline,
+           let count = [3, 8, 32, 33].first(where: { ProcessInfo.processInfo.arguments.contains("-BearyPile\($0)") }) {
+            return (0..<count).map { index -> Entry in
+                var row = e1
+                row.id = "seed-pile-\(index)"
+                row.isMine = true
+                row.tzName = TimeZone.current.identifier
+                row.createdAt = now
+                row.content = "Paper fixture \(index)\n" + String(repeating: "example ", count: count == 8 && index == count / 2 ? 100 : 6)
+                return row
+            }
+        }
+        #endif
         // Keep this test row in seedAll's local-day bucket across midnight and simulator zones.
         if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearyDetailPaperProbe") {
             e1.isMine = true
