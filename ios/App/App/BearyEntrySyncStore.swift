@@ -3937,7 +3937,8 @@ enum BearyEntrySyncStore {
     /// 写盘，调用方须在后台／同步队列调（菜单收藏同上锁的同步
     /// 落盘口径除外，单日文件读写）。
     @discardableResult
-    static func seedLocalCopyIfAbsent(accountId: Int, entry: Entry) -> Bool {
+    static func seedLocalCopyIfAbsent(accountId: Int, entry: Entry,
+                                      requirePrimaryReceipt: Bool = false) -> Bool {
         // D24：显示版落本地副本前钳未来时间戳。
         let entry = BearyClockClamp.entry(entry)
         guard let entryId = entry.id, !entryId.isEmpty,
@@ -3951,7 +3952,23 @@ enum BearyEntrySyncStore {
                   let baseline = existing.serverBaselineFingerprint,
                   contentFingerprint(existing) == baseline,
                   contentFingerprint(entry) != baseline
-            else { return true }
+            else {
+                guard requirePrimaryReceipt else { return true }
+                // MCP 收件箱的 ACK 会删除服务端原件。显示读侧可能命中
+                // 缓存或 .bak，只有当前日主文件中的同一完整、唯一行
+                // 才能确认免写的既有本机胜者。
+                guard let url = dayFileURL(accountId: accountId, dayKey: dayKey),
+                      let data = primaryDayBytes(at: url),
+                      let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data,
+                                                                               decoder: BearyJSON.decoder)
+                else { return false }
+                let matches = rows.filter { $0.id == entryId }
+                guard matches.count == 1, var verified = matches.first else { return false }
+                // 与 loadDay 的顶层来源归一相同，不改物理内容。
+                verified.isMine = true
+                verified.placeholder = nil
+                return sameModels([existing], [verified])
+            }
             var refreshed = entry
             refreshed.localOrigin = true
             refreshed.faceLocked = existing.faceLocked

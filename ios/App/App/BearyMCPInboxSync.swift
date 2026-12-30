@@ -284,11 +284,12 @@ final class BearyMCPInboxSync {
                 }
                 let landed = self.land(entries, origin: origin)
                 let landedIds = landed.ackIds
+                let hasFailedLanding = landedIds.count + landed.deadSkipped != entries.count
                 guard !landedIds.isEmpty else {
                     if landed.deadSkipped == entries.count {
                         // 整页都是已记死信的毒丸（无 id 不可 ACK）：
                         // 跳过本页接存量扫入，不再堵死队列。
-                        self.sweepLegacyIfNeeded(origin: origin, landedAny: landedAny)
+                        self.sweepLegacyIfNeeded(origin: origin, landedAny: landedAny, mayRetire: false)
                     } else {
                         // 整页落盘失败：不 ACK、不死循环，下轮 kick 重试。
                         self.finish(origin: origin, landedAny: landedAny)
@@ -308,8 +309,13 @@ final class BearyMCPInboxSync {
                         BearyLog.debug(tag: "BearyMCPInboxSync", "inbox ack failed error=%@", error.localizedDescription)
                         self.finish(origin: origin, landedAny: true)
                     case .success:
-                        // 继续拉下一页，直到队列空。
-                        self.drainInbox(origin: origin, landedAny: true)
+                        // 本轮只确认已落盘项。有未完成的有效项则等下次 kick，
+                        // 不因同一条写盘失败连续拉取，也不删服务端原件。
+                        if hasFailedLanding {
+                            self.finish(origin: origin, landedAny: true)
+                        } else {
+                            self.drainInbox(origin: origin, landedAny: true)
+                        }
                     }
                 }
             }
@@ -319,9 +325,9 @@ final class BearyMCPInboxSync {
     /// 逐篇落本地，返回可 ACK 的 id 与死信跳过数（专家 G 组
     /// 28 MCP 毒丸隔离）：落盘成功才 ACK；无 id／不可落项记
     /// 本地死信指纹跳过——无 id 的服务端无从 ACK，靠指纹让
-    /// drain／sweep 不再被同一页堵死；有 id 的连续落盘失败
-    /// 满 3 次记死信并 ACK 跳过，服务端删项。瞬时失败（未满
-    /// 3 次）不 ACK，下轮 kick 重试。
+    /// drain／sweep 不再被同一页堵死。有 id 的项不论失败次数，
+    /// 未取得完整落盘证明都不能 ACK；旧版本的 id: 死信也不作
+    /// 已落盘的凭据，下轮 kick 重新尝试。
     /// MCP create 的 date／book_name／location_name 在此认：
     /// date 改 createdAt 到指定日（保留原时刻，北京日界）、
     /// location_name 已在 Entry 里直解随篇落盘、book 按 id／名
@@ -335,11 +341,6 @@ final class BearyMCPInboxSync {
             guard let entryId = entry.id, !entryId.isEmpty else {
                 Self.recordDeadLetter(accountId: origin.accountId,
                                       fingerprint: Self.inboxFingerprint(entry))
-                deadSkipped += 1
-                continue
-            }
-            if Self.isDeadLettered(accountId: origin.accountId, fingerprint: "id:\(entryId)") {
-                ackIds.append(entryId)
                 deadSkipped += 1
                 continue
             }
@@ -357,7 +358,8 @@ final class BearyMCPInboxSync {
             let complete = BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
                 guard origin.canRun() else { return false }
                 return BearyCommitCompletion.run(primary: {
-                    origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: origin.accountId, entry: entry)
+                    origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(
+                        accountId: origin.accountId, entry: entry, requirePrimaryReceipt: true)
                 }, sidecars: [{
                     origin.canRun() && BearyDiaryBookStore.completeInboxAssignment(accountId: origin.accountId,
                         entryId: entryId, bookId: item.bookId, bookName: item.bookName)
@@ -366,14 +368,6 @@ final class BearyMCPInboxSync {
             guard origin.canRun() else { break }
             if complete == true {
                 ackIds.append(entryId)
-                Self.clearLandFailures(accountId: origin.accountId, entryId: entryId)
-            } else if Self.noteLandFailure(accountId: origin.accountId, entryId: entryId) >= 3 {
-                // 连续 3 次落盘失败按永久失败隔离：记死信＋ACK
-                // 跳过，不让一条坏项堵死整队与存量扫入。
-                Self.recordDeadLetter(accountId: origin.accountId, fingerprint: "id:\(entryId)")
-                Self.clearLandFailures(accountId: origin.accountId, entryId: entryId)
-                ackIds.append(entryId)
-                deadSkipped += 1
             }
         }
         return (ackIds, deadSkipped)
@@ -385,21 +379,12 @@ final class BearyMCPInboxSync {
         "beary.mcp.inboxDeadLetters.\(accountId)"
     }
 
-    private static func landFailureKey(accountId: Int) -> String {
-        "beary.mcp.inboxLandFailures.\(accountId)"
-    }
-
     /// 无 id 项的指纹：整篇编码哈希，只存哈希不存正文。
     private static func inboxFingerprint(_ entry: Entry) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(entry) else { return "unencodable" }
         return "fp:" + BearyCrypto.sha256Hex(data)
-    }
-
-    private static func isDeadLettered(accountId: Int, fingerprint: String) -> Bool {
-        (UserDefaults.standard.array(forKey: deadLetterKey(accountId: accountId)) as? [String] ?? [])
-            .contains(fingerprint)
     }
 
     private static func recordDeadLetter(accountId: Int, fingerprint: String) {
@@ -411,35 +396,22 @@ final class BearyMCPInboxSync {
         UserDefaults.standard.set(letters, forKey: deadLetterKey(accountId: accountId))
     }
 
-    private static func noteLandFailure(accountId: Int, entryId: String) -> Int {
-        var failures = UserDefaults.standard.dictionary(forKey: landFailureKey(accountId: accountId)) as? [String: Int] ?? [:]
-        let count = (failures[entryId] ?? 0) + 1
-        failures[entryId] = count
-        UserDefaults.standard.set(failures, forKey: landFailureKey(accountId: accountId))
-        return count
-    }
-
-    private static func clearLandFailures(accountId: Int, entryId: String) {
-        var failures = UserDefaults.standard.dictionary(forKey: landFailureKey(accountId: accountId)) as? [String: Int] ?? [:]
-        guard failures.removeValue(forKey: entryId) != nil else { return }
-        UserDefaults.standard.set(failures, forKey: landFailureKey(accountId: accountId))
-    }
-
     // MARK: - 存量扫入与退役
 
     /// 未退役账号：分页读服务器时间线列表逐篇落本地＋ACK，扫完置
     /// 退役标记。任一页失败即停（不置标记），下轮从头重扫（seed 与
     /// ACK 均幂等，已 ACK 的篇服务端已立刻删、不再进队列也不在
     /// 列表里，重扫落盘是空操作）。
-    private func sweepLegacyIfNeeded(origin: BearyMCPExecutionGate, landedAny: Bool) {
+    private func sweepLegacyIfNeeded(origin: BearyMCPExecutionGate, landedAny: Bool, mayRetire: Bool = true) {
         guard !Self.isServerListRetired(userId: origin.accountId) else {
             finish(origin: origin, landedAny: landedAny)
             return
         }
-        sweepLegacyPage(origin: origin, before: nil, beforeId: nil, landedAny: landedAny)
+        sweepLegacyPage(origin: origin, before: nil, beforeId: nil, landedAny: landedAny, mayRetire: mayRetire)
     }
 
-    private func sweepLegacyPage(origin: BearyMCPExecutionGate, before: Int?, beforeId: String?, landedAny: Bool) {
+    private func sweepLegacyPage(origin: BearyMCPExecutionGate, before: Int?, beforeId: String?,
+                                 landedAny: Bool, mayRetire: Bool) {
         guard origin.canRun() else {
             finish(origin: origin, landedAny: landedAny)
             return
@@ -455,9 +427,14 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: landedAny)
                     return
                 }
-                let entries = list.entries ?? []
+                guard let entries = list.entries else {
+                    self.finish(origin: origin, landedAny: landedAny)
+                    return
+                }
                 let landed = self.land(entries.map { MCPInboxItem(entry: $0) }, origin: origin)
                 let landedIds = landed.ackIds
+                let hasFailedLanding = landedIds.count + landed.deadSkipped != entries.count
+                let pageMayRetire = mayRetire && landed.deadSkipped == 0
                 let isLastPage = entries.count < 50
                 let nextBefore = entries.last?.createdAt
                 let nextBeforeId = entries.last?.id
@@ -467,7 +444,15 @@ final class BearyMCPInboxSync {
                         self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
                         return
                     }
-                    if isLastPage || nextBefore == nil || nextBeforeId == nil {
+                    guard !hasFailedLanding else {
+                        self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
+                        return
+                    }
+                    if isLastPage {
+                        guard pageMayRetire else {
+                            self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
+                            return
+                        }
                         let retired = BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
                             guard origin.canRun() else { return false }
                             Self.setServerListRetired(userId: origin.accountId)
@@ -481,15 +466,18 @@ final class BearyMCPInboxSync {
                         BearyMCPCommandSync.shared.stopPollingIfNoActiveKey(userId: origin.accountId)
                         self.finish(origin: origin, landedAny: true)
                     } else {
+                        guard nextBefore != nil, nextBeforeId?.isEmpty == false else {
+                            self.finish(origin: origin, landedAny: landedAny || !landedIds.isEmpty)
+                            return
+                        }
                         self.sweepLegacyPage(
                             origin: origin, before: nextBefore, beforeId: nextBeforeId,
-                            landedAny: landedAny || !landedIds.isEmpty)
+                            landedAny: landedAny || !landedIds.isEmpty, mayRetire: pageMayRetire)
                     }
                 }
                 guard !landedIds.isEmpty else {
-                    // 本页无可落（空页／全失败／全死信）：空页与全
-                    // 死信即扫完本页继续；有篇却全落盘失败则停下
-                    // 不置标记，下轮重试。
+                    // 无 id 的指纹仍允许跳过，但不是已确认空页；
+                    // 有有效 id 未完成则停下，不置标记，下轮重试。
                     if entries.isEmpty || landed.deadSkipped == entries.count {
                         proceed()
                     } else {

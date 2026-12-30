@@ -168,7 +168,8 @@ struct MCPInboxItem: Decodable {
 }
 
 private struct MCPInboxListResponse: Decodable {
-    var entries: [MCPInboxItem]?
+    // Missing or null entries are an unknown inbox, never an empty proof.
+    var entries: [MCPInboxItem]
 }
 
 extension BearyAPI {
@@ -246,7 +247,7 @@ extension BearyAPI {
             _ = self.requestWithToken("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"],
                                       token: token, completion: reply)
         }) { (result: Result<MCPInboxListResponse, APIError>) in
-            completion(result.map { $0.entries ?? [] })
+            completion(result.map { $0.entries })
         }
     }
 
