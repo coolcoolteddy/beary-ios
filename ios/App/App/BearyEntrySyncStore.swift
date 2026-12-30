@@ -629,6 +629,9 @@ final class BearyPeoplePublicationFence {
         }
     }
 
+    // A lower bound for a just-committed row, never authority to read during a write.
+    var committedRevisionFloor: Int { lock.withLock { generation } }
+
     func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
 
     // Recording recovery stages all bytes outside this lock. Admit only a
@@ -1473,6 +1476,41 @@ enum BearyEntrySyncStore {
               let after = loadStrictLocalCompletionMarker(accountId: accountId),
               after.entryCount == marker.entryCount, after.syncedAtMs == marker.syncedAtMs
         else { return nil }
+        return rows
+    }
+
+    // Ordinary export trusts local-bucket provenance, never a logical owner
+    // stored in a legacy entry. The physical completion proof must be stable.
+    static func strictOrdinaryExportOwners(accountId: Int, isCurrent: () -> Bool) -> [Entry]? {
+        guard let dir = accountDir(accountId: accountId),
+              let markerURL = completionMarkerURL(accountId: accountId) else { return nil }
+        return strictOrdinaryExportOwners(in: dir, markerURL: markerURL, genuinelyEmpty: {
+            BearyDiaryBookStore.completeExportEntries(accountId: accountId)?.isEmpty == true
+        }, isCurrent: isCurrent)
+    }
+
+    // The injected directory also supports isolated native fixtures without
+    // touching the app archive. Only a conclusively missing marker can use
+    // the existing complete-export empty-archive evidence.
+    static func strictOrdinaryExportOwners(in dir: URL, markerURL: URL,
+                                          genuinelyEmpty: () -> Bool, isCurrent: () -> Bool) -> [Entry]? {
+        guard isCurrent(), let stamp = BearyEditorPreparedFile.stamp(markerURL) else { return nil }
+        if stamp == .absent {
+            guard let rows = strictReceiptEntries(in: dir, matching: nil, allowMissing: true),
+                  rows.isEmpty, genuinelyEmpty(), isCurrent(),
+                  BearyEditorPreparedFile.stamp(markerURL) == .absent else { return nil }
+            return []
+        }
+        guard let bytes = try? Data(contentsOf: markerURL),
+              let marker = strictLocalCompletionMarker(from: bytes),
+              BearyEditorPreparedFile.stamp(markerURL) == stamp,
+              let rows = strictReceiptEntries(in: dir, matching: nil, allowMissing: false),
+              rows.count == marker.entryCount,
+              rows.allSatisfy({ $0.id?.isEmpty == false }),
+              Set(rows.compactMap { $0.id }).count == rows.count,
+              isCurrent(), let after = try? Data(contentsOf: markerURL),
+              after == bytes, BearyEditorPreparedFile.stamp(markerURL) == stamp,
+              isCurrent() else { return nil }
         return rows
     }
 
