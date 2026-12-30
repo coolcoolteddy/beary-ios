@@ -629,6 +629,9 @@ final class BearyPeoplePublicationFence {
         }
     }
 
+    // A lower bound for a just-committed row, never authority to read during a write.
+    var committedRevisionFloor: Int { lock.withLock { generation } }
+
     func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
 
     // Recording recovery stages all bytes outside this lock. Admit only a

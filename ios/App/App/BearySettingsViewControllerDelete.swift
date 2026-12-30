@@ -342,6 +342,7 @@ extension BearySettingsViewController {
         // 人物档案（beary.people.v1）与人脸组文件同样不在前缀
         // 表／键表里：走人物 store 自己的清除入口（递增代次挡
         // 在途扫描写回＋删组文件＋清档案键＋撤生日提醒）。
+        if !SproutLocal.clear() { failures += 1 }
         if !BearyPeopleStore.clearAllLocalData() {
             failures += 1
         }
