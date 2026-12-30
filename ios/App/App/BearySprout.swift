@@ -98,6 +98,7 @@ final class BearySprout: NSObject {
     private let dot = UIView(frame: CGRect(x: 32, y: 4, width: 8, height: 8))
     private weak var host: BearyProfileViewController?
     private var projection: Projection?
+    private var presentation: SproutPresentation?
     private var memory = SproutMemory()
     private var sheet: SproutPanel?
     private var timer: Timer?
@@ -138,8 +139,9 @@ final class BearySprout: NSObject {
     deinit { timer?.invalidate() }
 
     func dismiss() {
-        sheet?.removeFromSuperview()
+        let retiring = sheet
         sheet = nil
+        retiring?.removeFromSuperview()
     }
 
     func withdraw() {
@@ -148,6 +150,7 @@ final class BearySprout: NSObject {
         button.isHidden = true
         button.accessibilityValue = nil
         dismiss()
+        presentation = nil
         projection = nil
         memory = SproutMemory()
     }
@@ -155,7 +158,11 @@ final class BearySprout: NSObject {
     func apply(_ value: Projection?, to host: BearyProfileViewController) {
         guard host.yearReviewPageActive, let value, value.scope.isCurrentInProcess(),
               BearyLocalClearDurableState.acceptsLocalMutation(value.ticket) else { withdraw(); return }
-        if projection?.scope != value.scope { withdraw() }
+        if projection?.scope != value.scope || projection?.ticket != value.ticket { withdraw() }
+        let next = presentation?.replacing(with: value.growth) ?? SproutPresentation(value.growth)
+        let changed = presentation !== next
+        presentation = next
+        if changed { dismiss() }
         self.host = host
         projection = value
         let data = UserDefaults.standard.data(forKey: SproutLocal.key(value.scope.accountId))
@@ -199,11 +206,12 @@ final class BearySprout: NSObject {
 
     @objc private func open() {
         guard let host, host.yearReviewPageActive, let projection, host.reviewExposure()?.scope == projection.scope,
-              button.window != nil, sheet == nil else { return }
+              let opened = presentation, Date() < projection.next, button.window != nil, sheet == nil else { return }
         let panel = SproutPanel(growth: projection.growth, memory: memory)
         sheet = panel
         panel.valid = { [weak self, weak panel] in
-            guard let self, let panel, self.sheet === panel, self.host?.yearReviewPageActive == true,
+            guard let self, let panel, self.sheet === panel, self.presentation === opened,
+                  self.host?.yearReviewPageActive == true,
                   self.host?.viewIfLoaded?.isHidden == false, self.button.window != nil,
                   UIApplication.shared.applicationState == .active, projection.scope.isCurrentInProcess(),
                   BearyLocalClearDurableState.acceptsLocalMutation(projection.ticket) else { return false }
@@ -217,12 +225,14 @@ final class BearySprout: NSObject {
             if announce { UIAccessibility.post(notification: .screenChanged, argument: self?.button) }
         }
         panel.turn = { [weak self, weak panel] direction in
-            guard let self, panel?.valid() == true else { return }
-            self.memory.bend(after: projection.growth.heightDay, direction: direction)
+            guard let self, panel?.valid() == true, let current = self.projection,
+                  let day = self.presentation?.bendDay(for: opened, now: Date(), deadline: current.next) else { return }
+            self.memory.bend(after: day, direction: direction)
             self.persist()
         }
         panel.present(in: host.view) { [weak self, weak panel] in
-            guard let self, let panel, self.sheet === panel, panel.window != nil, panel.valid() else { return }
+            guard let self, let panel, self.sheet === panel, panel.window != nil, panel.valid(),
+                  let current = self.projection, Date() < current.next else { return }
             self.memory.read()
             self.persist()
             self.updateDot()

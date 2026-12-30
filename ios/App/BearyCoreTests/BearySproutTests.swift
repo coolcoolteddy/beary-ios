@@ -1,6 +1,35 @@
 import XCTest
 
 final class BearySproutTests: XCTestCase {
+    func testOpenPanelAcrossMidnightAndFutureEntryMaturity() throws {
+        let days = Array(1...14)
+        let before = SproutPresentation(SproutGrowth(days + [17], today: 15))
+        let refresh = before.replacing(with: SproutGrowth(Array(days.reversed()) + [17], today: 15))
+        XCTAssertTrue(before === refresh)
+        let midnight = refresh.replacing(with: SproutGrowth(days + [17], today: 16))
+        XCTAssertFalse(before === midnight)
+        XCTAssertEqual(midnight.growth.heightDay, 14)
+        XCTAssertEqual(midnight.growth.energy, 0.95, accuracy: 0.001)
+        let now = Date(timeIntervalSince1970: 1000)
+        let next = now.addingTimeInterval(1)
+        XCTAssertNil(midnight.bendDay(for: midnight, now: now, deadline: now))
+        let earlierToday = midnight.replacing(with: SproutGrowth(days, today: 17))
+        let grown = earlierToday.replacing(with: SproutGrowth(days + [17], today: 17))
+        XCTAssertNil(grown.bendDay(for: earlierToday, now: now, deadline: next))
+        XCTAssertNil(grown.bendDay(for: midnight, now: now, deadline: next))
+        XCTAssertNil(grown.replacing(with: before.growth).bendDay(for: before, now: now, deadline: next))
+        var memory = SproutMemory()
+        let day = try XCTUnwrap(grown.bendDay(for: grown, now: now, deadline: next))
+        XCTAssertEqual(day, 15)
+        let old = memory.offset(day)
+        let future = memory.offset(day + 1)
+        memory.bend(after: day, direction: -1)
+        XCTAssertEqual(memory.offset(day), old)
+        XCTAssertNotEqual(memory.offset(day + 1), future)
+        let mature = grown.replacing(with: SproutGrowth(Array(1...100), today: 100))
+        XCTAssertNil(mature.bendDay(for: mature, now: now, deadline: next))
+    }
+
     func testReturn() {
         let days = Array(1...14)
         for (now, extra, expected) in [(15, [Int](), 1.0), (18, [], 0.7), (18, [18], 0.85), (19, [18,19], 1.0), (40, [], 0.0)] {

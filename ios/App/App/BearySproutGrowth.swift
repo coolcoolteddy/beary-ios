@@ -53,6 +53,22 @@ struct SproutGrowth: Equatable {
     }
 }
 
+// A fresh identity on each visible change also fences A -> B -> A callbacks.
+final class SproutPresentation {
+    let growth: SproutGrowth
+
+    init(_ growth: SproutGrowth) { self.growth = growth }
+
+    func replacing(with next: SproutGrowth) -> SproutPresentation {
+        growth == next ? self : SproutPresentation(next)
+    }
+
+    func bendDay(for opened: SproutPresentation, now: Date, deadline: Date) -> Int? {
+        guard self === opened, now < deadline, (1..<100).contains(growth.heightDay) else { return nil }
+        return growth.heightDay
+    }
+}
+
 struct SproutMemory: Codable, Equatable {
     var turns: [Int: Int] = [:]
     private(set) var pending: Int?
