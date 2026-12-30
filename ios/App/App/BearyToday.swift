@@ -29,6 +29,7 @@ final class BearyToday: UITableViewController {
     private let paper = TodayPaper()
     private let queue = DispatchQueue(label: "beary.today.read", qos: .userInitiated)
     private var rows = [Entry]()
+    private var batchSelect: BearyBatchSelectController?
     private var valid: (() -> Bool)?
     private var generation = 0
     private var selected = false
@@ -51,6 +52,22 @@ final class BearyToday: UITableViewController {
         paper.write.addAction(UIAction { [weak self] _ in self?.write?() }, for: .touchUpInside)
         paper.profile.addAction(UIAction { [weak self] _ in self?.settings?() }, for: .touchUpInside)
         tableView.tableHeaderView = paper
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: BearyBatchOperations.standardActions(), allowsSelectAll: true,
+            entries: { [weak self] in
+                guard let self, self.valid?() == true else { return [] }
+                return self.rows.filter { $0.canJoinPaperSelection }
+            }, visibleRows: { [weak self] in
+                guard let self, self.valid?() == true else { return [] }
+                return BearyBatchOperations.tableVisibleRows(tableView: self.tableView, hostView: self.view) { path in
+                    guard let row = self.batchSelect?.paperSourcePath(path)?.row,
+                          self.rows.indices.contains(row), self.rows[row].canJoinPaperSelection else { return nil }
+                    return self.rows[row].id
+                }
+            }, reload: { [weak self] in self?.refreshAfterWriting() })
+        batchSelect = controller
+        controller.installPapers(in: tableView) { [weak self] in [self?.rows ?? []] }
+        controller.installEntryGesture()
         markObservation = BearyBookmarkStore.Observation { [weak self] projection in
             guard let self else { return }
             for case let cell as BearyTimelineCell in self.tableView.visibleCells {
@@ -89,13 +106,14 @@ final class BearyToday: UITableViewController {
         for case let cell as BearyTimelineCell in tableView.visibleCells { cell.stopPaperPin() }
     }
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        arrival.begin(cell)
+        batchSelect?.installAccessibilityEntry(on: cell, entryID: (cell as? BearyTimelineCell)?.displayedEntryId)
+        if batchSelect?.isActive != true { arrival.begin(cell) }
     }
     override func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         arrival.end(cell)
     }
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if selected && foreground { arrival.scroll(scrollView) }
+        if selected && foreground && batchSelect?.isActive != true { arrival.scroll(scrollView) }
     }
 
     private func fit() {
@@ -119,6 +137,7 @@ final class BearyToday: UITableViewController {
     }
 
     func leave() {
+        batchSelect?.leavePapers()
         selected = false
         tableView.scrollsToTop = false
         withdraw()
@@ -139,6 +158,11 @@ final class BearyToday: UITableViewController {
 
     private func receive(_ name: Notification.Name) {
         guard selected else { return }
+        if name == .bearyUserDidChange || name == .bearyLocalDataDidClear ||
+            name == BearyLocalClearDurableState.didBeginNotification || name == .NSCalendarDayChanged ||
+            name == BearyAPI.authEpochDidChange { // local-first: allow Observe local auth invalidation only.
+            batchSelect?.leavePapers()
+        }
         if name == UIApplication.willResignActiveNotification { foreground = false }
         if name == UIApplication.didBecomeActiveNotification { foreground = true }
         if name == UIApplication.didBecomeActiveNotification, valid?() == true { return }
@@ -210,12 +234,13 @@ final class BearyToday: UITableViewController {
         if !rows.isEmpty {
             offset = tableView.contentOffset.y
             anchor = tableView.indexPathsForVisibleRows?.sorted().first.flatMap { path in
-                guard rows.indices.contains(path.row), let id = rows[path.row].id else { return nil }
+                guard let row = batchSelect?.paperSourcePath(path)?.row, rows.indices.contains(row), let id = rows[row].id else { return nil }
                 return (id, tableView.rectForRow(at: path).minY - tableView.contentOffset.y)
             }
         }
         responsePicker.leave()
         lockMenu.leave()
+        batchSelect?.waitForPaperSource(true)
         valid = nil
         rows.removeAll()
         tableView.visibleCells.forEach { $0.isHidden = true; $0.accessibilityElementsHidden = true }
@@ -229,6 +254,7 @@ final class BearyToday: UITableViewController {
         let day = BearyBeijingDay.dayKey(for: now, calendar: BearyBeijingDay.deviceCalendar)
         let owner = BearyBookmarkStore.currentOwner()
         if lastOwner != owner || lastDay != day {
+            batchSelect?.leavePapers()
             anchor = nil
             offset = nil
             tableView.contentOffset.y = -tableView.adjustedContentInset.top
@@ -278,13 +304,15 @@ final class BearyToday: UITableViewController {
                 if !self.rows.isEmpty {
                     self.offset = self.tableView.contentOffset.y
                     if let path = self.tableView.indexPathsForVisibleRows?.sorted().first,
-                       self.rows.indices.contains(path.row), let id = self.rows[path.row].id {
+                       let row = self.batchSelect?.paperSourcePath(path)?.row,
+                       self.rows.indices.contains(row), let id = self.rows[row].id {
                         self.anchor = (id, self.tableView.rectForRow(at: path).minY - self.tableView.contentOffset.y)
                     }
                 }
                 self.shells.removeAll()
                 self.valid = current
                 self.rows = entries
+                self.batchSelect?.waitForPaperSource(false)
                 self.paper.showEntries(entries.isEmpty ? (source.complete ? false : nil) : true)
                 self.fit()
                 self.tableView.reloadData()
@@ -292,8 +320,9 @@ final class BearyToday: UITableViewController {
                     self.tableView.layoutIfNeeded()
                     let bottom = self.tableView.contentSize.height - self.tableView.bounds.height + self.tableView.adjustedContentInset.bottom
                     var target = offset
-                    if let (id, inset) = self.anchor, let index = entries.firstIndex(where: { $0.id == id }) {
-                        target = self.tableView.rectForRow(at: IndexPath(row: index, section: 0)).minY - inset
+                    if let (id, inset) = self.anchor, let index = entries.firstIndex(where: { $0.id == id }),
+                       let path = self.batchSelect?.paperDisplayPath(for: IndexPath(row: index, section: 0)) {
+                        target = self.tableView.rectForRow(at: path).minY - inset
                     }
                     self.anchor = nil
                     self.tableView.contentOffset.y = max(-self.tableView.adjustedContentInset.top, min(bottom, target))
@@ -307,7 +336,8 @@ final class BearyToday: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { shells.isEmpty ? rows.count : shells.count }
 
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        shells.indices.contains(indexPath.row) ? shells[indexPath.row] : UITableView.automaticDimension
+        if shells.indices.contains(indexPath.row) { return shells[indexPath.row] }
+        return batchSelect?.paperHeight(indexPath) ?? UITableView.automaticDimension
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -319,10 +349,12 @@ final class BearyToday: UITableViewController {
             BearyPaperFace.install(in: shell.contentView, id: nil)
             return shell
         }
-        guard let valid, valid(), rows.indices.contains(indexPath.row),
-              let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier,
+        guard let valid, valid(), let source = batchSelect?.paperSourcePath(indexPath),
+              rows.indices.contains(source.row) else { return UITableViewCell() }
+        let entry = rows[source.row]
+        if let face = batchSelect?.paperCell(tableView, indexPath, entry: entry, owner: lastOwner) { return face }
+        guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier,
                                                       for: indexPath) as? BearyTimelineCell else { return UITableViewCell() }
-        let entry = rows[indexPath.row]
         cell.isHidden = false
         cell.accessibilityElementsHidden = false
         cell.prepareTodaySheet()
@@ -330,6 +362,7 @@ final class BearyToday: UITableViewController {
         let binding = cell.lockBlurView.bindingGeneration
         let current: () -> Bool = { [weak self, weak cell] in
             guard let self, let cell, valid(), !BearyAppLockManager.shared.isLocked,
+                  self.batchSelect?.isActive != true, self.shells.isEmpty,
                   entry.isContentExposable, !entry.isFaceLocked, !cell.isLockFoamActive,
                   cell.lockBlurView.bindingGeneration == binding,
                   self.tableView.cellForRow(at: indexPath) === cell,
@@ -415,9 +448,15 @@ final class BearyToday: UITableViewController {
         paperMenu = presentedViewController
     }
 
+    override func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        if shells.indices.contains(indexPath.row) { return shells[indexPath.row] }
+        if let batchSelect, batchSelect.isActive { return batchSelect.paperEstimate(indexPath) }
+        return 220
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: false)
-        guard valid?() == true, rows.indices.contains(indexPath.row) else { return }
+        guard shells.isEmpty, batchSelect?.isActive != true, valid?() == true, rows.indices.contains(indexPath.row) else { return }
         read?(rows[indexPath.row])
     }
 }

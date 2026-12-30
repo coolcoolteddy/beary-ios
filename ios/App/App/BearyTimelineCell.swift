@@ -209,6 +209,151 @@ final class BearyTimelineCell: UITableViewCell {
 
     private var paperMarks: PaperMarks?
     private var paperFace: UIView?
+    private lazy var cardBottom = cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom)
+    private lazy var cardTrailing = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+    private var exposure: NSLayoutConstraint?
+    #if DEBUG && targetEnvironment(simulator)
+    var paperAXProbe: ((Int) -> Bool)?
+
+    // In-memory seed only. Exercise the real in-place sealed configuration
+    // without granting a reveal or changing a persisted diary.
+    func probePaperReseal(rejectsOldActions: () -> Bool) -> Bool {
+        guard var row = currentEntry, row.id?.hasPrefix("seed-pile-") == true,
+              row.canJoinPaperSelection, accessibilityLabel?.contains("Paper fixture") == true else { return false }
+        let owner = footerRenderedOwner
+        for index in 0..<4 {
+            var restricted = row
+            switch index {
+            case 0: restricted.archived = 1
+            case 1: restricted.deviceOnly = true
+            case 2: restricted.placeholder = true
+            default: restricted.updatedAt = (row.updatedAt ?? 0) + 1
+            }
+            configure(entry: restricted, paper: true, footerSourceOwner: owner)
+            guard accessibilityLabel == nil, accessibilityCustomActions == nil, rejectsOldActions() else { return false }
+        }
+        configure(entry: row, paper: true, footerSourceOwner: owner)
+        row.faceLocked = 1
+        row.faceLockedAt = 1
+        // Simulate revocation before the observer runs, with the old labels still mounted.
+        currentEntry = row
+        guard accessibilityLabel?.contains("Paper fixture") == false else { return false }
+        lockRevealCleared()
+        guard lockBlurView.isSealed(row), titleLabel.text == nil, contentLabel.text == nil else { return false }
+        let protection = NSLocalizedString("diary.locked.accessibility_label", comment: "")
+        guard let label = accessibilityLabel, label == dateRow.activationText(protection: protection, sealed: true),
+              label.contains(protection), !label.contains("Paper fixture"),
+              accessibilityElements?.isEmpty != false, contentView.accessibilityElementsHidden,
+              accessibilityCustomActions == nil, rejectsOldActions() else { return false }
+        row.faceLocked = nil
+        row.faceLockedAt = nil
+        row.title = nil
+        row.content = "Rebound fixture"
+        configure(entry: row, paper: true, footerSourceOwner: owner)
+        return accessibilityLabel?.contains("Rebound fixture") == true
+            && accessibilityLabel?.contains("Paper fixture") == false && accessibilityCustomActions?.count == 2
+            && rejectsOldActions()
+    }
+    #endif
+    // Never store a second readable copy on the cell. A reveal may expire
+    // before the main queue delivers the notification that reseals the card.
+    var paperReadingAllowed: (() -> Bool)?
+    var paperSourceAllows: ((Int?) -> Bool)?
+    var makePaperActions: (() -> [UIAccessibilityCustomAction])?
+    private var paperConfiguring = false
+    private var ordinaryPaperReadable: Bool {
+        guard !paperConfiguring, let entry = currentEntry, entry.canJoinPaperSelection,
+              !lockBlurView.isSealed(entry), paperReadingAllowed?() == true else { return false }
+        return paperSourceAllows?(entry.updatedAt) == true
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            if reuseIdentifier == "Beary.SelectedPaper", !ordinaryPaperReadable { return nil }
+            return super.accessibilityCustomActions
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+    override var accessibilityLabel: String? {
+        get {
+            guard reuseIdentifier == "Beary.SelectedPaper" else { return super.accessibilityLabel }
+            guard !paperConfiguring, paperReadingAllowed?() == true, let entry = currentEntry else { return nil }
+            if lockBlurView.isSealed(entry) || BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+                return dateRow.activationText(protection: NSLocalizedString("diary.locked.accessibility_label", comment: ""), sealed: true)
+            }
+            guard ordinaryPaperReadable else { return nil }
+            return [titleLabel.text, contentLabel.text, sheetClock?.text].compactMap { $0 }.joined(separator: " ")
+        }
+        set {
+            super.accessibilityLabel = reuseIdentifier == "Beary.SelectedPaper" ? nil : newValue
+        }
+    }
+
+    func retirePaperReading() {
+        guard reuseIdentifier == "Beary.SelectedPaper" else { return }
+        paperReadingAllowed = nil
+        paperSourceAllows = nil
+        makePaperActions = nil
+        accessibilityCustomActions = nil
+        accessibilityElements = nil
+        accessibilityElementsHidden = true
+        contentView.accessibilityElementsHidden = true
+        isAccessibilityElement = false
+        accessibilityIdentifier = nil
+        accessibilityValue = nil
+        accessibilityHint = nil
+        super.accessibilityLabel = nil
+        #if DEBUG && targetEnvironment(simulator)
+        paperAXProbe = nil
+        #endif
+    }
+    var paperNaturalHeight: CGFloat {
+        max(46, cardView.frame.maxY + Geometry.bottom)
+    }
+
+    // The complete paper still lays out at natural height behind the next sheet.
+    func setPaperExposure(_ height: CGFloat?) {
+        clipsToBounds = true
+        cardTrailing.constant = -42
+        if let height {
+            cardBottom.isActive = false
+            if exposure == nil {
+                exposure = contentView.heightAnchor.constraint(equalToConstant: height)
+                exposure?.priority = UILayoutPriority(999)
+            }
+            exposure?.constant = height
+            exposure?.isActive = true
+        } else {
+            exposure?.isActive = false
+            cardBottom.isActive = true
+        }
+    }
+
+    func animatePaperMove(from distance: CGFloat, previousHeight: CGFloat, lifted: Bool) {
+        let move = CASpringAnimation(keyPath: "transform.translation.y")
+        move.fromValue = distance + (previousHeight - bounds.height) / 2
+        move.toValue = 0
+        move.mass = 1
+        move.stiffness = lifted ? 245 : 315
+        move.damping = lifted ? 30 : 35
+        move.duration = move.settlingDuration
+        clipsToBounds = true
+        let edge = CASpringAnimation(keyPath: "bounds.size.height")
+        edge.mass = move.mass
+        edge.stiffness = move.stiffness
+        edge.damping = move.damping
+        edge.duration = move.duration
+        edge.fromValue = previousHeight
+        edge.toValue = bounds.height
+        layer.add(edge, forKey: "paper.edge")
+        layer.add(move, forKey: "paper.move")
+        if lifted {
+            let lift = CAKeyframeAnimation(keyPath: "zPosition")
+            lift.values = [2, 2, 0]
+            lift.duration = move.duration
+            layer.add(lift, forKey: "paper.lift")
+        }
+    }
     private var pressFeedback: PaperFeedback?
     func prepareDiarySheet() { _ = installPaper() }
     private func installPaper() -> UIView {
@@ -802,8 +947,8 @@ final class BearyTimelineCell: UITableViewCell {
             // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
-            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 0),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom),
+            cardTrailing,
+            cardBottom,
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
@@ -1156,6 +1301,16 @@ final class BearyTimelineCell: UITableViewCell {
         BearyBatchOperations.invalidateRowPresentation(self)
         cancelSongRequests()
         super.prepareForReuse()
+        #if DEBUG && targetEnvironment(simulator)
+        paperAXProbe = nil
+        #endif
+        layer.removeAnimation(forKey: "paper.edge")
+        layer.removeAnimation(forKey: "paper.move")
+        layer.removeAnimation(forKey: "paper.lift")
+        if reuseIdentifier == "Beary.SelectedPaper" {
+            setPaperExposure(nil)
+            retirePaperReading()
+        }
         releasePaper()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
@@ -1394,6 +1549,17 @@ final class BearyTimelineCell: UITableViewCell {
 
     func configure(entry: Entry, datePosition: DatePosition = .timeOnly, paper: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        paperConfiguring = true
+        defer {
+            paperConfiguring = false
+            if let makePaperActions, ordinaryPaperReadable { accessibilityCustomActions = makePaperActions() }
+        }
+        if reuseIdentifier == "Beary.SelectedPaper" {
+            accessibilityCustomActions = nil
+            accessibilityElements = nil
+            contentView.accessibilityElementsHidden = true
+            if currentEntry?.id != entry.id || !paper { retirePaperReading() }
+        }
         revokeMeasuredHeight()
         BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
