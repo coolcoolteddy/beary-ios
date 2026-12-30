@@ -6,6 +6,8 @@ import UIKit
 // 94 包：诊断日志专门页（设置页通用分区进入；显示 DiagFile 全部保留日志，
 // 打开时重读最新；复制全部进剪贴板，清空需二次确认）。
 final class BearyDiagnosticsViewController: UIViewController {
+    private var logGeneration: UInt64 = 0
+    private var clearing = false
     private let textView = UITextView()
     private weak var recordingSwitch: UISwitch?
     // 审计-个人页设置：诊断页复制/清空钮改 BearyHit44Button——视觉（字号/
@@ -175,8 +177,11 @@ final class BearyDiagnosticsViewController: UIViewController {
     }
 
     private func reloadLog() {
+        guard !clearing else { return }
+        let generation = logGeneration
         DiagFile.linesAsync { [weak self] lines in
-            guard let self = self else { return }
+            guard let self, self.logGeneration == generation,
+                  self.viewIfLoaded?.window != nil else { return }
             if lines.isEmpty {
                 self.textView.text = NSLocalizedString("settings.diagnostics.empty", comment: "")
                 self.textView.textColor = BearyColors.gray
@@ -219,25 +224,56 @@ final class BearyDiagnosticsViewController: UIViewController {
     }
 
     @objc private func copyTapped() {
+        guard !clearing else { return }
+        let generation = logGeneration
         DiagFile.linesAsync { [weak self] lines in
+            guard let self, self.logGeneration == generation,
+                  self.viewIfLoaded?.window != nil else { return }
             // 第十轮审计文案 g：无日志时按钮已隐藏，此处仅防异步竞态——
             // 不写剪贴板（不清空用户原有剪贴内容），也不改按钮标题。
             guard !lines.isEmpty else {
                 return
             }
             BearyClipboard.copyLocalOnly(lines.joined(separator: "\n"))
-            if let copyButton = self?.copyButton {
-                BearyCopyFlash.flashCopied(on: copyButton, originalTitle: NSLocalizedString("common.copy_all", comment: ""), announce: NSLocalizedString("settings.diagnostics_log_copied", comment: ""))
+            BearyCopyFlash.flashCopied(on: self.copyButton, originalTitle: NSLocalizedString("common.copy_all", comment: ""), announce: NSLocalizedString("settings.diagnostics_log_copied", comment: ""))
+        }
+    }
+
+    private func beginClear(ifCurrent generation: UInt64) {
+        guard !clearing, generation == logGeneration,
+              viewIfLoaded?.window != nil, !isBeingDismissed else { return }
+        clearing = true
+        logGeneration &+= 1
+        let ticket = logGeneration
+        clearButton.isEnabled = false
+        copyButton.isEnabled = false
+        DiagFile.clearAsync { [weak self] result in
+            guard let self, self.logGeneration == ticket else { return }
+            self.clearing = false
+            self.clearButton.isEnabled = true
+            self.copyButton.isEnabled = true
+            switch result {
+            case .success:
+                self.textView.text = nil
+                self.copyButton.isHidden = true
+            case .failure:
+                if self.viewIfLoaded?.window != nil, !self.isBeingDismissed {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                }
+            }
+            if self.viewIfLoaded?.window != nil, !self.isBeingDismissed {
+                self.reloadLog()
             }
         }
     }
 
     @objc private func clearTapped() {
+        guard !clearing else { return }
+        let generation = logGeneration
         // 第四轮审计 12：居中 Alert 改底部弹窗（文案与清空流程不变）。
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.diagnostics.clear_confirm_title", comment: ""), message: NSLocalizedString("settings.diagnostics.clear_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("snapshot.clear", comment: ""), style: .destructive, handler: { [weak self] in
-                DiagFile.clear()
-                self?.reloadLog()
+                self?.beginClear(ifCurrent: generation)
             }),
         ])
     }
