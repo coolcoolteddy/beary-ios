@@ -39,6 +39,10 @@ extension BearyEntrySync {
     /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
     func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?,
                  fallback: ManualFallback? = nil) {
+        guard !BearyPaths.restoreAdmission.blocked else {
+            if let fallback { DispatchQueue.main.async { fallback.finish() } }
+            return
+        }
         // 仅 WiFi：自动轮次整轮不跑（手动 force 不拦）；被拦也要
         // 广播一次，待同步靠状态广播刷同步条。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
@@ -85,6 +89,7 @@ extension BearyEntrySync {
     /// a keep-alive, never the trigger.
     /// Must be called on the main thread (currentUser read + background task).
     func syncNow(preferLAN: Bool = true) {
+        guard !BearyPaths.restoreAdmission.blocked else { return }
         // 游客手动同步也走哨兵 -1；没连上对端时 kickIfNeeded 内直接拦掉，不走云。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         // Manual sync bypasses the first-sync gate: check availability on
@@ -305,6 +310,10 @@ extension BearyEntrySync {
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
                       road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
                       fallback: ManualFallback? = nil) {
+        guard !BearyPaths.restoreAdmission.blocked else {
+            if let fallback { DispatchQueue.main.async { fallback.finish() } }
+            return
+        }
         // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
         // 不拦）；被拦的轮次等回 WiFi 后下一次 kick 自然补上。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {

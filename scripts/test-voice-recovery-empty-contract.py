@@ -220,12 +220,15 @@ class EmptyVoiceRecoveryContract(unittest.TestCase):
         # through the same saveAll retirement authority under the original ticket.
         restore = backup.split("func restoreDrafts()", 1)[1].split("\n        restoreDrafts()", 1)[0]
         steps = ["let source = try? DraftRestoreSource.read(accountId: accountId)",
-                 "draftsById = source.rows", "let merged = Array(draftsById.values)",
+                 "draftsById = source.rows",
                  "BearyLocalClearDurableState.withLocalMutation(draftTicket)",
                  "BearyDraftStore.performAdmittedAsyncMutation(ticket: draftTicket)",
                  "guard isCurrent(), source.isCurrent(), isCurrent()",
-                 "restoreDraftFiles(", "guard isCurrent(), source.isCurrent(), isCurrent(),",
-                 "BearyDraftStore.saveAll(merged, forAccount: accountId)",
+                 "restoreDraftFiles(", "let merged = Array(draftsById.values)",
+                 "guard isCurrent(), source.isCurrent(), isCurrent(),",
+                 "BearyDraftStore.saveAll(merged, forAccount: accountId, restore:",
+                 "source.isCurrent()", "index.installRestore(isCurrent: isCurrent)",
+                 "DraftRestoreSource.receipt(rows) == expected", "index.finishRestore(commit: true)",
                  "let verified = try? DraftRestoreSource.read(accountId: accountId)",
                  "DraftRestoreSource.receipt(Array(verified.rows.values)) == expected",
                  "guard saved == true", "draftsSaved = true"]

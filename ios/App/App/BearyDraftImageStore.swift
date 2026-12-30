@@ -73,7 +73,7 @@ enum BearyDraftImageStore {
     /// 按捕获账号算目标目录。
     static func directory(forAccount accountId: Int?) -> URL? {
         _ = accountId
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.ensureDirectory(at: dir)
@@ -95,7 +95,7 @@ enum BearyDraftImageStore {
     static func fileURL(for name: String, accountId: Int?, createDirectory: Bool = true) -> URL? {
         guard isAllowedDraftFileName(name) else { return nil }
         let path = createDirectory ? directory(forAccount: accountId)
-            : BearyPaths.appSupport?.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
+            : BearyPaths.restoredStoreRoot?.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         guard let dir = path else { return nil }
         let url = dir.appendingPathComponent(name)
         let dirPath = dir.standardized.path
@@ -521,7 +521,7 @@ enum BearyDraftImageStore {
     /// is a UI fallback, never a substitute for original media bytes.
     static func boundedPreparedPreview(fullName: String) -> UIImage? {
         guard fullName.hasSuffix(".jpg"), isAllowedDraftFileName(fullName),
-              let base = BearyPaths.appSupport else { return nil }
+              let base = BearyPaths.restoredStoreRoot else { return nil }
         let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
         return BearyPickerPreviewBudget.decodePreparedPair(full: dir.appendingPathComponent(fullName),
             thumb: dir.appendingPathComponent(thumbFileName(for: fullName)))
@@ -677,7 +677,7 @@ enum BearyDraftImageStore {
     static func sweepClearExcludedFromBackupIfNeeded() {
         let flagKey = "bearyDraftBackupAttrSweepDone"
         guard UserDefaults.standard.bool(forKey: flagKey) == false else { return }
-        guard let base = BearyPaths.appSupport else { return }
+        guard let base = BearyPaths.restoredStoreRoot else { return }
         let names = FileManager.default.fileNames(in: base)
         var failed = false
         for name in names where name == directoryName || name.hasPrefix(directoryName + "_") {

@@ -3297,6 +3297,24 @@ final class BearyPeopleTombstoneAndFeatureProofTests: XCTestCase {
 }
 
 final class BearyPeopleModuleVisibilityTests: XCTestCase {
+    func testPeoplePublicationRejectsPendingForeignAndExpiredRestoreTokens() {
+        let intent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gate = BearyRestoreAdmission(url: intent)
+        let token = UUID()
+        XCTAssertTrue(gate.permitsPublication(nil))
+        XCTAssertFalse(gate.permitsPublication(token))
+        XCTAssertTrue(gate.enter(token))
+        XCTAssertFalse(gate.permitsPublication(nil))
+        XCTAssertFalse(gate.permitsPublication(UUID()))
+        XCTAssertTrue(gate.permitsPublication(token))
+        gate.leave(token)
+        XCTAssertFalse(gate.permitsPublication(token))
+        XCTAssertTrue(gate.permitsPublication(nil))
+        let pending = BearyRestoreAdmission(url: nil)
+        XCTAssertFalse(pending.permitsPublication(nil))
+        XCTAssertFalse(pending.permitsPublication(token))
+    }
+
     func testEmptyPeopleModuleHidesAndNonEmptyStaysVisible() throws {
         let appDir = URL(fileURLWithPath: #file)
             .deletingLastPathComponent()
@@ -3414,7 +3432,11 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertTrue(ownerGate.contains("!BearyLocalClearDurableState.hasUnresolved&&BearyLocalClearDurableState.acceptsLocalMutation(clear)"))
         XCTAssertTrue(authority.contains("varisCurrent:Bool{ownerIsCurrent&&rows?.current()==true}"))
         let rows = try compact("BearyEntrySyncStore")
-        XCTAssertTrue(rows.contains("BearyTrashSyncStore.currentWriteSequence()==trash&&BearyTombstoneStore.currentPeopleExposureRevision()==tombstones&&BearyPeoplePublicationFence.shared.current()==(installed??publication)"))
+        let rowProof = try section(rows, "structRowSnapshot{", "staticfuncmatchesCommentSource(")
+        XCTAssertTrue(rowProof.contains("funccurrent(atinstalled:Int?=nil,journal:BearyRestoreJournal?=nil)->Bool{BearyTrashSyncStore.currentWriteSequence()==trash&&BearyTombstoneStore.currentPeopleExposureRevision()==tombstones&&BearyPeoplePublicationFence.shared.restorePublication(journal)==(installed??publication)}"))
+        XCTAssertTrue(rows.contains("funcrestorePublication(_journal:BearyRestoreJournal?)->Int?{lock.withLock{guardBearyPaths.restoreAdmission.permitsPublication(journal?.publicationToken),writers==0else{returnnil}returngeneration}}"))
+        let colors = try compact("BearyColors")
+        XCTAssertTrue(colors.contains("funcpermitsPublication(_token:UUID?)->Bool{lock.withLock{!pending&&active==token}}"))
         XCTAssertTrue(profileSource.contains("funchandleLocalDataDidClear(){clearStatsForSourceChange()modulesGeneration+=1modulesCorpus=[]"))
         let snapshot = try compact("BearyProfileViewControllerSnapshot")
         XCTAssertTrue(snapshot.contains("funchandleProfileUserChanged(){guardisViewLoadedelse{return}clearStatsForSourceChange()"))
