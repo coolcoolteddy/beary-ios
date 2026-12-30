@@ -258,6 +258,16 @@ enum BearyAuxStoreGuard {
         return defaultsEvidenceRevisions[root] ?? DefaultsEvidenceRevision(generation: 0, inFlight: 0)
     }
 
+    fileprivate static func submitIfEvidenceCurrent(forKey key: String, generation: UInt64,
+                                                   _ start: () -> Bool) -> Bool {
+        let root = defaultsEvidenceRoot(forKey: key)
+        guard defaultsEvidenceLock.try() else { return false }
+        defer { defaultsEvidenceLock.unlock() }
+        let current = defaultsEvidenceRevisions[root] ?? DefaultsEvidenceRevision(generation: 0, inFlight: 0)
+        guard current.isIdle, current.generation == generation else { return false }
+        return start()
+    }
+
     private static func updateDefaultsEvidenceRevision(forKey key: String, delta: Int) {
         let root = defaultsEvidenceRoot(forKey: key)
         defaultsEvidenceLock.lock()
@@ -890,6 +900,14 @@ enum BearyProfileAssetsStore {
         let evidence: UInt64
     }
 
+    static func submitIfCardCurrent(_ expected: CardRevision, _ start: () -> Bool) -> Bool {
+        guard mutationLock.try() else { return false }
+        defer { mutationLock.unlock() }
+        guard expected.write == cardWriteGeneration else { return false }
+        return BearyAuxStoreGuard.submitIfEvidenceCurrent(forKey: key(accountId: -1),
+                                                          generation: expected.evidence, start)
+    }
+
     static func cardRevision() -> CardRevision? {
         guard mutationLock.try() else { return nil }
         defer { mutationLock.unlock() }
@@ -1367,8 +1385,18 @@ enum BearyProfileAssetsStore {
         case damaged
     }
 
+    // Use the primary-only leg. Display recovery must never recreate an outbound comment.
+    static func strictMCPComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord]? {
+        guard !entryId.isEmpty, let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              case .result(let result) = readDetailPrimary(entryId: entryId, accountId: accountId,
+                                                          clearTicket: ticket, liveForMCP: true),
+              result.isComplete else { return nil }
+        return result.records
+    }
+
     private static func readDetailPrimary(
-        entryId: String, accountId: Int, clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+        entryId: String, accountId: Int, clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+        liveForMCP: Bool = false
     ) -> DetailPrimaryRead {
         let unavailable = DetailCommentRead(records: [], isComplete: false)
         guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return .result(unavailable) }
@@ -1427,7 +1455,7 @@ enum BearyProfileAssetsStore {
             evidence = nil
             isComplete = false
         }
-        let records = assets.displayableComments(entryId: entryId)
+        let records = liveForMCP ? assets.liveComments(entryId: entryId) : assets.displayableComments(entryId: entryId)
         guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
               defaults.data(forKey: storeKey) == bytes, recoveryProof(forKey: storeKey) == proof,
               (defaults.object(forKey: backupKey) != nil) == backupExists,
