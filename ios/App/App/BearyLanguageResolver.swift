@@ -85,3 +85,32 @@ enum BearyLanguageResolver {
 
     static let mainCatalogs = Catalogs(root: .main)
 }
+
+enum BearyAppLanguage {
+    enum Mode: String {
+        /// 跟随系统语言。
+        case system = "system"
+        /// 强制简体中文。
+        case mainland = "zh-Hans"
+        /// 强制英文。
+        case english = "en"
+    }
+
+    // Readback verifies process-visible preferences, not crash durability.
+    static func setMode(_ requested: Mode, phone: UserDefaults, widget: UserDefaults?,
+                        reload: () -> Void, didChange: () -> Void) -> Bool {
+        let key = BearyLanguageResolver.defaultsKey
+        let current = phone.string(forKey: key).flatMap(Mode.init(rawValue:)) ?? .system
+        if requested != current {
+            phone.set(requested.rawValue, forKey: key)
+            guard phone.string(forKey: key) == requested.rawValue else { return false }
+        }
+        // The phone owns the preference. Retry a stale mirror even on same-mode selection.
+        if let widget, widget.string(forKey: key) != requested.rawValue {
+            widget.set(requested.rawValue, forKey: key)
+            if widget.string(forKey: key) == requested.rawValue { reload() }
+        }
+        if requested != current { didChange() }
+        return true
+    }
+}
