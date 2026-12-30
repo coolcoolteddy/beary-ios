@@ -184,6 +184,7 @@ final class BearySettingsViewController: UIViewController {
     let accountActionWrap = UIView()
     /// 账号卡内当前账号行栈（refreshAccountCard 重建本栈的单行；
     /// 行内边距口径与 makeGroupCard 同款）。
+    weak var profileGroupTitle: UILabel?
     let accountRowsStack = UIStackView()
     /// 视觉批：设置页渐进披露（规范 §3）——两组折叠的持有者，由
     /// makeDisclosureCard 建、toggle 方法翻转；默认收起。

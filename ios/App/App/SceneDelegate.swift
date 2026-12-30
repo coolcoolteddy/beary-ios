@@ -1053,14 +1053,11 @@ final class BearyChromeViewController: UIViewController {
     var lastRetapPage: ContainerPage?
     var lastRetapTime = Date.distantPast
     var lastRetapDidScrollToTop = false
-    var loginButton: UIButton!
     /// 顶栏搜索钮（buildChrome 内建；显隐见 applyLoginState）。
     var searchButton: UIButton!
     /// 圣诞活动礼盒钮（原邀请好友礼盒位，活动期才显，见
     /// BearyChristmasActivityStore.shouldShowEntry）。
     var christmasActivityButton: UIButton?
-    /// 顶栏右侧操作组（登录／搜索，间距 8）。
-    var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 下终值、随 veil 淡出露面）。
     var topLogoButton: UIButton?
     /// 时间线抽屉（空壳子，2026-12-07 Li 定做）：左边缘右滑＋顶栏菜单钮双入口。
@@ -1272,23 +1269,13 @@ final class BearyChromeViewController: UIViewController {
         // P0-3：语言切换重建容器后无新广播也会到此——按当前快照同步一次，
         // 离线重建不漏横幅（首报前 isOnline 为 true，不误报）。
         setOfflineBannerVisible(!BearyReachability.shared.isOnline)
-        // 初始态：本地有有效会话 cookie 时首帧直接按缓存登录态出（登录钮藏），
-        // 后台验出 401 才切未登录态；无 cookie 时仍按未登录首帧。旧口径“恒按未登录首帧”
-        // 会让已登录用户每次重开都先见登录钮、几秒后才翻态，体感即“检测几秒是否登录”。
-        // 首帧直设显隐（不走 setTopButtonVisible 的 0.26s 淡入淡出）。
-        if SessionManager.shared.hasCachedSession {
-            loginButton.isHidden = true
-            loginButton.alpha = 0
-        }
         // 冷启动快照先行恢复（2026-11-04）：本地有会话残留（活 cookie 或钥匙串
         // 快照）时，首帧即恢复已登录态，不再等 /me 回包才翻态；弱网/断网时
         // /me 回不来也不退登，旧内容照常从本地缓存出。后台 /me 仍按原口径
         // 校验，401 时走原有清态路径；首帧翻转与数据刷新仍由 /me 回包驱动，
-        // 这里只立内存态、藏登录钮、切草稿/图片桶（迁移提示仍由 /me 回包
+        // 这里只立内存态、切草稿/图片桶（迁移提示仍由 /me 回包
         // 的 onUserChanged 按原口径弹，不在这里重复）。
         if let cachedUser = SessionManager.shared.restoreCachedUserFromVault() {
-            loginButton.isHidden = true
-            loginButton.alpha = 0
             // S1：setAccount 只在主线程提交账号，旧文件迁移在后台排队；
             // 迁移提示仍由 /me 回包的 onUserChanged 按原口径弹，不在这里重复。
             BearyDraftStore.setAccount(cachedUser.id)

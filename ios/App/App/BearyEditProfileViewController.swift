@@ -61,6 +61,9 @@ class BearyEditProfileViewController: UIViewController {
     var avatarChanged = false
     /// 游客模式：只开头像入口（昵称／UID／签名无游客本地逻辑，
     /// 表单整组隐藏，保存只落本地头像）。容器按登录态置位。
+    let localProfileTicket = BearyLocalClearDurableState.captureLocalMutation()
+    let openingEpoch = SessionManager.shared.currentAuthEpoch
+    let openingGeneration = SessionManager.shared.currentSessionGeneration
     var isGuestProfile = false
     var isSaving = false
     /// 第八轮审计 06：裁剪确认后的压缩在后台跑，期间的并发守门。
@@ -398,11 +401,16 @@ class BearyEditProfileViewController: UIViewController {
         buildLayout()
         // U3：输入框 Return 收起/切换 + 滑动收键盘 + 键盘顶起时调 inset
         //（私信页口径：三通知全齐，帧转视图坐标后算实际遮挡，浮动键盘不按全高垫）。
+        if isGuestProfile {
+            nameField.accessibilityIdentifier = "profile.localName"
+            nameField.accessibilityLabel = NSLocalizedString("editprofile.name_label", comment: "")
+            saveButton.accessibilityIdentifier = "profile.localSave"
+        }
         nameField.delegate = self
         signatureField.delegate = self
         // UID（2026-12-17 Li 定）：10 位随机数字、唯一、不可更改，
         // 只读展示在设置页底部，编辑资料不设输入行。
-        nameField.returnKeyType = .next
+        nameField.returnKeyType = isGuestProfile ? .done : .next
         signatureField.returnKeyType = .done
         // 改昵称防抖预检（数据同步审阅 #10）：与签名行的 editingChanged 同款接线。
         nameField.addTarget(self, action: #selector(nameFieldChanged), for: .editingChanged)
@@ -473,7 +481,7 @@ class BearyEditProfileViewController: UIViewController {
             signatureLoaded = true
         }
         if isGuestProfile {
-            // 游客只设头像：不拉签名／me，不恢复在途文字改动。
+            // No account requests or pending server edits for the local name.
         } else if fetchedUserId != nil {
             // 已确认的 ID：立即按已知 ID 拉公开资料（签名初值＋加入日期
             // 同回包；签名已带初值时回包只刷新未编辑的字段，不覆盖已打内容）。
