@@ -166,6 +166,15 @@ final class BearyComposerWeatherIntro {
 
         let fadeStart: CFTimeInterval
         if stagedWind != nil {
+            // Detached batches may have crossed a CA commit without a render tree.
+            // Restore only discarded tracks while the paper clock is still paused.
+            for (stroke, track) in zip(paper.sublayers ?? [], prepared.strokes) {
+                let expected = (track.points == nil ? 0 : 1) + (track.sizes == nil ? 0 : 1)
+                    + (track.angles == nil ? 0 : 1) + (track.alpha == nil ? 0 : 1)
+                if (stroke.animationKeys()?.count ?? 0) != expected {
+                    Self.installTracks(track, on: stroke, startTime: Self.windStart)
+                }
+            }
             paper.beginTime = root.convertTime(CACurrentMediaTime(), from: nil)
             paper.speed = 1
             fadeStart = paper.beginTime + Self.windStart
@@ -181,7 +190,6 @@ final class BearyComposerWeatherIntro {
                                       startTime: CFTimeInterval) {
         for track in prepared.strokes[range] {
             let mark = track.mark
-            let times = track.times
             let stroke = CALayer()
             stroke.contents = prepared.textures[mark.name]
             stroke.opacity = Float(mark.a[0])
@@ -189,11 +197,16 @@ final class BearyComposerWeatherIntro {
             stroke.bounds.size = mark.size(0)
             stroke.transform = CATransform3DMakeRotation(CGFloat(mark.r[0]), 0, 0, 1)
             paper.addSublayer(stroke)
-            if let points = track.points { animate(stroke, "position", points, times, startTime: startTime) }
-            if let sizes = track.sizes { animate(stroke, "bounds.size", sizes, times, startTime: startTime) }
-            if let angles = track.angles { animate(stroke, "transform.rotation.z", angles, times, startTime: startTime) }
-            if let alpha = track.alpha { animate(stroke, "opacity", alpha, times, startTime: startTime) }
+            installTracks(track, on: stroke, startTime: startTime)
         }
+    }
+
+    private static func installTracks(_ track: Stroke, on stroke: CALayer, startTime: CFTimeInterval) {
+        let times = track.times
+        if let points = track.points { animate(stroke, "position", points, times, startTime: startTime) }
+        if let sizes = track.sizes { animate(stroke, "bounds.size", sizes, times, startTime: startTime) }
+        if let angles = track.angles { animate(stroke, "transform.rotation.z", angles, times, startTime: startTime) }
+        if let alpha = track.alpha { animate(stroke, "opacity", alpha, times, startTime: startTime) }
     }
 
     // 按曲率精简的轨迹由合成器插值。固定属性只保存初值，无计时器或逐帧绘制。

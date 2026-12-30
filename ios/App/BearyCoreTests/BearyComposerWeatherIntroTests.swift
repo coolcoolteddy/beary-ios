@@ -18,6 +18,27 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
             stack.addSublayer(body)
         }
 
+        // Keep the stack in a visible render tree across task suspension and CA commits.
+        // The standalone XCTest runner may have no UIWindowScene. Never take key status.
+        func mount() -> UIWindow {
+            let frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            let window: UIWindow
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            if let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first {
+                window = UIWindow(windowScene: scene)
+            } else {
+                window = UIWindow(frame: frame)
+            }
+            let host = UIViewController()
+            window.rootViewController = host
+            stack.frame = frame
+            host.view.layer.addSublayer(stack)
+            window.isHidden = false
+            XCTAssertTrue(host.view.window === window)
+            XCTAssertTrue(stack.superlayer === host.view.layer)
+            return window
+        }
+
         func play(empty: Bool = true, today: Bool = true, active: Bool = true,
                   reduceMotion: Bool = false, constrained: Bool = false,
                   rtl: Bool = false, hint: CGFloat = 219, dark: Bool = false) {
@@ -295,6 +316,8 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
     @MainActor
     func testWindStaysDetachedUntilAllStrokesShareOneClock() async throws {
         let editor = Editor()
+        let window = editor.mount()
+        defer { window.isHidden = true }
         let prepared = try XCTUnwrap(BearyComposerWeatherIntro.Prepared.read("wind"))
         editor.intro.request("wind", offscreen: false)
         var counts = [Int]()
@@ -318,6 +341,7 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
         let root = try XCTUnwrap(editor.intro.scene)
         XCTAssertTrue(paper.superlayer === root)
         XCTAssertEqual(paper.speed, 1)
+        CATransaction.flush()
         let fade = try XCTUnwrap(root.animation(forKey: "opacity"))
         XCTAssertEqual(fade.duration, 2.4)
         for stroke in strokes {
@@ -329,6 +353,34 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
                 XCTAssertEqual(stroke.convertTime(animation.beginTime, to: root), fade.beginTime, accuracy: 0.00001)
                 XCTAssertEqual(animation.duration, fade.duration)
             }
+        }
+        editor.intro.cancel()
+        XCTAssertNil(root.superlayer)
+    }
+
+    @MainActor
+    func testWindRestoresDiscardedDetachedTracksBeforeStartingClock() async throws {
+        let editor = Editor()
+        let window = editor.mount()
+        defer { window.isHidden = true }
+        let prepared = try XCTUnwrap(BearyComposerWeatherIntro.Prepared.read("wind"))
+        editor.intro.request("wind", offscreen: false)
+        let paper = try await BearyComposerWeatherIntro.stageWind(prepared)
+        let stroke = try XCTUnwrap(paper.sublayers?.first)
+        stroke.removeAllAnimations()
+        XCTAssertTrue(stroke.animationKeys()?.isEmpty ?? true)
+        editor.intro.play(prepared, stagedWind: paper, in: editor.stack, below: editor.body,
+                          frame: editor.body.frame, hintWidth: 0, empty: true, today: true, active: true,
+                          reduceMotion: false, constrained: false, rightToLeft: false, dark: false)
+        CATransaction.flush()
+        let root = try XCTUnwrap(editor.intro.scene)
+        let fade = try XCTUnwrap(root.animation(forKey: "opacity"))
+        let keys = try XCTUnwrap(stroke.animationKeys())
+        XCTAssertEqual(keys.count, 3)
+        for key in keys {
+            let animation = try XCTUnwrap(stroke.animation(forKey: key))
+            XCTAssertEqual(stroke.convertTime(animation.beginTime, to: root), fade.beginTime, accuracy: 0.00001)
+            XCTAssertEqual(animation.duration, 2.4)
         }
         editor.intro.cancel()
         XCTAssertNil(root.superlayer)
@@ -360,6 +412,8 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
         let stops = [11, 22, 33, 43]
         for limit in stops {
             let editor = Editor()
+            let window = editor.mount()
+            defer { window.isHidden = true }
             editor.intro.request("wind", offscreen: false)
             var counts = [Int]()
             var replacement: CALayer?
@@ -383,7 +437,9 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
                 XCTFail("Wind returned after cancellation at \(limit)")
             } catch is CancellationError {}
             XCTAssertEqual(counts, stops.filter { $0 <= limit })
+            CATransaction.flush()
             let scene = try XCTUnwrap(replacement)
+            XCTAssertNotNil(scene.animation(forKey: "opacity"))
             XCTAssertTrue(editor.intro.scene === scene)
             XCTAssertTrue(editor.stack.sublayers?.first === scene)
             XCTAssertEqual(scene.sublayers?.first?.sublayers?.count, 10)
@@ -395,6 +451,8 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
     @MainActor
     func testStagedWindPreparationAndInterruptionTimings() async throws {
         let editor = Editor()
+        let window = editor.mount()
+        defer { window.isHidden = true }
         let loader = BearyComposerWeatherIntro.Loader()
         // 秒。分批同步耗时不含 sleep；总准备时长含等待。这里不测渲染服务或屏幕掉帧。
         var rows = ["run,load,batch1,batch2,batch3,batch4,stageWall,mount,cancel"]
