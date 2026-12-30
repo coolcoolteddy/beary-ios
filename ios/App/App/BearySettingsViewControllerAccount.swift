@@ -10,7 +10,6 @@ extension BearySettingsViewController {
     @objc func handleUserChanged() {
         reconcileAuxOwner()
         refreshAccountCard()
-        refreshSettingsSearchAvailability()
         loadPlusDetail()
     }
 
@@ -19,6 +18,7 @@ extension BearySettingsViewController {
     }
 
     func refreshAccountCard() {
+        identityHeader.refreshIdentity()
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
             subview.removeFromSuperview()
@@ -31,14 +31,9 @@ extension BearySettingsViewController {
         if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
         if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount) }
         if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !hasLiveAccount) }
-        setSettingsWrapHidden(accountActionWrap, !hasLiveAccount)
-        if hasLiveAccount, let handle = user?.handle, !handle.isEmpty {
-            uidFooterLabel.text = String(format: NSLocalizedString("settings.uid_format", comment: ""), handle)
-            uidFooterLabel.isHidden = false
-        } else {
-            uidFooterLabel.text = nil
-            uidFooterLabel.isHidden = true
-        }
+        if let logoutWrapper { setSettingsWrapHidden(logoutWrapper, !hasLiveAccount) }
+        if let logoutSeparator { setSettingsWrapHidden(logoutSeparator, !hasLiveAccount) }
+        refreshAboutUID()
         if let user = user, user.id != nil {
             let text = Self.accountCardText(user: user)
             let edit = NSLocalizedString("editprofile.title", comment: "")
@@ -73,14 +68,8 @@ extension BearySettingsViewController {
     }
 
     /// 账号行和读屏共用同一份文案。不能用邮箱前缀补昵称，否则两行可拼回原地址。
-    private static func accountCardText(user: MeUser) -> (name: String?, email: String?) {
-        let email = user.email?.trimmed
-        let masked = BearyAccountVault.maskedEmail(email)
-        if let name = user.displayName?.trimmed, !name.isEmpty, !name.dropFirst().contains("@"),
-           name.lowercased() != email?.components(separatedBy: "@").first?.lowercased() {
-            return (name, masked)
-        }
-        return (nil, masked)
+    static func accountCardText(user: MeUser) -> (name: String?, email: String?) {
+        (user.settingsDisplayName, BearyAccountVault.maskedEmail(user.email?.trimmed))
     }
 
     private func makeAccountCardRow(user: MeUser, title: String, email: String?) -> UIView {
@@ -154,34 +143,13 @@ extension BearySettingsViewController {
         return rowView
     }
 
-    /// 注销行（账号与隐私卡末行灰字）＋退出登录独立块（帮助与
-    /// 反馈组下、页脚上方）。账号行与编辑资料入口在账号与隐私
-    /// 组首行，不单独成卡。
     func buildAccountActionSection() {
-        accountActionWrap.translatesAutoresizingMaskIntoConstraints = false
-        accountActionWrap.isHidden = true
-        logoutStandaloneButton.translatesAutoresizingMaskIntoConstraints = false
-        logoutStandaloneButton.setTitle(NSLocalizedString("settings.logout_confirm_title", comment: ""), for: .normal)
-        logoutStandaloneButton.addTarget(self, action: #selector(logoutButtonTapped), for: .touchUpInside)
         deleteRowButton.translatesAutoresizingMaskIntoConstraints = false
         deleteRowButton.setTitle(NSLocalizedString("settings.account.delete_account", comment: ""), for: .normal)
         deleteRowButton.setTitleColor(BearyColors.gray, for: .normal)
         deleteRowButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         deleteRowButton.titleLabel?.adjustsFontForContentSizeCategory = true
         deleteRowButton.addTarget(self, action: #selector(deleteButtonTapped), for: .touchUpInside)
-        // 退出登录独立块（2026-11-29 Li 定：移出账号卡独立成块；
-        // 位置约束见本函数末尾，按钮样式与宽度不动）。
-        let logoutRow = UIView()
-        logoutRow.translatesAutoresizingMaskIntoConstraints = false
-        logoutRow.addSubview(logoutStandaloneButton)
-        accountActionWrap.addSubview(logoutRow)
-        NSLayoutConstraint.activate([
-            logoutStandaloneButton.topAnchor.constraint(equalTo: logoutRow.topAnchor),
-            logoutStandaloneButton.centerXAnchor.constraint(equalTo: logoutRow.centerXAnchor),
-            logoutStandaloneButton.widthAnchor.constraint(equalToConstant: 220),
-            logoutStandaloneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height),
-            logoutStandaloneButton.bottomAnchor.constraint(equalTo: logoutRow.bottomAnchor),
-        ])
         let deleteRow = UIView()
         deleteRow.translatesAutoresizingMaskIntoConstraints = false
         deleteRow.addSubview(deleteRowButton)
@@ -206,23 +174,89 @@ extension BearySettingsViewController {
             deleteRow.trailingAnchor.constraint(equalTo: deleteAccountRowContainer.trailingAnchor),
             deleteRow.bottomAnchor.constraint(equalTo: deleteAccountRowContainer.bottomAnchor),
         ])
-        NSLayoutConstraint.activate([
-            logoutRow.topAnchor.constraint(equalTo: accountActionWrap.topAnchor),
-            logoutRow.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
-            logoutRow.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
-            logoutRow.bottomAnchor.constraint(equalTo: accountActionWrap.bottomAnchor),
-        ])
         refreshAccountCard()
     }
 
 
-    /// 设置页底部致谢（2026-12-17 Li 定 v18，片尾字幕式）：版本行下接
-    /// 原版 logo（压暗水印感，不随圣诞换帽）、普通字体的 CRAFTED BY 与
-    /// 泡泡涂鸦字 HUMANS & AI（边边轻融合、静态淡橙光晕以泡泡字为中心，
-    /// 无动态），网址与第三方声明可点、无下划线；隐私／协议链接保留在
-    /// 致谢块下方。版本动态读。
     func buildVersionFooter() {
         versionFooterWrap.translatesAutoresizingMaskIntoConstraints = false
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        versionFooterWrap.addSubview(stack)
+        let versionLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, alignment: .center)
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–"
+        versionLabel.text = String(format: NSLocalizedString("settings.about.version", comment: ""), version)
+        if BearyDeveloperMode.isAvailable {
+            let devTap = UITapGestureRecognizer(target: self, action: #selector(versionFooterTapped))
+            versionLabel.isUserInteractionEnabled = true
+            versionLabel.addGestureRecognizer(devTap)
+        }
+        stack.addArrangedSubview(versionLabel)
+
+        let privacyButton = UIButton(type: .system)
+        privacyButton.translatesAutoresizingMaskIntoConstraints = false
+        privacyButton.setTitle(NSLocalizedString("login.welcome.legal_privacy_title", comment: ""), for: .normal)
+        privacyButton.setTitleColor(BearyColors.gray, for: .normal)
+        privacyButton.titleLabel?.font = BearyDynamicType.captionFont()
+        privacyButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        privacyButton.addTarget(self, action: #selector(openPrivacyText), for: .touchUpInside)
+        let termsButton = UIButton(type: .system)
+        termsButton.translatesAutoresizingMaskIntoConstraints = false
+        termsButton.setTitle(NSLocalizedString("login.welcome.legal_terms_title", comment: ""), for: .normal)
+        termsButton.setTitleColor(BearyColors.gray, for: .normal)
+        termsButton.titleLabel?.font = BearyDynamicType.captionFont()
+        termsButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        termsButton.addTarget(self, action: #selector(openTermsText), for: .touchUpInside)
+        let linksRow = UIStackView(arrangedSubviews: [privacyButton, termsButton])
+        linksRow.translatesAutoresizingMaskIntoConstraints = false
+        privacyButton.accessibilityIdentifier = "settings.footer.privacy"
+        termsButton.accessibilityIdentifier = "settings.footer.terms"
+        for button in [privacyButton, termsButton] {
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.textAlignment = .center
+        }
+        linksRow.distribution = .fillEqually
+        linksRow.spacing = BearySpace.lg
+        linksRow.alignment = .center
+        stack.addArrangedSubview(linksRow)
+        linksRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor, constant: BearySpace.lg),
+            stack.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor, constant: -BearySpace.lg),
+            stack.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -BearySpace.sm),
+            privacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            termsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+    }
+
+    private func refreshAboutUID() {
+        guard let button = aboutUIDButton else { return }
+        button.isHidden = true
+        button.setTitle(nil, for: .normal)
+        button.menu = nil
+        guard let owner = BearySettingsAuxOwner.current, let user = SessionManager.shared.currentUser,
+              user.id == owner.accountId,
+              let handle = user.handle, !handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        button.setTitle(String(format: NSLocalizedString("settings.uid_format", comment: ""), handle), for: .normal)
+        button.menu = UIMenu(children: [UIAction(title: NSLocalizedString("settings.about.copy_uid", comment: "")) { _ in
+            guard owner.isCurrent, let current = SessionManager.shared.currentUser,
+                  current.id == owner.accountId, current.handle == handle else { return }
+            UIPasteboard.general.setItems([["public.utf8-plain-text": handle]], options: [
+                .localOnly: true, .expirationDate: Date().addingTimeInterval(120),
+            ])
+        }])
+        button.isHidden = false
+    }
+
+    @objc func openAboutPage() {
+        guard !isPresentingSettingsPage, presentedViewController == nil else { return }
+        let page = BearySettingsAboutPage(title: NSLocalizedString("settings.about.title", comment: ""))
+        page.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        page.loadViewIfNeeded()
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
@@ -244,8 +278,8 @@ extension BearySettingsViewController {
         glowLayer.locations = [0, 1]
         glowLayer.frame = CGRect(x: 0, y: 0, width: 352, height: 200)
         glowView.layer.addSublayer(glowLayer)
-        versionFooterWrap.addSubview(glowView)
-        versionFooterWrap.addSubview(stack)
+        page.contentStack.addArrangedSubview(stack)
+        stack.insertSubview(glowView, at: 0)
 
         func creditLabel(_ key: String) -> UILabel {
             let label = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, alignment: .center, lineBreakMode: .byTruncatingTail)
@@ -259,22 +293,20 @@ extension BearySettingsViewController {
         // 脚注两值与反馈设备信息同口径：版本 短版本（构建号 NNN）。
         let versionTwoValues = String(format: NSLocalizedString("feedback.app_version_format", comment: ""), versionShort, versionBuild)
         versionLabel.text = String(format: NSLocalizedString("settings.credits.version_format", comment: ""), versionTwoValues)
-        // 开发者模式入口：版本号连点 5 次进入，仅 DEBUG／测试版保留。
-        // UID 行（#3763）在版本行与致谢块上方，只读；未登录时隐藏，栈内自动收起。
-        uidFooterLabel.translatesAutoresizingMaskIntoConstraints = false
-        uidFooterLabel.font = BearyDynamicType.captionFont()
-        uidFooterLabel.adjustsFontForContentSizeCategory = true
-        uidFooterLabel.numberOfLines = 0
-        uidFooterLabel.textColor = BearyColors.gray
-        uidFooterLabel.textAlignment = .center
-        uidFooterLabel.isHidden = true
-        stack.addArrangedSubview(uidFooterLabel)
-        if BearyDeveloperMode.isAvailable {
-            let devTap = UITapGestureRecognizer(target: self, action: #selector(versionFooterTapped))
-            versionLabel.isUserInteractionEnabled = true
-            versionLabel.addGestureRecognizer(devTap)
-        }
         stack.addArrangedSubview(versionLabel)
+        let uid = UIButton(type: .system)
+        uid.titleLabel?.font = BearyDynamicType.captionFont()
+        uid.titleLabel?.adjustsFontForContentSizeCategory = true
+        uid.titleLabel?.numberOfLines = 0
+        uid.setTitleColor(BearyColors.gray, for: .normal)
+        uid.showsMenuAsPrimaryAction = true
+        uid.accessibilityIdentifier = "settings.about.uid"
+        stack.addArrangedSubview(uid)
+        let minimum = uid.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimum.priority = .defaultHigh
+        minimum.isActive = true
+        aboutUIDButton = uid
+        refreshAboutUID()
 
         // 品牌审查 2026-12-18：撤半透明 logo 水印，署名只留 CRAFTED BY＋泡泡字。
 
@@ -319,7 +351,8 @@ extension BearySettingsViewController {
                 .foregroundColor: BearyColors.gray,
             ]), for: .normal)
         thirdPartyButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        thirdPartyButton.addTarget(self, action: #selector(acknowledgementsRowTapped), for: .touchUpInside)
+        thirdPartyButton.accessibilityIdentifier = "settings.about.licenses"
+        thirdPartyButton.addTarget(page, action: #selector(BearySettingsAboutPage.acknowledgementsRowTapped), for: .touchUpInside)
         stack.addArrangedSubview(thirdPartyButton)
         stack.setCustomSpacing(0, after: thirdPartyButton)
         let withoutYouLabel = creditLabel("settings.credits.without_you")
@@ -330,32 +363,7 @@ extension BearySettingsViewController {
         copyrightLabel.text = String(format: NSLocalizedString("settings.credits.copyright_format", comment: ""), year)
         stack.addArrangedSubview(copyrightLabel)
 
-        let privacyButton = UIButton(type: .system)
-        privacyButton.translatesAutoresizingMaskIntoConstraints = false
-        privacyButton.setTitle(NSLocalizedString("login.welcome.legal_privacy_title", comment: ""), for: .normal)
-        privacyButton.setTitleColor(BearyColors.gray, for: .normal)
-        privacyButton.titleLabel?.font = BearyDynamicType.captionFont()
-        privacyButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        privacyButton.addTarget(self, action: #selector(openPrivacyText), for: .touchUpInside)
-        let termsButton = UIButton(type: .system)
-        termsButton.translatesAutoresizingMaskIntoConstraints = false
-        termsButton.setTitle(NSLocalizedString("login.welcome.legal_terms_title", comment: ""), for: .normal)
-        termsButton.setTitleColor(BearyColors.gray, for: .normal)
-        termsButton.titleLabel?.font = BearyDynamicType.captionFont()
-        termsButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        termsButton.addTarget(self, action: #selector(openTermsText), for: .touchUpInside)
-        let linksRow = UIStackView(arrangedSubviews: [privacyButton, termsButton])
-        linksRow.translatesAutoresizingMaskIntoConstraints = false
-        linksRow.axis = .horizontal
-        linksRow.spacing = BearySpace.xxl
-        linksRow.alignment = .center
-        stack.addArrangedSubview(linksRow)
-
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor, constant: BearySpace.lg),
-            stack.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor, constant: -BearySpace.lg),
-            stack.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -BearySpace.sm),
             bubbleView.widthAnchor.constraint(equalToConstant: 208),
             bubbleView.heightAnchor.constraint(equalToConstant: 39),
             glowView.centerXAnchor.constraint(equalTo: bubbleView.centerXAnchor),
@@ -364,13 +372,26 @@ extension BearySettingsViewController {
             glowView.heightAnchor.constraint(equalToConstant: 200),
             websiteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             thirdPartyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            privacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            termsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
+        presentSettingsPage(page)
     }
 
     @objc func openCreditsWebsite() {
         guard let url = URL(string: "https://teddyhn.com/app") else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+private final class BearySettingsAboutPage: BearySettingsSubpageViewController {
+    private let edge = BearyEdgeDismissController()
+
+    @objc func acknowledgementsRowTapped() {
+        guard presentedViewController == nil, !isBeingDismissed else { return }
+        let page = BearyAcknowledgementsViewController()
+        page.modalPresentationStyle = .fullScreen
+        page.loadViewIfNeeded()
+        edge.attach(to: page)
+        page.transitioningDelegate = edge
+        present(page, animated: true)
     }
 }
