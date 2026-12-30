@@ -66,6 +66,93 @@ final class BearyReviewTransitTests: XCTestCase {
 }
 
 extension BearyReviewTransitTests {
+    // Like the loader proxy, each task owns one subscriber, never the shared transfer.
+    private final class PrintTask: URLSessionDataTask, @unchecked Sendable {
+        private let unsubscribe: () -> Void
+
+        init(_ unsubscribe: @escaping () -> Void) {
+            self.unsubscribe = unsubscribe
+            super.init()
+        }
+
+        override func cancel() { unsubscribe() }
+    }
+
+    @MainActor
+    func testPrintRebindClearAndLateDeliveryKeepSameURLPeer() async {
+        var state = BearyReviewPrintState<String>()
+        let prints = BearyReviewPrintSubscriptions()
+        let peer = BearyReviewPrintSubscriptions()
+        let url = "https://example.invalid/print"
+        var active: [String: Set<String>] = [:]
+        var cancellations: [String] = []
+        func subscribe(_ name: String) -> PrintTask {
+            active[url, default: []].insert(name)
+            return PrintTask {
+                cancellations.append(name)
+                active[url]?.remove(name)
+            }
+        }
+        func clear() {
+            state.reset()
+            prints.cancelAll()
+        }
+        func deliver(_ request: Int, current: Bool, loaded: Bool) -> Bool {
+            guard request == state.generation else { return false }
+            prints.finish(slot: 0)
+            return state.accept(url, request: request, current: current, loaded: loaded)
+        }
+
+        let old = state.generation
+        prints.track(subscribe("old"), slot: 0)
+        peer.track(subscribe("peer"), slot: 0)
+        // Queue a delivery before rebinding. The main actor cannot run it until we await.
+        let late = Task { @MainActor in deliver(old, current: true, loaded: true) }
+        clear()
+        let fresh = state.generation
+        prints.track(subscribe("new"), slot: 0)
+        let accepted = await late.value
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(active[url], ["peer", "new"])
+        clear()
+        clear()
+        XCTAssertFalse(deliver(fresh, current: true, loaded: true))
+        XCTAssertEqual(cancellations, ["old", "new"])
+        XCTAssertEqual(active[url], ["peer"])
+        var peerState = BearyReviewPrintState<String>()
+        let peerRequest = peerState.generation
+        peer.finish(slot: 0)
+        XCTAssertNotNil(active[url]?.remove("peer"))
+        XCTAssertTrue(peerState.accept(url, request: peerRequest, current: true, loaded: true))
+        peer.cancelAll()
+        XCTAssertEqual(cancellations, ["old", "new"])
+        XCTAssertTrue(state.shown.isEmpty)
+    }
+
+    @MainActor
+    func testPrintOwnerChangeFailureCacheHitAndTeardown() async {
+        var state = BearyReviewPrintState<String>()
+        var cancellations = 0
+        var prints: BearyReviewPrintSubscriptions? = BearyReviewPrintSubscriptions()
+        weak var released = prints
+        let request = state.generation
+        for slot in 0..<3 {
+            prints?.track(PrintTask { cancellations += 1 }, slot: slot)
+        }
+        await Task.yield()
+        prints?.finish(slot: 0)
+        XCTAssertFalse(state.accept("owner", request: request, current: false, loaded: true))
+        prints?.finish(slot: 1)
+        XCTAssertFalse(state.accept("failed", request: request, current: true, loaded: false))
+        prints?.track(nil, slot: 1)
+        XCTAssertTrue(state.accept("cached", request: request, current: true, loaded: true))
+        XCTAssertEqual(state.shown, ["cached"])
+        XCTAssertEqual(cancellations, 0)
+        prints = nil
+        XCTAssertNil(released)
+        XCTAssertEqual(cancellations, 1)
+    }
+
     func testPrintFailureRetryAndOutOfOrderCallbacks() {
         var state = BearyReviewPrintState<String>()
         let all = ["a:k:0","a:k:1","b:k:0"]
