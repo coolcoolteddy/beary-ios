@@ -506,6 +506,7 @@ extension BearyComposerViewController {
     /// 草稿保存失败只能在松手走原流程时才知道，预检拦不住——松手时被拒，
     /// 视图滑回原位（见 didTapCancel 保存失败分支的 transform 复位）。
     func canBeginEdgeCancel() -> Bool {
+        if toolbarEditor != nil { return false }
         // B2：关闭已在途时不启动第二段边缘关闭（与 didTapCancel 的守卫同口径）。
         if isClosing { return false }
         if isPublishing { return false }
@@ -549,6 +550,7 @@ extension BearyComposerViewController {
     /// 审计 M2：三道即时拒绝门控另见 canBeginEdgeCancel（手势 .began 预检同口径）。
     /// B2：关闭进行中守卫（isClosing）与 canBeginEdgeCancel 同口径。
     @objc func didTapCancel() -> Bool {
+        if let toolbarEditor { toolbarEditor.abort(); return false }
         if !editDocumentClearIsCurrent { retireClearedEditDocument(); return true }
         // B2：关闭进行中守卫（取消钮与边缘关闭共用同一入口）：快速连点
         // 只接一次关闭流程；在途关闭再次点按直接忽略，不重走保存、

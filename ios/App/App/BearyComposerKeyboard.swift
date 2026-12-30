@@ -150,6 +150,7 @@ extension BearyComposerViewController {
     /// （cancelsTouchesInView=false，控件自身点按不受影响）。
     /// 109：标题输入框（headlineField）点按同样排除，见函数内分支。
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === toolbarDismissTap && toolbarEditor != nil { return false }
         if let touchedView = touch.view, touchedView.isDescendant(of: textView) || touchedView === textView {
             return false
         }

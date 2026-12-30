@@ -36,6 +36,8 @@ extension BearyComposerViewController {
         let dismissTap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboardTap))
         dismissTap.cancelsTouchesInView = false
         dismissTap.delegate = self
+        toolbarDismissTap = dismissTap
+        dismissTap.require(toFail: toolbarHold)
         view.addGestureRecognizer(dismissTap)
         contentView.translatesAutoresizingMaskIntoConstraints = false
         contentStack.translatesAutoresizingMaskIntoConstraints = false
