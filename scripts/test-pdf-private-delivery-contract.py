@@ -34,6 +34,30 @@ class SourceContract(unittest.TestCase):
         self.assertIn("localMediaCandidates(forKey: rawHash, createDirectories: false)", cloud)
         self.assertIn("key.utf8.count == 64", cloud)
 
+    def test_real_offline_fixture_owner(self):
+        seed = read("ScreenshotSeed").split("static func seedAll()", 1)[1]
+        api = read("APIAccount")
+        session = (app / "SessionManager.swift").read_text(encoding="utf8")
+        request = read("APIRequest")
+        # The synthetic success branch explicitly cannot prove a token.
+        proof = api.split("func confirmedCredential(", 1)[1].split("var canResolveAuthenticatedUser", 1)[0]
+        self.assertIn("guard !usesScreenshotSeed", proof)
+        applied = session.split("private func applyRefreshMeResult(", 1)[1]
+        self.assertIn("self.restoredLocalProfileBinding = nil", applied)
+        offline = request.split("func performIsolated(", 1)[1].split("guard var url", 1)[0]
+        self.assertIn("completion(nil, 0, URLError(.notConnectedToInternet))", offline)
+        # Dedicated fixture must retain an actual preexisting restored local
+        # binding; it cannot use a successful in-memory /me as authority.
+        self.assertRegex(seed, r"if isPDFNativeProbe \{\s*BearyDevPreviewState.screenshotSeedMeJSON = nil\s*\} else \{")
+        self.assertLess(seed.index("restoreCachedUserFromVault()"), seed.index("handoffLocalOwner() == seedUserId"))
+        self.assertLess(seed.index("handoffLocalOwner() == seedUserId"), seed.index("BearyTimelineCache.save("))
+        self.assertIn("BearyEntrySyncStore.saveDay", seed)
+        # Production real handoff remains the token-bound owner, never the fixture flag.
+        handoff = session.split("func handoffLocalOwner()", 1)[1].split("private func expireCloudSession", 1)[0]
+        self.assertIn("restoredLocalProfileBinding?.token == token", handoff)
+        self.assertNotIn("usesScreenshotSeed", handoff)
+        self.assertNotIn("isPDFNativeProbe", handoff)
+
     def test_selected_sheet_only(self):
         view = read("PDFStudio")
         for denied in ("DispatchQueue.main.sync", "NSItemProvider", "registerDataRepresentation"):

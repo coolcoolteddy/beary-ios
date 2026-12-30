@@ -672,7 +672,16 @@ enum BearyScreenshotSeed {
         // 直接回这份 200 体（见 BearyDevPreviewState.screenshotSeedMeJSON），
         // 使启动期 /me 走 refreshMe 成功分支立起会话、触发 onUserChanged、
         // 确认身份，各页才读种子缓存；其余请求仍按离线失败。
-        BearyDevPreviewState.screenshotSeedMeJSON = "{\"user\":{\"id\":\(seedUserId),\"email\":\"screenshot@beary.test\",\"displayName\":\"截图用户\",\"handle\":\"screenshot_user\"}}"
+        // A synthetic successful /me deliberately cannot confirm a real
+        // credential. Applying it retires the locally restored binding.
+        // PDF acceptance must exercise the genuine offline local-owner path:
+        // restore the fixture's isolated vault/cookie, then let ordinary
+        // offline refresh fail as network-unavailable, without minting proof.
+        if isPDFNativeProbe {
+            BearyDevPreviewState.screenshotSeedMeJSON = nil
+        } else {
+            BearyDevPreviewState.screenshotSeedMeJSON = "{\"user\":{\"id\":\(seedUserId),\"email\":\"screenshot@beary.test\",\"displayName\":\"截图用户\",\"handle\":\"screenshot_user\"}}"
+        }
         let saved = BearyAccountVault.shared.save(user: user, token: seedToken, tokenExpiresAtMs: tokenExpiry.timeIntervalSince1970 * 1000)
         // save 失败也照常 restore：模拟器复用时上一轮的保管库条目可能还在，
         // restore 仍能立起会话；成败都打日志，下一轮跑完读日志确认哪条路
@@ -682,6 +691,12 @@ enum BearyScreenshotSeed {
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
         UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
         let entries = makeEntries()
+        if isPDFNativeProbe {
+            guard SessionManager.shared.handoffLocalOwner() == seedUserId else {
+                seedDiagnosis += " pdfLocalOwnerDenied"
+                return
+            }
+        }
         if let first = entries.first, let id = first.id, paperFault("-PaperRecovery", first),
            SessionManager.shared.currentUser?.id == seedUserId {
             let checkpoint = BearyDraftStore.BearyEditCheckpoint(
