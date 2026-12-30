@@ -75,12 +75,19 @@ enum BearyMCPKeyMetadataCache {
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(
                   items.filter { $0.revokedAt == nil }, encoder: JSONEncoder()) else { return }
-        try? data.writeAtomically(to: url)
+        // Key changes retire a pending external ACK before touching the
+        // cache; no existing row receipt can be captured during the write.
+        if (try? Data(contentsOf: url)) == data { return }
+        BearyPeoplePublicationFence.shared.withPublication {
+            try? data.writeAtomically(to: url)
+        }
     }
 
     static func invalidate(accountId: Int?) {
         guard let accountId = accountId, let url = fileURL(accountId: accountId) else { return }
-        try? FileManager.default.removeItem(at: url)
+        BearyPeoplePublicationFence.shared.withPublication {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }
 
@@ -168,7 +175,8 @@ struct MCPInboxItem: Decodable {
 }
 
 private struct MCPInboxListResponse: Decodable {
-    var entries: [MCPInboxItem]?
+    // Missing or null entries are an unknown inbox, never an empty proof.
+    var entries: [MCPInboxItem]
 }
 
 extension BearyAPI {
@@ -213,7 +221,10 @@ extension BearyAPI {
         }
     }
 
+    typealias MCPSubmission = (_ preparedToken: String, _ resume: () -> Void) -> Bool
+
     private func mcpPost(_ path: String, body: [String: Any], authorization: MCPRequestAuthorization,
+                         submit: MCPSubmission? = nil,
                          completion: @escaping (Result<Void, APIError>) -> Void) {
         if BearyDevPreviewState.networkSimulation == .serverError {
             completion(.failure(.http(500, nil)))
@@ -221,7 +232,10 @@ extension BearyAPI {
         }
         let slow = BearyDevPreviewState.networkSimulation == .slow
         guard let token = authorization.token() else { completion(.failure(.cancelled)); return }
-        _ = performIsolated(path, method: "POST", jsonBody: body, token: token) { [weak self] data, status, error in
+        let admitStart: ((() -> Void) -> Bool)? = submit.map { submission in
+            { resume in submission(token, resume) }
+        }
+        _ = performIsolated(path, method: "POST", jsonBody: body, token: token, admitStart: admitStart) { [weak self] data, status, error in
             guard let self else { return }
             let deliver = {
                 guard authorization.token() != nil else { completion(.failure(.cancelled)); return }
@@ -246,7 +260,7 @@ extension BearyAPI {
             _ = self.requestWithToken("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"],
                                       token: token, completion: reply)
         }) { (result: Result<MCPInboxListResponse, APIError>) in
-            completion(result.map { $0.entries ?? [] })
+            completion(result.map { $0.entries })
         }
     }
 
@@ -261,8 +275,12 @@ extension BearyAPI {
     }
 
     func mcpInboxAck(ids: [String], authorization: MCPRequestAuthorization,
-                     completion: @escaping (Result<Void, APIError>) -> Void) {
-        mcpPost("/beary/api/mcp-inbox/ack", body: ["ids": ids], authorization: authorization, completion: completion)
+                      submit: MCPSubmission? = nil,
+                      completion: @escaping (Result<Void, APIError>) -> Void) {
+        // This destructive endpoint is never admitted by a token alone.
+        guard let submit else { completion(.failure(.cancelled)); return }
+        mcpPost("/beary/api/mcp-inbox/ack", body: ["ids": ids], authorization: authorization,
+                submit: submit, completion: completion)
     }
 }
 
