@@ -515,7 +515,7 @@ extension BearyLANSync {
                 return
             }
             guard let excluded = BearyEntrySync
-                .attachmentExcludedEntryIds(accountId: accountId)
+                .syncExcludedEntryIds(accountId: accountId)
             else {
                 reply(to: message, payload: nil,
                       errorCode: "failed", on: connection)

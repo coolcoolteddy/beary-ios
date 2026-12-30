@@ -1859,16 +1859,17 @@ enum BearyProfileAssetsStore {
         return true
     }
 
-    /// 外发同步集：本地全集滤掉只留本机篇的评论（仿收藏
-    /// syncRecords 的 deviceOnly 过滤——只留本机篇不产生同步
-    /// 内容，其评论不出本机，本地仍可写可读）。本地找不到的篇
-    /// （尚未同步到本机／已删）照发，对端存下、详情打开即显；
-    /// 读盘损坏（loadEntries 回 nil）fail-closed：本轮评论一条
-    /// 不发（头像照走），不拿猜测的过滤结果外泄。示例篇
+    /// 外发同步集：本地全集滤掉只留本机篇的评论（排除集走
+    /// BearyEntrySync.syncExcludedEntryIds 共享口径：活篇＋
+    /// 回收站＋purge 集——只留本机篇进回收站后评论同样不出
+    /// 本机，本地仍可写可读）。本地找不到的篇（尚未同步到
+    /// 本机）照发，对端存下、详情打开即显；排除集算不出
+    /// fail-closed：本轮评论一条不发（头像照走），不拿猜测
+    /// 的过滤结果外泄。示例篇
     /// 评论恒不发。暗格篇评论照常同步（暗格日记本身默认随
     /// iCloud／LAN／WebDAV 同步，收藏记录同口径；只留本机是
     /// 独立开关，打开才滤）。调用方须在同步／后台队列
-    /// （loadEntries 同步读盘）。
+    /// （排除集同步读盘）。
     static func syncSet(accountId: Int) -> BearyProfileAssetsSet {
         // 本地集损坏且无 last-good 可恢复时本轮只发空集：评论
         // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
@@ -1876,14 +1877,12 @@ enum BearyProfileAssetsStore {
         guard var result = setStrict(accountId: accountId) else { return .empty }
         result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
-        let ids = Set(result.comments.map { $0.entryId })
-        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else {
+        guard let excludedIds = BearyEntrySync.syncExcludedEntryIds(accountId: accountId) else {
             result.comments = []
             return result
         }
-        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
-        guard !deviceOnlyIds.isEmpty else { return result }
-        result.comments.removeAll { deviceOnlyIds.contains($0.entryId) }
+        guard !excludedIds.isEmpty else { return result }
+        result.comments.removeAll { excludedIds.contains($0.entryId) }
         return result
     }
 

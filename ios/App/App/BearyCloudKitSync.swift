@@ -3049,7 +3049,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         // 附件：只留本机／本地独有／已 purge 篇的字节不暂存
         // （与附件腿同排除口径）；排除集算不出时不推进检查点，
         // 不把排除篇字节落进暂存区。
-        let excluded = BearyEntrySync.attachmentExcludedEntryIds(
+        let excluded = BearyEntrySync.syncExcludedEntryIds(
             accountId: accountId)
         if excluded == nil { complete = false }
         var referencedStaged: Set<String> = []
@@ -4166,7 +4166,7 @@ extension BearyCloudKitSync {
                 // 拉完现算排除集：kick 后改只留本机的篇不装
                 // 字节、不推记录；算不出失败关闭整腿。
                 guard let excluded = BearyEntrySync
-                    .attachmentExcludedEntryIds(accountId: accountId)
+                    .syncExcludedEntryIds(accountId: accountId)
                 else {
                     throw URLError(.cannotWriteToFile)
                 }
@@ -4292,7 +4292,7 @@ extension BearyCloudKitSync {
                 // 只留本机的篇摘掉待发，字节与记录都不出；
                 // 算不出失败关闭（待发保留，下轮重算）。
                 guard let excludedBeforeSend = BearyEntrySync
-                    .attachmentExcludedEntryIds(accountId: accountId)
+                    .syncExcludedEntryIds(accountId: accountId)
                 else {
                     throw URLError(.cannotWriteToFile)
                 }

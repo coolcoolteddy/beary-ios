@@ -488,7 +488,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 排除集现算（negotiate/commit 各算一次，飞行期
         // 改只留本机在 commit 前生效）；算不出失败关闭。
         guard let excluded = BearyEntrySync
-            .attachmentExcludedEntryIds(accountId: accountId) else {
+            .syncExcludedEntryIds(accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 4, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
             return
         }

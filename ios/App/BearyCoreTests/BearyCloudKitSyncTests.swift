@@ -421,7 +421,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
             }
         }
         func assertAttachmentScope() throws {
-            let excluded = try XCTUnwrap(BearyEntrySync.attachmentExcludedEntryIds(accountId: accountId))
+            let excluded = try XCTUnwrap(BearyEntrySync.syncExcludedEntryIds(accountId: accountId))
             XCTAssertFalse(excluded.contains("origin-pending"))
             XCTAssertFalse(excluded.contains("origin-plain"))
             XCTAssertTrue(excluded.contains("origin-device-only"))

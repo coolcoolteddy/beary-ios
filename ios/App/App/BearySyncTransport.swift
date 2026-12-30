@@ -970,11 +970,13 @@ enum BearyBookmarkSyncStore {
 
     /// Sync set (live + tombstones) for the iCloud/LAN roads:
     /// “只留在这台手机” diaries produce no sync content — their bookmarks
-    /// never leave this device. Entries the store cannot find (not synced
-    /// here yet / deleted) are still sent; the peer stores them and the
-    /// favorites list simply does not show them. A corrupt day file
-    /// (loadEntries returns nil) fails closed: nothing is sent this round.
-    /// Call on a sync/LAN queue (loadEntries reads disk synchronously).
+    /// never leave this device, including after the diary moves to trash
+    /// (shared exclusion set: live + trash + purge, see
+    /// BearyEntrySync.syncExcludedEntryIds). Entries the store cannot find
+    /// (not synced here yet) are still sent; the peer stores them and the
+    /// favorites list simply does not show them. An unreadable archive
+    /// fails closed: nothing is sent this round.
+    /// Call on a sync/LAN queue (the exclusion set reads disk synchronously).
     static func syncRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
         syncRecordsIfReadable(accountId: accountId) ?? []
     }
@@ -987,11 +989,9 @@ enum BearyBookmarkSyncStore {
         }
         guard let all = snapshot else { return nil }
         guard !all.isEmpty else { return [] }
-        let ids = Set(all.map { $0.entryId })
-        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else { return nil }
-        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
-        guard !deviceOnlyIds.isEmpty else { return all }
-        return all.filter { !deviceOnlyIds.contains($0.entryId) }
+        guard let excludedIds = BearyEntrySync.syncExcludedEntryIds(accountId: accountId) else { return nil }
+        guard !excludedIds.isEmpty else { return all }
+        return all.filter { !excludedIds.contains($0.entryId) }
     }
 
     private enum MergeCommit {

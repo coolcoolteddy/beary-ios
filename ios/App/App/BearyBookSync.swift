@@ -530,10 +530,12 @@ final class BearyBookSync {
         // under the existing LWW policy. The old proof remains retained.
         books = Self.mergedSet(local: Self.deletionSet(state.allDeletes),
                                remote: BearyBookSyncSet(books: books)).books
-        let deviceOnlyIds = Entry.deviceOnlyIds(
-            in: BearyDiaryBookStore.localEntries(accountId: accountId))
+        // 排除集走共享口径（活篇＋回收站＋purge 集）；算不出
+        // fail-closed 整份快照不发，不拿猜测的过滤结果外泄。
+        guard let excludedIds = BearyEntrySync.syncExcludedEntryIds(
+            accountId: accountId) else { return nil }
         let assignments: [BearyBookAssignmentRecord] = localState.assignmentUpdatedAt
-            .filter { !deviceOnlyIds.contains($0.key) }
+            .filter { !excludedIds.contains($0.key) }
             .map { entryId, ms in
                 let bookId = localState.assignments[entryId]
                 return BearyBookAssignmentRecord(
@@ -1045,13 +1047,19 @@ final class BearyBookSync {
                 (localState.assignmentUpdatedAt[entryId] ?? 0) > state.lastPushMs || forcePushIds.contains(entryId)
             }
             // 只留在这台手机的篇，指派记录（entryId＋bookId）也不出境：
-            // 篇本身不去服务端，归属痕迹同样不去。关掉只留本机时隐私页
-            // 同值重记指派时间戳（水位可能已越过旧时间戳），恢复后照常推。
+            // 篇本身不去服务端，归属痕迹同样不去，进回收站后同样
+            // 不去（排除集走共享口径：活篇＋回收站＋purge 集）。
+            // 关掉只留本机时隐私页同值重记指派时间戳（水位可能已
+            // 越过旧时间戳），恢复后照常推。排除集算不出
+            // fail-closed：本轮一条不推，下次 kick 重试。
             if !dirtyIds.isEmpty {
-                let deviceOnlyIds = Entry.deviceOnlyIds(
-                    in: BearyDiaryBookStore.localEntries(accountId: accountId))
-                if !deviceOnlyIds.isEmpty {
-                    dirtyIds.removeAll { deviceOnlyIds.contains($0) }
+                guard let excludedIds = BearyEntrySync.syncExcludedEntryIds(
+                    accountId: accountId) else {
+                    completion(false)
+                    return
+                }
+                if !excludedIds.isEmpty {
+                    dirtyIds.removeAll { excludedIds.contains($0) }
                 }
             }
             self.pushAssignmentList(dirtyIds.sorted(), index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)

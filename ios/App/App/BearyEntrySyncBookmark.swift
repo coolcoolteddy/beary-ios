@@ -86,12 +86,15 @@ extension BearyEntrySync {
 
 extension BearyEntrySync {
 
-    // MARK: - 附件腿（2026-12-20 严重3）
+    // MARK: - 同步排除集（2026-12-20 严重3；2026-12-30 专家 A 组收敛）
 
-    /// 只留本机/已 purge 篇的附件不外发；暗格篇
-    /// 随篇同步。排除集每轮现算（标记会变）。任一桶读
-    /// 不出回 nil：隐私过滤失败关闭，调用方整腿/整请求
-    /// 放弃，绝不以空排除集放行外发或入站。
+    /// 只留本机/已 purge 篇不产生任何同步内容：附件、评论、
+    /// 收藏、日记本指派四腿共用这一处排除集（活篇＋回收站＋
+    /// purge 集），不许逐腿各算——只查活篇的腿在篇进回收站后
+    /// 会把附属记录外发。暗格篇随篇同步。排除集每轮现算
+    /// （标记会变）。任一桶读不出回 nil：隐私过滤失败关闭，
+    /// 调用方整腿/整请求放弃（评论腿只停评论、头像照走），
+    /// 绝不以空排除集放行外发或入站。
     /// 排除集缓存（第 2 组增量化）：一轮同步现算 4–5 次、每次
     /// 全库解码。缓存键＝归档修订号＋purge 集：改只留本机/移入
     /// 回收站/恢复都写日文件推进修订号，彻底删除推进 purge 集，
@@ -101,7 +104,7 @@ extension BearyEntrySync {
                                        purgeIds: Set<String>,
                                        excluded: Set<String>)?
 
-    static func attachmentExcludedEntryIds(accountId: Int) -> Set<String>? {
+    static func syncExcludedEntryIds(accountId: Int) -> Set<String>? {
         let interval = BearyPerf.begin(BearyPerf.Name.syncAttachmentExcluded)
         defer { BearyPerf.end(interval) }
         // 日文件损坏/缺篇时可读子集会漏掉只留本机篇、附件
@@ -152,7 +155,7 @@ extension BearyEntrySync {
                                  runId: identity.generation, succeeded: nil)
             return
         }
-        guard let excluded = Self.attachmentExcludedEntryIds(
+        guard let excluded = Self.syncExcludedEntryIds(
             accountId: accountId) else {
             // 排除集算不出：失败关闭，本轮不外发，下次
             // kick 重试（不记失败，同没跑口径）。
@@ -211,7 +214,7 @@ extension BearyEntrySync {
                         // 记失败且不置本启动已同步，下次 kick
                         // 整轮重试，绝不误报成功丢合并集。
                         guard let excludedNow = Self
-                                .attachmentExcludedEntryIds(
+                                .syncExcludedEntryIds(
                                     accountId: accountId),
                               BearyDiaryAttachmentStore
                                 .applyRemoteAttachments(

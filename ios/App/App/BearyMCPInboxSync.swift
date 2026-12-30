@@ -23,6 +23,21 @@ import UIKit
 // 时间线照旧读服务器列表——App 支可先合，服务端部署须 Li 点头。
 // 失败静默下次 kick 重试（登录／切号／回前台），不弹 toast。
 
+/// MCP 全部 UserDefaults 持久键前缀的唯一登记处（2026-12-30
+/// 专家 A 组）：三本账都含日记衍生标识，清本机与注销都必须
+/// 全清。新增 MCP 持久键先在此登记、键构造只许拼这里的前缀，
+/// 两处清除都遍历 allPrefixes 自动跟上，不靠人记清单；
+/// scripts/test-expert-a-sync-privacy-contract.py 钉住
+/// 「源码里每个 beary.mcp. 字面量都在登记内」。
+enum BearyMCPPersistentKeys {
+    static let executedPrefix = "beary.mcp.executed."
+    static let inboxDeadLettersPrefix = "beary.mcp.inboxDeadLetters."
+    static let inboxLandFailuresPrefix = "beary.mcp.inboxLandFailures."
+    static let allPrefixes = [
+        executedPrefix, inboxDeadLettersPrefix, inboxLandFailuresPrefix,
+    ]
+}
+
 /// One immutable origin per kick. Never adopt the foreground account or a
 /// later SDK login to finish old work. The server may grant Plus independently.
 private final class BearyMCPExecutionGate {
@@ -382,11 +397,11 @@ final class BearyMCPInboxSync {
     // MARK: - 收件箱死信（毒丸隔离账本）
 
     private static func deadLetterKey(accountId: Int) -> String {
-        "beary.mcp.inboxDeadLetters.\(accountId)"
+        BearyMCPPersistentKeys.inboxDeadLettersPrefix + "\(accountId)"
     }
 
     private static func landFailureKey(accountId: Int) -> String {
-        "beary.mcp.inboxLandFailures.\(accountId)"
+        BearyMCPPersistentKeys.inboxLandFailuresPrefix + "\(accountId)"
     }
 
     /// 无 id 项的指纹：整篇编码哈希，只存哈希不存正文。
@@ -900,15 +915,20 @@ final class BearyMCPCommandSync {
         receiptLock.withLock { deletions[accountId] }
     }
 
+    /// 注销清 MCP 全部持久账本（executed 防重＋收件箱死信＋
+    /// 落盘失败计数）：都含日记衍生标识，遍历登记处前缀全清，
+    /// 新增账本登记后自动跟上。
     static func clearExecutedForDeletedAccount(accountId: Int) {
         receiptLock.withLock {
             deletions[accountId] = UUID()
-            UserDefaults.standard.removeObject(forKey: executedKey(accountId: accountId))
+            for prefix in BearyMCPPersistentKeys.allPrefixes {
+                UserDefaults.standard.removeObject(forKey: prefix + "\(accountId)")
+            }
         }
     }
 
     private static func executedKey(accountId: Int) -> String {
-        "beary.mcp.executed.\(accountId)"
+        BearyMCPPersistentKeys.executedPrefix + "\(accountId)"
     }
 
     private static func executedResult(accountId: Int, commandId: String) -> [String: Any]? {

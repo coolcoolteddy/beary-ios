@@ -267,7 +267,7 @@ extension BearyLANSync {
         // 发送前现算排除集：kick 快照后改只留本机的篇
         // 不进 negotiate；算不出失败关闭整腿。
         guard let excluded = BearyEntrySync
-            .attachmentExcludedEntryIds(accountId: accountId) else {
+            .syncExcludedEntryIds(accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
             return
         }
@@ -305,7 +305,7 @@ extension BearyLANSync {
                 // 推字节前再现算排除集：negotiate 飞行期改
                 // 只留本机的篇字节不推；算不出失败关闭。
                 guard let excludedNow = BearyEntrySync
-                    .attachmentExcludedEntryIds(
+                    .syncExcludedEntryIds(
                         accountId: self.accountId) else {
                     completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
                     return
@@ -337,7 +337,7 @@ extension BearyLANSync {
         // commit 前最后现算排除集：字节飞行期改只留本机
         // 的篇不进 commit 集；算不出失败关闭不提交。
         guard let excluded = BearyEntrySync
-            .attachmentExcludedEntryIds(accountId: accountId) else {
+            .syncExcludedEntryIds(accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
             return
         }
