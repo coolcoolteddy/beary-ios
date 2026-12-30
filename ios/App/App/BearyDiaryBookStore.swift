@@ -902,6 +902,14 @@ enum BearyDiaryBookStore {
         }
     }
 
+    // Unlike an optional inbox assignment, even an empty book list needs a receipt.
+    static func captureMCPBooks() -> InboxAssignmentProof? {
+        guard editorCommitLock.try() else { return nil }
+        defer { editorCommitLock.unlock() }
+        guard editorClearDepth == 0 else { return nil }
+        return InboxAssignmentProof(generation: inboxReceiptGeneration, clear: editorClearGeneration)
+    }
+
     static func confirmInboxAssignments(accountId: Int, requests: [InboxAssignmentRequest],
                                         ownerIsCurrent: () -> Bool) -> InboxAssignmentProof? {
         let requested = requests.filter { $0.bookId != nil || $0.bookName != nil }
