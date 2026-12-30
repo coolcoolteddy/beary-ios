@@ -29,23 +29,34 @@ class ComposerToolLayout(unittest.TestCase):
         self.assertNotIn('adaptiveToolbarToolRowSpacing', bar)
         self.assertIn('row.distribution = .fillEqually', bar)
         self.assertIn('row.heightAnchor.constraint(equalToConstant: BearyHit44.minSize)', bar)
-        self.assertIn('let capacity = max(1, Int(width / BearyHit44.minSize))', bar)
-        self.assertIn('let columns = (buttons.count + rowCount - 1) / rowCount', bar)
+        model = (APP / 'BearyToolbarOrder.swift').read_text(encoding='utf8')
+        self.assertIn('ToolbarGrid(width: width, count: buttons.count, minimum: BearyHit44.minSize, inset: BearySpace.lg)', bar)
+        self.assertIn('let capacity = max(1, Int(width / minimum))', model)
+        self.assertIn('columns = max(1, (count + rowCount - 1) / rowCount)', model)
         self.assertIn('toolbarTools.directionalLayoutMargins', bar)
         self.assertIn('updateToolbarRows(width: toolbarContainer.bounds.width)', vc)
         self.assertIn('toolbarContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)', layout)
         self.assertIn('toolbarContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)', layout)
 
     def test_order_labels_actions_and_camera(self):
-        seq = bar.split('let buttons: [UIButton] = [', 1)[-1].split('].filter', 1)[0]
-        self.assertEqual(re.findall(r'(\w+)ToolButton', seq), order)
-        self.assertIn('].filter { !$0.isHidden }', bar)
+        model = (APP / 'BearyToolbarOrder.swift').read_text(encoding='utf8')
+        ui = (APP / 'BearyToolbarOrganizer.swift').read_text(encoding='utf8')
+        seq = model.split('static let tools = [', 1)[1].split(']', 1)[0]
+        self.assertEqual(re.findall(r'"(\w+)"', seq), order)
+        self.assertEqual(dict(re.findall(r'"(\w+)": (\w+)ToolButton', ui)), {k:k for k in order})
+        self.assertIn('toolbarOrder.compactMap { mapping[$0] }', bar)
+        self.assertIn('!current.elementsEqual', bar)
+        self.assertIn('lastToolLayoutWidth = nil', ui)
+        self.assertIn('value.list(false, !cameraToolButton.isHidden)', ui)
+        self.assertIn('camera || $0 != "camera"', model)
         self.assertIn('cameraToolButton.isHidden = !UIImagePickerController.isSourceTypeAvailable(.camera)', bar)
         self.assertIn('button.accessibilityLabel = label', bar)
-        for tool, icon in zip(order, 'file_text image camera mic quote attachment music at'.split()):
+        for tool, icon in zip(order, ('icon_file_text ink_form_composer_add_image ink_form_composer_camera '
+                                      'icon_mic ink_form_composer_quote icon_attachment ink_form_composer_song icon_at').split()):
             lines = [s for s in bar.splitlines() if 'configureToolButton(button: ' + tool + 'ToolButton,' in s]
             self.assertEqual(len(lines), 1)
-            self.assertIn('"icon_' + icon + '", pointSize: 24', lines[0])
+            self.assertIn('"' + icon + '", pointSize: 24', lines[0])
+            self.assertIn('"' + icon + '", pointSize: 24', ui)
             self.assertIn('label: NSLocalizedString(', lines[0])
             self.assertIn('action: #selector(', lines[0])
             self.assertIn('let ' + tool + 'ToolButton = UIButton(type: .system)', vc)
@@ -107,7 +118,7 @@ class ComposerToolLayout(unittest.TestCase):
 
 
     def test_margins_remain_inside_safe_area_at_fractional_widths(self):
-        self.assertIn('floor((width - CGFloat(columns) * BearyHit44.minSize) / 2)', bar)
+        self.assertIn('floor((width - CGFloat(columns) * minimum) / 2)', (APP / 'BearyToolbarOrder.swift').read_text(encoding='utf8'))
         self.assertIn('toolbarTools.isLayoutMarginsRelativeArrangement = true', bar)
         self.assertIn('toolbarTools.insetsLayoutMarginsFromSafeArea = false', bar)
         self.assertIn('button.bearyAddPressFeedback()', bar)

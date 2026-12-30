@@ -648,6 +648,20 @@ final class BearyEditorSettingsViewController: UIViewController, BearySystemShee
         }
         contentStack.addArrangedSubview(group.card)
 
+        let customize = UIButton(type: .system)
+        customize.setTitle(NSLocalizedString("toolbar.customize", comment: ""), for: .normal)
+        customize.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        customize.titleLabel?.adjustsFontForContentSizeCategory = true
+        customize.titleLabel?.numberOfLines = 0
+        customize.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        customize.addAction(UIAction { [weak self, weak sender = customize] _ in
+            guard let self, self.presentedViewController == nil, !self.isBeingDismissed,
+                  let editor = BearyToolbarOrganizer(inline: false) else { return }
+            editor.returnFocus = sender
+            BearySystemSheet.presentPageSheet(editor, from: self)
+        }, for: .touchUpInside)
+        contentStack.addArrangedSubview(customize)
+
         doneButton.translatesAutoresizingMaskIntoConstraints = false
         doneButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)

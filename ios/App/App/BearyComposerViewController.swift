@@ -298,7 +298,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// Esc 关闭并存草稿（走 didTapCancel 原流程）、⌘Z 撤销。
     /// 三条都带 discoverabilityTitle，长按 ⌘ 的快捷键提示里可发现。
     override var keyCommands: [UIKeyCommand]? {
-        [
+        if toolbarEditor != nil { return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelWithKeyboardShortcut))] }
+        return [
             UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(saveWithKeyboardShortcut),
                          discoverabilityTitle: NSLocalizedString("books.save", comment: "")),
             UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelWithKeyboardShortcut),
@@ -317,6 +318,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// Esc：与点返回钮同路（新建存草稿、编辑走丢弃确认、引用面板开着只退面板）。
     @objc private func cancelWithKeyboardShortcut() {
+        if let toolbarEditor { toolbarEditor.abort(); return }
         _ = didTapCancel()
     }
 
@@ -1462,6 +1464,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var publishWidthConstraint: NSLayoutConstraint?
     var draftPillWidthConstraint: NSLayoutConstraint?
     let toolbarSeparator = BearyDividerView.make()
+    var toolbarOrder = [String]()
+    var toolbarEditor: BearyToolbarOrganizer?
+    weak var toolbarDismissTap: UITapGestureRecognizer?
+    let toolbarHold = UILongPressGestureRecognizer()
     let toolbarTools = UIStackView()
     var lastToolLayoutWidth: CGFloat?
     let draftStatusBanner = UIStackView()
@@ -1891,6 +1897,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshToolbarOrder()
         guard validateInitialHandoffPresentation() else { return }
         metadataRetired = false
         keyboardPageSuspended = false
@@ -1911,6 +1918,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        toolbarEditor?.abort()
         songMetaButton.composerVisible = false
         songMetaButton.stopPreview()
         retireRealtimeEditor()

@@ -248,6 +248,7 @@ extension BearyComposerViewController {
         toolbarTools.insetsLayoutMarginsFromSafeArea = false
         toolbarTools.translatesAutoresizingMaskIntoConstraints = false
         toolbarContainer.addSubview(toolbarTools)
+        installOrganizer()
         updateToolbarRows(width: view.safeAreaLayoutGuide.layoutFrame.width)
 
         // 保存、错误和重试共用上排，工具始终贴在键盘上方。
@@ -310,17 +311,14 @@ extension BearyComposerViewController {
     func updateToolbarRows(width: CGFloat) {
         guard width != lastToolLayoutWidth else { return }
         lastToolLayoutWidth = width
-        let buttons: [UIButton] = [
-            templateToolButton, imageToolButton, cameraToolButton, voiceToolButton,
-            quoteToolButton, fileToolButton, songToolButton, mentionToolButton,
-        ].filter { !$0.isHidden }
+        let mapping = toolbarButtons
+        let buttons = toolbarOrder.compactMap { mapping[$0] }
         guard !buttons.isEmpty else { return }
-        let capacity = max(1, Int(width / BearyHit44.minSize))
-        let rowCount = width > 0 ? (buttons.count + capacity - 1) / capacity : 1
-        let columns = (buttons.count + rowCount - 1) / rowCount
-        let margin = max(0, min(BearySpace.lg, floor((width - CGFloat(columns) * BearyHit44.minSize) / 2)))
+        let layout = ToolbarGrid(width: width, count: buttons.count, minimum: BearyHit44.minSize, inset: BearySpace.lg)
+        let (rowCount, columns, margin) = (layout.rows, layout.columns, layout.margin)
         toolbarTools.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)
-        guard toolbarTools.arrangedSubviews.count != rowCount else { return }
+        let current = toolbarTools.arrangedSubviews.flatMap { ($0 as? UIStackView)?.arrangedSubviews ?? [] }
+        guard toolbarTools.arrangedSubviews.count != rowCount || !current.elementsEqual(buttons, by: { $0 === $1 }) else { return }
         for oldRow in toolbarTools.arrangedSubviews { oldRow.removeFromSuperview() }
         for start in stride(from: 0, to: buttons.count, by: columns) {
             let row = UIStackView()
