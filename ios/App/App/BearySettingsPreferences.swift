@@ -170,16 +170,7 @@ enum BearyTheme {
 /// 实现：Bundle 子类覆盖 localizedString，切换后重建根界面即时生效，
 /// 不靠重启、不靠退出重进。String Catalog（.xcstrings）编译后走
 /// Bundle.main 的字符串表，子类覆盖对其生效。
-enum BearyAppLanguage {
-    enum Mode: String {
-        /// 跟随系统语言。
-        case system = "system"
-        /// 强制简体中文。
-        case mainland = "zh-Hans"
-        /// 强制英文。
-        case english = "en"
-    }
-
+extension BearyAppLanguage {
     private static let key = BearyLanguageResolver.defaultsKey
     static let didChangeNotification = Notification.Name("bearyAppLanguageDidChange")
 
@@ -189,29 +180,26 @@ enum BearyAppLanguage {
         return value
     }
 
-    /// 切语言：写档 → 换 Bundle.main 的类（只换一次）→ 发广播重建根界面。
-    /// Bundle.main 的类只在首次调用时换（object_setClass 重复调用无害，
-    /// 但只换一次更稳）；已换过类时仍实时读取统一语言选择。
-    /// 小组件进程读不到主 App 的 UserDefaults，语言档同步写一份到
-    /// App Group，小组件按同一档强制语言（05 主要 5）。
-    static func syncModeToWidget() {
-        UserDefaults(suiteName: BearyLanguageResolver.appGroupID)?.set(mode.rawValue, forKey: key)
-    }
-
-    static func setMode(_ newMode: Mode) {
-        guard newMode != mode else { return }
-        UserDefaults.standard.set(newMode.rawValue, forKey: key)
-        syncModeToWidget()
-        WidgetCenter.shared.reloadAllTimelines()
-        BearySettingsSync.shared.noteLocalChange(key: key)
-        installBundleOverrideIfNeeded()
-        BearyBroadcast.post(name: didChangeNotification, object: nil)
+    @discardableResult
+    static func setMode(_ newMode: Mode) -> Bool {
+        setMode(newMode, phone: .standard,
+                widget: UserDefaults(suiteName: BearyLanguageResolver.appGroupID),
+                reload: { WidgetCenter.shared.reloadAllTimelines() },
+                didChange: {
+                    BearySettingsSync.shared.noteLocalChange(key: key)
+                    installOverride()
+                    BearyBroadcast.post(name: didChangeNotification, object: nil)
+                })
     }
 
     private static var bundleOverrideInstalled = false
 
     static func installBundleOverrideIfNeeded() {
-        syncModeToWidget()
+        setMode(mode)
+        installOverride()
+    }
+
+    private static func installOverride() {
         guard !bundleOverrideInstalled else { return }
         bundleOverrideInstalled = true
         object_setClass(Bundle.main, BearyLanguageBundle.self)
