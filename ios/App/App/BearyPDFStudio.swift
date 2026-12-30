@@ -3,6 +3,9 @@ import UIKit
 import Combine
 import PDFKit
 import UniformTypeIdentifiers
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+#endif
 
 private enum Copy62 {
     static let title = NSLocalizedString("pdf.r62.title", comment: "PDF Studio")
@@ -175,14 +178,29 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    private var probeReturnedBytes = false
-    func probeFinished(_ activity: UIActivityViewController, completed: Bool) {
+    private var probeReturnedDigest: SHA256.Digest?
+    private var probePasteboardBefore: Int?
+    func probeFinished(_ activity: UIActivityViewController, completed: Bool,
+                       destination: UIActivity.ActivityType? = nil) {
         guard BearyScreenshotSeed.isPDFNativeProbe else { return }
         // Attempt to use the exact old activity after the real lease retired.
         // The ordinary item-source method itself must deny it.
         let denied = self.activityViewController(activity, itemForActivityType: .copyToPasteboard) == nil
         gate?.probeRetired = denied
-        if completed { gate?.probeDelivered = denied && probeReturnedBytes }
+        if completed, destination == .copyToPasteboard,
+           let digest = probeReturnedDigest, let before = probePasteboardBefore {
+            // Read back only the synthetic system Copy destination, on the
+            // newly created simulator; no general app/personal clipboard read.
+            let pasteboard = UIPasteboard.general
+            if pasteboard.changeCount != before,
+               let bytes = pasteboard.data(forPasteboardType: UTType.pdf.identifier),
+               SHA256.hash(data: bytes) == digest,
+               let document = PDFDocument(data: bytes), document.pageCount > 2,
+               let text = document.string,
+               text.contains("PDFNATIVEFIRST"), text.contains("PDFNATIVESECOND") {
+                gate?.probeDelivered = denied
+            }
+        }
     }
     #endif
 
@@ -217,7 +235,10 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
                   let bytes = self.delivery.take(), gate.active === self,
                   gate.valid(), self.allowed?() == true, gate.check() else { return nil }
             #if DEBUG && targetEnvironment(simulator)
-            if BearyScreenshotSeed.isPDFNativeProbe { self.probeReturnedBytes = !bytes.isEmpty }
+            if BearyScreenshotSeed.isPDFNativeProbe, activityType == .copyToPasteboard {
+                self.probePasteboardBefore = UIPasteboard.general.changeCount
+                self.probeReturnedDigest = SHA256.hash(data: bytes)
+            }
             #endif
             return bytes
         }
@@ -233,12 +254,12 @@ private struct Activity62: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let activity = UIActivityViewController(activityItems:[lease],applicationActivities:nil)
         lease.bind(activity)
-        activity.completionWithItemsHandler = { [weak lease, weak activity, failed] _,completed,_,error in
+        activity.completionWithItemsHandler = { [weak lease, weak activity, failed] destination,completed,_,error in
             lease?.delivery.revoke()
             Task { @MainActor in
                 lease?.finish()
                 #if DEBUG && targetEnvironment(simulator)
-                if let activity { lease?.probeFinished(activity, completed: completed && error == nil) }
+                if let activity { lease?.probeFinished(activity, completed: completed && error == nil, destination: destination) }
                 #endif
                 if let error, (error as? CocoaError)?.code != .userCancelled { failed() }
             }

@@ -86,6 +86,9 @@ enum BearyScreenshotSeed {
 
     static var isPDFNativeProbe: Bool {
         #if targetEnvironment(simulator)
+        let env = ProcessInfo.processInfo.environment
+        guard let device = env["SIMULATOR_UDID"], let optIn = env["BEARY_PDF_NATIVE_ACCEPTANCE"],
+              !device.isEmpty, device.uppercased() == optIn.uppercased() else { return false }
         return requestedPage == .settings && isSeedEnabled
             && ProcessInfo.processInfo.arguments.contains("-BearyPDFNativeProbe")
         #else

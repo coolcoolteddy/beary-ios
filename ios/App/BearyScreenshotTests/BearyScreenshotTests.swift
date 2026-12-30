@@ -31,7 +31,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
     /// 都经启动参数传给 App 侧种子（BearyScreenshotSeed 解析），
     /// 默认值即原口径（简中、浅色、默认字号、无强制态）。
-    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil, extraArgs: [String] = []) -> XCUIApplication {
+    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil, extraArgs: [String] = [], extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         var args = [
             "-BearyScreenshotPage", page,
@@ -44,6 +44,7 @@ final class BearyScreenshotTests: XCTestCase {
         if let forcedState { args += ["-BearyScreenshotForcedState", forcedState] }
         args += extraArgs
         app.launchArguments = args
+        if !extraEnvironment.isEmpty { app.launchEnvironment = extraEnvironment }
         app.launch()
         return app
     }
@@ -188,8 +189,14 @@ final class BearyScreenshotTests: XCTestCase {
     // Real app/PDFKit on an offline synthetic simulator. The same method
     // runs on iPhone and iPad. It does not claim to exercise physical printing.
     func testPDFNativeOrdinaryRenderAndShareRetirement() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dedicatedDevice = env["BEARY_PDF_NATIVE_ACCEPTANCE"] else {
+            throw XCTSkip("Only run on a newly created disposable PDF acceptance simulator")
+        }
+        XCTAssertEqual(env["SIMULATOR_UDID"]?.uppercased(), dedicatedDevice.uppercased())
         let app = launch(page: "settings", seeded: true, language: "en",
-                         extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"])
+                         extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"],
+                         extraEnvironment: ["BEARY_PDF_NATIVE_ACCEPTANCE": dedicatedDevice])
         defer { app.terminate() }
         waitFor(app, textContaining(app, "Settings"), name: "pdf-native-settings", timeout: 60)
         let transfer = app.buttons["Import & Export"]
@@ -238,8 +245,9 @@ final class BearyScreenshotTests: XCTestCase {
         share.tap()
         waitForHittable(app, copy, name: "pdf-native-copy-destination")
         // An actual local native destination, not a synthetic completion.
-        // The PDFLease probe requires bytes returned by the real item-source
-        // callback plus successful activity completion. No private data.
+        // The PDFLease probe requires real item-source bytes, successful Copy
+        // completion, a changed system pasteboard with exactly the same PDF SHA,
+        // and real PDFKit text extraction from those pasted bytes.
         copy.tap()
         proof("|delivered", "pdf-native-selected-destination")
     }
