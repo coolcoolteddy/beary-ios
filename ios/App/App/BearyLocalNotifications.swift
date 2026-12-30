@@ -843,10 +843,12 @@ final class BearyLocalNotifications: NSObject {
                 && !request.identifier.hasPrefix("beary.local.test-") {
                 pending[request.identifier] = request
             }
-            let stale = Set(pending.keys).subtracting(desiredIds)
+            let pendingIds = Set(pending.keys)
             self.commitQueue.async {
-                guard current() else { attempt.completion?(.abandoned); return }
-                if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: Array(stale)) }
+                guard BearyReminderPendingDiff.removeStale(
+                    pending: pendingIds, desired: desiredIds, current: current,
+                    remove: { center.removePendingNotificationRequests(withIdentifiers: $0) }
+                ) else { attempt.completion?(.abandoned); return }
                 Self.lastScheduleError = nil
                 let adds = DispatchGroup()
                 let resultLock = NSLock()

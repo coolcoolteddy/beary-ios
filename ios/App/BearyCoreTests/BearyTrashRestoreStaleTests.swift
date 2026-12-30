@@ -84,3 +84,107 @@ final class BearyTrashRestoreStaleTests: XCTestCase {
         return String(tail[..<endRange.lowerBound])
     }
 }
+
+
+final class BearyTrashBatchExpiryTests: XCTestCase {
+    private final class CenterStub {
+        var generation = 0
+        var authorized = true
+        var cancelled = false
+        var pending: Set<String> = ["unrelated"]
+        var deliveries: [() -> Void] = []
+
+        func refresh(_ ids: Set<String>) {
+            generation += 1
+            let ticket = generation
+            let desired: Set<String> = authorized ? ids : []
+            deliveries.append { [weak self] in
+                guard let self else { return }
+                let managed = self.pending.subtracting(["unrelated"])
+                guard BearyReminderPendingDiff.removeStale(
+                    pending: managed, desired: desired,
+                    current: { ticket == self.generation && !self.cancelled },
+                    remove: { self.pending.subtract($0) }
+                ) else { return }
+                self.pending.formUnion(desired)
+            }
+        }
+    }
+
+    private func row(_ id: String, locked: Bool = false) -> TrashItem {
+        TrashItem(id: id, content: nil, createdAt: nil, publishAt: nil,
+                  deletedAt: 1, daysLeft: 2, isFaceLocked: locked)
+    }
+
+    private func checkBatch(undo: Bool, partial: Bool) {
+        let center = CenterStub()
+        let rows = [row("one"), row("two")]
+        var trash: Set<String> = undo ? [] : ["day1", "day2"]
+        center.pending.formUnion(trash)
+        center.refresh(["obsolete"])
+        var result: Bool?
+        BearyTrashExpiryBatch.run(items: rows, current: { true }, step: { item, reply in
+            if partial && item.id == "two" { reply(false); return }
+            let id = item.id == "one" ? "day1" : "day2"
+            if undo { trash.insert(id) } else { trash.remove(id) }
+            reply(true)
+        }, refresh: { center.refresh(trash) }, completion: { result = $0 })
+        XCTAssertEqual(result, !partial)
+        XCTAssertEqual(center.generation, 2)
+        center.deliveries.reversed().forEach { $0() }
+        XCTAssertEqual(center.pending, trash.union(["unrelated"]))
+        XCTAssertEqual(trash.count, partial ? 1 : (undo ? 2 : 0))
+    }
+
+    func testRestoreAndPurgeRemoveCommittedDays() {
+        checkBatch(undo: false, partial: false)
+        checkBatch(undo: false, partial: true)
+    }
+
+    func testUndoRebuildsOnlyCommittedDays() {
+        checkBatch(undo: true, partial: false)
+        checkBatch(undo: true, partial: true)
+    }
+
+    func testNoRefreshForPreviewLockedOrFailedWrites() {
+        BearyTrashExpiryBatch.run(items: [row("dev-fake-trash-1"), row("sample-1"), row("locked", locked: true), row("failed")],
+            current: { true }, step: { item, reply in reply(item.id != "failed") },
+            refresh: { XCTFail() }, completion: { XCTAssertFalse($0) })
+    }
+
+    func testLateReceiptAfterScopeChangeStopsNextWriteAndRefresh() {
+        var valid = true
+        var reply: ((Bool) -> Void)?
+        var result: Bool?
+        BearyTrashExpiryBatch.run(items: [row("one"), row("two")], current: { valid },
+            step: { item, callback in XCTAssertEqual(item.id, "one"); reply = callback },
+            refresh: { XCTFail() }, completion: { result = $0 })
+        valid = false
+        reply?(true)
+        XCTAssertEqual(result, false)
+    }
+
+    func testCancelledDiffAndPermissionWithdrawal() {
+        let center = CenterStub()
+        center.pending.insert("old")
+        center.cancelled = true
+        center.refresh(["new"])
+        center.deliveries[0]()
+        XCTAssertEqual(center.pending, ["old", "unrelated"])
+        center.cancelled = false
+        center.authorized = false
+        center.refresh(["new"])
+        center.deliveries[1]()
+        XCTAssertEqual(center.pending, ["unrelated"])
+    }
+
+    func testAllThreeActionsUseSharedBatch() throws {
+        let path = URL(fileURLWithPath: #file).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("App/BearyTrashBatchSelect.swift")
+        let source = try String(contentsOf: path, encoding: .utf8)
+        XCTAssertEqual(source.components(separatedBy: "BearyTrashExpiryBatch.run(").count - 1, 3)
+        for action in ["restoreTrashItem", "deleteRestoredItem", "purgeTrashItem"] {
+            XCTAssertTrue(source.contains("self." + action + "(item,"))
+        }
+    }
+}
