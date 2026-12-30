@@ -1,5 +1,16 @@
 import CloudKit
+import CryptoKit
 import XCTest
+
+// Hostless XCTest has no app keychain entitlement. Called only under the
+// tombstone lock. Keep real per-process secret material out of defaults.
+enum HostlessReceiptKey {
+    private static var secret: SymmetricKey?
+    static func load(create: Bool) -> SymmetricKey? {
+        if secret == nil && create { secret = SymmetricKey(size: .bits256) }
+        return secret
+    }
+}
 
 // ===== 第四轮审计 02 / 17：同步存储核单测 =====
 //
@@ -2499,6 +2510,32 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearyTombstoneStore.pendingCleanup(account)?.contains(id) == true)
         XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: Admission.capture(account)))
         XCTAssertTrue(BearyTombstoneStore.pendingCleanup(account)?.contains(id) == false)
+    }
+
+    func testTerminalReceiptRequiresAuthenticatedBytes() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        let record = BearyPurgeSyncRecord(entryId: id, purgedAt: 777, deviceId: "fixture")
+        XCTAssertEqual(BearyTombstoneStore.applyRemotePurges([record], accountId: account,
+            retaining: [id], authorized: { false }), [])
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account), [])
+        XCTAssertEqual(BearyTombstoneStore.applyRemotePurges([record], accountId: account,
+            retaining: [id], authorized: { true }), [id])
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account), [id])
+        let defaults = UserDefaults.standard
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasSuffix(".cleanup.v1") && defaults.dictionary(forKey: $0)?[id] != nil
+        })
+        let signed = try XCTUnwrap(defaults.dictionary(forKey: key))
+        var mac = try XCTUnwrap(signed[id] as? Data)
+        XCTAssertEqual(mac.count, 32)
+        guard !mac.isEmpty else { return }
+        mac[mac.startIndex] ^= 1
+        defaults.set([id: mac], forKey: key)
+        XCTAssertFalse(BearyTombstoneStore.acknowledgeCleanup(id, account: account, authorized: { true }))
+        defaults.set(signed, forKey: key)
+        XCTAssertTrue(BearyTombstoneStore.acknowledgeCleanup(id, account: account, authorized: { true }))
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account), [])
     }
 
     func testCleanupDoesNotRepairEvidenceOrReuseRetiredAdmission() throws {

@@ -1277,6 +1277,9 @@ enum BearyTombstoneStore {
     }
 
     private static func signingKey(create: Bool) -> SymmetricKey? {
+        #if BEARY_HOSTLESS_RECEIPTS
+        return HostlessReceiptKey.load(create: create)
+        #else
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "beary.terminal.cleanup.v1",
@@ -1296,6 +1299,7 @@ enum BearyTombstoneStore {
         add[kSecValueData as String] = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
         return signingKey(create: false)
+        #endif
     }
 
     private static func proof(_ account: Int, _ id: String, _ barrier: String) -> Data {
