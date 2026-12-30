@@ -70,6 +70,40 @@ import CryptoKit
 /// 基线锚定（顶 = 片段顶 + ascender × (倍数 − 1)，与 #853 公式同值）后空行/
 /// 组词/落字同一顶；墨水探针整段删除，占位顶与光标顶同值，空态两者对齐。
 final class BearyBodyTextView: UITextView {
+    // TextKit measures glyphs only. Reserve just the uncovered portion of
+    // the committed sticker extent without changing the editor viewport.
+    private var stickerEnd: CGFloat = 0
+    private var stickerInset: CGFloat = 0
+
+    override var contentSize: CGSize {
+        didSet {
+            if stickerEnd > 0 && oldValue.height != contentSize.height {
+                updateStickerEnd(stickerEnd)
+            }
+        }
+    }
+
+    func updateStickerEnd(_ end: CGFloat, preserving offset: CGPoint? = nil) {
+        guard stickerEnd > 0 || end > 0 else {
+            if let offset { contentOffset = offset }
+            return
+        }
+        stickerEnd = end
+        let extra = max(0, end - contentSize.height)
+        let anchor = offset ?? contentOffset
+        if extra != stickerInset {
+            var inset = contentInset
+            inset.bottom += extra - stickerInset
+            stickerInset = extra
+            contentInset = inset
+        }
+        guard !isTracking, !isDragging, !isDecelerating, bounds.height > 0 else { return }
+        let low = -adjustedContentInset.top
+        let high = max(low, contentSize.height + adjustedContentInset.bottom - bounds.height)
+        let target = CGPoint(x: anchor.x, y: min(high, max(low, anchor.y)))
+        if contentOffset != target { contentOffset = target }
+    }
+
     lazy var fusion = BearyBodyFusion(view: self)
 
     override func didMoveToWindow() {

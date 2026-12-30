@@ -392,6 +392,7 @@ private final class ShelfGate: @unchecked Sendable {
         records.removeAll()
         minimum?.isActive = false
         minimum = nil
+        editor?.textView.updateStickerEnd(0)
         if text?.textContainer.exclusionPaths.isEmpty == false { text?.textContainer.exclusionPaths = [] }
         editor?.textView.undoManager?.removeAllActions(withTarget: self)
         owner = nil
@@ -559,7 +560,7 @@ private final class ShelfGate: @unchecked Sendable {
             minimum?.constant = bottom+6
             minimum?.isActive = bottom > 0
         } else {
-            text.contentOffset = offset
+            editor?.textView.updateStickerEnd(bottom > 0 ? ceil(bottom + 6) : 0, preserving: offset)
         }
     }
 
@@ -1164,3 +1165,55 @@ private final class StampButton: UIButton, UIGestureRecognizerDelegate {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension StampBoard {
+    // Invoke only in a disposable simulator composer with a single inserted
+    // opaque-centred synthetic sticker. Uses normal admission and draft writes.
+    func checkStickerTailInSyntheticComposer() {
+        guard valid, let editor, nodes.count == 1, let node = nodes.values.first,
+              editor.editingEntry == nil, editor.textView.text.isEmpty,
+              editor.attachmentItems.count == 1, editor.textView.markedTextRange == nil else {
+            preconditionFailure()
+        }
+        let body = editor.textView
+        let baseline = body.contentInset.bottom
+        body.text = String(repeating: "1234567890\n", count: 120)
+        editor.textViewDidChange(body)
+        body.layoutIfNeeded()
+        let end = body.contentSize.height
+        precondition(end > body.bounds.height * 2)
+        node.pose.y = (end - 90) / width
+        node.pose.angle = 0.42
+        commit(node, remove: false)
+        body.textStorage.deleteCharacters(in: NSRange(location: 0, length: body.textStorage.length - 1))
+        editor.textViewDidChange(body)
+        body.layoutIfNeeded()
+        layout()
+        precondition(body.contentSize.height < node.frame.minY)
+        let limit = body.contentSize.height + body.adjustedContentInset.bottom - body.bounds.height
+        body.setContentOffset(CGPoint(x: 0, y: limit), animated: false)
+        body.layoutIfNeeded()
+        precondition(body.bounds.maxY >= node.frame.maxY)
+        precondition(body.hitTest(node.center, with: nil) === node)
+        precondition(!body.textContainer.exclusionPaths.isEmpty)
+        let oldY = node.center.y
+        active = node
+        node.before = node.pose
+        node.held = true
+        begin(node)
+        node.pose.y -= 24 / width
+        place(node)
+        commit(node, remove: false)
+        precondition(node.center.y < oldY && active == nil)
+        precondition(node.accessibilityCustomActions?.isEmpty == false)
+        commit(node, remove: true)
+        body.layoutIfNeeded()
+        precondition(nodes.isEmpty && editor.attachmentItems.isEmpty)
+        precondition(body.textContainer.exclusionPaths.isEmpty)
+        precondition(abs(body.contentInset.bottom - baseline) < 0.01)
+        precondition(body.contentOffset.y <= max(-body.adjustedContentInset.top,
+            body.contentSize.height + body.adjustedContentInset.bottom - body.bounds.height) + 1)
+    }
+}
+#endif
