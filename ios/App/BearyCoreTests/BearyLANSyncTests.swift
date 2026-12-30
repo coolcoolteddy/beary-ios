@@ -1588,7 +1588,7 @@ final class BearyLANSyncTests: XCTestCase {
             clientReq: "test", updatedAt: 1,
             weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
             quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil, quoteCreatedAt: nil,
-            quoteContent: nil, quoteImages: nil, quoteIsPublic: nil, quoteDeleted: false)
+            quoteContent: nil, quoteImages: [], quoteIsPublic: nil, quoteDeleted: false)
         let row = try XCTUnwrap(BearyDraftSync.record(for: draft))
         XCTAssertEqual(Set(BearyDraftSync.mediaHashes(inPayload: row.payload)), Set(hashes))
         let held = XCTestExpectation(description: "TLS boundary")
