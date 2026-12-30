@@ -114,6 +114,7 @@ class BearyTimelineViewController: UIViewController {
         let tag: String
         let bookId: String?
         let accountId: Int
+        let marker: BearyEntrySyncStore.TagMarkerIdentity
         let revision: Int
         let bookStamp: String
         let owner: BearyBookmarkProjection.Owner
@@ -126,6 +127,7 @@ class BearyTimelineViewController: UIViewController {
     var tagFilterSnapshotPending = false
     var tagFilterLoadSeq = 0
     var tagFilterLoadKey: String?
+    var tagFilterUnavailableMarker: BearyEntrySyncStore.TagMarkerIdentity?
     var tagFilterUnavailableKey: String?
     var tagFilterRetryScheduled = false
 
@@ -490,6 +492,7 @@ class BearyTimelineViewController: UIViewController {
         tagFilterSnapshotPending = false
         tagFilterLoadSeq += 1
         tagFilterLoadKey = nil
+        tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         selectedBookId = nil
         if selectedTagFilter != nil {
@@ -526,6 +529,7 @@ class BearyTimelineViewController: UIViewController {
         guard selectedTagFilter != tag else { return }
         let direction: CGFloat = entryDirection ?? (tag == nil ? -1 : 1)
         selectedTagFilter = tag
+        tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagFilterLoadSeq += 1
         tagFilterLoadKey = nil
