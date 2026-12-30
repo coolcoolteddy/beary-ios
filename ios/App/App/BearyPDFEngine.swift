@@ -59,13 +59,12 @@ enum BearyPDFEngine {
                     label("Beary",48,320,18)
                 }
                 var photos = 0
-                try source.forEachEntry(rows) { row,entry in
+                try source.forEachEntry(rows) { row,entry,imagesForRow in
                     try check()
-                    let keys = entry.images ?? []
                     let title = entry.title ?? ""
                     let body = entry.content ?? ""
                     guard !(title+body).trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
-                            || !keys.isEmpty else { throw PDFIssue.unavailable }
+                            || !imagesForRow.isEmpty else { throw PDFIssue.unavailable }
                     let summary = options.metadata ? row.date : String(rows.count)
                     try begin(summary)
                     var y: CGFloat = 48
@@ -109,14 +108,12 @@ enum BearyPDFEngine {
                     func images() throws {
                         let columns = options.compact || options.layout == .collage ? 2 : 1
                         let cell = (width-CGFloat(columns-1)*12)/CGFloat(columns)
-                        for (n,key) in keys.enumerated() {
+                        for (n,photo) in imagesForRow.enumerated() {
                             try autoreleasepool {
                                 try check()
                                 photos += 1
                                 guard photos <= 200 else { throw PDFIssue.size }
-                                guard !key.isEmpty, let url = BearyImageURLs.imageURL(key:key,thumb:false),
-                                      let image = BearyImageLoader.shared.cachedImageIncludingDisk(
-                                        url:url,downsampleToWidth:1440),
+                                guard let image = BearyImageLoader.shared.privatePDFImage(photo),
                                       image.size.width > 0, image.size.height > 0 else { throw PDFIssue.photo }
                                 try check()
                                 let h: CGFloat = columns == 2 ? 186 : 308
@@ -126,7 +123,7 @@ enum BearyPDFEngine {
                                 let height = image.size.height*scale
                                 let x = margin+CGFloat(n % columns)*(cell+12)
                                 image.draw(in:CGRect(x:x+(cell-w)/2,y:y+(h-height)/2,width:w,height:height))
-                                if n % columns == columns-1 || n == keys.count-1 { y += h+14 }
+                                if n % columns == columns-1 || n == imagesForRow.count-1 { y += h+14 }
                             }
                         }
                     }

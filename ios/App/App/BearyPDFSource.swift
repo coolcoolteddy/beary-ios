@@ -139,6 +139,19 @@ extension BearyEntrySyncStore {
             fileprivate let digest: SHA256.Digest
             fileprivate let range: Range<Int>
         }
+        // Minted only while visiting the original admitted row range, not
+        // from a URL, a second profile read or a caller-supplied image key.
+        struct Photo {
+            fileprivate init(hash: String, account: Int, current: @escaping () -> Bool) {
+                self.hash = hash
+                self.account = account
+                self.current = current
+            }
+            let hash: String
+            let account: Int
+            let current: () -> Bool
+        }
+        private let account: Int
         let rows: [Row]
         let skipped: Int
         let current: () -> Bool
@@ -221,13 +234,13 @@ extension BearyEntrySyncStore {
                 }
             }
             guard ids.count == marker.entryCount, live() else { throw invalid }
-            return Self(rows:rows.sorted { ($0.time,$0.id) < ($1.time,$1.id) },
+            return Self(account:account,rows:rows.sorted { ($0.time,$0.id) < ($1.time,$1.id) },
                         skipped:ids.count-rows.count,current:live)
         }
 
         // Retain only one container inside the store for consecutive rows.
         // No raw day buffers escape into the renderer.
-        func forEachEntry(_ selected: [Row], visit: (Row,Entry) throws -> Void) throws {
+        func forEachEntry(_ selected: [Row], visit: (Row,Entry,[Photo]) throws -> Void) throws {
             var previous: URL?
             var data = Data()
             for row in selected {
@@ -242,7 +255,12 @@ extension BearyEntrySyncStore {
                     let entry = try BearyJSON.decoder.decode(Entry.self,from:data.subdata(in:row.range))
                     guard current(), entry.id == row.id, !entry.isArchived, !entry.isFaceLocked,
                           !entry.isPlaceholder, entry.deviceOnly != true else { throw invalid }
-                    try visit(row,entry)
+                    guard entry.authorId == account, entry.isMine != false else { throw invalid }
+                    let photos = try (entry.images ?? []).map { key -> Photo in
+                        guard BearyCloudKitSync.isCanonicalPrivateMediaHash(key) else { throw PDFIssue.photo }
+                        return Photo(hash:key,account:account,current:current)
+                    }
+                    try visit(row,entry,photos)
                 }
             }
         }

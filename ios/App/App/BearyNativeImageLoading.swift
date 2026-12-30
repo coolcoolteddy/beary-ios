@@ -1007,6 +1007,29 @@ final class BearyImageLoader {
         return "\(bucket)|\(url.absoluteString)" as NSString
     }
 
+    // PDF photos use the same read-only canonical store as private reports.
+    // Never resolve URLs, write to the shared cache or repair missing media.
+    func privatePDFImage(_ photo: BearyEntrySyncStore.PDFSource.Photo) -> UIImage? {
+        guard !Thread.isMainThread, photo.current(),
+              BearyCloudKitSync.isCanonicalPrivateMediaHash(photo.hash),
+              let clear = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+        let generation = self.generation(for: photo.account)
+        func admit() -> Bool {
+            photo.current() && !Task.isCancelled && currentAccountId == photo.account
+                && self.generation(for: photo.account) == generation
+                && BearyLocalClearDurableState.acceptsLocalMutation(clear) && photo.current()
+        }
+        var result: UIImage?
+        _ = BearyLocalClearDurableState.withLocalMutation(clear) {
+            guard admit(),
+                  let bytes = BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: photo.hash, admit: admit),
+                  admit(), BearyCrypto.sha256Hex(bytes) == photo.hash, admit(),
+                  let image = Self.decodedImage(data: bytes, downsampleToWidth: 1440), admit() else { return }
+            result = image
+        }
+        return admit() ? result : nil
+    }
+
     /// S10 下采样解码：downsampleToWidth 非 nil 时走 ImageIO 缩略图路径
     ///（CGImageSourceCreateWithData + CGImageSourceCreateThumbnailAtIndex，
     /// 带方向变换），绝不整图全解码；该值是目标像素宽、不是最长边——

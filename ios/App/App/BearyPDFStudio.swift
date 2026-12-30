@@ -50,21 +50,30 @@ private enum Copy62 {
 @MainActor
 enum BearyPDFStudio {
     static func present(from host: UIViewController, account: Int, isCurrent: @escaping @MainActor () -> Bool) {
-        guard let initial = BearyPeoplePublicationFence.shared.voiceClaim(),
+        let ticket = BearyProfilePhotoSource()
+        let owner = BearyAppLockOwner(id:account,generation:ticket.owner.sessionGeneration)
+        guard let window = host.viewIfLoaded?.window, ticket.isCurrent, ticket.owner.accountId == account,
+              SessionManager.shared.handoffLocalOwner() == account,
+              let permit = BearyAppLockManager.shared.capturePrivateRead(on:window,owner:owner),
+              let initial = BearyPeoplePublicationFence.shared.voiceClaim(),
               let clear = BearyLocalClearDurableState.captureLocalMutation() else {
             let alert = UIAlertController(title:Copy62.failure,message:nil,preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:Copy62.cancel,style:.cancel))
             host.present(alert,animated:true)
             return
         }
-        let gate = PDFGate()
+        let gate = PDFGate(ticket:ticket,permit:permit)
+        gate.window = window
         let studio = UIHostingController(rootView:Studio62(account:account,gate:gate))
         studio.modalPresentationStyle = .overFullScreen
-        gate.valid = { [weak host, weak studio] in
-            guard let host, let studio, isCurrent(), !host.isBeingDismissed,
+        gate.valid = { [weak host, weak studio, weak window] in
+            guard let host, let studio, let window, isCurrent(), !host.isBeingDismissed,
+                  SessionManager.shared.handoffLocalOwner() == account,
+                  permit.isCurrent, ticket.isCurrent, window.windowScene?.activationState == .foregroundActive,
+                  BearyAppLockManager.shared.capturePrivateRead(on:window,owner:owner) != nil,
                   initial == BearyPeoplePublicationFence.shared.voiceClaim(),
                   BearyLocalClearDurableState.acceptsLocalMutation(clear),
-                  !host.isMovingFromParent, host.viewIfLoaded?.window != nil,
+                  !host.isMovingFromParent, host.viewIfLoaded?.window === window,
                   !studio.isBeingDismissed, studio.presentingViewController != nil,
                   UIApplication.shared.applicationState == .active else { return false }
             var node: UIViewController? = host
@@ -90,32 +99,132 @@ enum BearyPDFStudio {
 private final class PDFGate: @unchecked Sendable {
     @MainActor var valid: @MainActor () -> Bool = { false }
     @MainActor var close: @MainActor () -> Void = {}
+    private let ticket: BearyProfilePhotoSource
+    private let permit: BearyAppLockReadAuthority.Permit
+    private let lock = NSLock()
+    private var retired = false
+    @MainActor weak var window: UIWindow?
+    @MainActor weak var active: PDFLease?
+
+    init(ticket: BearyProfilePhotoSource, permit: BearyAppLockReadAuthority.Permit) {
+        self.ticket = ticket
+        self.permit = permit
+    }
+
+    // Only the originally captured read ticket crosses into the worker.
+    // UIKit and credential binding are always rechecked directly on main.
     func check() -> Bool {
-        if Thread.isMainThread { return MainActor.assumeIsolated { self.valid() } }
-        return DispatchQueue.main.sync { MainActor.assumeIsolated { self.valid() } }
+        permit.isCurrent && ticket.isCurrent && lock.withLock { !retired } && permit.isCurrent
+    }
+
+    @MainActor func retire() {
+        lock.withLock { retired = true }
+        active?.finish()
+        valid = { false }
     }
 }
 
-private struct Activity62: UIViewControllerRepresentable, Identifiable {
-    let id = UUID()
-    let bytes: Data
-    let current: () -> Bool
+private final class PDFDelivery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: Data?
+    init(_ bytes: Data) { pending = bytes }
+    func revoke() { lock.withLock { pending = nil } }
+    func take() -> Data? {
+        lock.withLock {
+            defer { pending = nil }
+            return pending
+        }
+    }
+}
+
+// UIKit asks for placeholders before a destination is selected. Never create
+// an independently reusable provider. The selected activity gets one value
+// synchronously on main; after that the destination owns its copy.
+@MainActor
+private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
+    nonisolated let delivery: PDFDelivery
+    private weak var gate: PDFGate?
+    private weak var sheet: UIActivityViewController?
+    private var allowed: (@MainActor () -> Bool)?
+    nonisolated private let filename = "Beary-\(UUID().uuidString.prefix(8)).pdf"
+
+    init(bytes: Data, gate: PDFGate, allowed: @escaping @MainActor () -> Bool) {
+        delivery = PDFDelivery(bytes)
+        self.gate = gate
+        self.allowed = allowed
+        super.init()
+        gate.active?.finish()
+        gate.active = self
+    }
+
+    func bind(_ activity: UIActivityViewController) {
+        guard sheet == nil, gate?.active === self else { finish(); return }
+        sheet = activity
+    }
+
+    func finish() {
+        delivery.revoke()
+        if gate?.active === self { gate?.active = nil }
+        allowed = nil
+        sheet = nil
+    }
+
+    nonisolated func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
+        NSData()
+    }
+
+    nonisolated func activityViewController(_ activityViewController: UIActivityViewController,
+                                            dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?) -> String {
+        UTType.pdf.identifier
+    }
+
+    nonisolated func activityViewController(_ activityViewController: UIActivityViewController,
+                                            subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
+        filename
+    }
+
+    nonisolated func activityViewController(_ activityViewController: UIActivityViewController,
+                                            itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+        guard activityType != nil, Thread.isMainThread else { return nil }
+        let data = MainActor.assumeIsolated { () -> Data? in
+            guard self.sheet === activityViewController, let gate = self.gate,
+                  gate.active === self, let scene = gate.window?.windowScene,
+                  activityViewController.viewIfLoaded?.window?.windowScene === scene else { return nil }
+            var root: UIViewController = activityViewController
+            while let parent = root.parent {
+                guard !root.isBeingDismissed, !root.isMovingFromParent else { return nil }
+                root = parent
+            }
+            guard !root.isBeingDismissed, root.presentingViewController?.presentedViewController === root,
+                  gate.valid(), self.allowed?() == true, gate.check(),
+                  let bytes = self.delivery.take(), gate.active === self,
+                  gate.valid(), self.allowed?() == true, gate.check() else { return nil }
+            return bytes
+        }
+        return data.map { $0 as NSData }
+    }
+}
+
+private struct Activity62: UIViewControllerRepresentable {
+    let lease: PDFLease
     let failed: () -> Void
 
+    func makeCoordinator() -> PDFLease { lease }
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let item = NSItemProvider()
-        item.suggestedName = "Beary-\(id.uuidString.prefix(8)).pdf"
-        item.registerDataRepresentation(forTypeIdentifier:UTType.pdf.identifier,visibility:.all) { [current,bytes] finish in
-            if current() { finish(bytes,nil) }
-            else { finish(nil,PDFIssue.unavailable) }
-            return nil
-        }
-        let config = UIActivityItemsConfiguration(itemProviders:[item])
-        let activity = UIActivityViewController(activityItemsConfiguration:config)
-        activity.completionWithItemsHandler = { _,_,_,error in
-            if let error, (error as? CocoaError)?.code != .userCancelled { DispatchQueue.main.async { failed() } }
+        let activity = UIActivityViewController(activityItems:[lease],applicationActivities:nil)
+        lease.bind(activity)
+        activity.completionWithItemsHandler = { [weak lease, failed] _,_,_,error in
+            lease?.delivery.revoke()
+            Task { @MainActor in
+                lease?.finish()
+                if let error, (error as? CocoaError)?.code != .userCancelled { failed() }
+            }
         }
         return activity
+    }
+    static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: PDFLease) {
+        coordinator.finish()
+        controller.completionWithItemsHandler = nil
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
@@ -251,7 +360,7 @@ private struct Studio62: View {
     @State private var document: PDFDocument?
     @State private var failure: String?
     @State private var retry = UUID()
-    @State private var share: Activity62?
+    @State private var share: PDFLease?
     @State private var expanded = false
     @State private var command = Viewer62.Command(index:0)
     @State private var index = 0
@@ -265,7 +374,7 @@ private struct Studio62: View {
     private let gray = Color(uiColor: BearyColors.gray)
     private var count: Int { document?.pageCount ?? 0 }
     private func cancel() {
-        gate.valid = { false }
+        gate.retire()
         share = nil
         document = nil
         result = nil
@@ -453,9 +562,12 @@ private struct Studio62: View {
                     }.font(.subheadline)
                     settings
                     Button(Copy62.share) {
-                        guard let source, source.current(), let result, result.options == options,
+                        guard gate.valid(), let source, source.current(), let result, result.options == options,
                               document != nil else { cancel(); return }
-                        share = Activity62(bytes:result.bytes,current:source.current,failed:{ deliveryFailed = true })
+                        let requested = result.options
+                        share = PDFLease(bytes:result.bytes,gate:gate) {
+                            options == requested && document != nil && source.current()
+                        }
                     }.buttonStyle(.borderedProminent).disabled(document == nil || result?.options != options)
                         .padding(.bottom,8)
                 }.padding(.horizontal,16).background(paper,in:UnevenRoundedRectangle(topLeadingRadius:28,topTrailingRadius:28))
@@ -468,11 +580,26 @@ private struct Studio62: View {
         }).ignoresSafeArea())
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         .accessibilityAction(.escape) { close() }
-        .sheet(item:$share) { $0 }
+        .sheet(item:Binding(get:{ share },set:{ next in
+            if next == nil { share?.finish() }
+            share = next
+        })) { lease in
+            Activity62(lease:lease,failed:{ deliveryFailed = true })
+                .onDisappear { lease.finish() }
+        }
+        .onChange(of:options) { _,_ in
+            share?.finish()
+            share = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for:BearyAppLockManager.privateReadsRetired,
+                                                         object:BearyAppLockManager.shared)) { _ in cancel() }
+        .onDisappear {
+            if share == nil || !gate.valid() { gate.retire() }
+        }
         .alert(Copy62.deliveryFailure,isPresented:$deliveryFailed) {}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in cancel() }
         .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()) { _ in
-            if !gate.check() || source?.current() == false { cancel() }
+            if !gate.valid() || !gate.check() || source?.current() == false { cancel() }
         }
         .task(id:Request(options:options,retry:retry)) {
             await render()
@@ -485,6 +612,7 @@ private struct Studio62: View {
     }
 
     private func render() async {
+        guard gate.valid(), gate.check() else { cancel(); return }
         document = nil
         result = nil
         failure = nil
@@ -499,7 +627,7 @@ private struct Studio62: View {
         do {
             let (store,built) = try await withTaskCancellationHandler(operation:{ try await work.value },
                                                                        onCancel:{ work.cancel() })
-            guard !Task.isCancelled, options == requested, store.current() else { return }
+            guard !Task.isCancelled, gate.valid(), options == requested, store.current() else { return }
             source = store
             guard let built else {
                 if let last = store.rows.last { options.selected = last.id }
@@ -507,7 +635,7 @@ private struct Studio62: View {
                 return
             }
             guard let pdf = PDFDocument(data:built.bytes), pdf.pageCount > 0,
-                  pdf.pageCount == built.summaries.count, store.current() else { throw PDFIssue.unavailable }
+                  pdf.pageCount == built.summaries.count, gate.valid(), store.current() else { throw PDFIssue.unavailable }
             document = pdf
             result = built
             go(0)

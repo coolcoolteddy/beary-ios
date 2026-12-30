@@ -1193,12 +1193,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     static func localMediaCandidates(forKey key: String, createDirectories: Bool = true) -> [URL] {
         guard isContentHash(key) else { return [] }
         if !createDirectories {
-            let support = BearyPaths.appSupport ?? BearyPaths.temporary
-            return [support.appendingPathComponent(mediaCacheFolder, isDirectory: true),
-                    legacyMediaCacheDirectory(), legacyLANMediaDirectory(),
-                    support.appendingPathComponent("media-rescue", isDirectory: true),
-                    support.appendingPathComponent("profile-assets", isDirectory: true)]
-                .map { $0.appendingPathComponent(key) }
+            return readOnlyMediaCandidates(forKey: key, support: BearyPaths.appSupport ?? BearyPaths.temporary,
+                                           caches: BearyPaths.caches ?? BearyPaths.temporary)
         }
         var urls = [mediaCacheDirectory(), legacyMediaCacheDirectory(),
                     legacyLANMediaDirectory(), mediaRescueDirectory()]
@@ -1209,15 +1205,53 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return urls
     }
 
+    // Path construction only, including missing directories. No registry or
+    // filesystem setup. The roots are explicit for isolated native tests.
+    static func readOnlyMediaCandidates(forKey key: String, support: URL, caches: URL) -> [URL] {
+        guard isContentHash(key) else { return [] }
+        return [support.appendingPathComponent(mediaCacheFolder, isDirectory: true),
+                caches.appendingPathComponent(mediaCacheFolder, isDirectory: true),
+                caches.appendingPathComponent("lan-media", isDirectory: true),
+                support.appendingPathComponent("media-rescue", isDirectory: true),
+                support.appendingPathComponent("profile-assets", isDirectory: true)]
+            .map { $0.appendingPathComponent(key) }
+    }
+
+    // Private report identity is the original raw lowercase ASCII SHA-256
+    // key, never a parsed URL, a suffixed thumbnail, or a legacy alias.
+    static func isCanonicalPrivateMediaHash(_ key: String) -> Bool {
+        key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    // An injectable path-only resolver keeps the real verification routine
+    // testable on synthetic roots. Neither path accepts a URL as identity.
+    static func readCanonicalPrivateMedia(rawHash: String, candidates: () -> [URL], admit: () -> Bool) -> Data? {
+        guard isCanonicalPrivateMediaHash(rawHash), admit() else { return nil }
+        let paths = candidates()
+        guard admit() else { return nil }
+        return firstVerifiedMediaData(candidates: paths, expectedHash: rawHash, admit: admit)
+    }
+
+    static func privateVerifiedLocalMediaData(rawHash: String, admit: () -> Bool) -> Data? {
+        guard admit(), isCanonicalPrivateMediaHash(rawHash) else { return nil }
+        let generation = currentMediaPurgeGeneration()
+        let bytes = readCanonicalPrivateMedia(rawHash: rawHash, candidates: {
+            localMediaCandidates(forKey: rawHash, createDirectories: false)
+        }, admit: admit)
+        return admit() && generation == currentMediaPurgeGeneration() ? bytes : nil
+    }
+
     /// Read-only, background verification; never quarantine or remove a
     /// candidate whose bytes cannot yet be recovered. Testable with isolated
     /// directories, rather than the diary media store.
-    static func firstVerifiedMediaData(candidates: [URL], expectedHash: String) -> Data? {
+    static func firstVerifiedMediaData(candidates: [URL], expectedHash: String,
+                                       admit: () -> Bool = { true }) -> Data? {
         guard isContentHash(expectedHash) else { return nil }
         for candidate in candidates {
-            if let data = try? Data(contentsOf: candidate),
+            guard admit() else { return nil }
+            if let data = try? Data(contentsOf: candidate), admit(),
                BearyCrypto.sha256Hex(data) == expectedHash.lowercased() {
-                return data
+                return admit() ? data : nil
             }
         }
         return nil

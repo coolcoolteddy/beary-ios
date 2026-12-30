@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Inspect production wiring and exercise synthetic ordering. No Apple runtime or diary files."""
+from pathlib import Path
+from hashlib import sha256
+import re
+import unittest
+
+app = Path(__file__).resolve().parents[1] / "ios/App/App"
+
+
+def read(file):
+    return (app / ("Beary" + file + ".swift")).read_text(encoding="utf8")
+
+
+class SourceContract(unittest.TestCase):
+    def test_only_original_occurrences(self):
+        source, engine = read("PDFSource"), read("PDFEngine")
+        visit = source.split("func forEachEntry", 1)[1]
+        self.assertLess(visit.index("SHA256.hash"), visit.index("decode(Entry.self"))
+        self.assertLess(visit.index("entry.authorId == account"), visit.index("return Photo("))
+        self.assertIn("isCanonicalPrivateMediaHash(key)", visit)
+        self.assertIn("options.collection ? source.rows : source.rows.filter", engine)
+        self.assertIn("privatePDFImage(photo)", engine)
+        self.assertIn("throw PDFIssue.photo", engine)
+        self.assertNotIn("BearyImageURLs", engine)
+        self.assertNotIn("cachedImage", engine)
+        loader = read("NativeImageLoading").split("func privatePDFImage(", 1)[1].split("\n    }", 1)[0]
+        for required in ("currentAccountId == photo.account", "photo.current()", "withLocalMutation",
+                         "privateVerifiedLocalMediaData(rawHash: photo.hash", "sha256Hex(bytes) == photo.hash"):
+            self.assertIn(required, loader)
+        for denied in ("memoryKey", "URL(", "loadImageData", "storeMemory", "delete", "removeItem"):
+            self.assertNotIn(denied, loader)
+        cloud = read("CloudKitSync")
+        self.assertIn("localMediaCandidates(forKey: rawHash, createDirectories: false)", cloud)
+        self.assertIn("key.utf8.count == 64", cloud)
+
+    def test_selected_sheet_only(self):
+        view = read("PDFStudio")
+        for denied in ("DispatchQueue.main.sync", "NSItemProvider", "registerDataRepresentation"):
+            self.assertNotIn(denied, view)
+        for required in ("handoffLocalOwner() == account", "capturePrivateRead(on:window",
+                         "permit.isCurrent", "ticket.isCurrent", "gate.active === self",
+                         "self.sheet === activityViewController", "activityType != nil, Thread.isMainThread",
+                         "root.presentingViewController?.presentedViewController === root",
+                         "self.delivery.take()", "lease?.delivery.revoke()", "coordinator.finish()",
+                         "share?.finish()", "gate.retire()", "defer { pending = nil }"):
+            self.assertIn(required, view)
+        handoff = view.split("itemForActivityType activityType:", 1)[1].split("private struct Activity62", 1)[0]
+        self.assertNotIn("await ", handoff)
+        self.assertNotIn(".async", handoff)
+        self.assertEqual(handoff.count("self.allowed?() == true"), 2)
+
+
+class SyntheticOrdering(unittest.TestCase):
+    def test_old_and_wrong_sheet(self):
+        for event in ("cancel", "dismiss", "finish", "new sheet", "owner ABA", "lock ABA",
+                      "settings ABA", "clear", "logout", "scene replacement", "row lock", "none"):
+            with self.subTest(event=event):
+                original = object()
+                current = original if event == "none" else object()
+                pending = [b"synthetic"]
+
+                def take(sheet, destination):
+                    if sheet is original and destination and current is original and pending:
+                        return pending.pop()
+
+                self.assertIsNone(take(object(), True))
+                self.assertIsNone(take(original, False))
+                self.assertEqual(take(original, True), b"synthetic" if event == "none" else None)
+                self.assertIsNone(take(original, True))
+
+    def test_single_collection_and_bad_media(self):
+        photo = b"synthetic ordinary photo"
+        key = sha256(photo).hexdigest()
+        private = {key: photo}
+        legacy = {"shared": b"another owner's image"}
+
+        def resolve(raw, owner):
+            if owner != 7 or not re.fullmatch("[0-9a-f]{64}", raw):
+                return None
+            data = private.get(raw)
+            if data and sha256(data).hexdigest() == raw:
+                return data
+
+        rows = [(7, False, key), (7, True, "shared"), (7, False, key)]
+        eligible = [r for r in rows if r[:2] == (7, False)]
+        for selected in (eligible[:1], eligible):
+            self.assertEqual([resolve(r[2], r[0]) for r in selected], [photo] * len(selected))
+        for raw in (*legacy, key.upper(), key + "_t", "https://invalid/" + key, "0" * 64):
+            self.assertIsNone(resolve(raw, 7))
+        self.assertIsNone(resolve(key, 8))
+        private[key] = b"corrupt"
+        self.assertIsNone(resolve(key, 7))
+
+
+if __name__ == "__main__":
+    unittest.main()
