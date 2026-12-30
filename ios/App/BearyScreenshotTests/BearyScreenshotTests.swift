@@ -349,15 +349,15 @@ final class BearyScreenshotTests: XCTestCase {
         let (sheetHost, _) = try systemCopy("pdf-native-system-sheet")
         // Dismiss the actual system sheet, rather than substituting a fake
         // activity. The old item-source callback must subsequently deny bytes.
-        let dismiss = sheetHost.buttons.matching(NSPredicate(
-            format: "label == 'Close' OR identifier == 'Close' OR label == 'Cancel' OR identifier == 'Cancel'"
-        )).allElementsBoundByIndex.first(where: { $0.isHittable })
-        if let dismiss { dismiss.tap() }
-        else {
-            let list = sheetHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
-            if list.exists && list.isHittable { list.swipeDown() }
-            else if sheetHost === app { app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap() }
-            else { XCTFail("System share sheet has no dismissal control"); return }
+        let list = sheetHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
+        let close = list.buttons.matching(identifier: "header.closeButton").firstMatch
+        waitForHittable(app, close, name: "pdf-native-system-close")
+        close.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: list)
+        guard XCTWaiter.wait(for: [dismissed], timeout: 10) == .completed else {
+            diagnose(app, name: "pdf-native-sheet-still-open")
+            XCTFail("System share sheet remained visible after Close")
+            return
         }
         proof("|retired", "pdf-native-retired")
         waitForHittable(app, share, name: "pdf-native-share-again")
