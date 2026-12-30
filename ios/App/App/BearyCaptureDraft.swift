@@ -25,24 +25,35 @@ enum BearyCaptureDraft {
 
     /// 排空队列：逐件建草稿，成功删件，失败留件下轮重试（不丢）。
     /// App 回前台／解锁／分享回来时调；并发调用合并为一轮。
-    /// completion 在主线程回本轮新建草稿数。
-    static func drain(completion: ((Int) -> Void)? = nil) {
+    static func drain(prefill: ((BearyDraft, BearyHandoffDraftTarget, UInt64) -> Void)? = nil) {
         drainLock.lock()
         if draining {
             drainLock.unlock()
-            DispatchQueue.main.async { completion?(0) }
             return
         }
         draining = true
         drainLock.unlock()
+        let target = prefill == nil ? nil : BearyCaptureQueue.pendingItems().first.flatMap {
+            BearyHandoffDraftTarget.current(draftId: $0.id)
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let account = accountId
+            var saved: BearyDraft?
             var landed = 0
             for item in BearyCaptureQueue.pendingItems() {
-                if land(item, accountId: account) {
+                let success = land(item, accountId: account) { draft in
+                    if let target, target.accountId == account, target.draftId == draft.draftId,
+                       target.isRevisionCurrent { saved = draft }
+                }
+                if success {
                     BearyCaptureQueue.remove(item)
                     landed += 1
                 }
+            }
+            let version = BearyDraftStore.currentCommittedVersion()
+            let verified = saved.flatMap { draft in
+                target?.capturePrefill(saved: draft, rows: BearyDraftStore.completeExportDrafts(
+                    forAccount: account, requireOwnedFile: true))
             }
             drainLock.lock()
             draining = false
@@ -53,27 +64,17 @@ enum BearyCaptureDraft {
                     BearyBroadcast.post(
                         name: didDrainNotification, object: nil)
                 }
-                completion?(landed)
+                guard let verified, let target, target.isCurrent,
+                      version == BearyDraftStore.currentCommittedVersion() else { return }
+                prefill?(verified, target, version)
             }
-        }
-    }
-
-    /// 排空并回首件草稿供编辑器预填（分享／文字意图落点）。
-    /// 无件或首件落盘失败回 nil，失败件留队列下轮重试；
-    /// 已有编辑器在栈时调用方不打开，草稿留在草稿箱不丢。
-    static func drainPrefill(completion: @escaping (BearyDraft?) -> Void) {
-        let firstId = BearyCaptureQueue.pendingItems().first?.id
-        drain { _ in
-            guard let firstId = firstId else { completion(nil); return }
-            let draft = BearyDraftStore.loadAll(forAccount: accountId)
-                .first { $0.draftId == firstId }
-            completion(draft)
         }
     }
 
     // MARK: - 队列件落草稿
 
-    private static func land(_ item: BearyCaptureItem, accountId: Int) -> Bool {
+    private static func land(_ item: BearyCaptureItem, accountId: Int,
+                             onSaved: (BearyDraft) -> Void) -> Bool {
         // 幂等：同件重排（上轮建草稿成功、删件前被杀）不重复建。
         if BearyDraftStore.loadAll(forAccount: accountId)
             .contains(where: { $0.draftId == item.id }) {
@@ -97,7 +98,9 @@ enum BearyCaptureDraft {
         }
         let draft = makeDraft(id: item.id, text: text, images: images,
                               voice: nil, createdAtMs: item.createdAtMs)
-        return BearyDraftStore.save(draft, forAccount: accountId)
+        guard BearyDraftStore.save(draft, forAccount: accountId) else { return false }
+        onSaved(draft)
+        return true
     }
 
     private static func makeDraft(id: String, text: String?,

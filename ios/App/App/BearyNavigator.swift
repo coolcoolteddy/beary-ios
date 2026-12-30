@@ -36,6 +36,17 @@ struct BearyHandoffDraftTarget: Equatable {
             clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch)
     }
 
+    // Presentation only. Never use a matching row as a dequeue receipt.
+    func capturePrefill(saved: BearyDraft, rows: [BearyDraft]?) -> BearyDraft? {
+        guard isRevisionCurrent, saved.draftId == draftId, saved.clientReq == draftId,
+              let expected = saved.publicationFingerprint,
+              let matches = rows?.filter({ $0.draftId == draftId }), matches.count == 1,
+              let row = matches.first, row.clientReq == draftId, row.updatedAt == saved.updatedAt,
+              !row.deviceOnly, !row.sourcePublished, row.committedReceipt == nil,
+              row.publicationFingerprint == expected else { return nil }
+        return row
+    }
+
     var isRevisionCurrent: Bool {
         BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket)
             && SessionManager.shared.currentSessionGeneration == sessionGeneration
