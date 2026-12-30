@@ -142,6 +142,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyLocalNotifications.registerCategories()
         // 离线 outbox（审阅 #3）：冷启动起连接监控，离线→在线自动补发排队意图。
         BearyOfflineOutbox.start()
+        // Recovery is local, including when the user never starts a sync.
+        if let admission = BearyTombstonePropagation.CleanupAdmission.captureCurrent() {
+            let recoveryAccount = admission.account
+            BearyEntrySync.shared.runTrashDiskWrite(accountId: recoveryAccount) {
+                BearyTombstonePropagation.resumeTerminalPurges(accountId: recoveryAccount, admission: admission)
+            }
+        }
         // 主屏幕小组件：冷启动起订阅同步完成通知，快照写盘只走这三处刷新点
         // （另两处：回前台 sceneDidBecomeActive、/me 回包 onUserChanged）。
         BearyWidgetSnapshotWriter.startObserving()

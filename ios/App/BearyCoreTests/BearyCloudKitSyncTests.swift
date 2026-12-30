@@ -508,9 +508,15 @@ final class BearyCloudKitSyncTests: XCTestCase {
         BearyTombstoneStore.clearAll(accountId: accountId)
         defer { BearyTombstoneStore.clearAll(accountId: accountId) }
         let date = 1735689600000
-        let ordinary = BearySyncTestHelpers.makeEntry(id: "origin-plain", createdAtMs: date)
+        var ordinary = BearySyncTestHelpers.makeEntry(id: "origin-plain", createdAtMs: date)
+        ordinary.authorId = accountId
+        ordinary.isMine = true
         var pending = BearySyncTestHelpers.makeEntry(id: "origin-pending", createdAtMs: date)
+        pending.authorId = accountId
+        pending.isMine = true
         var device = BearySyncTestHelpers.makeEntry(id: "origin-device-only", createdAtMs: date)
+        device.authorId = accountId
+        device.isMine = true
         XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [
             "2025-01-01": [ordinary, pending, device]
         ]))
@@ -577,7 +583,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
             accountId: accountId, entry: restored, retentionDays: 30))
         let afterRestore = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: accountId))
         for item in afterRestore {
-            XCTAssertTrue(BearyTombstonePropagation.writePurge(accountId: accountId, item: item))
+            XCTAssertTrue(BearyTombstonePropagation.writePurge(accountId: accountId, admission: .fixture(accountId, check: { true }), item: item))
         }
         // Ambiguous historical local-only purge records retain their confidentiality.
         BearyTombstoneStore.record(.purge, entryId: "historical-local", accountId: accountId, localOnly: true)

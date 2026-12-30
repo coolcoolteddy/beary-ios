@@ -317,7 +317,10 @@ final class BearyLANConnection {
             if let pending {
                 pending.timeout.cancel()
                 if let errorCode = message.errorCode {
-                    pending.completion(.failure(BearyLANSync.apiError(for: errorCode)))
+                    // Keep unsupported-op distinct from a protocol mismatch on legacy peers.
+                    let failure: APIError = errorCode == "unknown-op"
+                        ? .http(400, "unknown-op") : BearyLANSync.apiError(for: errorCode)
+                    pending.completion(.failure(failure))
                 } else {
                     pending.completion(.success(message))
                 }

@@ -9,6 +9,9 @@ extension BearyEntrySync {
     /// 第四轮增量 01：分批持久化翻页——每页拉完即按日并入落盘，不攒全量
     /// 进内存，不设页数/篇数上限；满页但游标未前进即中止，防服务端循环。
     func fetchDiaryPage(run: DiarySyncRun) {
+        let session = SessionManager.shared.currentSessionGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         fetchDiaryPageEntries(run: run) { [weak self] result in
             guard let self = self else { return }
             self.queue.async {
@@ -22,6 +25,9 @@ extension BearyEntrySync {
                 // 替换的任务是空操作，对仍在途的旧任务清标志并发状态。
                 guard self.diaryRuns[run.accountId] === run,
                       self.diarySyncIdentity[run.accountId] == run.identity,
+                      session == SessionManager.shared.currentSessionGeneration,
+                      auth == SessionManager.shared.currentAuthEpoch,
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket),
                       self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                     BearyLog.debug(tag: "BearyEntrySync", message: "diary page reply discarded, stale run identity, abandoning sync")
                     self.abandonDiaryRun(run, failed: false)

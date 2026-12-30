@@ -972,10 +972,15 @@ final class BearyLANSyncTests: XCTestCase {
             }
         }
         var privateEntry = BearySyncTestHelpers.makeEntry(id: protectedId, createdAtMs: date)
+        privateEntry.authorId = testAccountId
+        privateEntry.isMine = true
         privateEntry.deviceOnly = true
         XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId,
                                                          grouped: ["2025-01-01": [privateEntry]]))
-        let item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: date)
+        var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: date)
+        item.entrySnapshot = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+        item.entrySnapshot?.authorId = testAccountId
+        item.entrySnapshot?.isMine = true
         let privateTrash = BearySyncTestHelpers.makeTrashItem(id: protectedId, deletedAtMs: date)
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item, privateTrash]))
         let trashURL = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
@@ -1065,7 +1070,7 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(id))
         XCTAssertEqual(try Data(contentsOf: file), media)
         XCTAssertEqual(defaults.string(forKey: attachmentKey), "corrupt attachment barrier")
-        XCTAssertFalse(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.contains(where: { $0.id == id }) ?? true)
+        XCTAssertTrue(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.contains(where: { $0.id == id }) ?? false)
         defaults.removeObject(forKey: attachmentKey)
         let attachmentBackup = BearyAuxStoreGuard.lastGoodKey(forKey: attachmentKey)
         let metaURL = dir.appendingPathComponent("meta.json")
@@ -1128,7 +1133,7 @@ final class BearyLANSyncTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: symlinkURL) }
         guard purge(symlinkId, label: "directory symlink cannot authorize deletion", success: false) else { return }
         XCTAssertTrue(FileManager.default.fileExists(atPath: metaURL.path))
-        guard purge(id, label: "absent owner retries cleanup", success: true),
+        guard purge(id, label: "retained owner retries cleanup", success: true),
               purge(id, label: "already purged idempotent", success: true) else { return }
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
         XCTAssertTrue(BearyDiaryAttachmentStore.completeExportTombstones()?.contains(where: {
@@ -1145,6 +1150,20 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
     func testReplicaWithdrawalRemovesOnlyReplicaAndNeverPublishesPurge() throws {
+        let previousUser = SessionManager.shared.currentUser
+        let previousEnabled = BearyLANSyncEnabled.isEnabled
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func user(_ id: Int) throws -> MeUser {
+            try XCTUnwrap(decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8)).user)
+        }
+        let fixtureUser = try user(testAccountId)
+        SessionManager.shared.currentUser = fixtureUser
+        BearyLANSyncEnabled.setEnabled(true)
+        defer {
+            SessionManager.shared.currentUser = previousUser
+            BearyLANSyncEnabled.setEnabled(previousEnabled)
+        }
         // This is a disk-transaction test, not a 3-second latency test. Other
         // LAN integration tests use 30 seconds on shared CI runners. Fence the
         // real serial queue before creating fixtures (the local bucket is
@@ -1166,14 +1185,20 @@ final class BearyLANSyncTests: XCTestCase {
         let id = "replica-\(UUID().uuidString)"
         let otherId = "retained-\(UUID().uuidString)"
         let dayMs = 1735660800000
-        let entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: dayMs)
+        var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: dayMs)
+        entry.authorId = testAccountId
+        entry.isMine = true
         var privateEntry = BearySyncTestHelpers.makeEntry(id: otherId, createdAtMs: dayMs)
+        privateEntry.authorId = testAccountId
+        privateEntry.isMine = true
         privateEntry.deviceOnly = true
         XCTAssertTrue(BearyEntrySyncStore.saveDay(
             accountId: testAccountId, dayKey: "2025-01-01", entries: [entry, privateEntry]))
+        var replica = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: dayMs)
+        replica.entrySnapshot = entry
         XCTAssertTrue(BearyTrashSyncStore.saveAll(
             accountId: testAccountId, items: [
-                BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: dayMs)
+                replica
             ]))
         let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: testAccountId))
         let retainedDir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: otherId, accountId: testAccountId))

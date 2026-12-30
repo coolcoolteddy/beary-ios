@@ -38,6 +38,12 @@ extension BearyEntrySync {
     /// settingsAccountId 为 nil 时不踢设置腿（身份未确认不拿游客桶
     /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
     func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?) {
+        // Local recovery must also run offline, before network policy exits.
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(userId)
+        runTrashDiskWrite(accountId: userId) {
+            guard Self.accountMatchesCurrentUser(userId) else { return }
+            BearyTombstonePropagation.resumeTerminalPurges(accountId: userId, admission: admission)
+        }
         // 仅 WiFi：自动轮次整轮不跑（手动 force 不拦）；被拦也要
         // 广播一次，待同步靠状态广播刷同步条。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {

@@ -383,12 +383,30 @@ extension BearyDetailViewController {
         }
         let accountId = BearyDraftStore.currentAccountId
         guard let entryId = entry.id, !entryId.isEmpty else {
+            if DiaryStamp.enabled { stampBoard.reset() }
             detailAttachments = []
             detailAttachmentsStack.isHidden = true
             bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
             return
         }
-        detailAttachments = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId).filter { item in
+        let all = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId)
+        if DiaryStamp.enabled {
+            let identity = BearyDiaryLock.MutationIdentity()
+            let proof = BearyEntrySyncStore.RowSnapshot.capture()
+            stampBoard.detailAdmission = { [weak self] in
+                guard let self, !self.bodyStack.isHidden, self.entry.id == entryId,
+                      !self.entry.isPlaceholder, identity?.active == true, proof?.current() == true else { return false }
+                if self.entry.isArchived { return self.responseVaultAccess?.permits(self.entry) == true }
+                return !self.entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: self.entry)
+            }
+            stampBoard.detailRefresh = { [weak self] in self?.renderAttachments() }
+            if stampBoard.detailAdmission?() == true {
+                stampBoard.sync(all,in: bodyLabel,entry: entryId,account: accountId)
+                if all.contains(where: { $0.diaryStamp != nil }) { bodyLabel.isHidden = false }
+            } else { stampBoard.reset() }
+        }
+        detailAttachments = all.filter { item in
+            if DiaryStamp.enabled && item.diaryStamp != nil && stampBoard.displays(item) { return false }
             guard let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) else { return false }
             return FileManager.default.fileExists(atPath: url.path)
         }
@@ -495,12 +513,9 @@ extension BearyDetailViewController {
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self else { return }
-                    var remaining = self.detailAttachments
-                    remaining.remove(at: index)
-                    BearyDiaryAttachmentStore.saveEntryAttachments(remaining, entryId: entryId, accountId: accountId)
-                    if let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
-                        try? FileManager.default.removeItem(at: url)
-                    }
+                    guard self.entry.id == entryId, BearyDraftStore.currentAccountId == accountId,
+                          !self.bodyStack.isHidden else { return }
+                    BearyDiaryAttachmentStore.removeDisplayedAttachment(item,entryId: entryId,accountId: accountId)
                     self.renderAttachments()
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),

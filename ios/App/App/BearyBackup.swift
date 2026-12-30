@@ -426,6 +426,19 @@ enum BearyBackup {
             for entryId in entryIds {
                 guard let items = BearyDiaryAttachmentStore.completeExportAttachments(
                     entryId: entryId, accountId: accountId) else { return false }
+                if DiaryStamp.enabled {
+                    guard let members = BearyDiaryAttachmentStore.shelfItems(entryId,accountId) else { return false }
+                    for item in members {
+                        guard let source = BearyDiaryAttachmentStore.shelfURL(item,entry: entryId,account: accountId),
+                              BearyDiaryAttachmentStore.fileHash(at: source) == item.contentHash else {
+                            missingMedia += 1
+                            continue
+                        }
+                        let path = nextPath(prefix: "attachments")
+                        payload.attachments.append(AttachmentRef(entryId: entryId,item: item,path: path))
+                        stagedFiles.append((name: path,source: source))
+                    }
+                }
                 for item in items {
                     guard let source = BearyDiaryAttachmentStore.entryFileURL(
                         for: item, entryId: entryId, accountId: accountId),
@@ -1169,6 +1182,14 @@ enum BearyBackup {
         for ref in payload.attachments where restoredEntryIds.contains(ref.entryId)
             || existingById[ref.entryId] != nil
             || trashEntryIds.contains(ref.entryId) {
+            if ref.item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) {
+                guard shouldContinue() else { report.cancelled = true; return (report, []) }
+                guard let source = package.filesOnDisk[ref.path],
+                      BearyDiaryAttachmentStore.restoreShelf(ref.item,from: source,entry: ref.entryId,account: accountId)
+                else { report.missingMedia += 1; continue }
+                report.attachments += 1
+                continue
+            }
             guard let source = package.filesOnDisk[ref.path],
                   let dir = BearyDiaryAttachmentStore.entryDirectory(
                     entryId: ref.entryId, accountId: accountId),
@@ -1181,10 +1202,10 @@ enum BearyBackup {
             do {
                 try FileManager.default.createDirectory(
                     at: dir, withIntermediateDirectories: true)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.copyItem(at: source, to: dest)
+                let staged = dir.appendingPathComponent(".restore-" + UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: staged) }
+                try FileManager.default.copyItem(at: source,to: staged)
+                try BearyDiaryAttachmentStore.installRestoredAttachment(staged,to: dest,entry: ref.entryId,account: accountId)
                 // N120：size 按拷贝后实测重写，不信任包内值。
                 var item = ref.item
                 if let measured = (try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber {
@@ -1217,8 +1238,10 @@ enum BearyBackup {
             attachmentsByEntry.values.flatMap { $0.map { $0.id } })
         for tombstone in payload.attachmentTombstones
         where !restoredAttachmentIds.contains(tombstone.item.id) {
-            BearyDiaryAttachmentStore.recordAttachmentTombstone(
-                tombstone.item, entryId: tombstone.entryId)
+            if !BearyDiaryAttachmentStore.restoreAttachmentTombstone(
+                tombstone.item,entry: tombstone.entryId,account: accountId) {
+                report.missingMedia += 1
+            }
         }
 
         // Published voice bytes are bound only by prepareBackupVoice's

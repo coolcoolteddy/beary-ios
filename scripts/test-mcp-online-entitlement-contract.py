@@ -228,9 +228,12 @@ class Contract(unittest.TestCase):
 
     def test_transient_loss_cannot_revive_original_work(self):
         credential=SESSION.split('private var confirmedMeCredential:',1)[1].split('private var restoredLocalProfileBinding:',1)[0]
-        self.assertIn('willSet {',credential)
-        self.assertIn('if newValue != confirmedMeCredential',credential)
-        self.assertIn('currentUserLock.withLock { mcpRevision = UUID() }',credential)
+        self.ordered(credential,'get { currentUserLock.withLock { storedMeCredential } }',
+            'set {','currentUserLock.withLock {',
+            'if storedMeCredential != newValue { mcpRevision = UUID() }',
+            'storedMeCredential = newValue')
+        self.ordered(SESSION,'case .network:', 'currentUserLock.withLock {',
+            '_authUnknown = true','mcpRevision = UUID()', 'offlineCleanupRevision = eligible ? mcpRevision : nil')
         for flag,denied in [('authUnknown','newValue'),('identityResolved','!newValue'),('cloudSessionExpired','newValue')]:
             prop=SESSION.split('private(set) var '+flag+': Bool {',1)[1].split('\n    }',1)[0]
             self.assertEqual(prop.count('currentUserLock.withLock'),2)
@@ -516,9 +519,10 @@ class Contract(unittest.TestCase):
         self.ordered(ENTRY,'private static func publishTrashFileAtomically(',
             'guard let published = loadAllFile(url: url),',
             'published.map({ $0.id }) == items.map({ $0.id }) else { return false }',
-            'static func removeItem(accountId: Int, entryId: String, didWrite:',
+            'static func removeItem(accountId: Int, entryId: String, purgePeer: Bool? = nil, authorized: () -> Bool = { false }, didWrite:',
+            'guard var items = rawPurgeItems(accountId: accountId)', 'guard authorized(), items.allSatisfy(',
             'guard items.count != beforeCount else { return true }',
-            'guard publishTrashFileAtomically(accountId: accountId, items: items) else { return false }\n        didWrite()',
+            'guard publishTrashFileAtomically(accountId: accountId, items: items, authorized: { purgePeer == nil || authorized() }) else { return false }\n        didWrite()',
             'static func prependDeleted(', 'items.insert(item, at: 0)',
             'return publishTrashFileAtomically(accountId: accountId, items: items)')
 

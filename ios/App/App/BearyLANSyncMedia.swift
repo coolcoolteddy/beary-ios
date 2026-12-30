@@ -17,6 +17,7 @@ extension BearyLANSync {
     /// semaphore is safe). Mirrors BearyVideoChunkedUpload.upload's flow.
     func runMediaSession(
         submission: BearyLANMessage.Submission? = nil,
+        expectedConnection: BearyLANConnection? = nil,
         totalSize: Int, mimeType: String, width: Int, height: Int,
         fingerprint: String?, previewData: Data?,
         profileAssetHash: String? = nil,
@@ -29,7 +30,7 @@ extension BearyLANSync {
     ) {
         uploadQueue.async { [weak self] in
             guard let self else { return }
-            guard let connection = self.liveConnection() else {
+            guard let connection = self.liveConnection(), expectedConnection == nil || expectedConnection === connection else {
                 completion(.failure(.network(URLError(.notConnectedToInternet))))
                 return
             }
@@ -60,7 +61,7 @@ extension BearyLANSync {
             case .failure(let error):
                 if case .http(404, _) = error {
                     // Unknown session (peer restarted): start over fresh.
-                    self.runMediaSession(submission: submission,
+                    self.runMediaSession(submission: submission, expectedConnection: expectedConnection,
                         totalSize: totalSize, mimeType: mimeType, width: width, height: height,
                         fingerprint: fingerprint, previewData: previewData,
                         profileAssetHash: profileAssetHash, readChunk: readChunk,

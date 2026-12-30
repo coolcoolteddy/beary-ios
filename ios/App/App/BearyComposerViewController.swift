@@ -1520,6 +1520,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let fileToolButton = UIButton(type: .system)
     /// 文件附件列（内存态；草稿期随 BearyDraft.attachments 落盘，发布后随
     /// 日记 sidecar meta.json 走；编辑态原列见 originalAttachments）。
+    let stampBoard = StampBoard()
     var attachmentItems: [BearyDiaryAttachment] = []
     /// 编辑态保存前的附件原列（setupEditContent 首次回填时拍下；保存成功
     /// 后按终态与原列比对提交，见 commitEditAttachments）。
@@ -1890,6 +1891,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if DiaryStamp.enabled { stampBoard.layout() }
         if weatherIntro.scene != nil {
             if let scope = weatherIntroContext?.scope, weatherAllowed(in: scope) {
                 checkWeatherViewport()
@@ -1992,6 +1994,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if DiaryStamp.enabled, isBeingDismissed || isMovingFromParent { stampBoard.reset() }
         // A fullscreen player itself hides the composer. When its actual
         // presentation or owner disappears, revoke saved playback instead of
         // letting the retained AVPlayer outlive the editing context.
@@ -2324,6 +2327,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if DiaryStamp.enabled { stampBoard.refresh(self) }
         if !editDocumentClearIsCurrent {
             retireClearedEditDocument()
             return

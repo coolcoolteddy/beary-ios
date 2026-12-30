@@ -501,6 +501,14 @@ extension BearyLANSync {
                 }
             }
         case Self.opSyncAttachments:
+            let format = payload["shelfFormat"] as? String ?? ""
+            let sameAccount = payload["shelfAccount"] as? Int == accountId
+            let capable = sameAccount && DiaryStamp.enabled && format == BearyDiaryAttachmentStore.shelfFormat
+            if sameAccount, DiaryStamp.enabled, format.isEmpty, payload["shelfProbe"] as? Bool == true,
+               payload["phase"] as? String == "negotiate" {
+                reply(to: message,payload: ["shelfFormat": BearyDiaryAttachmentStore.shelfFormat,"shelfAccount": accountId],errorCode: nil,on: connection)
+                return
+            }
             guard let dicts = payload["attachments"] as? [[String: Any]],
                   let list = BearyLANJSON.decode(
                     BearyAttachmentSyncList.self,
@@ -510,8 +518,13 @@ extension BearyLANSync {
             }
             let phase = payload["phase"] as? String ?? "commit"
             let present = payload["presentHashes"] as? [String] ?? []
+            guard ["negotiate","commit"].contains(phase), format.isEmpty || capable,
+                  BearyDiaryAttachmentStore.transportRows(list.attachments,format: format) == list.attachments else {
+                reply(to: message,payload: nil,errorCode: "failed",on: connection)
+                return
+            }
             peerServer.serveSyncAttachments(
-                list.attachments, phase: phase, presentHashes: present
+                list.attachments, phase: capable ? phase + ".shelf1" : phase, presentHashes: present
             ) { [weak self] result in
                 guard let self else { return }
                 switch result {
@@ -521,7 +534,7 @@ extension BearyLANSync {
                         return
                     }
                     self.reply(to: message, payload: [
-                        "attachments": dicts,
+                        "attachments": dicts, "shelfFormat": format,
                         "wantHashes": outcome.wantHashes,
                         "offerHashes": outcome.offerHashes,
                     ], errorCode: nil, on: connection)
@@ -549,7 +562,9 @@ extension BearyLANSync {
             let record = BearyPerf.measure(BearyPerf.Name.syncLanFetchAttachmentLookup) {
                 BearyDiaryAttachmentStore.syncRecords(
                     accountId: accountId, excludedEntryIds: proof.excluded)
-                    .first { proof.permits(.attachment, $0.entryId) && $0.deleted == 0 && $0.contentHash == hash }
+                    .first { proof.permits(.attachment, $0.entryId) && $0.deleted == 0 && $0.contentHash == hash &&
+                        (!$0.attachmentId.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) ||
+                         (DiaryStamp.enabled && payload["shelfAccount"] as? Int == accountId && payload["shelfFormat"] as? String == BearyDiaryAttachmentStore.shelfFormat)) }
             }
             guard let record,
                   let fileURL = BearyDiaryAttachmentStore
@@ -686,10 +701,10 @@ extension BearyLANSync {
     }
 
     func sendRequest(
-        op: String, submission: BearyLANMessage.Submission? = nil, payload: [String: Any],
+        op: String, submission: BearyLANMessage.Submission? = nil, expectedConnection: BearyLANConnection? = nil, payload: [String: Any],
         completion: @escaping (Result<BearyLANMessage, APIError>) -> Void
     ) {
-        guard let connection = liveConnection() else {
+        guard let connection = liveConnection(), expectedConnection == nil || expectedConnection === connection else {
             completion(.failure(.network(URLError(.notConnectedToInternet))))
             return
         }

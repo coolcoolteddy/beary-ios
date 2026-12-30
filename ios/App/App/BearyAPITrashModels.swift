@@ -52,6 +52,8 @@ struct TrashItem: Codable {
     /// 同步腿走（iCloud payload／LAN 下发，纯本地标记先剥）；
     /// 只留本机条目整条不进同步腿，快照不出境。
     var entrySnapshot: Entry? = nil
+    // Local merge hint only. Never decoded from the peer or persisted.
+    var projectedLegacySnapshot = false
 
     /// 与 Entry 同名谓词（收口 2026-12-20）：暗格判定同 Entry.isArchived
     /// （存储字段仍叫 isVaulted，编码键不变，只补同名读法）。

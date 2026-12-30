@@ -2371,8 +2371,372 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual((defaults.object(forKey: key) as? [String: String])?["ref"], "purge|1234|old-device")
     }
 
+    #if DEBUG
+    func testInterruptedPurgeResumesAfterOrdinaryDirectoryAndTrashDisappear() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let fm = FileManager.default
+        let account = testAccountId
+        var item = BearySyncTestHelpers.makeTrashItem(id: UUID().uuidString, deletedAtMs: 1735689600000)
+        item.entrySnapshot = purgeEntry(item.id)
+        let ordinary = try XCTUnwrap(Store.entryDirectory(entryId: item.id, accountId: account))
+        let root = try XCTUnwrap(Store.shelfRoot(account))
+        let target = root.appendingPathComponent(item.id)
+        let other = root.appendingPathComponent(UUID().uuidString)
+        let bytes = Data("synthetic PDF".utf8)
+        let filename = BearyCrypto.sha256Hex(bytes) + ".pdf"
+        let faults = Thread.current.threadDictionary
+        defer {
+            faults.removeObject(forKey: "BearyPurgeFailurePath")
+            for url in [ordinary,target,other] { try? fm.removeItem(at: url) }
+        }
+        for url in [ordinary,target,other] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        for url in [target,other] { try bytes.write(to: url.appendingPathComponent(filename)) }
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        faults["BearyPurgeFailurePath"] = target.path
+        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: account, admission: .fixture(account, check: { true }), item: item))
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: account).contains(item.id))
+        XCTAssertFalse(fm.fileExists(atPath: ordinary.path))
+        XCTAssertTrue(fm.fileExists(atPath: target.path))
+        XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId: account)?.map { $0.id }, [item.id])
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertTrue(BearyTrashSyncStore.removeItem(accountId: account, entryId: item.id))
+        faults.removeObject(forKey: "BearyPurgeFailurePath")
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+        let late = BearyAttachmentSyncRecord(attachmentId: UUID().uuidString, entryId: item.id,
+            contentHash: BearyCrypto.sha256Hex(bytes), fileName: "fixture.pdf", storedName: UUID().uuidString + ".pdf",
+            size: Int64(bytes.count), mimeType: "application/pdf", updatedAt: 1, deleted: 0)
+        XCTAssertFalse(Store.installAttachmentBytes(bytes, record: late, accountId: account))
+        XCTAssertFalse(fm.fileExists(atPath: ordinary.path))
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertEqual(try Data(contentsOf: other.appendingPathComponent(filename)), bytes)
+        faults["BearyPurgeFailurePath"] = other.path
+        XCTAssertFalse(Store.revokeEntryAttachmentReplica(entryId: other.lastPathComponent, accountId: account))
+        faults.removeObject(forKey: "BearyPurgeFailurePath")
+        XCTAssertTrue(Store.revokeEntryAttachmentReplica(entryId: other.lastPathComponent, accountId: account))
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(other.lastPathComponent))
+    }
+    #endif
+
+    func testTerminalReplayKeepsAttachmentWhenDayCannotProveAbsence() throws {
+        let account = testAccountId
+        var item = BearySyncTestHelpers.makeTrashItem(id: UUID().uuidString, deletedAtMs: 1735689600000)
+        item.entrySnapshot = purgeEntry(item.id)
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: item.id, accountId: account))
+        let day = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: "2025-01-01"))
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let bytes = Data("synthetic".utf8)
+        let media = dir.appendingPathComponent("fixture.pdf")
+        try bytes.write(to: media)
+        try fm.createDirectory(at: day.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("[42]".utf8).write(to: day)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: account, admission: .fixture(account, check: { true }), item: item))
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(item.id))
+        XCTAssertTrue(BearyTrashSyncStore.registerTerminalPurge(accountId: account, expected: item, authorized: { true }))
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertEqual(try Data(contentsOf: media), bytes)
+        try Data("[]".utf8).write(to: day)
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertFalse(fm.fileExists(atPath: media.path))
+    }
+
+    func testPrivateCKAdmissionKeepsCleanupThroughPaginationAndRefresh() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        var source = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689600000)
+        source.entrySnapshot = purgeEntry(id)
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(forTrash: source))
+        let wire = try XCTUnwrap(BearyCloudKitRecord.trashItem(from: record, verifyingIdentity: true))
+        XCTAssertNil(wire.entrySnapshot?.authorId)
+        let item = try BearyEntrySyncStore.admittedTrash(wire, account: account)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        let raw = try XCTUnwrap(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.first)
+        XCTAssertEqual(raw.entrySnapshot?.authorId, account)
+        XCTAssertTrue(BearyTrashSyncStore.registerTerminalPurge(accountId: account, expected: raw, authorized: { true }))
+        XCTAssertTrue(BearyTrashSyncStore.mergeTrashPage(accountId: account, items: [item]))
+        XCTAssertTrue(BearyTrashSyncStore.finalizeTrash(accountId: account, seenIds: []))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertEqual(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.count, 0)
+        XCTAssertFalse(BearyTombstonePropagation.writeRestore(accountId: account, entry: purgeEntry(id)))
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account + 1)?.contains(id), false)
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account)?.contains(id), true)
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account)?.contains(id), false)
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+    }
+
+    func testSignedPendingCleanupRequiresCurrentRestoredOwnerAfterRefresh() throws {
+        typealias Admission = BearyTombstonePropagation.CleanupAdmission
+        let account = testAccountId
+        let session = SessionManager.shared
+        let old = (session.currentUser, session.identityResolved, session.cleanupProof)
+        defer {
+            session.currentUser = old.0
+            session.identityResolved = old.1
+            session.cleanupProof = old.2
+        }
+        let profile = Data("{\"user\":{\"id\":\(account)}}".utf8)
+        session.currentUser = try XCTUnwrap(JSONDecoder().decode(MeResponse.self, from: profile).user)
+        session.identityResolved = false
+        let binding = SessionManager.CleanupProof(account: account, installed: "mock", restored: (account, "mock"))
+        session.cleanupProof = binding
+        let id = UUID().uuidString
+        var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689600000)
+        item.entrySnapshot = purgeEntry(id)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        let request = try XCTUnwrap(Admission.capture(account))
+        XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed([], accountId: account,
+            admission: request, current: { true }))
+        XCTAssertTrue(BearyTrashSyncStore.registerTerminalPurge(accountId: account, expected: item,
+            authorized: { request.valid(account) }))
+        session.cleanupProof = nil
+        XCTAssertTrue(BearyTrashSyncStore.finalizeTrash(accountId: account, seenIds: []))
+        session.cleanupProof = binding
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: request))
+        XCTAssertTrue(BearyTombstoneStore.pendingCleanup(account)?.contains(id) == true)
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: Admission.capture(account)))
+        XCTAssertTrue(BearyTombstoneStore.pendingCleanup(account)?.contains(id) == false)
+    }
+
+    func testCleanupDoesNotRepairEvidenceOrReuseRetiredAdmission() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689600000)
+        item.entrySnapshot = purgeEntry(id)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertTrue(BearyTrashSyncStore.registerTerminalPurge(accountId: account, expected: item, authorized: { true }))
+        let defaults = UserDefaults.standard
+        let proof = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasSuffix(".cleanup.v1") && defaults.dictionary(forKey: $0)?[id] != nil
+        })
+        let key = String(proof.dropLast(".cleanup.v1".count))
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let original = try XCTUnwrap(defaults.dictionary(forKey: key))
+        defer { defaults.set(original, forKey: key); defaults.set(original, forKey: backup) }
+        defaults.set("damaged", forKey: key)
+        XCTAssertNil(BearyTombstoneStore.pendingCleanup(account))
+        XCTAssertEqual(defaults.string(forKey: key), "damaged")
+        defaults.set(original, forKey: key)
+        defaults.removeObject(forKey: backup)
+        XCTAssertNil(BearyTombstoneStore.pendingCleanup(account))
+        XCTAssertNil(defaults.object(forKey: backup))
+        defaults.set(original, forKey: backup)
+        var checks = 0
+        XCTAssertFalse(BearyTrashSyncStore.removeItem(accountId: account, entryId: id, purgePeer: false, authorized: {
+            checks += 1
+            return checks == 1
+        }))
+        XCTAssertGreaterThan(checks, 1)
+        XCTAssertTrue(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.contains { $0.id == id } == true)
+        XCTAssertFalse(BearyTombstoneStore.acknowledgeCleanup(id, account: account, authorized: { false }))
+        var revision = 1
+        let request = BearyTombstonePropagation.CleanupAdmission.fixture(account, check: { revision == 1 })
+        revision = 3
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: request))
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: nil))
+        XCTAssertTrue(BearyTombstoneStore.pendingCleanup(account)?.contains(id) == true)
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+    }
+
+    func testCleanupWithoutAuthenticReceiptCannotDeleteOrphanAfterRefresh() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689600000)
+        item.entrySnapshot = purgeEntry(id)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertTrue(BearyTrashSyncStore.registerTerminalPurge(accountId: account, expected: item, authorized: { true }))
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: account))
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        XCTAssertTrue(BearyTrashSyncStore.finalizeTrash(accountId: account, seenIds: []))
+        let defaults = UserDefaults.standard
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasSuffix(".cleanup.v1") && defaults.dictionary(forKey: $0)?[id] != nil
+        })
+        let original = try XCTUnwrap(defaults.dictionary(forKey: key))
+        defaults.set([id: Data(repeating: 0, count: 32)], forKey: key)
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertTrue(fm.fileExists(atPath: dir.path))
+        defaults.set(original, forKey: key)
+        XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertFalse(fm.fileExists(atPath: dir.path))
+    }
+
+    func testPairedLegacyTrashAndDiaryAdmissionRejectsConflictingOwner() throws {
+        let id = UUID().uuidString
+        let account = testAccountId
+        var source = purgeEntry(id)
+        let ck = try XCTUnwrap(BearyCloudKitRecord.record(for: source))
+        let wire = try XCTUnwrap(BearyCloudKitRecord.entry(from: ck))
+        XCTAssertNil(wire.authorId)
+        let bound = try BearyEntrySyncStore.admittedReplica(wire, account: account)
+        XCTAssertTrue(BearyEntrySyncStore.ownsPurgeRow(bound, id: id, account: account))
+        var legacy = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689600000)
+        legacy.createdAt = 1735689500000
+        let encoded = try BearyJSON.encoder.encode(legacy)
+        let old = try BearyJSON.decoder.decode(TrashItem.self, from: encoded)
+        let item = try BearyEntrySyncStore.admittedTrash(old, account: account)
+        XCTAssertTrue(BearyTrashSyncStore.ownsPurgeItem(item, account: account, peer: true))
+        source.authorId = account + 1
+        XCTAssertThrowsError(try BearyEntrySyncStore.admittedReplica(source, account: account))
+        var conflict = legacy
+        conflict.entrySnapshot = source
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [conflict]))
+        XCTAssertFalse(BearyTrashSyncStore.mergeTrashPage(accountId: account, items: [item]))
+        XCTAssertFalse(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertEqual(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.first?.entrySnapshot?.authorId, account + 1)
+    }
+
+    private func purgeEntry(_ id: String) -> Entry {
+        var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
+        entry.authorId = testAccountId
+        entry.isMine = true
+        return entry
+    }
+
+    func testForeignShelfAndOrphanCannotAuthorizeSharedPurge() throws {
+        let id = UUID().uuidString
+        let account = testAccountId
+        let other = try XCTUnwrap(BearyDiaryAttachmentStore.shelfRoot(account + 1)).appendingPathComponent(id)
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: account))
+        let fm = FileManager.default
+        let bytes = Data("fixture".utf8)
+        let remote = [BearyPurgeSyncRecord(entryId: id, purgedAt: 1735689600001, deviceId: "fixture")]
+        for target in [other, dir] {
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: target) }
+            let file = target.appendingPathComponent(UUID().uuidString + ".pdf")
+            try bytes.write(to: file)
+            XCTAssertEqual(BearyTombstonePropagation.applyRemotePurgesConfirmed(
+                remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true }), [])
+            XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+        }
+    }
+
+    func testPeerPurgeUsesRawOwnerBeforeBarrierAndAgainAtWrite() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: "2025-01-01"))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let remote = [BearyPurgeSyncRecord(entryId: id, purgedAt: 1735689600001, deviceId: "fixture")]
+        func apply() -> Set<String>? {
+            BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true })
+        }
+        let cases: [(Int?, Bool?)] = [(account + 1, true), (-1, true), (nil, true), (account, false), (account, nil)]
+        let mine = try BearyJSON.encoder.encode([purgeEntry(id)])
+        try mine.write(to: url)
+        let stale = try XCTUnwrap(BearyEntrySyncStore.strictPurgeOwners(accountId: account, matching: [id]))
+        XCTAssertFalse(stale.removeSyncable([id], current: { false }))
+        for (author, owns) in cases {
+            var row = purgeEntry(id)
+            row.authorId = author
+            row.isMine = owns
+            let bytes = try BearyJSON.encoder.encode([row])
+            try bytes.write(to: url)
+            XCTAssertFalse(stale.removeSyncable([id], current: { true }))
+            let raw = try XCTUnwrap(BearyEntrySyncStore.strictPurgeOwners(accountId: account, matching: [id]))
+            XCTAssertFalse(raw.removeSyncable([id], current: { true }))
+            XCTAssertEqual(apply(), [])
+            XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+        try mine.write(to: url)
+        var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689600000)
+        var foreign = purgeEntry(id)
+        foreign.authorId = account + 1
+        let snapshots: [Entry?] = [nil, foreign, purgeEntry(UUID().uuidString)]
+        for snapshot in snapshots {
+            item.entrySnapshot = snapshot
+            XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+            XCTAssertEqual(apply(), [])
+            XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+            XCTAssertEqual(try Data(contentsOf: url), mine)
+            XCTAssertEqual(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.first?.id, id)
+        }
+        item.entrySnapshot = purgeEntry(id)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { false }))
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+        XCTAssertEqual(apply(), [id])
+        XCTAssertTrue(BearyEntrySyncStore.strictPurgeOwners(accountId: account, matching: [id])?.rows.isEmpty == true)
+        XCTAssertTrue(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.isEmpty == true)
+    }
+
+    func testStrictPurgeRejectsMixedDayAndRecoveryCopyBeforeTombstone() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        let other = UUID().uuidString
+        let key = "2025-01-01"
+        let rows = [id, other].map { purgeEntry($0) }
+        let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: key))
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: account))
+        let staging = try XCTUnwrap(BearyEntrySyncStore.stagingDir(accountId: account))
+        let remote = [BearyPurgeSyncRecord(entryId: id, purgedAt: 1735689600001, deviceId: "fixture")]
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let valid = try BearyJSON.encoder.encode(rows)
+        var mixed = Data(valid.dropLast())
+        mixed.append(Data(",42]".utf8))
+        try mixed.write(to: url)
+        XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true }))
+        XCTAssertEqual(try Data(contentsOf: url), mixed)
+        try valid.write(to: url)
+        for dir in [backup, staging] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let copy = dir.appendingPathComponent(url.lastPathComponent)
+            try valid.write(to: copy)
+            XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true }))
+            try fm.removeItem(at: copy)
+        }
+        let invalid = url.deletingLastPathComponent().appendingPathComponent("2025-01-02.json")
+        try fm.createDirectory(at: invalid, withIntermediateDirectories: true)
+        XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true }))
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+        try fm.removeItem(at: invalid)
+        XCTAssertNotNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true }))
+        let remaining = try XCTUnwrap(BearyEntrySyncStore.strictReceiptEntries(accountId: account, matching: [id, other]))
+        XCTAssertEqual(remaining.compactMap { $0.id }, [other])
+    }
+
+    func testLibraryCloudKitNamespacePreservesLegacyPDFAndRejectsAlias() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        typealias Mapping = BearyCloudKitRecord
+        let entry = UUID().uuidString
+        let account = testAccountId
+        let hash = BearyCrypto.sha256Hex(Data("test".utf8))
+        let id = Store.shelfID(entry, account, hash)
+        let row = BearyAttachmentSyncRecord(attachmentId: id, entryId: entry, contentHash: hash,
+            fileName: DiaryStamp(x: 0.3,y: 0.4,width: 0.32,angle: 0,z: 1).name,
+            storedName: "stlib1.\(account).1.pdf", size: 4, mimeType: "application/pdf", updatedAt: 7, deleted: 0)
+        XCTAssertEqual(Mapping.attachmentRecordName(attachmentId: entry), "attach-" + entry)
+        XCTAssertFalse(Mapping.acceptsLibraryRow(row, account: account + 1))
+        guard DiaryStamp.enabled else {
+            XCTAssertNil(Mapping.record(forAttachment: row))
+            return
+        }
+        let record = try XCTUnwrap(Mapping.record(forAttachment: row))
+        XCTAssertEqual(record.recordID.recordName, "library-v1-" + id)
+        XCTAssertEqual(Mapping.attachment(from: record), row)
+        let alias = CKRecord(recordType: record.recordType, recordID: CKRecord.ID(recordName: "attach-" + id))
+        Mapping.update(alias, withAttachment: row)
+        XCTAssertThrowsError(try Mapping.scopedAttachment(alias, account: account + 1))
+        let pdf = BearyAttachmentSyncRecord(attachmentId: UUID().uuidString, entryId: entry, contentHash: hash,
+            fileName: "fixture.pdf", storedName: UUID().uuidString + ".pdf", size: 4,
+            mimeType: "application/pdf", updatedAt: 7, deleted: 0)
+        let batch = [record, try XCTUnwrap(Mapping.record(forAttachment: pdf))]
+        XCTAssertEqual(try batch.compactMap { try Mapping.scopedAttachment($0, account: account + 1) }, [pdf])
+        XCTAssertEqual(try batch.compactMap { try Mapping.scopedAttachment($0, account: account) }, [row, pdf])
+        XCTAssertNil(Mapping.attachment(from: alias))
+    }
+
     func testExpiryWithCorruptTombstoneKeepsTrashAndMedia() throws {
-        let item = BearySyncTestHelpers.makeTrashItem(id: "purge-fixture", deletedAtMs: 1735689600000)
+        var item = BearySyncTestHelpers.makeTrashItem(id: "purge-fixture", deletedAtMs: 1735689600000)
+        item.entrySnapshot = purgeEntry(item.id)
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item]))
         let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: item.id, accountId: testAccountId))
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -2383,6 +2747,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let key = "beary.tombstone.pending.-1"
         UserDefaults.standard.set("unreadable table", forKey: key)
         let result = try XCTUnwrap(BearyTombstonePropagation.purgeExpiredTrash(
+            admission: .fixture(testAccountId, check: { true }),
             accountId: testAccountId, retentionDays: 30, deviceOnlyOnly: false,
             nowMs: 1735689600000 + 31 * 24 * 3600 * 1000))
         XCTAssertTrue(result.purged.isEmpty)
@@ -2394,7 +2759,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
     func testTrashRemovalDistinguishesMissingAndCorruptPrimary() throws {
         XCTAssertTrue(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: "ref"))
         let item = BearySyncTestHelpers.makeTrashItem(id: "ref", deletedAtMs: 1735689600000)
-        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: testAccountId, item: item))
+        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: testAccountId, admission: .fixture(testAccountId, check: { true }), item: item))
         XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).isEmpty)
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item]))
         let url = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
@@ -2405,7 +2770,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let damaged = Data("bad trash".utf8)
         try damaged.writeAtomically(to: url)
         XCTAssertFalse(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: item.id))
-        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: testAccountId, item: item))
+        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: testAccountId, admission: .fixture(testAccountId, check: { true }), item: item))
         XCTAssertEqual(try Data(contentsOf: url), damaged)
         XCTAssertEqual(try Data(contentsOf: backup), old)
         XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).isEmpty)

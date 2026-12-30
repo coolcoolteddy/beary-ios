@@ -115,6 +115,7 @@ extension BearyTrashViewController {
         let bucketUid: Int? = SessionManager.shared.currentUser?.id
             ?? SessionManager.localAccountId
         if let uid = bucketUid {
+            let admission = BearyTombstonePropagation.CleanupAdmission.capture(uid)
             let isGuestBucket = SessionManager.shared.currentUser == nil
             // 本地过期清理（阶段3对表第7项）：加载本地桶时按门控保留
             // 天数（免费 30／Plus 90／已登录 Plus 态未知 fail-safe 90，
@@ -207,6 +208,7 @@ extension BearyTrashViewController {
                     // 滤掉待清条目，这里只补落盘与图片缓存失效。
                     BearyEntrySync.shared.runDiskWrite(accountId: uid) { [weak self] in
                         guard let result = BearyTombstonePropagation.purgeExpiredTrash(
+                            admission: admission,
                             accountId: uid, retentionDays: retentionDays,
                             deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
                             protectedIds: protectedIds) else { return }
@@ -639,6 +641,7 @@ extension BearyTrashViewController {
     /// Face ID 一次（与一键清空同口径），执行复用 executeEmptyAll
     /// 的墓碑＋媒体清理路，只清这批受保护存量。
     func presentDowngradeTrashPrompt(items: [TrashItem], accountId: Int) {
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(accountId)
         guard trashDowngradePromptShown == false, trashEmptying == false else { return }
         // 首屏读桶回包可能早于页面上窗：下一轮再试一次，不吞提示。
         guard view.window != nil else {
@@ -678,7 +681,7 @@ extension BearyTrashViewController {
                                                            requestAuthEpoch: requestAuthEpoch) == false else { return }
                             self.trashEmptying = true
                             self.renderStateViews()
-                            self.executeEmptyAll(items: items, accountId: accountId,
+                            self.executeEmptyAll(admission: admission, items: items, accountId: accountId,
                                                  requestAccountId: requestAccountId,
                                                  requestAuthEpoch: requestAuthEpoch)
                         }

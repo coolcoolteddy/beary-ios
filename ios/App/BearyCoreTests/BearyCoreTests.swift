@@ -1003,7 +1003,33 @@ final class BearyDiaryJSONExportDateTests: XCTestCase {
 final class SessionManager {
     static let shared = SessionManager()
     static let localAccountId = -1
-    var currentUser: MeUser?
+    private(set) var mcpSessionRevision = UUID()
+    struct CleanupProof {
+        let account: Int
+        let installed: String?
+        var confirmed: BearyMeConfirmedCredential? = nil
+        var restored: (accountId: Int, token: String)? = nil
+        var unknown = false
+        var expired = false
+        var networkOnly = false
+        var confirmedEmptyVault = false
+    }
+    var cleanupProof: CleanupProof? { didSet { mcpSessionRevision = UUID() } }
+    func confirmsCleanupOwner(_ id: Int, revision: UUID, scope: BearyTombstonePropagation.CleanupScope) -> Bool {
+        guard revision == mcpSessionRevision, let proof = cleanupProof, proof.account == id,
+              !proof.expired else { return false }
+        if id == Self.localAccountId {
+            return !proof.unknown && proof.confirmedEmptyVault && isConfirmedLocalGuest && proof.installed == nil &&
+                proof.confirmed == nil && proof.restored == nil
+        }
+        guard currentUser?.id == id else { return false }
+        return scope.accepts(id, installed: proof.installed, confirmed: proof.confirmed,
+                             restored: proof.restored, resolved: identityResolved,
+                             unknown: proof.unknown, expired: proof.expired, networkOnly: proof.networkOnly)
+    }
+    var currentUser: MeUser? {
+        didSet { if oldValue?.id != currentUser?.id { mcpSessionRevision = UUID() } }
+    }
     var currentSessionGeneration: Int = 0
     var currentAuthEpoch: Int { BearyAPI.shared.authEpoch }
     // Explicit synthetic owner proof, not a claim that assigning currentUser
@@ -1016,11 +1042,11 @@ final class SessionManager {
     }
     /// 生产口径为钥匙串有存量账号；替身恒 false（从未登录游客），
     /// 地图游客读 -1 桶的守卫在测试里按游客口径走。
-    var hasPriorSession = false
+    var hasPriorSession = false { didSet { if oldValue != hasPriorSession { mcpSessionRevision = UUID() } } }
     /// The book-sync owner fence uses the production confirmed-guest
     /// predicate, not identityResolved alone. Tests can model a cached
     /// credential without granting a guest write.
-    var hasCachedSession = false
+    var hasCachedSession = false { didSet { if oldValue != hasCachedSession { mcpSessionRevision = UUID() } } }
     var isConfirmedLocalGuest: Bool {
         currentUser == nil && !hasPriorSession && !hasCachedSession
     }
@@ -1028,7 +1054,7 @@ final class SessionManager {
     /// 未回包 false，展示读口此时回 nil 不冒充游客。替身默认 true
     /// （已确认游客，与用例置 currentUser=nil 模拟游客同口径）；
     /// 需要未确认态的用例直接置 false，置完须自行复位。
-    var identityResolved = true
+    var identityResolved = true { didSet { if oldValue != identityResolved { mcpSessionRevision = UUID() } } }
 }
 
 /// 生产 BearyPlusGate（BearyPlusGate.swift，不进测试 target）的最小口径：
@@ -1061,6 +1087,82 @@ private func bearyTestEntry(id: String, createdAt: Int?, title: String? = nil, i
 private func bearyTestUser(id: Int) throws -> MeUser {
     let me = try bearyDecoder().decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8))
     return try XCTUnwrap(me.user)
+}
+
+final class BearyCleanupBindingTests: XCTestCase {
+    func testRestoredBindingOnlyAuthorizesLocalCleanup() throws {
+        typealias Admission = BearyTombstonePropagation.CleanupAdmission
+        let session = SessionManager.shared
+        let old = (session.currentUser, session.identityResolved, session.cleanupProof)
+        defer {
+            session.currentUser = old.0
+            session.identityResolved = old.1
+            session.cleanupProof = old.2
+        }
+        let id = 987654321
+        session.currentUser = try bearyTestUser(id: id)
+        session.identityResolved = false
+        session.cleanupProof = nil
+        XCTAssertNil(Admission.capture(id))
+        let binding = SessionManager.CleanupProof(account: id, installed: "mock", restored: (id, "mock"))
+        session.cleanupProof = binding
+        let local = try XCTUnwrap(Admission.capture(id))
+        XCTAssertNil(Admission.capture(id, scope: .transport))
+        session.currentUser = try bearyTestUser(id: id + 1)
+        XCTAssertNil(Admission.capture(id))
+        session.currentUser = try bearyTestUser(id: id)
+        XCTAssertFalse(local.valid(id))
+        let renewed = try XCTUnwrap(Admission.capture(id))
+        typealias Scope = BearyTombstonePropagation.CleanupScope
+        let error = APIError.network(URLError(.notConnectedToInternet))
+        var offline = binding
+        offline.unknown = true
+        offline.networkOnly = Scope.boundNetworkFailure(error, owner: id, requestToken: "mock",
+            confirmed: nil, restored: binding.restored)
+        session.cleanupProof = offline
+        XCTAssertFalse(renewed.valid(id))
+        XCTAssertNotNil(Admission.capture(id))
+        XCTAssertNil(Admission.capture(id, scope: .transport))
+        XCTAssertFalse(Scope.boundNetworkFailure(error, owner: id, requestToken: "other",
+            confirmed: nil, restored: binding.restored))
+        XCTAssertFalse(Scope.boundNetworkFailure(error, owner: id, requestToken: "mock",
+            confirmed: nil, restored: nil))
+        XCTAssertFalse(Scope.boundNetworkFailure(.unauthorized, owner: id, requestToken: "mock",
+            confirmed: nil, restored: binding.restored))
+        session.cleanupProof?.expired = true
+        XCTAssertNil(Admission.capture(id))
+        session.cleanupProof = .init(account: id, installed: "changed", restored: (id, "mock"),
+                                     unknown: true, networkOnly: true)
+        XCTAssertNil(Admission.capture(id))
+        session.cleanupProof = nil
+        session.cleanupProof = binding
+        XCTAssertFalse(renewed.valid(id))
+        for invalid in [
+            SessionManager.CleanupProof(account: id, installed: nil, restored: (id, "mock")),
+            .init(account: id, installed: "other", restored: (id, "mock")),
+            .init(account: id, installed: "mock", restored: (id + 1, "mock")),
+            .init(account: id, installed: "mock", restored: (id, "mock"), unknown: true),
+            .init(account: id, installed: "mock", restored: (id, "mock"), expired: true)
+        ] {
+            session.cleanupProof = invalid
+            XCTAssertNil(Admission.capture(id))
+        }
+        session.identityResolved = true
+        session.cleanupProof = binding
+        XCTAssertNil(Admission.capture(id, scope: .transport))
+        session.cleanupProof?.confirmed = BearyMeConfirmedCredential(accountId: id, token: "other")
+        XCTAssertNil(Admission.capture(id))
+        session.cleanupProof?.confirmed = BearyMeConfirmedCredential(accountId: id, token: "mock")
+        let remote = try XCTUnwrap(Admission.capture(id, scope: .transport))
+        let verified = session.cleanupProof?.confirmed
+        let failed = Scope.boundNetworkFailure(error, owner: id, requestToken: "mock",
+                                                confirmed: verified, restored: nil)
+        session.cleanupProof = .init(account: id, installed: "mock", confirmed: verified,
+                                     unknown: true, networkOnly: failed)
+        XCTAssertFalse(remote.valid(id))
+        XCTAssertNotNil(Admission.capture(id))
+        XCTAssertNil(Admission.capture(id, scope: .transport))
+    }
 }
 
 // MARK: - 第 18 项用例 1：草稿损坏保护（#1037）

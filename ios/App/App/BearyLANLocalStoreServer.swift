@@ -283,44 +283,57 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // connection. Keep its auth/route generation when entering the disk
         // queue; a revoked peer must not leave a queued destructive write.
         let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport)
         BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: accountId, work: { [self] () -> Result<Void, APIError> in
-            guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
-            // Check live ownership even when the target also exists in trash;
-            // a partially moved private replica must never be deleted by a peer.
-            guard let live = BearyDiaryBookStore.completeExportEntries(accountId: accountId) else {
-                return .failure(.network(URLError(.cannotOpenFile)))
+            guard let admission else { return .failure(.network(URLError(.cancelled))) }
+            let ticket = admission.ticket
+            func authorized() -> Bool {
+                authority.isCurrentLANPeer() && admission.valid(self.accountId)
             }
-            if live.contains(where: { $0.id == id }) {
-                // Inspect all matching live copies when the full archive says
-                // this ID exists. An ambiguous private duplicate is protected.
-                guard let matches = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [id]),
-                      !matches.isEmpty else { return .failure(.network(URLError(.cannotOpenFile))) }
-                guard matches.allSatisfy({ $0.isSyncable }) else { return .failure(.notFound) }
-            }
-            let owner = commitIfAuthorized {
-                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
-                switch BearyTrashSyncStore.purgePeerItem(accountId: accountId, entryId: id) {
-                case .protected:
-                    return .failure(.notFound)
-                case .failed:
-                    return .failure(.network(URLError(.cannotWriteToFile)))
-                case .committed:
+            return BearyLocalClearDurableState.withLocalMutation(ticket) { () -> Result<Void, APIError> in
+                guard authorized() else { return .failure(.network(URLError(.cancelled))) }
+                // Check live ownership even when the target also exists in trash;
+                // a partially moved private replica must never be deleted by a peer.
+                guard let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: [id]) else {
+                    return .failure(.network(URLError(.cannotOpenFile)))
+                }
+                guard owners.rows.isEmpty,
+                      let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+                      let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId),
+                      BearyTombstonePropagation.protectedReplicas(owners.rows, trash, [id], account: accountId, media: media).isEmpty else { return .failure(.notFound) }
+                let owner = commitIfAuthorized {
+                    guard authorized() else { return .failure(.network(URLError(.cancelled))) }
+                    switch BearyTrashSyncStore.purgePeerItem(accountId: accountId, entryId: id, authorized: authorized) {
+                    case .protected:
+                        return .failure(.notFound)
+                    case .failed:
+                        return .failure(.network(URLError(.cannotWriteToFile)))
+                    case .committed:
+                        return .success(())
+                    }
+                }
+                guard let owner else { return .failure(.network(URLError(.cancelled))) }
+                if case .failure = owner { return owner }
+                // Keep trash as owner evidence across interrupted media cleanup.
+                return commitIfAuthorized {
+                    guard authorized() else { return .failure(.network(URLError(.cancelled))) }
+                    func stillProven() -> Bool {
+                        authorized() && BearyTombstoneStore.pendingCleanup(accountId)?.contains(id) == true && authorized()
+                    }
+                    guard let raw = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+                          BearyTombstoneStore.pendingCleanup(accountId)?.contains(id) == true,
+                          raw.allSatisfy({ $0.id != id || BearyTrashSyncStore.ownsPurgeItem($0, account: accountId, peer: true) }),
+                          BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
+                            entryId: id, accountId: accountId, mayRemove: stillProven),
+                          authorized(),
+                          BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id, purgePeer: true, authorized: stillProven),
+                          BearyTrashSyncStore.rawPurgeItems(accountId: accountId)?.contains(where: { $0.id == id }) == false,
+                          authorized(), BearyTombstoneStore.acknowledgeCleanup(id, account: accountId, authorized: authorized) else {
+                        return .failure(.network(URLError(.cannotWriteToFile)))
+                    }
+                    guard authorized() else { return .failure(.network(URLError(.cancelled))) }
                     return .success(())
-                }
-            }
-            guard let owner else { return .failure(.network(URLError(.cancelled))) }
-            if case .failure = owner { return owner }
-            // Only after a verified owner tombstone + trash commitment may
-            // the attachment bytes be removed. Reacquire the live lease;
-            // an absent owner is retryable after a partial commitment.
-            return commitIfAuthorized {
-                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
-                guard BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
-                    entryId: id, accountId: accountId, mayRemove: { authority.isCurrentLANPeer() }) else {
-                    return .failure(.network(URLError(.cannotWriteToFile)))
-                }
-                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
-                return .success(())
+                } ?? .failure(.network(URLError(.cancelled)))
             } ?? .failure(.network(URLError(.cancelled)))
         }, completion: { completion($0 ?? .failure(.network(URLError(.cancelled)))) })
     }
@@ -333,22 +346,24 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.http(400, nil)))
             return
         }
+        let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
             let accountId = self.accountId
-            guard let protectedIds = BearyTombstonePropagation.nonRevocableReplicaIds(
-                accountId: accountId, entryIds: [id]) else {
+            guard authority.isCurrentLANPeer(), let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: [id]),
+                  let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+                  let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId) else {
                 completion(.failure(.network(URLError(.cannotOpenFile))))
                 return
             }
             // A device-exclusive diary or trash snapshot belongs to this
             // device. Never delete it or its attachments on a peer request.
-            guard !protectedIds.contains(id) else {
+            guard !BearyTombstonePropagation.protectedReplicas(owners.rows, trash, [id], account: accountId, media: media).contains(id) else {
                 completion(.failure(.notFound))
                 return
             }
-            guard BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: id),
-                  BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id),
-                  BearyDiaryAttachmentStore.revokeEntryAttachmentReplica(entryId: id, accountId: accountId) else {
+            guard owners.removeSyncable([id], current: authority.isCurrentLANPeer), authority.isCurrentLANPeer(),
+                  BearyDiaryAttachmentStore.revokeEntryAttachmentReplica(entryId: id, accountId: accountId),
+                  authority.isCurrentLANPeer(), BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id, purgePeer: true, authorized: authority.isCurrentLANPeer) else {
                 completion(.failure(.network(URLError(.cannotWriteToFile))))
                 return
             }
@@ -370,7 +385,9 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 return .success(())
             }
             guard let item else { return .failure(.notFound) }
-            var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
+            guard var entry = item.entrySnapshot ?? BearyEntrySyncStore.entryFromTrashItem(item) else {
+                return .failure(.network(URLError(.cannotDecodeContentData)))
+            }
             if item.isVaulted { entry.archived = 1 }
             if item.isFaceLocked { entry.faceLocked = 1 }
             if item.isLocalOrigin { entry.localOrigin = true }
@@ -383,24 +400,6 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     }
 
     /// 无快照回收站条目拼 Entry（字段以 TrashItem 为限）。
-    private static func entryFromTrashItem(_ item: TrashItem) -> Entry {
-        var dict: [String: Any] = ["id": item.id]
-        if let content = item.content { dict["content"] = content }
-        if let title = item.title { dict["title"] = title }
-        if let imageKeys = item.imageKeys { dict["images"] = imageKeys }
-        if let createdAt = item.createdAt { dict["created_at"] = createdAt }
-        if let publishAt = item.publishAt { dict["publish_at"] = publishAt }
-        if let tzName = item.tzName { dict["tz_name"] = tzName }
-        if let visibility = item.visibility { dict["visibility"] = visibility }
-        if let published = item.published { dict["is_public"] = published == 1 }
-        if let entry = BearyLANJSON.decode(Entry.self, from: dict) {
-            return entry
-        }
-        var fallback = Entry()
-        fallback.id = item.id
-        return fallback
-    }
-
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
                             commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
                             completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
@@ -476,9 +475,14 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 全集交换：对端墓碑并入本机（记墓碑＋删本地活篇/
         // 回收站/附件，purge 恒胜），回本机合并后全集；
         // 只留本机墓碑不外发（purgeRecords 已过滤）。
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport)
+        let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-            _ = BearyTombstonePropagation.applyRemotePurges(
-                records, accountId: self.accountId)
+            guard BearyTombstonePropagation.applyRemotePurgesConfirmed(
+                records, accountId: self.accountId, admission: admission, current: authority.isCurrentLANPeer) != nil else {
+                completion(.failure(.network(URLError(.cannotWriteToFile))))
+                return
+            }
             completion(.success(
                 BearyTombstoneStore.purgeRecords(accountId: self.accountId)))
         }
@@ -493,14 +497,16 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             return
         }
         let excluded = proof.excluded
-        let local = BearyDiaryAttachmentStore.syncRecords(
-            accountId: accountId, excludedEntryIds: excluded)
+        let format = DiaryStamp.enabled && ["negotiate.shelf1","commit.shelf1"].contains(phase)
+            ? BearyDiaryAttachmentStore.shelfFormat : nil
+        let local = BearyDiaryAttachmentStore.transportRows(BearyDiaryAttachmentStore.syncRecords(
+            accountId: accountId, excludedEntryIds: excluded),format: format)
         // D24：预合并与落盘同口径先钳未来时间戳。
         let records = records.map { BearyClockClamp.attachment($0) }
         var merged = BearyAttachmentSyncRecord.merge(
             local: local,
             remote: records.filter { !excluded.contains($0.entryId) })
-        if phase == "negotiate" {
+        if phase == "negotiate" || phase == "negotiate.shelf1" {
             // negotiate 合并结果先落本机库（excluded 口径
             // 同 commit）：只合并返回不落库，远端记录只活
             // 在响应里、主机本地永不收敛。meta 先行、字节
@@ -513,7 +519,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
                 return
             }
-            merged = applied.filter { proof.permits(.attachment, $0.entryId) }
+            merged = BearyDiaryAttachmentStore.transportRows(applied.filter { proof.permits(.attachment, $0.entryId) },format: format)
             let present = Set(presentHashes)
             let live = merged.filter { $0.deleted == 0 }
             let missingHere = Set(BearyDiaryAttachmentStore
@@ -548,7 +554,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
             return
         }
-        completion(.success((merged: applied.filter { proof.permits(.attachment, $0.entryId) }, wantHashes: [],
+        completion(.success((merged: BearyDiaryAttachmentStore.transportRows(applied.filter { proof.permits(.attachment, $0.entryId) },format: format), wantHashes: [],
                              offerHashes: [])))
     }
 

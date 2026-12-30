@@ -116,11 +116,13 @@ final class SessionManager {
     /// 失败时 currentUser 保持旧值不动，同样不得按游客渲染）。
     /// 5-29：5xx 与解析失败与网络失败同口径（同置未知、同调
     /// onNetworkUnstable），仍不按游客处理、不弹登录页。
+    private var offlineCleanupRevision: UUID?
     private var _authUnknown = false
     private(set) var authUnknown: Bool {
         get { currentUserLock.withLock { _authUnknown } }
         set {
             currentUserLock.withLock {
+                offlineCleanupRevision = nil
                 _authUnknown = newValue
                 if newValue { mcpRevision = UUID() }
             }
@@ -207,19 +209,53 @@ final class SessionManager {
     private typealias MeWaiter = (Result<MeUser?, APIError>) -> Void
     private var meFlights = BearyMeFlightRegistry<MeWaiter>()
     private var meCredentialObservation = BearyMeCredentialObservation(token: nil)
+    private var storedMeCredential: BearyMeConfirmedCredential?
     private var confirmedMeCredential: BearyMeConfirmedCredential? {
-        willSet {
-            // Retire the old /me proof before changing it, even when the
-            // visible profile does not change. The original ACK cannot
-            // race a replacement credential whose revision is not retired.
-            if newValue != confirmedMeCredential {
-                currentUserLock.withLock { mcpRevision = UUID() }
+        get { currentUserLock.withLock { storedMeCredential } }
+        set {
+            currentUserLock.withLock {
+                if storedMeCredential != newValue { mcpRevision = UUID() }
+                storedMeCredential = newValue
             }
         }
     }
-    // Historical vault data may restore a local profile but is not a
-    // current-process cloud credential proof.
-    private var restoredLocalProfileBinding: (accountId: Int, token: String)?
+
+    // Recheck the installed credential without exporting it into queued work.
+    func confirmsCleanupOwner(_ id: Int, revision: UUID, scope: BearyTombstonePropagation.CleanupScope) -> Bool {
+        let local = id == Self.localAccountId
+        let cookie = currentSessionCookie()
+        if local {
+            guard cookie == nil, api.authAccountId == nil,
+                  BearyAccountVault.shared.confirmsNoStoredOwner() else { return false }
+        } else {
+            guard let cookie, !cookie.value.isEmpty, cookie.expiresDate.map({ $0 > Date() }) ?? true,
+                  api.authAccountId == id else { return false }
+        }
+        return currentUserLock.withLock {
+            guard mcpRevision == revision, !_cloudSessionExpired else { return false }
+            if local { return !_authUnknown && _currentUser == nil && storedMeCredential == nil && restoredBinding == nil }
+            guard _currentUser?.id == id else { return false }
+            return scope.accepts(id, installed: cookie?.value, confirmed: storedMeCredential,
+                                 restored: restoredBinding, resolved: _identityResolved,
+                                 unknown: _authUnknown, expired: _cloudSessionExpired,
+                                 networkOnly: offlineCleanupRevision == revision)
+        }
+    }
+
+    // One binding for local handoff and cleanup. Retire queued requests
+    // under the same lock even if an A-B-A change restores identical bytes.
+    private var restoredBinding: (accountId: Int, token: String)?
+    private var restoredLocalProfileBinding: (accountId: Int, token: String)? {
+        get { currentUserLock.withLock { restoredBinding } }
+        set {
+            currentUserLock.withLock {
+                if restoredBinding?.accountId != newValue?.accountId || restoredBinding?.token != newValue?.token {
+                    mcpRevision = UUID()
+                }
+                restoredBinding = newValue
+            }
+        }
+    }
 
     /// 账号隔离改造：会话状态写回统一到主线程。本类所有公开入口
     /// （refreshMe/signOutLocally）只在主
@@ -618,7 +654,16 @@ final class SessionManager {
                 case .network:
                     // G26：网络失败≠未登录：标记未知并给提示路径，
                     // currentUser 保持旧值，不按游客处理。
-                    self.authUnknown = true
+                    currentUserLock.withLock {
+                        let eligible = (!_authUnknown || offlineCleanupRevision == mcpRevision)
+                            && !_cloudSessionExpired && _currentUser?.id == previousUserId
+                            && BearyTombstonePropagation.CleanupScope.boundNetworkFailure(
+                                e, owner: previousUserId, requestToken: scope.token,
+                                confirmed: storedMeCredential, restored: restoredBinding)
+                        _authUnknown = true
+                        mcpRevision = UUID()
+                        offlineCleanupRevision = eligible ? mcpRevision : nil
+                    }
                     self.notifyNetworkUnstable(token: scope.token)
                 case .unauthorized:
                     // fetchMe 已把无 reason 的 401 映射为 success(nil)，此处理论上到不了；

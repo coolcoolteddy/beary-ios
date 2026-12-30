@@ -916,6 +916,50 @@ enum BearySyncStateStore {
 /// 文件 <YYYY-MM-DD>.json（Entry 数组）。入参 accountId 只作调用方身份，
 /// 不再决定落盘位置；存量账号桶由 migrateLegacyBucketsToSingleBucket 并入。
 enum BearyEntrySyncStore {
+    static func entryFromTrashItem(_ item: TrashItem) -> Entry? {
+        var dict: [String: Any] = ["id": item.id]
+        if let content = item.content { dict["content"] = content }
+        if let title = item.title { dict["title"] = title }
+        if let imageKeys = item.imageKeys { dict["images"] = imageKeys }
+        if let createdAt = item.createdAt { dict["created_at"] = createdAt }
+        if let publishAt = item.publishAt { dict["publish_at"] = publishAt }
+        if let tzName = item.tzName { dict["tz_name"] = tzName }
+        if let visibility = item.visibility { dict["visibility"] = visibility }
+        if let published = item.published { dict["is_public"] = published == 1 }
+        if let data = try? JSONSerialization.data(withJSONObject: dict),
+           let entry = try? BearyJSON.decoder.decode(Entry.self, from: data) {
+            return entry
+        }
+        return nil
+    }
+
+    // Only call on a current private CK or paired LAN reply, never disk reads.
+    static func admittedReplica(_ source: Entry, account: Int) throws -> Entry {
+        guard let id = source.id, BearyDiaryAttachmentStore.isValidSyncId(id), source.authorId == nil || source.authorId == account,
+              source.isMine != false, source.isSyncable, !source.isSample,
+              account > 0 || account == localBucketAccountId else { throw URLError(.badServerResponse) }
+        var row = source
+        row.authorId = account
+        row.isMine = true
+        return row
+    }
+
+    static func admittedTrash(_ source: TrashItem, account: Int) throws -> TrashItem {
+        guard source.isSyncable, !source.isSample else { throw URLError(.badServerResponse) }
+        // A masked legacy shell may be displayed but cannot grant deletion.
+        if source.entrySnapshot == nil && !source.isContentVisible { return source }
+        var result = source
+        guard let snapshot = source.entrySnapshot ?? entryFromTrashItem(source) else { throw URLError(.badServerResponse) }
+        var row = try admittedReplica(snapshot, account: account)
+        guard row.id == source.id else { throw URLError(.badServerResponse) }
+        if source.isVaulted { row.archived = 1 }
+        if source.isFaceLocked { row.faceLocked = 1 }
+        result.projectedLegacySnapshot = source.entrySnapshot == nil
+        result.entrySnapshot = row
+        return result
+    }
+
+
     static let directoryPrefix = "beary_entry_sync"
 
     /// 游客/本地桶账号号，与 SessionManager.localAccountId 同值（本文件
@@ -1390,11 +1434,76 @@ enum BearyEntrySyncStore {
     /// Backup voice ownership cannot infer absence from a display projection,
     /// an interrupted directory swap, or a recoverable previous bucket.
     static func strictBackupVoiceOwners(accountId: Int, matching ids: Set<String>) -> [Entry]? {
+        strictOwners(accountId: accountId, matching: ids, purgeDay: nil)
+    }
+
+    // Valid only inside one serialized diary write. Recovery copies cannot
+    // be consumed as live rows or discarded as part of a peer purge.
+    static func ownsPurgeRow(_ row: Entry, id: String, account: Int) -> Bool {
+        // The display projection overwrites isMine in the shared bucket.
+        // Local publication stamps -1 explicitly. A missing author is not -1.
+        (account > 0 || account == localBucketAccountId) && row.id == id &&
+            row.authorId == account && row.isMine == true && !row.isSample && !row.isPlaceholder
+    }
+
+    struct PurgeOwners {
+        fileprivate let account: Int
+        fileprivate let ids: Set<String>
+        fileprivate let days: [(String, [Entry], Data)]
+        let rows: [Entry]
+
+        func unchanged() -> Bool {
+            days.allSatisfy { day, _, digest in
+                guard let url = BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: day),
+                      case .complete(_, let actual) = BearyEntrySyncStore.strictRepairDayRead(at: url)
+                else { return false }
+                return digest == actual
+            }
+        }
+
+        func removeSyncable(_ targets: Set<String>, current: () -> Bool) -> Bool {
+            guard current(), targets.isSubset(of: ids),
+                  rows.allSatisfy({ row in
+                      guard let id = row.id else { return false }
+                      return !targets.contains(id) || (row.isSyncable &&
+                          BearyEntrySyncStore.ownsPurgeRow(row, id: id, account: account))
+                  }) else { return false }
+            var changed = false
+            for (day, original, digest) in days {
+                let kept = original.filter { !targets.contains($0.id ?? "") }
+                guard kept.count != original.count else { continue }
+                guard current(), BearyEntrySyncStore.saveDay(
+                    accountId: account, dayKey: day, entries: kept, admitsDay: { url in
+                        guard let bytes = BearyEntrySyncStore.primaryDayBytes(at: url),
+                              Data(SHA256.hash(data: bytes)) == digest else { return false }
+                        return current()
+                    }) else { return false }
+                changed = true
+            }
+            return !changed || BearyEntrySyncStore.strictPurgeOwners(accountId: account, matching: targets)?.rows.isEmpty == true
+        }
+    }
+
+    static func strictPurgeOwners(accountId: Int, matching ids: Set<String>) -> PurgeOwners? {
+        var days: [(String, [Entry], Data)] = []
+        guard let rows = strictOwners(accountId: accountId, matching: ids, purgeDay: { day, entries, digest in
+            if entries.contains(where: { ids.contains($0.id ?? "") }) {
+                days.append((day, entries, digest))
+            }
+        }) else { return nil }
+        let all = days.flatMap { $0.1.compactMap { $0.id } }
+        guard Set(all).count == all.count else { return nil }
+        return PurgeOwners(account: accountId, ids: ids, days: days, rows: rows)
+    }
+
+    private static func strictOwners(accountId: Int, matching ids: Set<String>,
+                                     purgeDay: ((String, [Entry], Data) -> Void)?) -> [Entry]? {
         // The local voice namespace is a sanitized stem and the filesystem
         // can be case insensitive. Read raw IDs rather than a deduplicated
         // projection so a different record cannot alias the requested stem.
         func stem(_ id: String) -> String { id.sanitizedFileStem(replacingWith: "-").precomposedStringWithCanonicalMapping.lowercased() }
         let stems = Set(ids.map(stem))
+        guard purgeDay == nil || stems.count == ids.count else { return nil }
         func matchingStems(_ rows: [Entry], stems: Set<String>) -> [Entry]? {
             var matches: [Entry] = []
             for row in rows {
@@ -1409,13 +1518,14 @@ enum BearyEntrySyncStore {
         guard let dir = accountDir(accountId: accountId),
               let previous = backupDir(accountId: accountId),
               let staging = stagingDir(accountId: accountId),
-              let primary = strictReceiptEntries(in: dir, matching: nil, allowMissing: true),
+              let primary = strictReceiptEntries(in: dir, matching: nil, allowMissing: true, inspect: purgeDay),
               let rows = matchingStems(primary, stems: stems),
               let staged = strictReceiptEntries(in: staging, matching: nil, allowMissing: true),
               let stagedMatches = matchingStems(staged, stems: stems), stagedMatches.isEmpty else { return nil }
         let absent = ids.subtracting(rows.compactMap { $0.id })
         guard let recovery = strictReceiptEntries(in: previous, matching: nil, allowMissing: true),
               let recoveryMatches = matchingStems(recovery, stems: stems),
+              purgeDay == nil || recoveryMatches.isEmpty,
               !recoveryMatches.contains(where: { $0.id.map { absent.contains($0) } == true }) else { return nil }
         return rows
     }
@@ -1459,18 +1569,22 @@ enum BearyEntrySyncStore {
         return rows
     }
 
-    private static func strictReceiptEntries(in dir: URL, matching ids: Set<String>?, allowMissing: Bool) -> [Entry]? {
-        let names: [String]
+    private static func strictReceiptEntries(in dir: URL, matching ids: Set<String>?, allowMissing: Bool,
+                                             inspect: ((String, [Entry], Data) -> Void)? = nil) -> [Entry]? {
         do {
-            names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            let attrs = try FileManager.default.attributesOfItem(atPath: dir.path)
+            guard attrs[.type] as? FileAttributeType == .typeDirectory else { return nil }
         } catch let error as NSError where allowMissing && error.domain == NSCocoaErrorDomain
             && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
             return []
         } catch { return nil }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
         var matches: [Entry] = []
-        for name in names where name.hasSuffix(".json") && isDayKey(name.droppingJSONSuffix) {
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
-                  let entries = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+        for name in names where name.lowercased().hasSuffix(".json") && isDayKey(String(name.dropLast(5))) {
+            guard name.hasSuffix(".json"),
+                  case .complete(let entries, let digest) = strictRepairDayRead(at: dir.appendingPathComponent(name))
+            else { return nil }
+            inspect?(name.droppingJSONSuffix, entries, digest)
             if let ids {
                 matches.append(contentsOf: entries.filter { $0.id.map { ids.contains($0) } == true })
             } else {
@@ -2380,6 +2494,7 @@ enum BearyEntrySyncStore {
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult
     static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil,
+                        admitsDay: (URL) -> Bool = { _ in true },
                         primaryWriteAttempt: (() -> Void)? = nil,
                         primaryVerifiedRows: (([Entry]) -> Void)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
@@ -2543,7 +2658,7 @@ enum BearyEntrySyncStore {
             // or backup projection with the same IDs.
             guard saveDayToDirectory(dayKey: dayKey, entries: resolved,
                                      directory: accountDir(accountId: accountId),
-                                     willWrite: primaryWriteAttempt) != nil else { return false }
+                                     admitsDay: admitsDay, willWrite: primaryWriteAttempt) != nil else { return false }
         }
         primaryVerifiedRows?(resolved)
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
@@ -2941,6 +3056,7 @@ enum BearyEntrySyncStore {
     /// The injected writer is restricted to synthetic tests; production
     /// uses the original atomic file replacement.
     static func writeVerifiedDayFile(entries: [Entry], to url: URL,
+                                     admitsDay: (URL) -> Bool = { _ in true },
                                      willWrite: (() -> Void)? = nil,
                                      write: (Data, URL) throws -> Void = { try $0.writeAtomically(to: $1) }) -> DayWriteReceipt? {
         // A viewer-specific placeholder is never persisted in a diary day.
@@ -2950,6 +3066,7 @@ enum BearyEntrySyncStore {
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             willWrite?()
+            guard admitsDay(url) else { return nil }
             try write(intended, url)
         } catch { return nil }
         guard let actual = primaryDayBytes(at: url), actual == intended,
@@ -2961,10 +3078,11 @@ enum BearyEntrySyncStore {
 
     /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记）。
     private static func saveDayToDirectory(dayKey: String, entries: [Entry],
-                                           directory: URL?, willWrite: (() -> Void)? = nil) -> DayWriteReceipt? {
+                                           directory: URL?, admitsDay: (URL) -> Bool = { _ in true },
+                                           willWrite: (() -> Void)? = nil) -> DayWriteReceipt? {
         guard isDayKey(dayKey), let dir = directory else { return nil }
         return writeVerifiedDayFile(entries: entries, to: dir.appendingPathComponent("\(dayKey).json"),
-                                    willWrite: willWrite)
+                                    admitsDay: admitsDay, willWrite: willWrite)
     }
 
     /// Verify the exact set and individual receipts immediately before a
@@ -3637,6 +3755,7 @@ enum BearyEntrySyncStore {
                 guard let id = entry.id else { continue }
                 if tombstonedIds.contains(id) { continue }
                 if let local = byId[id] {
+                    if entry.authorId == accountId, let prior = local.authorId, prior != accountId { return false }
                     // LWW（140 照片全加载失败止血）：本地版严格更新时
                     // 整篇保留本地，不被拉回的旧版盖回——历史迁移转好
                     // 的哈希版 bump 了 updatedAt，服务端／iCloud／LAN
@@ -6475,20 +6594,31 @@ enum BearyTrashSyncStore {
 
     /// Backup must not silently export an older or partially decoded trash bucket.
     static func completeExportItems(accountId: Int) -> [TrashItem]? {
+        rawPurgeItems(accountId: accountId)?.map {
+            var item = $0
+            item.entrySnapshot?.isMine = true
+            return item
+        }
+    }
+
+    static func ownsPurgeItem(_ item: TrashItem, account: Int, peer: Bool) -> Bool {
+        guard let snapshot = item.entrySnapshot,
+              BearyEntrySyncStore.ownsPurgeRow(snapshot, id: item.id, account: account) else { return false }
+        return !peer || (item.isSyncable && snapshot.isSyncable)
+    }
+
+    static func rawPurgeItems(accountId: Int) -> [TrashItem]? {
         guard let url = fileURL(accountId: accountId),
               let backup = backupFileURL(accountId: accountId) else { return nil }
         func read(_ source: URL) throws -> [TrashItem]? {
             do {
-                let data = try Data(contentsOf: source)
+                guard try FileManager.default.attributesOfItem(atPath: source.path)[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadCorruptFile) }
+                guard let data = try? Data(contentsOf: source) else { throw CocoaError(.fileReadCorruptFile) }
                 guard let items = BearyStoreSchema.decodeArrayForCompleteExport(
                     TrashItem.self, from: data, decoder: BearyJSON.decoder) else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
-                return items.map {
-                    var item = $0
-                    item.entrySnapshot?.isMine = true
-                    return item
-                }
+                return items
             } catch let error as NSError
                 where error.domain == NSCocoaErrorDomain
                     && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
@@ -6640,7 +6770,7 @@ enum BearyTrashSyncStore {
     /// trash.json 原样不动。tmp 文件名带 UUID。
     /// 审计新一轮 #4：与直接写盘的 writeTrashFile 分开——分批合并的
     /// 中间写仍走直接写盘；提交/进桶/清桶走这里（与原来 saveAll 同款）。
-    private static func publishTrashFileAtomically(accountId: Int, items: [TrashItem]) -> Bool {
+    private static func publishTrashFileAtomically(accountId: Int, items: [TrashItem], authorized: () -> Bool = { true }) -> Bool {
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
         guard let url = fileURL(accountId: accountId),
@@ -6667,10 +6797,13 @@ enum BearyTrashSyncStore {
                 // 旧版留 .bak（上一份完整版本）；先清旧 .bak，replaceItemAt 的
                 // 备份名已存在时行为不保证，显式清掉再换。
                 if let backupURL = backupFileURL(accountId: accountId) {
-                    try? FileManager.default.removeItem(at: backupURL)
+                    guard authorized() else { throw CancellationError() }
+                try? FileManager.default.removeItem(at: backupURL)
                 }
+                guard authorized() else { throw CancellationError() }
                 _ = try FileManager.default.replaceItemAt(url, withItemAt: tmpURL, backupItemName: "trash.json.bak", options: [])
             } else {
+                guard authorized() else { throw CancellationError() }
                 try FileManager.default.moveItem(at: tmpURL, to: url)
             }
         } catch {
@@ -6682,6 +6815,19 @@ enum BearyTrashSyncStore {
         guard let published = loadAllFile(url: url),
               published.map({ $0.id }) == items.map({ $0.id }) else { return false }
         return true
+    }
+
+    // Never turn a conflicting disk row into an owned row via a refresh.
+    private static func refreshSource(_ account: Int, incoming: [TrashItem]) -> [TrashItem]? {
+        guard let raw = rawPurgeItems(accountId: account) else { return nil }
+        let bound = Set(incoming.filter { ownsPurgeItem($0, account: account, peer: false) }.map { $0.id })
+        for item in raw where bound.contains(item.id) {
+            if let prior = item.entrySnapshot,
+               prior.id != item.id || prior.isMine == false || (prior.authorId != nil && prior.authorId != account) {
+                return nil
+            }
+        }
+        return raw
     }
 
     /// 整桶写（全量同步提交与静默刷新对齐均走这里：服务端派生数据，整批覆盖）。
@@ -6705,8 +6851,8 @@ enum BearyTrashSyncStore {
         // 覆盖前把本地标记按 id 带回来，否则一次静默刷新就把遮罩洗掉；
         // 只留本机条目远端根本没有，入参里缺席时保留本地条目整条，
         // 否则整桶覆盖会把只留本机篇的回收站记录直接抹掉。
-        let existing = (loadAll(accountId: accountId) ?? [])
-            .map { BearyClockClamp.trashItem($0) }
+        guard let source = refreshSource(accountId, incoming: items) else { return false }
+        let existing = source.map { BearyClockClamp.trashItem($0) }
         var localById: [String: TrashItem] = [:]
         for item in existing { localById[item.id] = item }
         var merged = items.map { item -> TrashItem in
@@ -6718,7 +6864,7 @@ enum BearyTrashSyncStore {
             if local.isLocalOrigin { copy.isLocalOrigin = true }
             // 快照保值：入参版没带快照（旧版对端）时沿用本地，
             // 不把全字段恢复依据洗掉（摆设审计第 6 条）。
-            if copy.entrySnapshot == nil { copy.entrySnapshot = local.entrySnapshot }
+            if copy.entrySnapshot == nil || (copy.projectedLegacySnapshot && local.entrySnapshot != nil) { copy.entrySnapshot = local.entrySnapshot }
             return copy
         }
         let incomingIds = Set(items.map { $0.id })
@@ -6758,8 +6904,8 @@ enum BearyTrashSyncStore {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         if let baseline = baseline, baseline != currentWriteSequence() { return .stale }
-        let existing = (loadAll(accountId: accountId) ?? [])
-            .map { BearyClockClamp.trashItem($0) }
+        guard let source = refreshSource(accountId, incoming: items) else { return .failed }
+        let existing = source.map { BearyClockClamp.trashItem($0) }
         var byId: [String: TrashItem] = [:]
         for item in existing { byId[item.id] = item }
         // 彻底删除墓碑拦回桶：远端 trash 旧副本拉回时不重新进桶。
@@ -6779,7 +6925,7 @@ enum BearyTrashSyncStore {
                 if local.isFaceLocked { merged.isFaceLocked = true }
                 if local.isDeviceOnly { merged.isDeviceOnly = true }
                 if local.isLocalOrigin { merged.isLocalOrigin = true }
-                if merged.entrySnapshot == nil {
+                if merged.entrySnapshot == nil || (merged.projectedLegacySnapshot && local.entrySnapshot != nil) {
                     merged.entrySnapshot = local.entrySnapshot
                 }
             }
@@ -6808,7 +6954,7 @@ enum BearyTrashSyncStore {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         if let baseline = baseline, baseline != currentWriteSequence() { return .stale }
-        let existing = loadAll(accountId: accountId) ?? []
+        guard let existing = rawPurgeItems(accountId: accountId) else { return .failed }
         let filtered = existing.filter { seenIds.contains($0.id) }
         guard filtered.count == seenIds.count else { return .failed }
         noteTrashWrite()
@@ -7001,33 +7147,39 @@ enum BearyTrashSyncStore {
     /// 恢复/彻底删除：按 id 清桶。返回值：true = 桶状态已正确（无桶可清时
     /// 同样 true，不是失败）；false = 应写未写成。
     @discardableResult
-    static func removeItem(accountId: Int, entryId: String, didWrite: () -> Void = {}) -> Bool {
+    static func removeItem(accountId: Int, entryId: String, purgePeer: Bool? = nil, authorized: () -> Bool = { false }, didWrite: () -> Void = {}) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         // 仅当前完整主桶或确实无桶可确认为已清；旧备份/坏条/未知 schema 均失败。
-        guard var items = completeExportItems(accountId: accountId) else { return false }
+        guard var items = rawPurgeItems(accountId: accountId) else { return false }
+        if let peer = purgePeer {
+            guard authorized(), items.allSatisfy({ $0.id != entryId || ownsPurgeItem($0, account: accountId, peer: peer) }) else { return false }
+        }
         let beforeCount = items.count
         items.removeAll { $0.id == entryId }
         guard items.count != beforeCount else { return true }
         noteTrashWrite()
-        guard publishTrashFileAtomically(accountId: accountId, items: items) else { return false }
+        guard publishTrashFileAtomically(accountId: accountId, items: items, authorized: { purgePeer == nil || authorized() }) else { return false }
         didWrite()
         return true
     }
 
     /// Verify the current target before registering a purge. Keep the same
     /// lock order as refresh and merge (trash file -> tombstone table).
-    static func purgeItem(accountId: Int, expected: TrashItem) -> Bool {
+    static func registerTerminalPurge(accountId: Int, expected: TrashItem, authorized: () -> Bool) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
-        guard !expected.id.isEmpty, let items = completeExportItems(accountId: accountId),
+        guard !expected.id.isEmpty, let items = rawPurgeItems(accountId: accountId),
               let url = fileURL(accountId: accountId), BearyStoreSchema.mayWrite(to: url) else { return false }
         let matched = items.filter { $0.id == expected.id }
         guard matched.count == 1, let current = matched.first,
+              ownsPurgeItem(current, account: accountId, peer: false),
               current.deletedAt == expected.deletedAt,
               current.isSyncable == expected.isSyncable else { return false }
-        return commitVerifiedPurge(accountId: accountId, entryId: current.id,
-                                   localOnly: !current.isSyncable, items: items)
+        // Register irrevocable intent only. Keep the trash row until both
+        // directories have receipts. Never take metaLock under table locks.
+        return BearyTombstoneStore.withVerifiedPurge(accountId: accountId, entryId: current.id,
+                                                     localOnly: !current.isSyncable, retainCleanup: true, authorized: authorized) { .registered }
     }
 
     enum PeerTrashPurgeOutcome { case committed, protected, failed }
@@ -7035,42 +7187,21 @@ enum BearyTrashSyncStore {
     /// An authenticated peer may purge an existing syncable item or an
     /// authoritatively absent ID. Absence must not be inferred from damaged
     /// data, and an old device-local tombstone may not be promoted.
-    static func purgePeerItem(accountId: Int, entryId: String) -> PeerTrashPurgeOutcome {
+    static func purgePeerItem(accountId: Int, entryId: String, authorized: () -> Bool) -> PeerTrashPurgeOutcome {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
-        guard !entryId.isEmpty, let items = completeExportItems(accountId: accountId),
+        guard !entryId.isEmpty, let items = rawPurgeItems(accountId: accountId),
               let url = fileURL(accountId: accountId), BearyStoreSchema.mayWrite(to: url) else { return .failed }
         let matched = items.filter { $0.id == entryId }
         guard matched.count <= 1 else { return .failed }
-        if let item = matched.first, !item.isSyncable || item.entrySnapshot?.isDeviceOnly == true {
+        if let item = matched.first, !ownsPurgeItem(item, account: accountId, peer: true) {
             return .protected
         }
-        return commitVerifiedPurge(accountId: accountId, entryId: entryId, localOnly: false,
-                                   items: items, allowLocalOnlyUpgrade: false) ? .committed : .failed
-    }
-
-    /// Caller holds trashFileLock; this also covers absent peer IDs without
-    /// creating a needless empty trash file.
-    private static func commitVerifiedPurge(accountId: Int, entryId: String,
-                                            localOnly: Bool, items: [TrashItem],
-                                            allowLocalOnlyUpgrade: Bool = true) -> Bool {
-        let kept = items.filter { $0.id != entryId }
-        return BearyTombstoneStore.withVerifiedPurge(
-            accountId: accountId, entryId: entryId, localOnly: localOnly,
-            allowLocalOnlyUpgrade: allowLocalOnlyUpgrade) {
-            guard kept.count != items.count else { return .removed }
-            noteTrashWrite()
-            if publishTrashFileAtomically(accountId: accountId, items: kept),
-               completeExportItems(accountId: accountId)?.map({ $0.id }) == kept.map({ $0.id }) {
-                return .removed
-            }
-            // Roll back only when the original strictly readable bucket
-            // still exists. An ambiguous write must not reopen resurrection.
-            if completeExportItems(accountId: accountId)?.map({ $0.id }) == items.map({ $0.id }) {
-                return .unchanged
-            }
-            return .uncertain
-        }
+        // Keep the last raw owner proof until the attachment receipt exists.
+        let registered = BearyTombstoneStore.withVerifiedPurge(
+            accountId: accountId, entryId: entryId, localOnly: false,
+            allowLocalOnlyUpgrade: false, retainCleanup: true, authorized: authorized) { .registered }
+        return registered ? .committed : .failed
     }
 
     /// 本地过期清理（Plus 阶段3对表第7项）：回收站保留期免费 30 天、
