@@ -17,11 +17,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: CI setup (shared)
-        uses: ./.github/actions/ci-setup
+      # ci-setup 内联（Depot CI 把本地 action 路径重写到 .depot/actions/，
+      # 找不到 .github/actions/ci-setup；步骤与该 composite action 一致）。
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
         with:
-          cache-deriveddata: 'true'
-          deriveddata-key-prefix: deriveddata-simulator-
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: deriveddata-simulator-${{ runner.os }}-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift', '.github/workflows/ios.yml') }}
+          restore-keys: |
+            deriveddata-simulator-${{ runner.os }}-
+
+      - name: Check official beary-ui assets are complete
+        run: python3 scripts/check-beary-assets.py
+
+      - name: Check UsageDescription localizations are complete
+        run: python3 scripts/check-usage-descriptions.py
+
+      - name: Check itunes.apple.com exception registry
+        run: python3 scripts/check-itunes-exception-registry.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
 
       - name: Build for simulator (unsigned)
         run: >
