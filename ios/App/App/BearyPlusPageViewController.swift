@@ -5,9 +5,18 @@ import UIKit
 final class BearyPlusPageViewController: UIViewController {
 
     private var isPlusValue: Bool
-    /// 当前在期的订阅档（包月／包年，含试用期；viewDidLoad 异步核回）。
-    /// 只有订阅中才显永久版购买入口：永久档、服务端授予、未核回一律
-    /// 不显，防已永久的人再买一次、也防给没订阅的人写取消订阅提示。
+    /// 会员来源三态（2026-12-29 专家 G 组 N20-2）：商店订阅在期／
+    /// 服务端授予在期且无商店订阅（赠送、兑换码、限免）／永久档；
+    /// 非会员为 none。判定只读已有信号——RevenueCat 快照 plan 与
+    /// 服务端 plusUntil／supplementalGrant 分开读，不新增缓存。
+    /// 服务端授予态允许买订阅、买断与恢复购买，不再恒走管理订阅
+    /// 死胡同；商店订阅与永久档行为不变。init 时来源未核回，
+    /// 已开通先按商店订阅保守呈现，updateMembership 核回后改判，
+    /// 防快照未到时误显购买 CTA。
+    private enum MembershipState { case none, storeSubscription, serverGrant, lifetime }
+    private var membershipState: MembershipState
+    /// 当前在期的商店订阅档（包月／包年，含试用期；异步核回）。
+    /// 取消自动续费提示只认它：服务端授予没有商店订阅可取消。
     private var ownedSubscriptionPlan: BearyPlusProduct?
     /// 快照切到永久后已无原订阅档。仅原升级操作可以保留旧订阅管理提醒。
     private var confirmedUpgrade: BearyUpgradeReminder?
@@ -17,8 +26,11 @@ final class BearyPlusPageViewController: UIViewController {
         return BearyRevenueCat.shared.accepts(reminder.origin)
     }
 
-    /// 永久入口是否显示：已开通且确有在期订阅（试用／订阅中）。
-    private var showsLifetimeEntry: Bool { isPlusValue && ownedSubscriptionPlan != nil && !isLifetimeValue }
+    /// 永久入口是否显示：商店订阅中可升级买断，服务端授予态
+    /// 无商店订阅也可直接买断；永久档不显，防再买一次。
+    private var showsLifetimeEntry: Bool {
+        membershipState == .storeSubscription || membershipState == .serverGrant
+    }
     /// 永久档已开通（服务端 plusUntil 达永久阈值，或 RevenueCat 权益
     /// 商品为永久档，viewDidLoad 异步核回）：不显购买付费墙，CTA 只
     /// 报已开通永久、续费行只写一次付清；管理订阅链接保留（永久与订阅并存时
@@ -53,6 +65,7 @@ final class BearyPlusPageViewController: UIViewController {
 
     init(isPlus: Bool, sharedLoad: BearySharedLoad<BearyPlusDetailResponse>? = nil) {
         self.isPlusValue = isPlus
+        self.membershipState = isPlus ? .storeSubscription : .none
         self.supplementalGrant = isPlus && !SessionManager.shared.isPlus
         self.sharedLoad = sharedLoad
         super.init(nibName: nil, bundle: nil)
@@ -129,21 +142,27 @@ final class BearyPlusPageViewController: UIViewController {
     private func makeWall() -> BearyTwilightPaywall {
         let owner = pageOwner
         let busy = isPurchasing || isRestoring
-        let confirming = isConfirmingEntitlement && !isPlusValue
+        let confirming = isConfirmingEntitlement
+            && membershipState != .storeSubscription && membershipState != .lifetime
         let quotes = BearyPlusProduct.allCases.map { plan in
             BearyTwilightPaywall.Quote(id: plan, title: BearyTwilightCopy.planTitle(plan),
                                       price: effectivePrice(for: plan)?.display)
         }
         let benefits = BearyPlusBenefitsStore.shared.visibleBenefits
-        let upgrade = showsLifetimeEntry && !isConfirmingEntitlement
+        let upgrade = membershipState == .storeSubscription && !isConfirmingEntitlement
             ? ownedSubscriptionPlan.flatMap { BearyRevenueCat.shared.upgradeIntent(from: $0) } : nil
         let state = BearyTwilightPaywall.Snapshot(
             visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
             busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
             comparisonLines: comparisonLines(),
-            restoreEmptyAt: isPlusValue ? nil : restoreNoneDate, member: isPlusValue,
-            lifetimeEntry: upgrade != nil ? lifetimeTitle() : nil,
+            restoreEmptyAt: membershipState == .storeSubscription || membershipState == .lifetime
+                ? nil : restoreNoneDate,
+            // member 只表商店会员（订阅／永久）：服务端授予态按非商店
+            // 会员渲染，恢复购买入口与价格未到提示才显；渲染层不动。
+            member: membershipState == .storeSubscription || membershipState == .lifetime,
+            lifetimeEntry: showsLifetimeEntry && !isConfirmingEntitlement
+                && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
             title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
             disclosure: renewalDisclosure())
         return BearyTwilightPaywall(s: state, opening: opening) { [weak self] action in
@@ -152,12 +171,17 @@ final class BearyPlusPageViewController: UIViewController {
             switch action {
             case .select(let plan): self.segmentTapped(plan: plan)
             case .purchase:
-                guard self.selectedPlan == state.selection, self.isPlusValue == state.member,
+                guard self.selectedPlan == state.selection,
+                      (self.membershipState == .storeSubscription
+                        || self.membershipState == .lifetime) == state.member,
                       self.primaryTitle() == state.title else { self.applyMainButtonState(); return }
                 self.purchaseButtonTapped()
             case .restore: self.restoreButtonTapped()
             case .lifetime:
                 if let upgrade { self.lifetimeEntryTapped(upgrade) }
+                else if self.membershipState == .serverGrant {
+                    self.lifetimeEntryTapped(.grantJoin(productID: BearyPlusProduct.lifetime.productID))
+                }
             case .terms: self.legalTermsTapped()
             case .privacy: self.legalPrivacyTapped()
             case .manage: self.manageSubscriptionTapped()
@@ -191,9 +215,16 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func primaryTitle() -> String {
-        if isConfirmingEntitlement && !isPlusValue { return NSLocalizedString("plus.purchase.unconfirmed", comment: "") }
+        if isConfirmingEntitlement, membershipState != .storeSubscription,
+           membershipState != .lifetime {
+            return NSLocalizedString("plus.purchase.unconfirmed", comment: "")
+        }
         if isLifetimeValue { return NSLocalizedString("plus.cta.subscribed_lifetime", comment: "") }
-        if isPlusValue { return NSLocalizedString("plus.cta.subscribed_manage", comment: "") }
+        // 只有商店订阅才报管理订阅；服务端授予态落到下方购买 CTA
+        // （复用 plus.paywall.cta 价格文案），披露行说明重叠口径。
+        if membershipState == .storeSubscription {
+            return NSLocalizedString("plus.cta.subscribed_manage", comment: "")
+        }
         let text: String
         if let trial = freeTrialOffer(for: selectedPlan) {
             text = String(format: NSLocalizedString("plus.paywall.trial_cta", comment: ""), trialDurationText(trial))
@@ -225,7 +256,7 @@ final class BearyPlusPageViewController: UIViewController {
             // 永久档已核实、又无在期订阅要取消时，判定不出到期
             // 写一次付清，不写取消提示。
             let expiryText = subscribedExpiryText()
-            let needsCancelHint = showsLifetimeEntry || keepCancelHintAfterLifetime
+            let needsCancelHint = ownedSubscriptionPlan != nil || keepCancelHintAfterLifetime
             // 来源文案（2026-12-21 Li 定分来源）：TF 早期支持／兑换码／
             // 购买／赠送各一句，领在到期行前；来源未知不显、不编造。
             let sourceText = BearyPlusGateLogic.plusSourceMessageKey(
@@ -235,38 +266,53 @@ final class BearyPlusPageViewController: UIViewController {
             if let sourceText { lines.append(sourceText) }
             if let expiryText {
                 lines.append(expiryText)
-            } else if !needsCancelHint, sourceText == nil {
+            } else if !needsCancelHint, sourceText == nil,
+                      membershipState != .serverGrant {
                 lines.append(NSLocalizedString(
                     isLifetimeValue ? "plus.paywall.lifetime_once" : "plus.cancel_note", comment: ""))
             }
             if needsCancelHint {
                 lines.append(NSLocalizedString("plus.lifetime_cancel_hint", comment: ""))
             }
-            return (lines.joined(separator: "\n"), expiryText != nil || sourceText != nil || (isLifetimeValue && !needsCancelHint), nil)
+            if membershipState == .serverGrant {
+                // 授予态 CTA 是购买：如实写清从购买日起计、与当前
+                // 期限重叠不顺延，并同屏给所选档的续费／一次付清条款。
+                lines.append(NSLocalizedString("plus.grant.purchase_note", comment: ""))
+                lines.append(purchaseTermsText())
+            }
+            return (lines.joined(separator: "\n"), expiryText != nil || sourceText != nil
+                    || membershipState == .serverGrant || (isLifetimeValue && !needsCancelHint), nil)
         }
-        let text: String
+        // 一次付清档原披露不带数据保留行，抽取后保持原样。
+        if selectedPlan == .lifetime {
+            return (purchaseTermsText() + offlineGraceNoteSuffix(), false, nil)
+        }
+        let note = NSLocalizedString("plus.paywall.data_retention_note", comment: "")
+            + offlineGraceNoteSuffix()
+        return (purchaseTermsText(), false, note)
+    }
+
+    /// 所选档购买条款一行：试用／自动续费价／一次付清，非会员与
+    /// 服务端授予态共用同一口径，不各写一份。
+    private func purchaseTermsText() -> String {
         switch selectedPlan {
         case .monthly, .yearly:
-            let renewText: String
             if let trial = freeTrialOffer(for: selectedPlan),
                let priceText = priceText(for: selectedPlan, useEffective: false) {
                 // 试用条款同屏写全：时长＋试用后价＋自动续订＋可取消。
-                renewText = String(format: NSLocalizedString("plus.paywall.trial_renew_note", comment: ""), trialDurationText(trial), priceText)
+                return String(format: NSLocalizedString("plus.paywall.trial_renew_note", comment: ""), trialDurationText(trial), priceText)
             } else if let priceText = priceText(for: selectedPlan, useEffective: false) {
-                renewText = NSLocalizedString("plus.plan.auto_renew", comment: "") + " · " + String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText)
+                return NSLocalizedString("plus.plan.auto_renew", comment: "") + " · " + String(format: NSLocalizedString("plus.paywall.renew_note", comment: ""), priceText)
             } else {
-                renewText = NSLocalizedString("plus.plans.renew_note", comment: "")
+                return NSLocalizedString("plus.plans.renew_note", comment: "")
             }
-            let note = NSLocalizedString("plus.paywall.data_retention_note", comment: "") + offlineGraceNoteSuffix()
-            return (renewText, false, note)
         case .lifetime:
             if let display = regularPrice(for: .lifetime)?.display {
-                text = display + " · " + NSLocalizedString("plus.paywall.lifetime_once", comment: "") + offlineGraceNoteSuffix()
+                return display + " · " + NSLocalizedString("plus.paywall.lifetime_once", comment: "")
             } else {
-                text = NSLocalizedString(planNameKey(.lifetime), comment: "") + offlineGraceNoteSuffix()
+                return NSLocalizedString(planNameKey(.lifetime), comment: "")
             }
         }
-        return (text, false, nil)
     }
 
     private func priceText(for plan: BearyPlusProduct, useEffective: Bool) -> String? {
@@ -309,7 +355,17 @@ final class BearyPlusPageViewController: UIViewController {
         let permanent = (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
         isLifetimeValue = session.isLoggedIn && (permanent || plan == .lifetime)
         isPlusValue = supplementalGrant || session.isPlus || isLifetimeValue
-        ownedSubscriptionPlan = isPlusValue && !isLifetimeValue ? plan : nil
+        ownedSubscriptionPlan = isPlusValue && !isLifetimeValue
+            && (plan == .monthly || plan == .yearly) ? plan : nil
+        if isLifetimeValue {
+            membershipState = .lifetime
+        } else if !isPlusValue {
+            membershipState = .none
+        } else if ownedSubscriptionPlan != nil {
+            membershipState = .storeSubscription
+        } else {
+            membershipState = .serverGrant
+        }
         if !isLifetimeValue { confirmedUpgrade = nil }
         applyMainButtonState()
     }
@@ -540,15 +596,19 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func purchaseButtonTapped() {
-        guard !isPurchasing, !isRestoring, !isConfirmingEntitlement || isPlusValue else { return }
+        guard !isPurchasing, !isRestoring,
+              !isConfirmingEntitlement || membershipState == .storeSubscription else { return }
         // 永久档 CTA 不可点；万一被触发也不进购买／管理订阅。
         if isLifetimeValue { return }
-        // 已开通 CTA 是“已开通 · 管理订阅”：走现有管理订阅入口，不触发购买。
-        if isPlusValue {
+        // 商店订阅 CTA 是“已开通 · 管理订阅”：走现有管理订阅入口，
+        // 不触发购买。服务端授予态无商店订阅可管，CTA 即购买。
+        if membershipState == .storeSubscription {
             manageSubscriptionTapped()
             return
         }
-        purchasePlan(selectedPlan, intent: .join(productID: selectedPlan.productID))
+        purchasePlan(selectedPlan, intent: membershipState == .serverGrant
+            ? .grantJoin(productID: selectedPlan.productID)
+            : .join(productID: selectedPlan.productID))
     }
 
     private func lifetimeEntryTapped(_ intent: BearyChargeIntent) {
@@ -723,7 +783,10 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func restoreButtonTapped() {
-        guard !isRestoring, !isPurchasing, !isPlusValue else { return }
+        // 商店订阅／永久档不恢复（已有商店权益）；服务端授予态放行，
+        // 让曾买过的人把商店权益绑回账号，不必等授予到期断档。
+        guard !isRestoring, !isPurchasing,
+              membershipState == .none || membershipState == .serverGrant else { return }
         guard requireLogin(then: { [weak self] in self?.restoreButtonTapped() }) else { return }
         reconcileOwner()
         guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
@@ -752,7 +815,8 @@ final class BearyPlusPageViewController: UIViewController {
                 self.applyPurchasedState()
             case .success(let outcome):
                 self.updateMembership()
-                if outcome == .empty && !self.isPlusValue && !self.isConfirmingEntitlement && !self.paymentPending {
+                if outcome == .empty && self.membershipState != .storeSubscription
+                    && self.membershipState != .lifetime && !self.isConfirmingEntitlement && !self.paymentPending {
                     self.showRestoreNoneBar()
                 } else {
                     self.showPurchaseToast(key: "plus.restore.unconfirmed")
@@ -775,17 +839,31 @@ final class BearyPlusPageViewController: UIViewController {
         if purchasedPlan == .lifetime, isPlusValue {
             isLifetimeValue = true
             ownedSubscriptionPlan = nil
+            membershipState = .lifetime
             applyMainButtonState()
             showPurchaseToast(key: "plus.source.purchase_success")
             return
         }
-        // 幂等：重查回调与广播同时到账只演一次解锁。
-        guard !isPlusValue else {
+        // 服务端授予态买订阅：本已是 Plus，下面的幂等守卫会提前
+        // 返回，商店订阅态须在此先落，CTA 才转管理订阅。
+        if let purchasedPlan, purchasedPlan != .lifetime, isPlusValue {
+            ownedSubscriptionPlan = purchasedPlan
+            membershipState = .storeSubscription
+            restoreNoneDate = nil
             applyMainButtonState()
+            showPurchaseToast(key: "plus.source.purchase_success")
+            return
+        }
+        // 幂等：重查回调与广播同时到账只演一次解锁。授予态恢复
+        // 成功也走这里：重算来源，状态转商店订阅／永久。
+        guard !isPlusValue else {
+            updateMembership()
             return
         }
         isPlusValue = true
         if purchasedPlan == .lifetime { isLifetimeValue = true }
+        membershipState = isLifetimeValue ? .lifetime
+            : purchasedPlan == nil ? membershipState : .storeSubscription
         switch purchasedPlan {
         case .lifetime:
             // 原有订阅还在续费：入口撤掉，取消提示留着。

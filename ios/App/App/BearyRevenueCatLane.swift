@@ -92,13 +92,22 @@ final class BearyRevenueCatLane {
 /// A free CTA, including its lifetime option, can never become an upgrade.
 enum BearyChargeIntent {
     case join(productID: String)
+    /// 服务端授予在期、无商店订阅时购买：member 口径只认商店权益
+    /// 快照（调用方传入），服务端授予本身不算已订阅，防重扣仍拦
+    /// 已有商店订阅／永久档的人重复买。
+    case grantJoin(productID: String)
     case upgrade(ticket: BearyRevenueCatLane.Ticket, from: String)
+
+    var isGrantJoin: Bool {
+        if case .grantJoin = self { return true }
+        return false
+    }
 
     func permits(origin: BearyRevenueCatLane.Ticket, productID: String, lifetimeID: String,
                  member: Bool, permanent: Bool, subscriptionID: String?) -> Bool {
         guard !permanent else { return false }
         switch self {
-        case .join(let selected):
+        case .join(let selected), .grantJoin(let selected):
             return selected == productID && !member && subscriptionID == nil
         case .upgrade(let ticket, let source):
             return ticket == origin && productID == lifetimeID && member && source == subscriptionID
