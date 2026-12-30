@@ -250,7 +250,7 @@ extension BearyTimelineViewController {
         loadTimelineCachedOrRefresh()
     }
 
-    private func timelineReadContext(_ bucket: String) -> BearyEntrySyncStore.TimelineRead.Context {
+    func timelineReadContext(_ bucket: String) -> BearyEntrySyncStore.TimelineRead.Context {
         let owner = BearyBookmarkStore.currentOwner()
         return .init(owner: owner, load: timelineCacheLoad, firstPage: timelineFirstPageSeq,
                      cache: BearyTimelineCache.generation(for: bucket),
@@ -298,6 +298,10 @@ extension BearyTimelineViewController {
         // 旧回包直接丢弃，不覆盖新桶内容。
         let currentBucket = BearyLocalBucket.confirmedBucket()
         guard currentBucket == bucket else { return }
+        if oldestPaperFirst {
+            reloadTimeline(keepSelectedDay: selectedDayKey != nil)
+            return
+        }
         guard let snap = snap, !snap.entries.isEmpty else {
             // 游客本地日记：从未登录过的游客空快照时直接落本地 −1 桶的日记（不走 reloadTimeline，
             // 否则首拉 401 会把空表判失败）；无本地日记时走旧全量路径。
@@ -376,6 +380,10 @@ extension BearyTimelineViewController {
     /// 游客首拉必 401，失败分支有游客守卫（见 fetchTimelineFirstPageFull），
     /// 本地行不被清掉、不亮失败条。
     func applyGuestLocalTimeline() {
+        if oldestPaperFirst {
+            loadTimelineFirstPage(force: true)
+            return
+        }
         let sourceOwner = BearyBookmarkStore.currentOwner()
         let samples = BearySampleDiaries.localGuestEntries()
         guard !samples.isEmpty else {
@@ -587,7 +595,9 @@ extension BearyTimelineViewController {
             // 不整页重拉——墓碑落盘归删除调用方（不依赖模型命中），
             // 重拉读到的还是落盘前的日文件，会把行带回来。
             if let uid = SessionManager.shared.currentUser?.id {
-                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+                if !oldestPaperFirst {
+                    BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+                }
             }
             return TimelineDeleteRemoval(timelineIndex: timelineIndex, dayIndex: dayIndex, dayCacheKey: dayCacheKey, dayCacheIndex: dayCacheIndex, countsDecremented: countsDecremented, removedFromModel: false)
         }
@@ -621,7 +631,9 @@ extension BearyTimelineViewController {
         // 才纠掉，弱网/刷新失败时就一直复活。此处删帖即把快照同步写回。
         // 筛子档不写盘：快照只代表全部档，筛后快照会污染下次冷启动。
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         // 分区级 diff 统一算行/分区增删（见方法头注释）；前提不成立
         // （表不在屏、渲染与旧快照对不上、同键双分区计数变等）回落
@@ -694,7 +706,9 @@ extension BearyTimelineViewController {
         // 回收站计数与 remove 的 +1 对称复位（模型在与不在都 + 过 1）。
         trashCountValue = max(0, trashCountValue - 1)
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         guard isViewLoaded else { return }
         tableView.reloadData()
@@ -711,7 +725,9 @@ extension BearyTimelineViewController {
         guard trashCountKnown else { return false }
         trashCountValue = max(0, trashCountValue - 1)
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         return true
     }
@@ -721,6 +737,10 @@ extension BearyTimelineViewController {
     /// 面板即那天）；日历圆点／计数不走服务端聚合，本地篇
     /// 进时间线分组即可见，圆点口径另片处理。
     func refreshGuestLocalAfterPublish() {
+        if oldestPaperFirst {
+            loadTimelineFirstPage(force: true)
+            return
+        }
         guard SessionManager.shared.currentUser == nil else { return }
         timelineCacheLoad &+= 1
         // 动效 A2：变前拍旧分区，新篇（含首篇新分区）走局部插入，
@@ -760,6 +780,10 @@ extension BearyTimelineViewController {
     /// 插到表顶并写回快照，新篇不靠首拉也进首屏；③ 静默首拉（since）随后对齐，
     /// 凭 knownIds／现模型去重，不会重复出现。
     func refreshAfterPublish(entryId: String) {
+        if oldestPaperFirst {
+            loadTimelineFirstPage(force: true)
+            return
+        }
         // 游客本地发布（片1）：篇只在 -1 桶，服务端单篇拉取
         // 必 401、缓存桶也算不出——直接本地重读落表。曾登录
         // 退出后再以游客发的篇同样靠这里可见（冷启动恢复的
@@ -797,6 +821,10 @@ extension BearyTimelineViewController {
     /// 时间线组，不同步面板就看不见）；计数 +1、快照写回；表更新走分区
     /// diff（对不上即回落 reloadData，绝不带病插行）。
     func prependPublishedEntry(_ entry: Entry) {
+        if oldestPaperFirst {
+            loadTimelineFirstPage(force: true)
+            return
+        }
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         guard BearyLocalBucket.confirmedBucket() != nil else { return }
         guard !timelineEntries.contains(where: { $0.id == entryId }) else { return }
@@ -826,7 +854,9 @@ extension BearyTimelineViewController {
             refreshHeaderHeight()
         }
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         hasShownTimelineRows = true
         // 动效 A2：分区 diff 是首屏行 diff 的超集——新日期分区／首篇
@@ -936,7 +966,9 @@ extension BearyTimelineViewController {
         // 首屏快照同步写回（删帖同款）：冷启动先渲染快照，旧字段不得复活。
         // 筛子档不写盘：快照只代表全部档，筛后快照会污染下次冷启动。
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         // 行高重算（2026-12-10 详情往返截断修）：模型已改，但只重配可见
         // cell 不会让表重算 automaticDimension 缓存的行高——正文变长
@@ -1234,11 +1266,23 @@ extension BearyTimelineViewController {
             _ = timelineSyncRefresh.finish(token)
             return
         }
+        let ascending = oldestPaperFirst
+        let window = max(timelineEntries.count, firstPageLimit)
+        let version = timelineEntriesVersion
+        let proof = BearyEntrySyncStore.RowSnapshot.capture()
+        let extra: Set<String> = ascending ? paperSupplementKeys() : []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let revisionBeforeRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
-            let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
-                ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId)
-            let sorted = local?.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let paper = ascending ? proof.flatMap {
+                BearyEntrySyncStore.oldestPaperPage(accountId: accountId, proof: $0,
+                    after: nil, seenIds: [], limit: window, supplemental: extra)
+            } : nil
+            let local = ascending ? nil : (BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId))
+            let sorted = paper?.entries ?? local?.sorted {
+                if $0.createdAt == $1.createdAt { return ($0.id ?? "") > ($1.id ?? "") }
+                return ($0.createdAt ?? 0) > ($1.createdAt ?? 0)
+            }
             let revisionAfterRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
             DispatchQueue.main.async {
                 guard let self, self.timelineSyncRefresh.finish(token) else { return }
@@ -1258,7 +1302,15 @@ extension BearyTimelineViewController {
                     self.timelineSyncRefresh.deferUnstableReadOnce()
                     return
                 }
-                self.applySyncedLocalTimeline(sorted, photoRetryAccount: accountId,
+                guard ascending == self.oldestPaperFirst else { return }
+                if ascending {
+                    guard proof?.current() == true, version == self.timelineEntriesVersion,
+                          extra == self.paperSupplementKeys() else {
+                        self.timelineSyncRefresh.deferUnstableReadOnce()
+                        return
+                    }
+                }
+                self.applySyncedLocalTimeline(sorted, paper: paper, photoRetryAccount: accountId,
                     photoRetryRevision: revisionAfterRead, footerSourceOwner: sourceOwner)
             }
         }
@@ -1309,12 +1361,13 @@ extension BearyTimelineViewController {
     }
 
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
-    func applySyncedLocalTimeline(_ sorted: [Entry], photoRetryAccount: Int, photoRetryRevision: Int?,
+    func applySyncedLocalTimeline(_ sorted: [Entry], paper: BearyEntrySyncStore.PaperPage? = nil, photoRetryAccount: Int, photoRetryRevision: Int?,
                                   footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        defer { refreshPaperPins() }
         let shownCount = max(timelineEntries.count, firstPageLimit)
         let shown = Array(sorted.prefix(shownCount))
         if let owner = footerSourceOwner {
-            let selectedRows = sorted.filter { entry in
+            let selectedRows = paper?.days[selectedDayKey ?? ""] ?? sorted.filter { entry in
                 guard let key = selectedDayKey, let createdAt = entry.createdAt else { return false }
                 return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) == key
             }
@@ -1327,13 +1380,18 @@ extension BearyTimelineViewController {
         // Every accepted sync invalidates earlier local cache handoffs,
         // even when the visible rows themselves need no new layout.
         timelineCacheLoad &+= 1
-        let unchanged = timelineState == .loaded
+        let unchanged = (paper?.days.allSatisfy { key, rows in
+            let current = key == selectedDayKey ? dayEntries : (dayEntriesCache[key] ?? [])
+            return rows.map { entrySignature($0) } == current.map { entrySignature($0) }
+        } ?? true) && timelineState == .loaded
             && shown.count == timelineEntries.count
             && zip(shown, timelineEntries).allSatisfy {
-                $0.id == $1.id && $0.updatedAt == $1.updatedAt
+                $0.id == $1.id && $0.updatedAt == $1.updatedAt &&
+                $0.pinned == $1.pinned && $0.pinnedAt == $1.pinnedAt &&
+                $0.isFaceLocked == $1.isFaceLocked && $0.isArchived == $1.isArchived
             }
         if unchanged {
-            timelineHasMore = sorted.count > timelineEntries.count
+            timelineHasMore = paper.map { !$0.exhaustedArchive } ?? (sorted.count > timelineEntries.count)
             // Bytes can arrive without any Entry timestamp change. Only the
             // visible normal owner's previously failed exact slot may retry.
             let waiting = tableView.visibleCells.compactMap { $0 as? BearyTimelineCell }.filter(\.hasRecoveredPhotoWaiting)
@@ -1361,11 +1419,12 @@ extension BearyTimelineViewController {
         let wasAtTop = offset.y <= -tableView.adjustedContentInset.top + 0.5
         let anchors = wasAtTop ? [] : captureSyncViewportAnchors()
         timelineEntries = shown
-        timelineHasMore = sorted.count > timelineEntries.count
+        timelineHasMore = paper.map { !$0.exhaustedArchive } ?? (sorted.count > timelineEntries.count)
         timelineState = .loaded
         timelinePageFailed = false
         dayEntriesCache.removeAll()
-        if let key = selectedDayKey {
+        if let paper { installPaperDays(paper.days) }
+        else if let key = selectedDayKey {
             dayEntries = sorted.filter { entry in
                 guard let created = entry.createdAt else { return false }
                 return BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) == key
@@ -1380,5 +1439,67 @@ extension BearyTimelineViewController {
         updateChrome()
         tableView.layoutIfNeeded()
         restoreSyncViewport(anchors, fallback: offset, wasAtTop: wasAtTop)
+    }
+
+    // The descending timeline keeps its original pagination. The pin section
+    // only supplements its existing day cache, never the pagination cursor.
+    func refreshPaperPins(includingAscending: Bool = false) {
+        let ascending = oldestPaperFirst
+        guard includingAscending || !ascending else { return }
+        paperPinScan?.cancel()
+        paperPinEpoch &+= 1
+        guard !BearyDevPreviewState.fakeEntriesEnabled,
+              let proof = BearyEntrySyncStore.RowSnapshot.capture(),
+              let bucket = BearyLocalBucket.confirmedBucket(),
+              let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)) else { return }
+        let epoch = paperPinEpoch
+        let owner = BearyBookmarkStore.currentOwner()
+        let previous = Set(dayEntriesCache.compactMap { key, rows in
+            rows.contains(where: { $0.isPinned }) ? key : nil
+        })
+        let job = BlockOperation()
+        paperPinScan = job
+        job.addExecutionBlock { [weak self, weak job] in
+            guard let job, !job.isCancelled,
+                  let days = BearyEntrySyncStore.paperPinDays(accountId: owner.accountId,
+                    proof: proof, previous: previous, active: { !job.isCancelled }) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.paperPinEpoch == epoch, self.oldestPaperFirst == ascending,
+                      owner == BearyBookmarkStore.currentOwner(), proof.current(),
+                      authority.admits(self.timelineReadContext(bucket)) else { return }
+                if self.tableView.hasUncommittedUpdates || self.tableView.isDragging ||
+                    self.tableView.isDecelerating || self.batchSelect?.isActive == true {
+                    self.retryPaperPins(epoch)
+                    return
+                }
+                self.acceptPaperPinProof(proof, authority: authority, bucket: bucket, days: days)
+                let previousPins = self.pinnedEntriesForTimelineSection().map { self.entrySignature($0) }
+                let offset = self.tableView.contentOffset
+                let top = offset.y <= -self.tableView.adjustedContentInset.top + 0.5
+                let anchors = top ? [] : self.captureSyncViewportAnchors()
+                for (key, rows) in days {
+                    self.cacheProjectedDay(key: key, entries: rows)
+                }
+                let current = self.pinnedEntriesForTimelineSection()
+                self.registerFooterCorpus(entries: current, owner: owner)
+                guard previousPins != current.map({ self.entrySignature($0) }) else { return }
+                self.cachedSections = nil
+                self.tableView.reloadData()
+                self.updateChrome()
+                self.tableView.layoutIfNeeded()
+                self.restoreSyncViewport(anchors, fallback: offset, wasAtTop: top)
+            }
+        }
+        DispatchQueue.global(qos: .utility).async { job.start() }
+    }
+
+    private func retryPaperPins(_ epoch: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self, epoch == self.paperPinEpoch else { return }
+            if self.tableView.hasUncommittedUpdates || self.tableView.isDragging ||
+                self.tableView.isDecelerating || self.batchSelect?.isActive == true {
+                self.retryPaperPins(epoch)
+            } else { self.refreshPaperPins(includingAscending: true) }
+        }
     }
 }

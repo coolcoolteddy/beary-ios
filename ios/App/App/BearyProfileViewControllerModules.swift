@@ -5,7 +5,7 @@ import MapKit
 
 extension BearyProfileViewController {
     private func bookmarkMetaRow(label: UILabel, marker: BearyBookmarkMarkerView,
-                                 trailingLabel: UILabel? = nil) -> UIView {
+                                 trailingLabel: UILabel? = nil) -> UIStackView {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         var items: [UIView] = [label, spacer]
@@ -166,7 +166,8 @@ extension BearyProfileViewController {
         reviewSlip.addArrangedSubview(thisDayThumbView)
         reviewSlipDate.setContentCompressionResistancePriority(.required, for: .horizontal)
         thisDayMetaLabel.numberOfLines = 0
-        let dateRow = UIStackView(arrangedSubviews: [reviewSlipDate, thisDayMetaLabel, thisDayBookmarkMarker])
+        let dateRow = bookmarkMetaRow(label: thisDayMetaLabel, marker: thisDayBookmarkMarker)
+        dateRow.insertArrangedSubview(reviewSlipDate, at: 0)
         dateRow.spacing = BearySpace.sm
         // Keep the nonempty date inside the original accessible reading
         // target, including image-only or untitled entries.

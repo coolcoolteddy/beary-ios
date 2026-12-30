@@ -791,6 +791,7 @@ extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableVie
         }
         let entry = entries[indexPath.row]
         cell.configure(with: entry)
+        cell.showListPaper(for: entry)
         wireCell(cell, entry: entry, at: indexPath)
         return cell
     }
