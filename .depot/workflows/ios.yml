@@ -1,0 +1,46 @@
+name: iOS build (Depot)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: depot-macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: CI setup (shared)
+        uses: ./.github/actions/ci-setup
+        with:
+          cache-deriveddata: 'true'
+          deriveddata-key-prefix: deriveddata-simulator-
+
+      - name: Build for simulator (unsigned)
+        run: >
+          xcodebuild
+          -project ios/App/App.xcodeproj
+          -scheme App
+          -configuration Debug
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO
+          build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beary-simulator-app
+          path: build/Build/Products/Debug-iphonesimulator/App.app
+
+      - name: Run unit tests (no host app)
+        run: |
+          DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
+          echo "Using simulator device: $DEVICE"
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
