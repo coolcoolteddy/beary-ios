@@ -398,6 +398,41 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "28-feedback")
     }
 
+    // Run on a foreground Debug simulator with Reduce Motion off. Every stage needs
+    // the app scene. The hostless push/pop test cannot satisfy this contract.
+    func testTwilightFullScreenModalLifecycle() throws {
+        let app = launch(page: "plus", seeded: true, extraArgs: ["-BearyTwilightModalProbe"])
+        func inspect(_ identifier: String, covered: Bool) throws -> XCUIElement {
+            let button = app.buttons[identifier]
+            waitFor(app, button, name: identifier, timeout: 5)
+            XCTAssertTrue(button.isHittable)
+            let value = try XCTUnwrap(button.value as? String)
+            let evidence = XCTAttachment(string: value)
+            evidence.name = identifier
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            let fields = value.split(separator: " ")
+            let page = covered ? "detached" : "attached"
+            let cover = covered ? "attached" : "detached"
+            for field in [
+                "active=true", "presented=\(covered)", "presenting=\(covered)", "clear=\(!covered)", "cover=\(cover)",
+                "page=\(page)", "host=\(page)", "crown=\(page)", "visible=\(!covered)",
+                "sameOpening=true", "sameCrown=true", "bindings=1", "settled=true",
+                "starts=1", "duration=1.55"
+            ] {
+                XCTAssertTrue(fields.contains(Substring(field)), "\(identifier) expected \(field), got \(value)")
+            }
+            if covered { XCTAssertTrue(fields.contains("fullScreen=true"), value) }
+            let elapsed = try XCTUnwrap(fields.first { $0.hasPrefix("elapsed=") })
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(Double(elapsed.dropFirst("elapsed=".count))), 1.55)
+            return button
+        }
+
+        try inspect("twilight.present", covered: false).tap()
+        try inspect("twilight.dismiss", covered: true).tap()
+        _ = try inspect("twilight.returned", covered: false)
+    }
+
     func test29PlusBenefits() {
         let app = launch(page: "plusbenefits", seeded: true)
         waitFor(app, textContaining(app, "权益"), name: "29-plusbenefits", timeout: 60)

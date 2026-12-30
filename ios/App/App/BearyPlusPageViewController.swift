@@ -62,7 +62,8 @@ final class BearyPlusPageViewController: UIViewController {
         return nil
     }
 
-    private var hosting: UIHostingController<BearyTwilightPaywall>?
+    private let opening = BearyTwilightOpening()
+    private var hosting: BearyTwilightHost<BearyPlusProduct>?
     private var loadingProducts = true
     private var restoreNoneDate: Date?
     private weak var priceCrownImageView: UIView?
@@ -71,7 +72,8 @@ final class BearyPlusPageViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        let child = UIHostingController(rootView: makeWall())
+        opening.allowsIdle = BearyMotion.allowsPersistentAnimation
+        let child = BearyTwilightHost(rootView: makeWall())
         hosting = child
         addChild(child)
         child.view.translatesAutoresizingMaskIntoConstraints = false
@@ -97,6 +99,8 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func persistentAnimationGateChanged() {
+        opening.allowsIdle = BearyMotion.allowsPersistentAnimation
+        if UIAccessibility.isReduceMotionEnabled { opening.settle() }
         guard let glow = unlockGlowView else { return }
         if BearyMotion.allowsPersistentAnimation {
             addUnlockGlowBreathe(to: glow)
@@ -119,7 +123,7 @@ final class BearyPlusPageViewController: UIViewController {
 
     private func applyMainButtonState() {
         isModalInPresentation = isPurchasing || isRestoring
-        hosting?.rootView = makeWall()
+        hosting?.apply(makeWall())
     }
 
     private func makeWall() -> BearyTwilightPaywall {
@@ -134,7 +138,7 @@ final class BearyPlusPageViewController: UIViewController {
         let upgrade = showsLifetimeEntry && !isConfirmingEntitlement
             ? ownedSubscriptionPlan.flatMap { BearyRevenueCat.shared.upgradeIntent(from: $0) } : nil
         let state = BearyTwilightPaywall.Snapshot(
-            visible: Array(benefits.prefix(6)), benefitCount: benefits.count,
+            visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
             busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
             comparisonLines: comparisonLines(),
@@ -142,7 +146,7 @@ final class BearyPlusPageViewController: UIViewController {
             lifetimeEntry: upgrade != nil ? lifetimeTitle() : nil,
             title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
             disclosure: renewalDisclosure())
-        return BearyTwilightPaywall(s: state) { [weak self] action in
+        return BearyTwilightPaywall(s: state, opening: opening) { [weak self] action in
             guard let self else { return }
             guard owner == self.pageOwner, owner == .current else { self.reconcileOwner(); return }
             switch action {
@@ -211,7 +215,7 @@ final class BearyPlusPageViewController: UIViewController {
         return text
     }
 
-    private func renewalDisclosure() -> (text: String, definite: Bool) {
+    private func renewalDisclosure() -> (text: String, definite: Bool, note: String?) {
         guard !isPlusValue else {
             // 到期行粗体墨色（预览定版）；判定不出（快照未到、
             // 扣款问题让位系统 sheet 等）回落原取消提示灰字，
@@ -238,7 +242,7 @@ final class BearyPlusPageViewController: UIViewController {
             if needsCancelHint {
                 lines.append(NSLocalizedString("plus.lifetime_cancel_hint", comment: ""))
             }
-            return (lines.joined(separator: "\n"), expiryText != nil || sourceText != nil || (isLifetimeValue && !needsCancelHint))
+            return (lines.joined(separator: "\n"), expiryText != nil || sourceText != nil || (isLifetimeValue && !needsCancelHint), nil)
         }
         let text: String
         switch selectedPlan {
@@ -253,7 +257,8 @@ final class BearyPlusPageViewController: UIViewController {
             } else {
                 renewText = NSLocalizedString("plus.plans.renew_note", comment: "")
             }
-            text = renewText + "\n" + NSLocalizedString("plus.paywall.data_retention_note", comment: "") + offlineGraceNoteSuffix()
+            let note = NSLocalizedString("plus.paywall.data_retention_note", comment: "") + offlineGraceNoteSuffix()
+            return (renewText, false, note)
         case .lifetime:
             if let display = regularPrice(for: .lifetime)?.display {
                 text = display + " · " + NSLocalizedString("plus.paywall.lifetime_once", comment: "") + offlineGraceNoteSuffix()
@@ -261,7 +266,7 @@ final class BearyPlusPageViewController: UIViewController {
                 text = NSLocalizedString(planNameKey(.lifetime), comment: "") + offlineGraceNoteSuffix()
             }
         }
-        return (text, false)
+        return (text, false, nil)
     }
 
     private func priceText(for plan: BearyPlusProduct, useEffective: Bool) -> String? {
@@ -368,7 +373,7 @@ final class BearyPlusPageViewController: UIViewController {
         return product.priceFormatStyle.format(value)
     }
 
-    private func comparisonLines() -> [String] {
+    private func comparisonLines() -> (lines: [String], trialLead: Bool) {
         func regular(_ plan: BearyPlusProduct) -> BearyTwilightComparison.Price? {
             guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
             return .init(amount: product.price, currency: product.priceFormatStyle.currencyCode)
@@ -382,11 +387,13 @@ final class BearyPlusPageViewController: UIViewController {
                     ?? NumberFormatter.localizedString(from: NSNumber(value: years), number: .decimal)
                 lines.append(String(format: NSLocalizedString("plus.paywall.lifetime_years", comment: ""), value))
             }
-            return lines
+            return (lines, false)
         }
+        var trialLead = false
         let annual = selectedPlan == .yearly
         if let trial = freeTrialOffer(for: selectedPlan) {
             if let regularText = priceText(for: selectedPlan, useEffective: false) {
+                trialLead = true
                 lines.append(String(format: NSLocalizedString("plus.paywall.trial_after", comment: ""),
                                     trialDurationText(trial), regularText))
             }
@@ -402,7 +409,7 @@ final class BearyPlusPageViewController: UIViewController {
             lines.append(String(format: NSLocalizedString("plus.paywall.save_yearly", comment: ""),
                                 formatPrice(savings, for: .yearly)))
         }
-        return lines
+        return (lines, trialLead)
     }
 
     @objc private func benefitsEntryTapped() {
