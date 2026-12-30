@@ -2424,6 +2424,52 @@ final class BearyInvalidValueHelperTests: XCTestCase {
 /// 第18项语言解析：默认跟系统、中文取中文、其余兜底英文；
 /// 强制档优先于系统。
 final class BearyLanguageResolverTests: XCTestCase {
+    private final class RefusingDefaults: UserDefaults {
+        var refuse = false
+        override func set(_ value: Any?, forKey defaultName: String) {
+            if !refuse { super.set(value, forKey: defaultName) }
+        }
+    }
+
+    func testLanguageSwitchRetriesWidgetWithoutRebroadcastingOrStampingRejectedPhoneWrite() throws {
+        let appID = UUID().uuidString
+        let groupID = UUID().uuidString
+        let phone = try XCTUnwrap(RefusingDefaults(suiteName: appID))
+        let widget = try XCTUnwrap(RefusingDefaults(suiteName: groupID))
+        defer {
+            phone.removePersistentDomain(forName: appID)
+            widget.removePersistentDomain(forName: groupID)
+        }
+        let key = BearyLanguageResolver.defaultsKey
+        phone.set("zh-Hans", forKey: key)
+        widget.set("zh-Hans", forKey: key)
+        var events: [String] = []
+        func chooseEnglish() -> Bool {
+            BearyAppLanguage.setMode(.english, phone: phone, widget: widget,
+                reload: { events.append("reload") }, didChange: { events.append("change") })
+        }
+        phone.refuse = true
+        XCTAssertFalse(chooseEnglish())
+        XCTAssertEqual(phone.string(forKey: key), "zh-Hans")
+        XCTAssertEqual(widget.string(forKey: key), "zh-Hans")
+        XCTAssertTrue(events.isEmpty)
+
+        phone.refuse = false
+        widget.refuse = true
+        XCTAssertTrue(chooseEnglish())
+        XCTAssertEqual(phone.string(forKey: key), "en")
+        XCTAssertEqual(widget.string(forKey: key), "zh-Hans")
+        XCTAssertEqual(events, ["change"])
+
+        widget.refuse = false
+        XCTAssertTrue(chooseEnglish())
+        XCTAssertTrue(chooseEnglish())
+        XCTAssertEqual(widget.string(forKey: key), "en")
+        XCTAssertEqual(events, ["change", "reload"])
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: groupID))
+        XCTAssertEqual(BearyLanguageResolver.selection(defaults: reopened, preferredLanguages: ["zh-Hans"]).languageIdentifier, "en")
+    }
+
     func testSystemChineseAndEnglish() {
         XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
             modeRawValue: nil, preferredLanguages: ["zh-Hans-CN"]), "zh-Hans")
