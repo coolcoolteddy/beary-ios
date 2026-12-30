@@ -546,10 +546,12 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         "local_notifications.permission_off_title",
         "common.cancel", "common.clear", "common.load_failed",
         "common.login_action",
-        // 导入/导出二级选择：三个格式已收口到同一个可搜索导出入口；
+        // PDF 范围说明仅为弹层副标题，行扫描也会匹配 subtitle:。
+        "pdf.r62.ordinary",
+        // 导入/导出二级选择：四个格式已收口到同一个可搜索导出入口；
         // 本组弹层动作由下方 testTransferMenuSearchRoutes 单独对账。
         "settings.backup.title", "settings.markdown_export.title",
-        "settings.json_export.title", "settings.import.confirm", "topbar.back",
+        "pdf.r62.title", "settings.json_export.title", "settings.import.confirm", "topbar.back",
     ]
 
     /// 游客藏行、索引须标 availability 的登录专属行。
@@ -662,7 +664,9 @@ final class BearySettingsSearchIndexTests: XCTestCase {
                       "搜索格式应打开选择器，不直接导出")
 
         let formatKeys = ["settings.backup.title", "settings.markdown_export.title",
-                          "settings.json_export.title"]
+                          "pdf.r62.title", "settings.json_export.title"]
+        XCTAssertTrue(layout.contains(#"title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary""#))
+        XCTAssertFalse(exportRow.contains("pdf.r62.ordinary"))
         let keywordList = try XCTUnwrap(captures(#"keywordKeys: \[([^\]]*)\]"#, in: exportRow).first)
         let aliases = Set(try captures(#""([^"]+)""#, in: keywordList))
         for key in formatKeys {
