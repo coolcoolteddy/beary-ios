@@ -406,7 +406,8 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
     private let notes: BearyAnnouncement?
 
     private let titleLabel = UILabel()
-    // p3-27：同强制版，更新说明走滚动区、按钮组贴底。
+    // 插图、标题与可选说明一起滚动，窄屏和大字下操作卡仍贴底。
+    private let scrollContentView = UIView()
     private let notesScrollView = UIScrollView()
     private let notesContentView = UIView()
     private let notesTitleLabel = UILabel()
@@ -431,14 +432,15 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         titleLabel.text = NSLocalizedString("force_update.new_version_title", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
         titleLabel.numberOfLines = 0
-        view.addSubview(titleLabel)
+        notesScrollView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notesScrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        notesScrollView.addSubview(scrollContentView)
+        scrollContentView.addSubview(titleLabel)
 
         if let notes = notes {
-            notesScrollView.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(notesScrollView)
             notesContentView.translatesAutoresizingMaskIntoConstraints = false
-            notesScrollView.addSubview(notesContentView)
-
+            scrollContentView.addSubview(notesContentView)
             BearySheetNotes.install(titleLabel: notesTitleLabel, bodyLabel: notesBodyLabel, notes: notes, in: notesContentView, centered: false)
         }
 
@@ -466,35 +468,28 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         buttonStack.addArrangedSubview(card)
         view.addSubview(buttonStack)
 
+        let scrollBottom = notesScrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        scrollBottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: notesScrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
-            // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
-            // 占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            BearySheetChrome.titleTop(titleLabel, in: scrollContentView, illustration: .upgrade),
+            titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             // 按钮组贴底固定（==），理由同强制版滚动结构。
             buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         if notes != nil {
-            // 同强制版：标题固定在滚动区上方，手写 pin 不用 SheetScrollPin。
-            let scrollBottom = notesScrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor, constant: -16)
-            scrollBottom.priority = UILayoutPriority(rawValue: 999)
             NSLayoutConstraint.activate([
-                notesScrollView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 16),
-                notesScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                notesScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                scrollBottom,
-                notesContentView.topAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.topAnchor),
-                notesContentView.bottomAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.bottomAnchor),
-                notesContentView.leadingAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.leadingAnchor),
-                notesContentView.trailingAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.trailingAnchor),
-                notesContentView.widthAnchor.constraint(equalTo: notesScrollView.frameLayoutGuide.widthAnchor),
+                notesContentView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.lg),
+                notesContentView.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor),
+                notesContentView.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor),
+                notesContentView.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
             ])
         } else {
-            buttonStack.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8).isActive = true
+            titleLabel.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.sm).isActive = true
         }
     }
 
@@ -513,24 +508,13 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高。
     /// 滚动区无固有高：各段分别 fitting 相加（公告 sheet 同款）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        // 段距：顶距 titleTopInset＋标题＋（更新说明 lg＋段＋lg／
-        // 无说明 sm）＋按钮组＋内容底边距＋底安全区；标签段扣 32、说明
-        // 段同宽，分段合成与强制更新同走一处（收口第 2 项）。
-        var segments: [BearySystemSheet.FittingSegment] = [
-            BearySystemSheet.FittingSegment(titleLabel, widthInset: BearySpace.xxxl),
-        ]
-        var bottomPadding = BearySheetChrome.titleTopInset + BearySystemSheet.contentBottomPadding
-        if notes != nil {
-            segments.append(BearySystemSheet.FittingSegment(notesContentView))
-            bottomPadding += BearySpace.lg + BearySpace.lg
-        } else {
-            bottomPadding += BearySpace.sm
-        }
-        segments.append(BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.xxxl))
         BearySystemSheet.applyFittingContentSize(
             for: self,
-            segments: segments,
-            bottomPadding: bottomPadding,
+            segments: [
+                BearySystemSheet.FittingSegment(scrollContentView),
+                BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.xxxl),
+            ],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )
     }

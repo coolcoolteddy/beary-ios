@@ -104,9 +104,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
-            // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
-            // 占顶区，标题位置不动；一律不要 ×，标题右缘放回内容边 -16。
-            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
+            BearySheetChrome.titleTop(titleLabel, in: scrollContentView, illustration: .notice),
             titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
 

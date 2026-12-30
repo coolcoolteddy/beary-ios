@@ -25,6 +25,8 @@
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
+		A32612280000000000000007 /* BearyIllustrations.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000006 /* BearyIllustrations.xcassets */; };
+		A32612280000000000000008 /* BearyIllustrations.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000006 /* BearyIllustrations.xcassets */; };
 		11D3D72467EFA87064355AA3 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
 		C8A5D2B93606439FA9B1AF12 /* BearyTwilight.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */; };
 		6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */; };
@@ -1546,10 +1548,13 @@
 		A12207030000000000000002 /* BearyEntryVisibilityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */; };
 		A12207030000000000000003 /* BearyEntryVisibilityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */; };
 		M12225070000000000000002 /* BearyMemoryPhotoLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = M12225070000000000000001 /* BearyMemoryPhotoLayout.swift */; };
+		A32612280000000000000002 /* BearyIllustration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000001 /* BearyIllustration.swift */; };
 		D326122601A2B31500000002 /* BearyTimelineDateRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D326122601A2B31500000001 /* BearyTimelineDateRow.swift */; };
 		M12225070000000000000003 /* BearyMemoryPhotoLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = M12225070000000000000001 /* BearyMemoryPhotoLayout.swift */; };
+		A32612280000000000000003 /* BearyIllustration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000001 /* BearyIllustration.swift */; };
 		D326122601A2B31500000003 /* BearyTimelineDateRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D326122601A2B31500000001 /* BearyTimelineDateRow.swift */; };
 		M12225070000000000000005 /* BearyMemoryPhotoLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = M12225070000000000000004 /* BearyMemoryPhotoLayoutTests.swift */; };
+		A32612280000000000000005 /* BearyIllustrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000004 /* BearyIllustrationTests.swift */; };
 		D326122601A2B31500000005 /* BearyTimelineDateRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D326122601A2B31500000004 /* BearyTimelineDateRowTests.swift */; };
 		A12207030000000000000005 /* BearyEntryVisibilityLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */; };
 		D12226010000000000000005 /* BearyReviewFutureCutoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12226010000000000000004 /* BearyReviewFutureCutoffTests.swift */; };
@@ -1666,6 +1671,7 @@
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A32612280000000000000006 /* BearyIllustrations.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = BearyIllustrations.xcassets; sourceTree = "<group>"; };
 		1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = BearyTwilight.xcstrings; sourceTree = "<group>"; };
 		AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
@@ -3059,8 +3065,10 @@
 		C12212220000000000000006 /* BearyChristmasActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChristmasActivity.swift; sourceTree = "<group>"; };
 		A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryVisibilityLogic.swift; sourceTree = "<group>"; };
 		M12225070000000000000001 /* BearyMemoryPhotoLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMemoryPhotoLayout.swift; sourceTree = "<group>"; };
+		A32612280000000000000001 /* BearyIllustration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyIllustration.swift; sourceTree = "<group>"; };
 		D326122601A2B31500000001 /* BearyTimelineDateRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTimelineDateRow.swift; sourceTree = "<group>"; };
 		M12225070000000000000004 /* BearyMemoryPhotoLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMemoryPhotoLayoutTests.swift; sourceTree = "<group>"; };
+		A32612280000000000000004 /* BearyIllustrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyIllustrationTests.swift; sourceTree = "<group>"; };
 		D326122601A2B31500000004 /* BearyTimelineDateRowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTimelineDateRowTests.swift; sourceTree = "<group>"; };
 		A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryVisibilityLogicTests.swift; sourceTree = "<group>"; };
 		D12226010000000000000004 /* BearyReviewFutureCutoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyReviewFutureCutoffTests.swift; sourceTree = "<group>"; };
@@ -3583,6 +3591,7 @@
 				C12212220000000000000006 /* BearyChristmasActivity.swift */,
 				A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */,
 				M12225070000000000000001 /* BearyMemoryPhotoLayout.swift */,
+				A32612280000000000000001 /* BearyIllustration.swift */,
 				D326122601A2B31500000001 /* BearyTimelineDateRow.swift */,
 				247DC6CA3CA74789B552A7C3 /* BearyDiaryImportManualMappingViewController.swift */,
 				D72F1E7BC3284454909D0099 /* BearySettingsViewControllerImport.swift */,
@@ -3665,6 +3674,7 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
+				A32612280000000000000006 /* BearyIllustrations.xcassets */,
 				1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */,
 				C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */,
 				AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */,
@@ -4532,6 +4542,7 @@
 				S12225060000000000000001 /* BearyHeatmapScopeTouchTests.swift */,
 				CAA31ADD1F4C5BB7F1E15922 /* BearyReviewTransitTests.swift */,
 				M12225070000000000000004 /* BearyMemoryPhotoLayoutTests.swift */,
+				A32612280000000000000004 /* BearyIllustrationTests.swift */,
 				D326122601A2B31500000004 /* BearyTimelineDateRowTests.swift */,
 				C12212220000000000000004 /* BearyChristmasActivityLogicTests.swift */,
 				E86700000000000000000004 /* BearyImportSegmentSourceTests.swift */,
@@ -4821,6 +4832,7 @@
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
+				A32612280000000000000007 /* BearyIllustrations.xcassets in Resources */,
 				11D3D72467EFA87064355AA3 /* Localizable.xcstrings in Resources */,
 				C8A5D2B93606439FA9B1AF12 /* BearyTwilight.xcstrings in Resources */,
 				6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */,
@@ -5660,6 +5672,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A12207050000000000000002 /* legacy-entries-2025.json in Resources */,
+				A32612280000000000000008 /* BearyIllustrations.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -6201,6 +6214,7 @@
 				C12212220000000000000007 /* BearyChristmasActivity.swift in Sources */,
 				A12207030000000000000002 /* BearyEntryVisibilityLogic.swift in Sources */,
 				M12225070000000000000002 /* BearyMemoryPhotoLayout.swift in Sources */,
+				A32612280000000000000002 /* BearyIllustration.swift in Sources */,
 				D326122601A2B31500000002 /* BearyTimelineDateRow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -6416,8 +6430,10 @@
 				C12212220000000000000005 /* BearyChristmasActivityLogicTests.swift in Sources */,
 				A12207030000000000000003 /* BearyEntryVisibilityLogic.swift in Sources */,
 				M12225070000000000000003 /* BearyMemoryPhotoLayout.swift in Sources */,
+				A32612280000000000000003 /* BearyIllustration.swift in Sources */,
 				D326122601A2B31500000003 /* BearyTimelineDateRow.swift in Sources */,
 				M12225070000000000000005 /* BearyMemoryPhotoLayoutTests.swift in Sources */,
+				A32612280000000000000005 /* BearyIllustrationTests.swift in Sources */,
 				D326122601A2B31500000005 /* BearyTimelineDateRowTests.swift in Sources */,
 				A12207030000000000000005 /* BearyEntryVisibilityLogicTests.swift in Sources */,
 				D12226010000000000000005 /* BearyReviewFutureCutoffTests.swift in Sources */,

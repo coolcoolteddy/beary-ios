@@ -135,7 +135,7 @@ final class BearyFavoritesViewController: UIViewController {
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: BearyRepeatedCopy.emptyNoSavedEntries, subtitle: nil, iconName: "icon_bookmark", actionTitle: nil, mood: .favorites)
+        emptyStateView.configure(kind: .empty, title: BearyRepeatedCopy.emptyNoSavedEntries, subtitle: nil, iconName: "icon_bookmark", actionTitle: nil, mood: .favorites, illustration: .leaf)
         emptyStateView.isHidden = true
         // 失败态照回收站现行样式：.error＋icon_cloud_off＋带刷新图标的重试钮。
         failureStateView.translatesAutoresizingMaskIntoConstraints = false

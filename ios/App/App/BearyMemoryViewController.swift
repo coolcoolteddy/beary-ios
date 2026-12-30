@@ -514,7 +514,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         // 容器 frame 由 resizeEmptyFooter 按表高－顶距派，内部走约束。
         emptyContainer.backgroundColor = BearyColors.bg
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: "icon_diary", actionTitle: NSLocalizedString("memory.write", comment: ""), onAction: { [weak self] in self?.onCompose?() })
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: "icon_diary", actionTitle: NSLocalizedString("memory.write", comment: ""), illustration: .seed, onAction: { [weak self] in self?.onCompose?() })
         emptyStateView.isHidden = true
         emptyContainer.addSubview(emptyStateView)
         // 失败态复用 BearyStateView：图标走手绘包 icon_refresh（不用云加斜线），

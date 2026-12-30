@@ -253,6 +253,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 圆外铅笔/标签/日历三个灰淡小物件漂浮；文案与 CTA 不变。
     /// 其余三态（初始／加载／失败）不动，仍走 stateCircle。
     let stateEmptyIconWrap = UIView()
+    let emptyIllustration = BearyEmptyIllustration()
     let stateEmptyCircleView = UIView()
     var stateEmptyDecorViews: [UIImageView] = []
     var stateEmptyDecorBaseTransforms: [CGAffineTransform] = []

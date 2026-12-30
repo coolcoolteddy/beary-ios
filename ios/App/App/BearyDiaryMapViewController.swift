@@ -94,6 +94,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         return container
     }()
     weak var mapEmptyStateView: BearyStateView?
+    // 初始投影、半截存档和后台刷新均可能在 isLoadingEntries 为 false 时成表。
+    var mapLoadCompleteForIllustration = false
 
     var allEntries: [Entry] = []
     var groups: [BearyLocationMapGroup] = []

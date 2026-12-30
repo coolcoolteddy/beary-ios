@@ -126,6 +126,7 @@ final class BearyStateView: UIView {
 
     private let stack = UIStackView()
     private let iconWrap = UIView()
+    private let emptyIllustration = BearyEmptyIllustration()
     private let iconCircle = UIView()
     private let iconView = UIImageView()
     private var floatingViews: [UIImageView] = []
@@ -348,18 +349,26 @@ final class BearyStateView: UIView {
     /// 则动作钮隐藏；actionStyle 变化时动作钮按新样式重建（工厂钮样式在 init 后不可换）。
     /// actionIconName：动作钮左侧图标（失败态统一重试钮传 "icon_refresh"，其余态不传；
     /// 不传时动作钮无图标，旧调用方视觉一字不动）。
-    func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, onAction: (() -> Void)? = nil) {
+    func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, illustration: BearyIllustration? = nil, onAction: (() -> Void)? = nil) {
         // 已在屏时换态（加载→空→错误）：内容交叉淡化＋高度让位；
         // 同态重复 configure 不重播，未进窗口/减动效直设。
-        let newSignature = "\(kind)|\(title ?? "")|\(subtitle ?? "")|\(iconName ?? "")|\(actionTitle ?? "")|\(mood)"
+        let newSignature = "\(kind)|\(title ?? "")|\(subtitle ?? "")|\(iconName ?? "")|\(actionTitle ?? "")|\(mood)|\(illustration?.rawValue ?? "")"
         let allowsCrossfade = window != nil && !isHidden && BearyMotion.animated(true)
         let shouldCrossfade = allowsCrossfade && lastConfigureSignature != nil && lastConfigureSignature != newSignature
         lastConfigureSignature = newSignature
+        if !allowsCrossfade {
+            // 减动效或离屏直达终值，不让上一轮内容淡入继续占用位移。
+            stack.layer.removeAllAnimations()
+            UIView.performWithoutAnimation {
+                stack.alpha = 1
+                stack.transform = .identity
+            }
+        }
+        applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, mood: mood, illustration: illustration, onAction: onAction)
         if shouldCrossfade {
             // 换态高度同钟：先落新态再动画 superview 布局，高度
             // 让位与内容淡入同一 micro（旧 crossfade 只淡内容、
             // 高度瞬跳）。
-            applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, mood: mood, onAction: onAction)
             stack.alpha = 0
             stack.transform = CGAffineTransform(translationX: 0, y: BearySpace.xs)
             UIView.animate(withDuration: BearyMotion.micro, delay: 0,
@@ -369,22 +378,12 @@ final class BearyStateView: UIView {
                 self.stack.transform = .identity
                 self.superview?.layoutIfNeeded()
             })
-            return
         }
-        if !allowsCrossfade {
-            // 减动效或离屏直达终值，不让上一轮内容淡入继续占用位移。
-            stack.layer.removeAllAnimations()
-            UIView.performWithoutAnimation {
-                stack.alpha = 1
-                stack.transform = .identity
-            }
-        }
-        applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, mood: mood, onAction: onAction)
     }
 
     private var lastConfigureSignature: String?
 
-    private func applyConfigure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, onAction: (() -> Void)? = nil) {
+    private func applyConfigure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, illustration: BearyIllustration? = nil, onAction: (() -> Void)? = nil) {
         // 加载失败图标统一档（N22）：无图标／无线／刷新／搜索
         // 一律 icon_cloud_off（重试钮另有 icon_refresh 区分）；
         // 页语义图标（照片／星／历史／日记）保留区分内容类型。
@@ -420,6 +419,8 @@ final class BearyStateView: UIView {
             loadingDots.isHidden = true
             loadingDots.stopAnimating()
         }
+        emptyIllustration.update(isEmptyWithIcon ? illustration : nil, in: iconWrap)
+        if emptyIllustration.isInstalled { iconCircle.isHidden = true }
         // 图标行显隐落定后再配样式起漂浮，免前态隐藏时启动被 guard 拒。
         applyIconStyle()
         titleLabel.text = bearyBreakableText(title)
@@ -612,7 +613,7 @@ final class BearyStateView: UIView {
         iconWrapHeightConstraint?.constant = Self.iconCircleDiameter
         iconWrapWidthConstraint?.constant = isEmptyWithIcon
             ? Self.emptyWrapWidth : Self.iconCircleDiameter
-        floatingViews.forEach { $0.isHidden = !isEmptyWithIcon }
+        floatingViews.forEach { $0.isHidden = !isEmptyWithIcon || emptyIllustration.isInstalled }
         startFloatingAnimationIfNeeded()
     }
 
@@ -622,7 +623,7 @@ final class BearyStateView: UIView {
             floating.transform = .identity
             floating.alpha = Self.floatingSpecs[index].alpha
         }
-        guard isEmptyWithIcon, window != nil, !isHidden, !iconWrap.isHidden,
+        guard isEmptyWithIcon, !emptyIllustration.isInstalled, window != nil, !isHidden, !iconWrap.isHidden,
               UIApplication.shared.applicationState == .active,
               BearyMotion.allowsPersistentAnimation else { return }
         for (index, floating) in floatingViews.enumerated() {
