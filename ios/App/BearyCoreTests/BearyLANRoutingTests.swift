@@ -254,6 +254,79 @@ final class BearyLANRoutingTests: XCTestCase {
         statusStore.clear(accountId: kickAccountId, peerDeviceId: "server-peer")
     }
 
+    func testLANWaitDoesNotSpendDependentExecutionBudget() {
+        let account = kickAccountId
+        let sync = BearyEntrySync.shared
+        let peer = BearyLANTestPeerServer(entries: [
+            BearySyncTestHelpers.makeEntry(id: "slow", createdAtMs: 1735689600000)
+        ])
+        // Only the observation clock is virtual. Real row requests, receipts,
+        // watchdog scheduling and the final exchange all use the loopback path.
+        final class Clock: @unchecked Sendable {
+            var now: TimeInterval = 0
+            var deadlines: [String: TimeInterval] = [:]
+        }
+        let clock = Clock()
+        peer.onTrashFetch = {
+            sync.queue.async { clock.now = 360 }
+        }
+        let harness = makeHarness(peerServer: peer)
+        defer { harness.teardown() }
+        guard harness.server.listeningPort != nil else { return }
+        sync.testTransportOverride = harness.client
+        defer { sync.queue.sync { sync.testWatchdogScheduled = nil } }
+        sync.queue.sync {
+            sync.testWatchdogScheduled = { label, delay in
+                if label == "trash" { clock.now = 180 }
+                XCTAssertNil(clock.deadlines[label])
+                clock.deadlines[label] = clock.now + delay
+            }
+        }
+        let done = expectation(description: "slow row schedule permits full execution budget")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncStateDidChange, object: nil, queue: .main
+        ) { _ in
+            if sync.currentSyncState == .synced { done.fulfill() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        sync.kickIfNeeded(userId: account)
+        wait(for: [done], timeout: 60)
+        sync.queue.sync {
+            XCTAssertEqual(clock.deadlines["diary"], 300)
+            XCTAssertEqual(clock.deadlines["trash"], 480)
+            for leg in [BearySyncLeg.bookmark, .profileAssets, .attachments] {
+                XCTAssertEqual(clock.deadlines[leg.rawValue], 660)
+            }
+            XCTAssertTrue(sync.extraLegWatchdogs.isEmpty)
+            XCTAssertNil(sync.pendingLANExports[account])
+        }
+        BearyLANSyncStatusStore().clear(accountId: account, peerDeviceId: "server-peer")
+    }
+
+    func testLANWaitingCancellationAndImmediateCloudWatchdog() {
+        let sync = BearyEntrySync()
+        let account = kickAccountId
+        sync.queue.sync {
+            sync.syncingAccountId = account
+            sync.bookmarkSyncingAccountId = account
+            sync.bookmarkSyncIdentity[account] = BearySyncTaskIdentity(epoch: 1, generation: 10)
+            sync.noteLegStartedOnQueue(.bookmark, accountId: account, runId: 10, roadKind: .lan, waitingForRows: true)
+            sync.pendingLANExports[account] = [(.bookmark, 10, { _ in XCTFail("cancelled export dispatched") })]
+            XCTAssertTrue(sync.extraLegWatchdogs.isEmpty)
+            XCTAssertTrue(sync.extraLegSyncing[account]?.contains(.bookmark) == true)
+            sync.noteLegClearedOnQueue(.bookmark, accountId: account, runId: 10)
+            XCTAssertNil(sync.pendingLANExports[account])
+            XCTAssertNil(sync.bookmarkSyncIdentity[account])
+            sync.syncingAccountId = nil
+            sync.resumeLANExportsIfReady(accountId: account)
+            sync.noteLegStartedOnQueue(.bookmark, accountId: account, runId: 11, roadKind: .iCloud)
+            sync.noteLegFinishedOnQueue(.bookmark, accountId: account, runId: 10, succeeded: true)
+            XCTAssertEqual(sync.extraLegWatchdogs.count, 1)
+            sync.noteLegClearedOnQueue(.bookmark, accountId: account, runId: 11)
+            XCTAssertTrue(sync.extraLegWatchdogs.isEmpty)
+        }
+    }
+
     func testEmptyTrashMergeRetiresInFlightDiaryReply() throws {
         let source = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
         XCTAssertTrue(BearyTrashSyncStore.mergeTrashPage(accountId: kickAccountId, items: []))
@@ -272,6 +345,12 @@ final class BearyLANRoutingTests: XCTestCase {
         guard harness.server.listeningPort != nil else { return }
         let sync = BearyEntrySync.shared
         sync.testTransportOverride = harness.client
+        sync.queue.sync {
+            sync.testWatchdogScheduled = { label, _ in
+                XCTAssertFalse(["bookmark", "profileAssets", "attachments"].contains(label))
+            }
+        }
+        defer { sync.queue.sync { sync.testWatchdogScheduled = nil } }
         let prior = BearySyncTestHelpers.makeEntry(id: "prior", createdAtMs: 1735689600000)
         let grouped = BearyEntrySyncStore.groupByDay([prior]).grouped
         XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: account, grouped: grouped))

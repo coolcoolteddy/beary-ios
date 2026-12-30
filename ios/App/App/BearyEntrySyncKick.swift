@@ -206,18 +206,23 @@ extension BearyEntrySync {
 
     // Never treat cleared in-flight flags as receipts. A failed run can leave
     // a previous complete archive on disk. Pin the exact runs until both settle.
-    private func afterLANRowWrites(accountId: Int, transport: BearySyncTransport?,
+    private func afterLANRowWrites(_ leg: BearySyncLeg, accountId: Int, runId: Int,
+                                   roadKind: BearySyncTransportKind, transport: BearySyncTransport?,
                                    start: @escaping (BearyEntrySync, Bool) -> Void) {
+        noteLegStartedOnQueue(leg, accountId: accountId, runId: runId, roadKind: roadKind,
+                              waitingForRows: transport is BearyLANSync)
         guard let lan = transport as? BearyLANSync else { start(self, true); return }
         let diary = diaryRuns[accountId]
         let trash = trashRuns[accountId]
         let admitted = lanAdmission(accountId: accountId, lan: lan)
-        pendingLANExports[accountId, default: []].append { [weak self] complete in
+        let resume: (Bool) -> Void = { [weak self] complete in
             guard let self else { return }
             let diaryOK = diary.map { $0.transport === lan && $0.committedLANRows } ?? true
             let trashOK = trash.map { $0.transport === lan && $0.committedLANRows } ?? true
-            start(self, complete && diaryOK && trashOK && admitted())
+            guard complete && diaryOK && trashOK && admitted() else { start(self, false); return }
+            start(self, true)
         }
+        pendingLANExports[accountId, default: []].append((leg, runId, resume))
         resumeLANExportsIfReady(accountId: accountId)
     }
 
@@ -240,7 +245,7 @@ extension BearyEntrySync {
             && diaryFailedAccountId != accountId && trashFailedAccountId != accountId
             && hasLANDiaryReceipt(accountId) && hasLANTrashReceipt(accountId)
         // Remove first: synchronous local rejection can publish state recursively.
-        for start in pending { start(complete) }
+        for item in pending { item.start(complete) }
     }
 
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
@@ -430,14 +435,16 @@ extension BearyEntrySync {
                 let bookmarkEpoch = BearySyncRouter.epoch(for: road.kind)
                 let bookmarkIdentity = BearySyncTaskIdentity(epoch: bookmarkEpoch, generation: self.bookmarkSyncGeneration)
                 self.bookmarkSyncIdentity[userId] = bookmarkIdentity
-                self.noteLegStartedOnQueue(.bookmark, accountId: userId, runId: bookmarkIdentity.generation, roadKind: road.kind)
-                self.afterLANRowWrites(accountId: userId, transport: road.transport) { sync, current in
+                self.afterLANRowWrites(.bookmark, accountId: userId, runId: bookmarkIdentity.generation,
+                                       roadKind: road.kind, transport: road.transport) { sync, current in
                     guard sync.bookmarkSyncIdentity[userId] == bookmarkIdentity,
                           sync.bookmarkSyncingAccountId == userId else { return }
                     guard current else {
                         sync.abandonBookmarkLeg(accountId: userId, runId: bookmarkIdentity.generation, succeeded: false)
                         return
                     }
+                    guard !(road.transport is BearyLANSync)
+                        || sync.armLegWatchdogOnQueue(.bookmark, accountId: userId, runId: bookmarkIdentity.generation) else { return }
                     sync.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
                 }
             }
@@ -449,14 +456,16 @@ extension BearyEntrySync {
                 let profileAssetsEpoch = BearySyncRouter.epoch(for: road.kind)
                 let profileAssetsIdentity = BearySyncTaskIdentity(epoch: profileAssetsEpoch, generation: self.profileAssetsSyncGeneration)
                 self.profileAssetsSyncIdentity[userId] = profileAssetsIdentity
-                self.noteLegStartedOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation, roadKind: road.kind)
-                self.afterLANRowWrites(accountId: userId, transport: road.transport) { sync, current in
+                self.afterLANRowWrites(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation,
+                                       roadKind: road.kind, transport: road.transport) { sync, current in
                     guard sync.profileAssetsSyncIdentity[userId] == profileAssetsIdentity,
                           sync.profileAssetsSyncingAccountId == userId else { return }
                     guard current else {
                         sync.abandonProfileAssetsLeg(accountId: userId, runId: profileAssetsIdentity.generation, succeeded: false)
                         return
                     }
+                    guard !(road.transport is BearyLANSync)
+                        || sync.armLegWatchdogOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation) else { return }
                     sync.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
                 }
             }
@@ -467,14 +476,16 @@ extension BearyEntrySync {
                 self.attachmentSyncGeneration += 1
                 let attachmentIdentity = BearySyncTaskIdentity(epoch: BearySyncRouter.epoch(for: road.kind), generation: self.attachmentSyncGeneration)
                 self.attachmentSyncIdentity[userId] = attachmentIdentity
-                self.noteLegStartedOnQueue(.attachments, accountId: userId, runId: attachmentIdentity.generation, roadKind: road.kind)
-                self.afterLANRowWrites(accountId: userId, transport: road.transport) { sync, current in
+                self.afterLANRowWrites(.attachments, accountId: userId, runId: attachmentIdentity.generation,
+                                       roadKind: road.kind, transport: road.transport) { sync, current in
                     guard sync.attachmentSyncIdentity[userId] == attachmentIdentity,
                           sync.attachmentSyncingAccountId == userId else { return }
                     guard current else {
                         sync.abandonAttachmentLeg(accountId: userId, runId: attachmentIdentity.generation, succeeded: false)
                         return
                     }
+                    guard !(road.transport is BearyLANSync)
+                        || sync.armLegWatchdogOnQueue(.attachments, accountId: userId, runId: attachmentIdentity.generation) else { return }
                     sync.runAttachmentLeg(accountId: userId, identity: attachmentIdentity, transportKind: road.kind, transport: road.transport)
                 }
             }

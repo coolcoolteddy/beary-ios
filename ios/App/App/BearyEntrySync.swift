@@ -255,7 +255,7 @@ final class BearyEntrySync {
     var diaryTrashRoundAccounts: Set<Int> = []
     // Sync queue only. Registered legs retain their existing watchdog and run ID.
     var pendingLANTrash: [Int: () -> Void] = [:]
-    var pendingLANExports: [Int: [(Bool) -> Void]] = [:]
+    var pendingLANExports: [Int: [(leg: BearySyncLeg, runId: Int, start: (Bool) -> Void)]] = [:]
     /// 手动同步（force）轮次的账号（只在同步串行队列上读写）：
     /// 手动轮次同步条照常显正在同步，不走 iCloud 无变化抑制。
     var manualSyncAccounts: Set<Int> = []
@@ -418,6 +418,8 @@ final class BearyEntrySync {
     /// Test seam: when set, the next kick uses this transport for both legs
     /// instead of resolving a road (loopback tests inject the harness
     /// client here). Production never sets it. Tests clear it in tearDown.
+    // Queue-confined observation only. Real timers always run.
+    var testWatchdogScheduled: ((String, TimeInterval) -> Void)?
     var testTransportOverride: BearySyncTransport?
 
     /// The background task attached to a user-tapped manual LAN sync
