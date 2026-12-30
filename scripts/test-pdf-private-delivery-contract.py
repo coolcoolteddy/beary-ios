@@ -130,9 +130,16 @@ class SourceContract(unittest.TestCase):
                      "probeID == operation, probeRetired, check(), valid()",
                      "UIPasteboard.general.changeCount == revision", "let digest = pending.digest"):
             self.assertIn(term, probe)
-        self.assertEqual(probe.count("Data(contentsOf:"), 1)
+        self.assertNotIn("Data(contentsOf:", probe)
         self.assertIn("provider.loadFileRepresentation(forTypeIdentifier: pdf)", probe)
-        self.assertIn("info.isRegularFile == true, info.isSymbolicLink == false", probe)
+        for term in ("PDFGate.readProviderFile(url, expectedSize: expectedSize)", "url.isFileURL",
+                     "Darwin.lstat(path, &entry)", "O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC",
+                     "entry.st_size == Int64(expectedSize)", "info.st_dev == entry.st_dev",
+                     "info.st_ino == entry.st_ino", "min(64 * 1024, expectedSize - bytes.count)",
+                     "try input.read(upToCount: limit)", "defer { try? input.close() }"):
+            self.assertIn(term, probe)
+        self.assertEqual(probe.count("mode_t(S_IFREG)"), 2)
+        self.assertEqual(probe.count("Darwin.fstat(fd, &info)"), 2)
         for term in ("board.url", "board.string", "delivery.take()", "result.bytes"):
             self.assertNotIn(term, probe)
         self.assertEqual(probe.count('probeStage = "delivered"'), 1)

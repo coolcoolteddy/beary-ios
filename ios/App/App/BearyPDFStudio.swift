@@ -5,6 +5,7 @@ import PDFKit
 import UniformTypeIdentifiers
 #if DEBUG && targetEnvironment(simulator)
 import CryptoKit
+import Darwin
 #endif
 
 private enum Copy62 {
@@ -211,10 +212,8 @@ private final class PDFGate: @unchecked Sendable {
             // callback. Never dereference public.file-url pasteboard payloads.
             provider.loadFileRepresentation(forTypeIdentifier: pdf) { [weak self] url, error in
                 let bytes: Data?
-                if error == nil, let url, url.isFileURL,
-                   let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                   info.isRegularFile == true, info.isSymbolicLink == false, info.fileSize == expectedSize {
-                    bytes = try? Data(contentsOf: url)
+                if error == nil, let url {
+                    bytes = PDFGate.readProviderFile(url, expectedSize: expectedSize)
                 } else {
                     bytes = nil
                 }
@@ -230,6 +229,35 @@ private final class PDFGate: @unchecked Sendable {
                 self?.verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
             }
         }
+    }
+
+    private nonisolated static func readProviderFile(_ url: URL, expectedSize: Int) -> Data? {
+        guard url.isFileURL, (url.host ?? "").isEmpty, expectedSize > 0 else { return nil }
+        let path = url.path
+        var entry = stat()
+        guard path.hasPrefix("/"), !path.utf8.contains(0),
+              Darwin.lstat(path, &entry) == 0,
+              entry.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              entry.st_size == Int64(expectedSize) else { return nil }
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        var info = stat()
+        guard Darwin.fstat(fd, &info) == 0,
+              info.st_dev == entry.st_dev, info.st_ino == entry.st_ino,
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_size == entry.st_size else { return nil }
+        var bytes = Data()
+        do {
+            while bytes.count < expectedSize {
+                let limit = min(64 * 1024, expectedSize - bytes.count)
+                guard let chunk = try input.read(upToCount: limit), !chunk.isEmpty else { return nil }
+                bytes.append(chunk)
+            }
+            guard Darwin.fstat(fd, &info) == 0, info.st_size == entry.st_size else { return nil }
+            return bytes
+        } catch { return nil }
     }
 
     @MainActor private func verifyCopy(_ bytes: Data?, operation: UUID, revision: Int,
