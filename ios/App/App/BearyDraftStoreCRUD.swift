@@ -325,6 +325,10 @@ extension BearyDraftStore {
         let excludedFiles: Set<String>
         let reserved: Set<String>
 
+        static func stem(_ id: String) -> String {
+            BearyVoiceFileNaming.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased()
+        }
+
         static func family(_ name: String) -> String {
             let base = (name.lowercased() as NSString).deletingPathExtension
             return base.hasSuffix("_poster") ? String(base.dropLast(7)) : base
@@ -354,7 +358,7 @@ extension BearyDraftStore {
         guard let before = PhysicalExportInventory.revisions(in: base) else { return nil }
         var excluded = Set<String>()
         var reserved = Set<String>()
-        let stem = BearyOrdinaryExportScope.stem
+        let stem = PhysicalExportInventory.stem
         func capture(_ ids: [String], _ images: [BearyDraftImageItem], _ voice: BearyDraftVoiceItem?,
                      _ attachments: [BearyDiaryAttachment]) {
             reserved.formUnion(ids.map(stem))

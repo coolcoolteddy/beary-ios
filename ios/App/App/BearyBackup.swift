@@ -560,6 +560,12 @@ enum BearyBackup {
             }
         }
 
+        // Revalidate the physical namespace as well as the session. prepare
+        // calls this before opening a file and before each chunk it reads.
+        private func draftReadCurrent() -> Bool {
+            scope.current() && physicalInventory?.isCurrent() == true
+        }
+
         private func collectDraftFiles(resolveLocal: (String, String, Int) -> URL? = { kind, name, owner in
             if kind == "draft-voice" {
                 return BearyVoiceStore.readOnlyDirectory(forAccount: owner)?.appendingPathComponent(name)
@@ -575,14 +581,14 @@ enum BearyBackup {
                     let path = nextPath(prefix: "draft-files")
                     let frozen: URL
                     if let hash {
-                        guard scope.current(), BearyOrdinaryExportScope.canonical(hash), let url = source(),
+                        guard draftReadCurrent(), BearyOrdinaryExportScope.canonical(hash), let url = source(), draftReadCurrent(),
                               let copy = BearyOrdinaryExportScope.verifiedCopy(url, hash: hash, directory: stagingDir)
                         else { missingMedia += 1; return }
                         frozen = copy
                     } else {
                         // Only a unique, admitted draft's own local media can establish a new digest.
                         // Generic attachments and malformed supplied hashes never use this path.
-                        guard local, scope.current(), let url = resolveLocal(kind, name, accountId),
+                        guard local, draftReadCurrent(), let url = resolveLocal(kind, name, accountId),
                               url.lastPathComponent == name,
                               let parent = try? url.deletingLastPathComponent().resourceValues(forKeys: [.isSymbolicLinkKey]),
                               parent.isSymbolicLink == false,
@@ -592,10 +598,10 @@ enum BearyBackup {
                               Double(changed) + Double(nanos) / 1e9 <= draft.updatedAt,
                               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
                               (attrs[.referenceCount] as? NSNumber)?.intValue == 1,
-                              let proof = BearyEditorPreparedFile.prepare(source: url,
+                              draftReadCurrent(), let proof = BearyEditorPreparedFile.prepare(source: url,
                                   target: stagingDir.appendingPathComponent(UUID().uuidString),
-                                  allowReplacement: false, isCurrent: scope.current),
-                              proof.sourceStamp == stamp, proof.isUnchanged(), let copy = proof.temporary
+                                  allowReplacement: false, isCurrent: draftReadCurrent),
+                              draftReadCurrent(), proof.sourceStamp == stamp, proof.isUnchanged(), let copy = proof.temporary
                         else { missingMedia += 1; return }
                         draftProofs[path] = proof
                         frozen = copy
@@ -889,9 +895,40 @@ enum BearyBackup {
             try bad.write(to: checkpoint, options: .atomic)
             precondition(scan() == nil && !editing.isCurrent())
             try FileManager.default.removeItem(at: checkpoint)
-            let revisionProbe = Builder(accountId: scope.accountId, scope: scope)
             var pending = draft
             pending.attachments = nil
+            let editBytes = try JSONEncoder().encode(edit)
+            let beforeOpen = Builder(accountId: scope.accountId, scope: scope)
+            precondition(beforeOpen.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
+            try editBytes.write(to: checkpoint, options: .atomic)
+            beforeOpen.collectDraftFiles(resolveLocal: { _, _, _ in preconditionFailure() })
+            precondition(beforeOpen.draftProofs.isEmpty && beforeOpen.payload.draftFiles.isEmpty)
+            try FileManager.default.removeItem(at: checkpoint)
+
+            // After resolution the checks are pre-prepare, prepare entry,
+            // hashFile open and first chunk. Change only the inventory.
+            var resolved = false
+            var polls = 0
+            let changing = BearyOrdinaryExportScope.syntheticLease {
+                if resolved {
+                    polls += 1
+                    if polls == 4 {
+                        do { try editBytes.write(to: checkpoint, options: .atomic) }
+                        catch { preconditionFailure("Synthetic checkpoint write failed") }
+                    }
+                }
+                return true
+            }
+            let duringRead = Builder(accountId: changing.accountId, scope: changing)
+            precondition(duringRead.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
+            duringRead.collectDraftFiles(resolveLocal: { kind, name, owner in
+                precondition(!resolved)
+                resolved = true
+                return local(kind, name, owner)
+            })
+            precondition(polls >= 4 && duringRead.draftProofs.isEmpty && duringRead.payload.draftFiles.isEmpty)
+            try FileManager.default.removeItem(at: checkpoint)
+            let revisionProbe = Builder(accountId: scope.accountId, scope: scope)
             precondition(revisionProbe.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
             revisionProbe.collectDraftFiles(resolveLocal: local)
             precondition(revisionProbe.draftSnapshotCurrent())

@@ -10,6 +10,30 @@ def source(name):
 
 
 class OrdinaryPrivacy(unittest.TestCase):
+    def test_shared_stem_target_membership(self):
+        project = (APP.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf8")
+        phases = project.split("isa = PBXSourcesBuildPhase;")[1:]
+        sources = [phase.split(");", 1)[0] for phase in phases]
+        shared = [phase for phase in sources if "BearyDraftStoreCRUD.swift in Sources" in phase]
+        self.assertEqual(len(shared), 2)
+        self.assertTrue(all("BearyColors.swift in Sources" in phase for phase in shared))
+        self.assertEqual(sum("BearySettingsViewControllerExport.swift in Sources" in phase for phase in shared), 1)
+        store = source("DraftStoreCRUD")
+        self.assertNotIn("BearyOrdinaryExportScope", store)
+        self.assertIn("BearyVoiceFileNaming.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased()", store)
+        self.assertIn("BearyDraftStore.PhysicalExportInventory.stem(id)", source("SettingsViewControllerExport"))
+
+    def test_draft_read_entitlement(self):
+        b = source("Backup")
+        self.assertIn("scope.current() && physicalInventory?.isCurrent() == true", b)
+        self.assertIn("guard local, draftReadCurrent(), let url = resolveLocal", b)
+        self.assertIn("allowReplacement: false, isCurrent: draftReadCurrent", b)
+        self.assertIn("beforeOpen.draftProofs.isEmpty", b)
+        self.assertIn("duringRead.draftProofs.isEmpty", b)
+        helper = source("DiaryAttachments")
+        self.assertIn("guard isCurrent(), let handle = try? FileHandle(forReadingFrom: url)", helper)
+        self.assertIn("while isCurrent()", helper)
+
     def test_shared_physical_draft_inventory(self):
         b, store = source("Backup"), source("DraftStoreCRUD")
         for proof in ("strictPhysicalReferences(in: base, drafts: []", "editing?(checkpoint)",
@@ -26,7 +50,7 @@ class OrdinaryPrivacy(unittest.TestCase):
     def test_local_draft_snapshot(self):
         b = source("Backup")
         for proof in ("mediaLeases.acquire", "proof.sourceStamp == stamp", "proof.isUnchanged()",
-                      "allowReplacement: false, isCurrent: scope.current", "draftProofs[staged.name]",
+                      "allowReplacement: false, isCurrent: draftReadCurrent", "draftProofs[staged.name]",
                       "swapped.finish()", "probe.finish()", "conflict.payload.drafts.isEmpty",
                       "samples.allSatisfy", "stale.missingMedia == names.count"):
             self.assertIn(proof, b)

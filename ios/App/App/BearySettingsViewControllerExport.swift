@@ -1255,7 +1255,7 @@ struct BearyOrdinaryExportScope {
     }
 
     static func stem(_ id: String) -> String {
-        BearyVoiceStore.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased()
+        BearyDraftStore.PhysicalExportInventory.stem(id)
     }
 
     struct Projection {
