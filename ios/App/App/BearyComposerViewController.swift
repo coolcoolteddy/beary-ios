@@ -292,7 +292,7 @@ final class BearyBodyTextView: UITextView {
 
 }
 
-final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UINavigationControllerDelegate {
 
     /// 硬件键盘：⌘↩ 保存（保存钮禁用时不触发，与点按同门）、
     /// Esc 关闭并存草稿（走 didTapCancel 原流程）、⌘Z 撤销。
@@ -457,6 +457,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     @objc func retireClearedEditDocument() {
         guard !editDocumentClearIsCurrent else { return }
         if !editDocumentRetiredByClear {
+            invalidateLightInteractions()
             retireRealtimeEditor()
             editDocumentRetiredByClear = true
             editSaveGeneration += 1
@@ -756,7 +757,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     struct PendingRemovedImage {
         let item: ComposerImageItem
         let index: Int
+        let referenceScope: BearyPickerPreviewScope?
     }
+    var imageDrop: BearyImageDrop?
     var pendingRemovedImage: PendingRemovedImage?
     /// 删语音/文件复用图片 10 秒撤销条（单槽互斥：新删除顶掉旧缓冲先提交）。
     /// 语音项原样保留（文件提交前不删）；文件记原位与是否原篇附件。
@@ -1067,6 +1070,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 账号变化通知处理（.bearyUserDidChange）：编辑态失配冻结、切回解冻。
     /// 同时重绑已有图片的 AX 动作，首次身份确认或同号重登也不沿用旧动作。
     @objc func handleEditOriginAccountChanged() {
+        invalidateLightInteractions()
         invalidateMetadataRequests()
         if isViewLoaded, metaFlowView.superview != nil { refreshMetaRow() }
         invalidateHandoffDonation(clearProof: true)
@@ -1500,7 +1504,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var toolbarToolRowTopToBannerConstraint: NSLayoutConstraint?
     let imageToolButton = UIButton(type: .system)
     /// 相机钮：图片钮右边独立钮（2026-12-19 Li 选 A 案，工具栏太空）；
-    /// 只拍照调系统相机，拍完进本篇图片条（见 didTapCamera）；无相机
+    /// 只拍照调原生取景器，拍完进本篇图片条（见 didTapCamera）；无相机
     /// 设备运行时隐藏（见 buildToolbarRow）。
     let cameraToolButton = UIButton(type: .system)
     /// 拍照前记下的光标与键盘态：取消/拍完回编辑器恢复，不丢落点。
@@ -2042,6 +2046,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // Save may assign both id and clientReq, or synchronously begin an
     // exit/switch. Only the final context may start on the next main turn.
     private func realtimeContextChanged() {
+        invalidateLightInteractions()
         // 首次保存会分配 id/clientReq，纯自动天气的空篇甚至会当场清回 nil。
         // 这不是换篇。已有草稿的身份变化则立即作废，即使之后又切回同一个 id。
         if let context = weatherIntroContext, context.hadDraft || !acceptsMetadata(context.scope) {
@@ -2384,8 +2389,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return frame
     }
 
+    private func invalidateLightInteractions() {
+        if let drop = imageDrop, drop.scope != currentPickerPreviewScope() { cancelImageReorderPreview() }
+        if let camera = presentedViewController as? BearyLightCamera, !camera.valid() { camera.invalidate() }
+    }
+
     @objc private func weatherWindowResigned(_ note: Notification) {
         guard let window = viewIfLoaded?.window else { return }
+        if (note.object as? UIScene) === window.windowScene || (note.object as? UIWindow) === window {
+            cancelImageReorderPreview()
+        }
         if let scene = note.object as? UIScene, scene === window.windowScene { stopWeatherIntro() }
         if let resigned = note.object as? UIWindow, resigned === window { stopWeatherIntro() }
     }

@@ -77,6 +77,9 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var deletedIds: [String] = []
     var replicaRevokedIds: [String] = []
     var supportsReplicaRevoke = true
+    var failDiaryFetch = false
+    var onTrashFetch: (() -> Void)?
+    var onDependentExchange: (() -> Void)?
     var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
 
@@ -88,6 +91,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
+        if failDiaryFetch { completion(.failure(.notFound)); return }
         var sorted = entries.sorted {
             if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             return ($0.id ?? "") > ($1.id ?? "")
@@ -115,6 +119,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         before: String?, beforeId: String?,
         completion: @escaping (Result<TrashPage, APIError>) -> Void
     ) {
+        onTrashFetch?()
         guard let page = BearyLANJSON.decode(TrashPage.self, from: ["items": [[String: Any]](), "has_more": false]) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "test trash page does not decode")))))
             return
@@ -171,6 +176,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
                             commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
                             completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        onDependentExchange?()
         var merged: [BearyBookmarkSyncRecord] = []
         let outcome = commitIfAuthorized {
             self.lock.lock()
@@ -186,6 +192,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     // 头像腿已进组合态：替身成功回包（原样回调用方全集），
     // 否则默认失败会把整轮组合态压成失败、永不到已同步。
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
+        onDependentExchange?()
         completion(.success((set: set, avatarData: avatarData)))
     }
 }

@@ -20,6 +20,7 @@ extension BearyEntrySync {
         BearyPeoplePublicationFence.shared.retirePreparedRow()
         purgeGenerationByAccount[accountId, default: 0] += 1
         purgeGenerationLock.unlock()
+        queue.async { [weak self] in self?.retireInvalidManualFallback() }
     }
 
     /// 当前清理代次（投递/回调守卫读；任意线程可调，锁保护）。
