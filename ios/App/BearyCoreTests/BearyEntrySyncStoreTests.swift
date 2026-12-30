@@ -3575,6 +3575,42 @@ final class BearySampleInstallTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: marker), bytes)
     }
 
+    func testInterruptedSeedReopensWithLockedEditAndIndependentDeletionEvidence() throws {
+        var open = true
+        XCTAssertNil(try runSeed(authorize: { _ in open }, after: { open = false }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        var edited = samples[0]
+        edited.content = "offline edit"
+        edited.faceLocked = 1
+        edited.faceLockedAt = 93
+        let bytes = try BearyJSON.encoder.encode([edited])
+        try bytes.writeAtomically(to: first)
+        let missing = try XCTUnwrap(samples[1].id)
+        let item = BearySyncTestHelpers.makeTrashItem(id: missing, deletedAtMs: times[0] + 1)
+        func reopen(_ records: [String: BearyTombstoneStore.Kind], _ trash: [TrashItem]) throws -> Int? {
+            let fresh = BearyPeoplePublicationFence()
+            let source = Store.RowSnapshot(publication: try XCTUnwrap(fresh.current()), trash: 0,
+                tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+            return Store.testSamples(in: live, backup: backup, samples: samples, force: false,
+                blocked: [], records: records, trash: trash, source: source, fence: fresh,
+                authorized: { _ in true }, didInstall: { XCTFail("unexpected reinstall") })
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: live.path).sorted()
+        XCTAssertFalse(names.contains(Store.completionMarkerName))
+        XCTAssertFalse(names.contains("2025-01-02.json"))
+        for useTrash in [false, true] {
+            XCTAssertNil(try reopen(useTrash ? [:] : [missing: .delete], useTrash ? [item] : []))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: live.path).sorted(), names)
+            XCTAssertEqual(try Data(contentsOf: first), bytes)
+        }
+        XCTAssertNotNil(try runSeed())
+        let receipt = try Data(contentsOf: marker)
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: receipt)?.entryCount, 3)
+        XCTAssertNotNil(try reopen([:], []))
+        XCTAssertEqual(try Data(contentsOf: marker), receipt)
+        XCTAssertEqual(try Data(contentsOf: first), bytes)
+    }
+
     func testInterruptedRetryKeepsExistingEditedLockedSampleEvenWithoutMarker() throws {
         var active = true
         XCTAssertNil(try runSeed(authorize: { _ in active }, after: { active = false }))
@@ -4237,6 +4273,71 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
             source: source, fence: fence, authorized: authorized)
         if result == nil { XCTAssertEqual(try? Data(contentsOf: file), winner) }
         return result?.entry
+    }
+
+    func testHistoricalFetchReloadAfterResponseOrDeleteTombstone() throws {
+        typealias Store = BearyEntrySyncStore
+        let account = 987654388
+        var input = original
+        input.authorId = account
+        let id = try XCTUnwrap(input.id)
+        let tombs = BearyTombstoneStore.self
+        guard tombs.strictBackupVoiceTombstones(accountId: account)?.isEmpty == true else {
+            return XCTFail("fixture account not empty")
+        }
+        defer { tombs.clear(.delete, entryId: id, accountId: account) }
+        let media = root.appendingPathComponent("media")
+        try FileManager.ensureDirectory(at: media)
+        let digest = "e24cdd196de6a689051d8a23fa31d62d4c57f00148d557a2710aa9b1f5b5d50a"
+        let bytes = Data("offline payload".utf8)
+        let cached = media.appendingPathComponent(digest)
+        try bytes.write(to: cached)
+        try BearyJSON.encoder.encode([input]).writeAtomically(to: file)
+        let baseline = Store.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+            tombstones: tombs.currentPeopleExposureRevision())
+        XCTAssertNotNil(Store.testHistoricalMedia(in: root, original: input, replacements: ["legacy": digest],
+            source: baseline, fence: fence, authorized: { true }))
+        let scope = BearyCloudKitSync.HistoricalMediaScope(accountId: account,
+            ticket: try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation()), authorized: { true })
+        for delete in [false, true] {
+            try BearyJSON.encoder.encode([input]).writeAtomically(to: file)
+            let source = Store.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+                tombstones: tombs.currentPeopleExposureRevision())
+            let started = DispatchSemaphore(value: 0)
+            let resume = DispatchSemaphore(value: 0)
+            let worker = DispatchWorkItem {
+                let result: URL? = scope.fetch {
+                    started.signal()
+                    return resume.wait(timeout: .now() + 5) == .success ? cached : nil
+                }
+                XCTAssertEqual(result, cached)
+            }
+            DispatchQueue.global().async(execute: worker)
+            guard started.wait(timeout: .now() + 5) == .success else {
+                resume.signal()
+                return XCTFail("fetch timeout")
+            }
+            if delete {
+                tombs.record(.delete, entryId: id, accountId: account)
+            } else {
+                XCTAssertNotNil(Store.testResponse(in: root, original: input, source: source, mine: "choice",
+                    fence: fence, authorized: { true }, didInstall: {}))
+            }
+            let winner = try? Data(contentsOf: file)
+            resume.signal()
+            XCTAssertNotNil(winner)
+            XCTAssertEqual(worker.wait(timeout: .now() + 5), .success)
+            XCTAssertNil(Store.testHistoricalMedia(in: root, original: input, replacements: ["legacy": digest],
+                source: source, fence: fence, authorized: { true }))
+            XCTAssertEqual(try Data(contentsOf: file), winner)
+            let rows = try BearyJSON.decoder.decode([Entry].self, from: Data(contentsOf: file))
+            XCTAssertEqual(rows.first?.images, ["legacy"])
+            if !delete { XCTAssertEqual(rows.first?.emotes?.first?.emote, "choice") }
+            XCTAssertEqual(tombs.strictPeopleBlockedIds(accountId: account), delete ? Set([id]) : Set<String>())
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: media.path), [digest])
+            XCTAssertEqual(try Data(contentsOf: cached), bytes)
+            XCTAssertTrue(BearyCloudKitSync.verifyMediaFile(at: cached, expectedHash: digest))
+        }
     }
 
     func testHistoricalBlockedFetchCannotInstallAfterClearOrRevocation() throws {
