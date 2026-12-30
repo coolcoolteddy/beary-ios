@@ -192,12 +192,44 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
 
 // MARK: - Tests
 
+// Both TLS endpoints run in the same process. Install the real peer authority
+// before pairing and retain it until both transports have stopped.
+final class BearyLANLoopbackScope {
+    private let previousResolved = SessionManager.shared.identityResolved
+    private let previousUser = SessionManager.shared.currentUser
+    private let previousEnabled = BearyLANSyncEnabled.isEnabled
+    private let previousSetting = UserDefaults.standard.object(forKey: "beary_lan_sync_enabled")
+
+    init(accountId: Int) {
+        SessionManager.shared.identityResolved = true
+        SessionManager.shared.currentUser = Self.makeTestUser(id: accountId)
+        BearyLANSyncEnabled.setEnabled(true)
+        XCTAssertTrue(BearyTransportCommitIdentity.captureLANPeer(accountId: accountId).isCurrentLANPeer())
+    }
+
+    func restore() {
+        BearyLANSyncEnabled.setEnabled(previousEnabled)
+        UserDefaults.standard.set(previousSetting, forKey: "beary_lan_sync_enabled")
+        SessionManager.shared.currentUser = previousUser
+        SessionManager.shared.identityResolved = previousResolved
+    }
+
+    private static func makeTestUser(id: Int) -> MeUser {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try! decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8))
+        return response.user!
+    }
+}
+
 final class BearyLANSyncTests: XCTestCase {
 
     private let testAccountId = 987654321
     private let otherAccountId = 987654322
 
     private var keychainPeerId: String?
+
+    private var loopbackScope: BearyLANLoopbackScope?
 
     override func setUp() {
         super.setUp()
@@ -212,6 +244,8 @@ final class BearyLANSyncTests: XCTestCase {
             _ = BearyLANKeychainPSKStore().remove(accountId: testAccountId, peerDeviceId: keychainPeerId)
             self.keychainPeerId = nil
         }
+        loopbackScope?.restore()
+        loopbackScope = nil
         super.tearDown()
     }
 
@@ -1304,9 +1338,39 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(list?.bookmarks, records)
     }
 
-    func testLoopbackSyncBookmarksRoundTrip() {
+    func testLoopbackSyncBookmarksRoundTrip() throws {
         let harness = makeLoopbackHarness(serverEntries: [])
         defer { harness.teardown() }
+        let connection = try XCTUnwrap(harness.client.liveConnection())
+        let stale = harness.client.exportSubmission(on: connection, rows: true)
+        var restricted = BearySyncTestHelpers.makeEntry(id: "restricted", createdAtMs: 1735689600002)
+        restricted.deviceOnly = true
+        let days = BearyEntrySyncStore.groupByDay([
+            BearySyncTestHelpers.makeEntry(id: "client-e1", createdAtMs: 1735689600000),
+            BearySyncTestHelpers.makeEntry(id: "server-e1", createdAtMs: 1735689600001),
+            restricted,
+        ])
+        XCTAssertEqual(days.skippedCount, 0)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: days.grouped))
+        XCTAssertFalse(stale { XCTFail("pre-write ticket submitted") })
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: testAccountId))
+        XCTAssertTrue(proof.permits(.bookmark, "client-e1"))
+        XCTAssertTrue(proof.permits(.bookmark, "server-e1"))
+        for id in ["unknown", "restricted"] {
+            let rejected = expectation(description: "reject bookmark without diary admission")
+            harness.client.syncBookmarks([
+                BearyBookmarkSyncRecord(entryId: id, bookmarkedAt: 1735689601000, deleted: 0),
+            ]) { result in
+                guard case .failure(.cancelled) = result else {
+                    XCTFail("unauthorized bookmark was not rejected at admission")
+                    rejected.fulfill()
+                    return
+                }
+                rejected.fulfill()
+            }
+            wait(for: [rejected], timeout: 30)
+            XCTAssertTrue(harness.serverPeer.bookmarkRecords.isEmpty)
+        }
         harness.serverPeer.bookmarkRecords = [
             BearyBookmarkSyncRecord(entryId: "server-e1", bookmarkedAt: 1735689600000, deleted: 0),
         ]
@@ -1519,6 +1583,7 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
     private func makeLoopbackHarness(serverEntries: [Entry]) -> LoopbackHarness {
+        loopbackScope = BearyLANLoopbackScope(accountId: testAccountId)
         let psk = BearyLANPairingManager.generatePSK()
         let serverManager = makeManager(peerId: "server-peer")
         let clientManager = makeManager(peerId: "client-peer")

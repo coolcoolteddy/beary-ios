@@ -25,8 +25,14 @@ final class BearyLANRoutingTests: XCTestCase {
 
     private let kickAccountId = 987654330
 
+    private var previousConfirmation: Any?
+    private var previousOverride: BearySyncTransport?
+    private var loopbackScope: BearyLANLoopbackScope?
+
     override func setUp() {
         super.setUp()
+        previousOverride = BearyEntrySync.shared.testTransportOverride
+        previousConfirmation = UserDefaults.standard.object(forKey: "beary.lan.first-sync-confirmed")
         BearySyncTestHelpers.purgeSyncStores(accountId: kickAccountId)
         BearyEntrySync.shared.testTransportOverride = nil
         UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
@@ -34,10 +40,13 @@ final class BearyLANRoutingTests: XCTestCase {
 
     override func tearDown() {
         BearyEntrySync.shared.testTransportOverride = nil
-        SessionManager.shared.currentUser = nil
-        UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
+        UserDefaults.standard.set(previousConfirmation, forKey: "beary.lan.first-sync-confirmed")
         BearyEntrySync.shared.noteLoggedOut()
         BearySyncTestHelpers.purgeSyncStores(accountId: kickAccountId)
+        loopbackScope?.restore()
+        loopbackScope = nil
+        BearyEntrySync.shared.testTransportOverride = previousOverride
+        previousOverride = nil
         super.tearDown()
     }
 
@@ -169,7 +178,7 @@ final class BearyLANRoutingTests: XCTestCase {
 
     // MARK: Deterministic publish (real store server)
 
-    func testLANPublishReturnsDeterministicId() {
+    func testLANPublishReturnsDeterministicId() throws {
         let harness = makeStoreHarness()
         defer { harness.teardown() }
         guard harness.server.listeningPort != nil else {
@@ -187,7 +196,7 @@ final class BearyLANRoutingTests: XCTestCase {
         // The peer stored one entry for the duplicated publish, not two.
         let stored = BearyLANIdMap.localLanEntries(accountId: kickAccountId)
         XCTAssertEqual(stored.count, 2)
-        XCTAssertEqual(BearyLANIdMap.clientReq(forLanId: firstId!, accountId: kickAccountId), "req-det-publish-1")
+        XCTAssertEqual(BearyLANIdMap.clientReq(forLanId: try XCTUnwrap(firstId), accountId: kickAccountId), "req-det-publish-1")
     }
 
     // MARK: Full LAN kick (real sync loop, override transport)
@@ -205,7 +214,6 @@ final class BearyLANRoutingTests: XCTestCase {
             // waiting out the 60s kick timeout.
             return
         }
-        SessionManager.shared.currentUser = makeTestUser(id: kickAccountId)
         BearyEntrySync.shared.testTransportOverride = harness.client
 
         let syncedExpectation = expectation(description: "LAN kick reaches .synced")
@@ -242,7 +250,6 @@ final class BearyLANRoutingTests: XCTestCase {
     /// 出来，局域网页靠它刷新上次同步时间；守卫后的主线程快照仍不被
     /// 游客轮次改动（旧广播口径不变）。
     func testGuestSyncStatePublishBroadcastsBeforeCurrentUserGuard() {
-        SessionManager.shared.currentUser = nil
         let sync = BearyEntrySync.shared
         // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
         // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
@@ -282,7 +289,6 @@ final class BearyLANRoutingTests: XCTestCase {
     /// 完成广播必须发得出来，时间线靠它自动刷新；守卫后的主线程快照
     /// 仍不被游客轮次改动（旧广播口径不变）。
     func testGuestSyncDidCompleteBroadcastsOnLeavingSyncing() {
-        SessionManager.shared.currentUser = nil
         let sync = BearyEntrySync.shared
         // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
         // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
@@ -432,13 +438,6 @@ final class BearyLANRoutingTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeTestUser(id: Int) -> MeUser {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let response = try! decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8))
-        return response.user!
-    }
-
     private func makeManager(peerId: String) -> BearyLANPairingManager {
         return BearyLANPairingManager(
             store: BearyLANTestPSKStore(),
@@ -469,6 +468,7 @@ final class BearyLANRoutingTests: XCTestCase {
     }
 
     private func makeHarness(peerServer: BearyLANPeerServing) -> LoopbackHarness {
+        loopbackScope = BearyLANLoopbackScope(accountId: kickAccountId)
         let psk = BearyLANPairingManager.generatePSK()
         let serverManager = makeManager(peerId: "server-peer")
         let clientManager = makeManager(peerId: "client-peer")
