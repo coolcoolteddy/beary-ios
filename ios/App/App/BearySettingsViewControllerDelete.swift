@@ -398,15 +398,18 @@ extension BearySettingsViewController {
             defaults.removeObject(forKey: key)
         }
         // 用户文字残留键（第三轮审计第 15 项）：评论草稿按篇存明文、
-        // MCP 去重记录含日记衍生标识（删后外部重试同指令可能重执行，
-        // 清除本机即接受此代价）、最近搜索含 legacy/guest/旧账号桶、
+        // MCP 全部持久账本含日记衍生标识（去重记录删后外部重试
+        // 同指令可能重执行，清除本机即接受此代价；死信/落盘失败
+        // 账本不清会让清后拉回的同 id 篇被 ACK 跳过永远落不回。
+        // 前缀遍历 BearyMCPPersistentKeys 登记处，新增账本自动
+        // 跟上）、最近搜索含 legacy/guest/旧账号桶、
         // 已删功能的存量键含旧账号桶、.bak 与墓碑台账。MCP key
         // 元数据是账号资产的本地
         // 缓存，账号不在清除范围，注销时才失效，不在此清。
         for key in Array(defaults.dictionaryRepresentation().keys)
         where key.hasPrefix("beary.commentDraft.")
             || key.hasPrefix("beary.commentInputReceipt.revision.")
-            || key.hasPrefix("beary.mcp.executed.")
+            || BearyMCPPersistentKeys.allPrefixes.contains(where: { key.hasPrefix($0) })
             || key.hasPrefix("bearyRecentSearches")
             || key.hasPrefix("beary.pastSelf.") {
             defaults.removeObject(forKey: key)

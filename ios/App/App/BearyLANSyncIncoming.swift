@@ -10,6 +10,21 @@ import UIKit
 
 extension BearyLANSync {
 
+    // Capture BEFORE deriving a response or encoding a request. No disk work,
+    // JSON, peer lookup or callback inside the shared writer locks.
+    func exportSubmission(on connection: BearyLANConnection, rows: Bool, profile: Bool = false) -> BearyLANMessage.Submission {
+        let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        let revision = profile ? BearyProfileAssetsStore.cardRevision() : nil
+        let source = rows ? BearyEntrySyncStore.RowSnapshot.capture() : nil
+        return { [weak self, weak connection] send in
+            guard let self, let connection, self.isLifecycleActive,
+                  self.liveConnection() === connection, peer.isCurrentLANPeer() else { return false }
+            if profile, revision == nil || revision != BearyProfileAssetsStore.cardRevision() { return false }
+            guard rows else { send(); return true }
+            return source?.submitExport(send) == true
+        }
+    }
+
     // MARK: Incoming messages (server side)
 
     func handleIncomingMessage(_ message: BearyLANMessage, from connection: BearyLANConnection) {
@@ -70,6 +85,13 @@ extension BearyLANSync {
         }
         guard message.kind == BearyLANMessage.Kind.request, let op = message.op else { return }
         guard liveConnection() === connection else { connection.close(); return }
+        var bound = message
+        let needsRows = [Self.opFetchEntries, Self.opFetchEntry, Self.opFetchTrash,
+                         Self.opSyncBooks, Self.opSyncBookmarks, Self.opSyncProfileAssets,
+                         Self.opFetchProfileAsset, Self.opSyncAttachments, Self.opFetchAttachmentBytes]
+        bound.submission = exportSubmission(on: connection, rows: needsRows.contains(op),
+            profile: op == Self.opFetchProfileAsset || (op == Self.opSyncProfileAssets && message.payload?["phase"] as? String == "negotiate"))
+        let message = bound
         let payload = message.payload ?? [:]
         switch op {
         case Self.opFetchEntries:
@@ -278,7 +300,9 @@ extension BearyLANSync {
                 // 本机集走外发过滤（只留本机篇评论不进预览与清单）。
                 let present = Set(payload["presentEmojiHashes"] as? [String] ?? [])
                 let localSet = BearyProfileAssetsStore.syncSet(accountId: accountId)
-                let merged = BearyProfileAssetsSet.merge(local: localSet, remote: set)
+                var merged = BearyProfileAssetsSet.merge(local: localSet, remote: set)
+                let proof = BearyEntrySync.diaryAdmission(accountId: accountId)
+                merged.comments.removeAll { proof?.permits(.comment, $0.entryId) != true }
                 guard let dict = BearyLANJSON.dictionary(from: merged) else {
                     reply(to: message, payload: nil, errorCode: "failed", on: connection)
                     return
@@ -408,7 +432,7 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "not-found", on: connection)
                 return
             }
-            runMediaSession(
+            runMediaSession(submission: message.submission,
                 totalSize: size.intValue,
                 mimeType: "application/octet-stream",
                 width: 0, height: 0,
@@ -514,8 +538,9 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            guard let excluded = BearyEntrySync
-                .attachmentExcludedEntryIds(accountId: accountId)
+            let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+            guard peer.isCurrentLANPeer(), let proof = BearyEntrySync
+                .diaryAdmission(accountId: accountId)
             else {
                 reply(to: message, payload: nil,
                       errorCode: "failed", on: connection)
@@ -523,8 +548,8 @@ extension BearyLANSync {
             }
             let record = BearyPerf.measure(BearyPerf.Name.syncLanFetchAttachmentLookup) {
                 BearyDiaryAttachmentStore.syncRecords(
-                    accountId: accountId, excludedEntryIds: excluded)
-                    .first { $0.deleted == 0 && $0.contentHash == hash }
+                    accountId: accountId, excludedEntryIds: proof.excluded)
+                    .first { proof.permits(.attachment, $0.entryId) && $0.deleted == 0 && $0.contentHash == hash }
             }
             guard let record,
                   let fileURL = BearyDiaryAttachmentStore
@@ -534,13 +559,14 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "not-found", on: connection)
                 return
             }
-            runMediaSession(
+            runMediaSession(submission: message.submission,
                 totalSize: Int(record.size),
                 mimeType: record.mimeType ?? "application/octet-stream",
                 width: 0, height: 0,
                 fingerprint: hash, previewData: nil,
                 readChunk: { offset, length in
                     do {
+                        guard peer.isCurrentLANPeer(), proof.current else { return nil }
                         try handle.seek(toOffset: UInt64(offset))
                         return try handle.read(upToCount: length)
                     } catch {
@@ -566,8 +592,9 @@ extension BearyLANSync {
             // 只回本机持久目录／媒体缓存里有的哈希字节，哈希即校验。
             guard let hash = payload["hash"] as? String,
                   BearyCloudKitSync.isContentHash(hash),
+                  BearyProfileAssetsStore.syncSet(accountId: accountId).liveCommentImageHashes.contains(hash),
                   let data = BearyProfileAssetsStore.assetData(forHash: hash),
-                  data.count <= 8 * 1024 * 1024 else {
+                  data.count <= 8 * 1024 * 1024, BearyCrypto.sha256Hex(data) == hash else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
@@ -623,10 +650,11 @@ extension BearyLANSync {
     func reply(to request: BearyLANMessage, payload: [String: Any]?, errorCode: String?, on connection: BearyLANConnection) {
         guard isLifecycleActive,
               request.op == Self.opHello || liveConnection() === connection else { connection.close(); return }
-        let response = BearyLANMessage(
+        var response = BearyLANMessage(
             id: request.id, kind: BearyLANMessage.Kind.response,
             op: nil, payload: payload, errorCode: errorCode
         )
+        if errorCode == nil { response.submission = request.submission }
         _ = transportLifetime.performIfActive {
             guard isLifecycleActive,
                   request.op == Self.opHello || liveConnection() === connection else { return }
@@ -658,16 +686,22 @@ extension BearyLANSync {
     }
 
     func sendRequest(
-        op: String, payload: [String: Any],
+        op: String, submission: BearyLANMessage.Submission? = nil, payload: [String: Any],
         completion: @escaping (Result<BearyLANMessage, APIError>) -> Void
     ) {
         guard let connection = liveConnection() else {
             completion(.failure(.network(URLError(.notConnectedToInternet))))
             return
         }
-        let message = BearyLANMessage(
+        if [Self.opPublishEntry, Self.opUpdateEntry, Self.opSyncAttachments, Self.opSyncBooks, Self.opSyncBookmarks,
+            Self.opSyncProfileAssets].contains(op), submission == nil {
+            completion(.failure(.cancelled))
+            return
+        }
+        var message = BearyLANMessage(
             id: UUID().uuidString, kind: BearyLANMessage.Kind.request, op: op, payload: payload
         )
+        message.submission = submission ?? exportSubmission(on: connection, rows: false)
         let submitted = transportLifetime.performIfActive {
             guard isLifecycleActive, liveConnection() === connection else { return false }
             connection.request(message) { [weak self] result in
