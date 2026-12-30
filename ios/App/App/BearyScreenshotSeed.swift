@@ -254,7 +254,10 @@ enum BearyScreenshotSeed {
             // startup local-store recovery. Install and read back the physical
             // fixture now, before opening the real drawer; never infer primary
             // persistence from the earlier display cache or a sample row.
-            installPDFNativePrimary(chrome: chrome)
+            DispatchQueue.main.async { [weak chrome] in
+                guard let chrome else { return }
+                awaitPDFNativeAuthority(chrome: chrome)
+            }
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak chrome] in
@@ -653,10 +656,71 @@ enum BearyScreenshotSeed {
 
     // MARK: - 写种子
 
-    private static func installPDFNativePrimary(chrome: BearyChromeViewController) {
+    @MainActor private static var pdfAuthorityObservers: [NSObjectProtocol] = []
+
+    @MainActor private static func awaitPDFNativeAuthority(chrome: BearyChromeViewController) {
+        guard isPDFNativeProbe, let window = chrome.viewIfLoaded?.window,
+              window.rootViewController === chrome else { return }
+        // Root construction occurs before scene activation. Sample the real
+        // private-read authority only when its existing lifecycle publishes;
+        // do not create an owner, simulate unlock, or substitute a credential.
+        for prior in pdfAuthorityObservers { NotificationCenter.default.removeObserver(prior) }
+        pdfAuthorityObservers.removeAll()
+        // Scene permit and application activation can arrive in either order.
+        // These are real lifecycle events, not a polling delay.
+        let events: [(Notification.Name, AnyObject?)] = [
+            (BearyAppLockManager.privateReadsActivated, BearyAppLockManager.shared),
+            (UIApplication.didBecomeActiveNotification, nil)
+        ]
+        for (name, object) in events {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak chrome, weak window] _ in
+                DispatchQueue.main.async {
+                    guard let chrome, let window else { return }
+                    tryPDFNativeAuthority(chrome: chrome, window: window)
+                }
+            }
+            pdfAuthorityObservers.append(observer)
+        }
+        tryPDFNativeAuthority(chrome: chrome, window: window)
+    }
+
+    @MainActor private static func tryPDFNativeAuthority(chrome: BearyChromeViewController, window: UIWindow) {
+        guard isPDFNativeProbe, !pdfAuthorityObservers.isEmpty,
+              chrome.viewIfLoaded?.window === window, window.rootViewController === chrome else { return }
+        let session = SessionManager.shared
+        guard session.currentUser?.id == seedUserId else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-fixture-profile"
+            return
+        }
+        guard session.currentSessionToken() == seedToken, session.handoffLocalOwner() == seedUserId else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-bound-local-owner"
+            return
+        }
+        let appOwner = BearyAppLockOwner(id: seedUserId, generation: session.currentSessionGeneration)
+        guard window.windowScene?.activationState == .foregroundActive,
+              UIApplication.shared.applicationState == .active,
+              let permit = BearyAppLockManager.shared.capturePrivateRead(on: window, owner: appOwner),
+              permit.isCurrent else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-real-permit"
+            return
+        }
+        guard let owner = BearyDiaryLock.MutationIdentity(), owner.accountId == seedUserId, owner.active else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.mutation-identity-denied"
+            return
+        }
+        // Consume the initial admission exactly once; any later invalidation
+        // during the actual disk operation remains a failure.
+        for observer in pdfAuthorityObservers { NotificationCenter.default.removeObserver(observer) }
+        pdfAuthorityObservers.removeAll()
+        installPDFNativePrimary(chrome: chrome, owner: owner, permit: permit)
+    }
+
+    @MainActor private static func installPDFNativePrimary(chrome: BearyChromeViewController,
+                                                            owner: BearyDiaryLock.MutationIdentity,
+                                                            permit: BearyAppLockReadAuthority.Permit) {
         guard isPDFNativeProbe, SessionManager.shared.handoffLocalOwner() == seedUserId,
-              let owner = BearyDiaryLock.MutationIdentity(), owner.accountId == seedUserId else {
-            chrome.view.accessibilityIdentifier = "pdf62.native.seed.owner-denied"
+              owner.active, permit.isCurrent else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.admission-retired"
             return
         }
         let entries = makeEntries()
@@ -673,7 +737,7 @@ enum BearyScreenshotSeed {
         let hash = BearyCrypto.sha256Hex(photo)
         BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId, work: { () -> String in
             BearyLocalClearDurableState.withLocalMutation(owner.clear) {
-                guard owner.active else { return "retired" }
+                guard owner.active, permit.isCurrent else { return "retired" }
                 // Only accept a genuinely absent target or exactly these
                 // synthetic IDs; never replace sample/user/unknown rows.
                 do {
@@ -684,7 +748,7 @@ enum BearyScreenshotSeed {
                     // A new synthetic day is safe.
                 } catch { return "target-unreadable" }
                 guard BearyProfileAssetsStore.storeAssetData(photo) == hash else { return "media-write-failed" }
-                guard owner.active, BearyEntrySyncStore.saveDay(accountId: owner.accountId, dayKey: key, entries: entries)
+                guard owner.active, permit.isCurrent, BearyEntrySyncStore.saveDay(accountId: owner.accountId, dayKey: key, entries: entries)
                 else { return "primary-write-failed" }
                 guard let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: owner.accountId, matching: ids),
                       rows.count == ids.count, Set(rows.compactMap { $0.id }) == ids,
@@ -702,14 +766,14 @@ enum BearyScreenshotSeed {
                       byID["seed-pdf-device"]?.deviceOnly == true,
                       byID["seed-pdf-foreign"]?.authorId == peerUserId,
                       byID["seed-pdf-foreign"]?.isMine == false,
-                      BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: { owner.active }) == photo,
-                      owner.active else { return "receipt-content-mismatch" }
+                      BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: { owner.active && permit.isCurrent }) == photo,
+                      owner.active, permit.isCurrent else { return "receipt-content-mismatch" }
                 return "ready"
             } ?? "clear-denied"
         }, completion: { [weak chrome] result in
             DispatchQueue.main.async {
                 guard let chrome else { return }
-                let status = owner.active ? (result ?? "discarded") : "retired"
+                let status = owner.active && permit.isCurrent ? (result ?? "discarded") : "retired"
                 chrome.view.accessibilityIdentifier = "pdf62.native.seed." + status
                 guard status == "ready" else { return }
                 // Only after physical receipt, make the real timeline read.

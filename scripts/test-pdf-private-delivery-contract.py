@@ -55,7 +55,12 @@ class SourceContract(unittest.TestCase):
         # primary receipt before the native test can touch the menu.
         primary = screenshot.split("private static func installPDFNativePrimary(", 1)[1].split("static func seedAll()", 1)[0]
         self.assertIn("restoreCachedUserFromVault()", seed)
-        self.assertIn("installPDFNativePrimary(chrome: chrome)", screenshot)
+        self.assertIn("awaitPDFNativeAuthority(chrome: chrome)", screenshot)
+        activation = screenshot.split("private static func awaitPDFNativeAuthority(", 1)[1].split("private static func installPDFNativePrimary(", 1)[0]
+        self.assertIn("BearyAppLockManager.privateReadsActivated", activation)
+        self.assertLess(activation.index("session.handoffLocalOwner() == seedUserId"), activation.index("capturePrivateRead(on: window"))
+        self.assertLess(activation.index("capturePrivateRead(on: window"), activation.index("BearyDiaryLock.MutationIdentity()"))
+        self.assertLess(activation.rindex("pdfAuthorityObservers.removeAll()"), activation.index("installPDFNativePrimary(chrome: chrome, owner: owner, permit: permit)"))
         self.assertLess(primary.index("handoffLocalOwner() == seedUserId"), primary.index("runDiaryDiskWriteResult"))
         self.assertLess(primary.index("saveDay(accountId:"), primary.index("strictReceiptEntries"))
         self.assertLess(primary.index("strictReceiptEntries"), primary.index('return "ready"'))
