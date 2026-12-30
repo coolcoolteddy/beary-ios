@@ -632,9 +632,17 @@ extension BearyComposerViewController {
 
     private func currentBookMenuActions(owner: BookMenuOwner) -> [UIMenuElement] {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
-        let books = BearyDiaryBookStore.loadBooks(accountId: accountId)
+        let books = BearyDiaryBookStore.completeExportState(accountId: accountId)?.books ?? []
+        // Only project the fallback in the menu. Mutating selectedBookId here
+        // would invalidate the committed draft fingerprint on a retry.
+        let uncategorized = selectedBookId.map { id in
+            !books.contains(where: { $0.id == id }) &&
+                BearyDiaryBookStore.deletedDraftBook(accountId: accountId, bookId: id) {
+                    self.canAcceptBookSelection(owner: owner)
+                }
+        } ?? true
         var actions: [UIMenuElement] = []
-        actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
+        actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: uncategorized ? .on : .off) { [weak self] _ in
             self?.commitUserBookSelection(nil, owner: owner)
         })
         for book in books {
