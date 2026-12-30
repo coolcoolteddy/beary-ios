@@ -1109,6 +1109,8 @@ extension BearyComposerViewController {
                 var config = PHPickerConfiguration()
                 config.filter = .videos
                 config.selectionLimit = 1
+                // 原图口径：钉住原始表示，系统自动模式可能转码。
+                config.preferredAssetRepresentationMode = .current
                 let picker = PHPickerViewController(configuration: config)
                 picker.delegate = self
                 self.bindVideoPicker(picker, replacing: item)
