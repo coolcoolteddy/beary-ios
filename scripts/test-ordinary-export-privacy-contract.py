@@ -10,6 +10,16 @@ def source(name):
 
 
 class OrdinaryPrivacy(unittest.TestCase):
+    def test_hashed_drafts_use_same_revocable_stream(self):
+        method = source("Backup").split("private func collectDraftFiles(", 1)[1].split("private func collectTranscriptSidecars", 1)[0]
+        self.assertNotIn("verifiedCopy(", method)
+        self.assertEqual(method.count("BearyEditorPreparedFile.prepare("), 1)
+        self.assertIn("BearyOrdinaryExportScope.canonical(expected)", method)
+        self.assertIn("allowReplacement: false, isCurrent: draftReadCurrent", method)
+        self.assertIn("proof.hash == expected", method)
+        self.assertIn("draftProofs[path] = proof", method)
+        self.assertIn("cancelled.draftProofs.isEmpty", source("Backup"))
+
     def test_shared_stem_target_membership(self):
         project = (APP.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf8")
         phases = project.split("isa = PBXSourcesBuildPhase;")[1:]

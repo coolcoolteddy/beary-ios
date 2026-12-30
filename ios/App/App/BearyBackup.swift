@@ -579,33 +579,40 @@ enum BearyBackup {
                 func add(kind: String, name: String?, hash: String?, local: Bool = false, source: @autoclosure () -> URL?) {
                     guard let name, !name.isEmpty, seen.insert(kind + "/" + name).inserted else { return }
                     let path = nextPath(prefix: "draft-files")
-                    let frozen: URL
-                    if let hash {
-                        guard draftReadCurrent(), BearyOrdinaryExportScope.canonical(hash), let url = source(), draftReadCurrent(),
-                              let copy = BearyOrdinaryExportScope.verifiedCopy(url, hash: hash, directory: stagingDir)
+                    let resolvedURL: URL
+                    let stamp: BearyEditorPreparedFile.Stamp
+                    if let expected = hash {
+                        // A digest authenticates the bytes, not continued permission to read them.
+                        guard draftReadCurrent(), BearyOrdinaryExportScope.canonical(expected),
+                              let resolved = source(), let observed = BearyEditorPreparedFile.stamp(resolved)
                         else { missingMedia += 1; return }
-                        frozen = copy
+                        resolvedURL = resolved
+                        stamp = observed
                     } else {
-                        // Only a unique, admitted draft's own local media can establish a new digest.
-                        // Generic attachments and malformed supplied hashes never use this path.
+                        // Only uniquely admitted local media can establish a new digest.
                         guard local, draftReadCurrent(), let url = resolveLocal(kind, name, accountId),
                               url.lastPathComponent == name,
                               let parent = try? url.deletingLastPathComponent().resourceValues(forKeys: [.isSymbolicLinkKey]),
                               parent.isSymbolicLink == false,
-                              let stamp = BearyEditorPreparedFile.stamp(url),
-                              case .present(_, _, _, let size, let sec, let ns, let changed, let nanos) = stamp,
+                              let observed = BearyEditorPreparedFile.stamp(url),
+                              case .present(_, _, _, let size, let sec, let ns, let changed, let nanos) = observed,
                               size > 0, Double(sec) + Double(ns) / 1e9 <= draft.updatedAt,
                               Double(changed) + Double(nanos) / 1e9 <= draft.updatedAt,
                               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                              (attrs[.referenceCount] as? NSNumber)?.intValue == 1,
-                              draftReadCurrent(), let proof = BearyEditorPreparedFile.prepare(source: url,
-                                  target: stagingDir.appendingPathComponent(UUID().uuidString),
-                                  allowReplacement: false, isCurrent: draftReadCurrent),
-                              draftReadCurrent(), proof.sourceStamp == stamp, proof.isUnchanged(), let copy = proof.temporary
+                              (attrs[.referenceCount] as? NSNumber)?.intValue == 1
                         else { missingMedia += 1; return }
-                        draftProofs[path] = proof
-                        frozen = copy
+                        stamp = observed
+                        resolvedURL = url
                     }
+                    guard draftReadCurrent(), let proof = BearyEditorPreparedFile.prepare(source: resolvedURL,
+                              target: stagingDir.appendingPathComponent(UUID().uuidString),
+                              allowReplacement: false, isCurrent: draftReadCurrent),
+                          draftReadCurrent(), proof.sourceStamp == stamp, proof.isUnchanged(),
+                          let frozen = proof.temporary else { missingMedia += 1; return }
+                    if let expected = hash {
+                        guard proof.hash == expected else { missingMedia += 1; return }
+                    }
+                    draftProofs[path] = proof
                     payload.draftFiles.append(DraftFileRef(kind: kind, name: name, path: path))
                     stagedFiles.append((name: path, source: frozen))
                 }
@@ -824,6 +831,8 @@ enum BearyBackup {
             let bytes = Data("ordinary-attachment".utf8)
             let hash = BearyCrypto.sha256Hex(bytes)
             let bad = Data("hidden-swapped-bytes".utf8)
+            let draftURL = directory.appendingPathComponent("draft-good")
+            try bytes.write(to: draftURL)
             let goodURL = directory.appendingPathComponent("attachment")
             let badURL = directory.appendingPathComponent("corrupt")
             try bytes.write(to: goodURL)
@@ -940,6 +949,38 @@ enum BearyBackup {
             let published = Builder(accountId: scope.accountId, scope: scope)
             precondition(!published.projectDrafts([draft], reserved: [voice.lowercased()],
                                                   includedIds: [], inventory: inventory))
+            // A matching digest is valid even when the file is newer than the draft.
+            // Revoke in the middle of the first attachment, before resolving the second.
+            let large = Data(repeating: 0x61, count: 2 * 1024 * 1024 + 1)
+            let largeURL = directory.appendingPathComponent("large")
+            try large.write(to: largeURL)
+            var hashed = draft
+            hashed.updatedAt = 1
+            hashed.images = []
+            hashed.voice = nil
+            hashed.video = nil
+            hashed.attachments = [item("large", BearyCrypto.sha256Hex(large)), item("draft-good", hash)]
+            let allowed = Builder(accountId: scope.accountId, scope: scope)
+            precondition(allowed.projectDrafts([hashed], reserved: [], includedIds: [], inventory: inventory))
+            allowed.collectDraftFiles(resolveAttachment: { record, _ in record.id == "large" ? largeURL : draftURL })
+            precondition(allowed.draftProofs.count == 2 && allowed.draftSnapshotCurrent())
+            var started = false
+            var reads = 0
+            let revocable = BearyOrdinaryExportScope.syntheticLease {
+                if started { reads += 1 }
+                return reads < 5
+            }
+            let cancelled = Builder(accountId: revocable.accountId, scope: revocable)
+            precondition(cancelled.projectDrafts([hashed], reserved: [], includedIds: [], inventory: inventory))
+            cancelled.collectDraftFiles(resolveAttachment: { record, _ in
+                precondition(!started && record.id == "large")
+                started = true
+                return largeURL
+            })
+            precondition(reads >= 5 && cancelled.draftProofs.isEmpty && cancelled.payload.draftFiles.isEmpty)
+            if case .success = cancelled.finish() { preconditionFailure() }
+            try bad.write(to: largeURL, options: .atomic)
+            precondition(!allowed.draftSnapshotCurrent())
             let conflict = Builder(accountId: scope.accountId, scope: scope)
             precondition(conflict.projectDrafts([draft, other], reserved: [], includedIds: [], inventory: inventory))
             precondition(conflict.payload.drafts.isEmpty)
@@ -974,7 +1015,7 @@ enum BearyBackup {
             precondition(builder.projectDrafts([draft], reserved: [], includedIds: [], inventory: inventory))
             builder.collectDraftFiles(resolveLocal: local, resolveAttachment: { record, _ in
                 precondition(record.id != "draft-legacy")
-                return record.id == "draft-good" ? goodURL : badURL
+                return record.id == "draft-good" ? draftURL : badURL
             })
             precondition(Set(builder.payload.draftFiles.map { $0.name }) == Set(names + ["draft-good"]))
             precondition(builder.draftSnapshotCurrent())
