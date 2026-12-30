@@ -449,14 +449,14 @@ extension BearySettingsViewController {
 
     private func showExportFormats(scope: TransferMenuScope) {
         guard canPresentTransferMenu(scope) else { return }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.export", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.export", comment: ""), message: nil, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), subtitle: NSLocalizedString("settings.backup.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.backupButtonTapped()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), subtitle: NSLocalizedString("settings.markdown_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.exportMarkdownButtonTapped()
             }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("pdf.r62.title", comment: ""), style: .default, handler: transferMenuAction(scope) { host in
+            BearyConfirmSheet.Action(title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary", comment: ""), style: .default, handler: transferMenuAction(scope) { host in
                 BearyPDFStudio.present(from: host, account: scope.accountId ?? BearyEntrySyncStore.localBucketAccountId,
                                        isCurrent: { scope == .current })
             }),

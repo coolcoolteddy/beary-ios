@@ -26,7 +26,10 @@ assert titles(entry) == ["settings.import.confirm", "settings.import_export.expo
 assert titles(formats) == ["settings.backup.title", "settings.markdown_export.title",
                            "pdf.r62.title", "settings.json_export.title", "topbar.back"]
 assert 'message: nil' in entry
-assert 'settings.markdown_export.scope_note' in formats
+assert "message: nil" in formats and "settings.markdown_export.scope_note" not in formats
+pdf_action = formats.split('title: NSLocalizedString("pdf.r62.title"', 1)[1].split("}),", 1)[0]
+assert 'subtitle: NSLocalizedString("pdf.r62.ordinary"' in pdf_action
+assert set(catalog["pdf.r62.ordinary"]["localizations"]) == {"en", "zh-Hans"}
 assert entry.count("transferMenuAction(scope)") == 2
 assert formats.count("transferMenuAction(scope)") == 5
 assert "BearyPDFStudio.present(from: host" in formats
