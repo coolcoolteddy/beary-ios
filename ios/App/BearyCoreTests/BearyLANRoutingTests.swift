@@ -203,6 +203,85 @@ final class BearyLANRoutingTests: XCTestCase {
 
     // MARK: Full LAN kick (real sync loop, override transport)
 
+    // Fake system clock. Ticking an old expiration is legal even after
+    // endBackgroundTask, to exercise late delivery and recycled system IDs.
+    private final class FallbackClock {
+        var expirations: [() -> Void] = []
+        var ends: [Int] = []
+
+        func begin(_ expire: @escaping () -> Void) -> (() -> Void)? {
+            let generation = expirations.count
+            expirations.append(expire)
+            return { self.ends.append(generation) }
+        }
+    }
+
+    func testFallbackWaitsForTerminalAndIgnoresLateExpiration() throws {
+        let sync = BearyEntrySync()
+        let clock = FallbackClock()
+        let id = kickAccountId
+        let a = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        let b = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        sync.queue.sync {
+            sync.syncingAccountId = id
+            sync.bindManualFallback(a)
+            sync.publishCombinedSyncState(for: id)
+            sync.publishCombinedSyncState(for: id + 1)
+            XCTAssertTrue(sync.manualFallback === a)
+            sync.bindManualFallback(b)
+        }
+        clock.expirations[0]()
+        clock.expirations[0]()
+        XCTAssertEqual(clock.ends, [0])
+        sync.queue.sync {
+            XCTAssertTrue(sync.manualFallback === b)
+            sync.syncingAccountId = nil
+            sync.diaryFailedAccountId = id
+            sync.publishCombinedSyncState(for: id)
+            sync.publishCombinedSyncState(for: id)
+            XCTAssertNil(sync.manualFallback)
+        }
+        let drained = expectation(description: "terminal releases only its own fallback")
+        DispatchQueue.main.async {
+            XCTAssertEqual(clock.ends, [0, 1])
+            clock.expirations[1]()
+            XCTAssertEqual(clock.ends, [0, 1])
+            drained.fulfill()
+        }
+        wait(for: [drained], timeout: 2)
+    }
+
+    func testFallbackExpiryRejectionAndPurge() throws {
+        let sync = BearyEntrySync()
+        let clock = FallbackClock()
+        let id = kickAccountId
+        XCTAssertNil(sync.beginManualFallback(accountId: id) { _ in nil })
+        XCTAssertNil(sync.beginManualFallback(accountId: id) { expire in
+            expire()
+            return { clock.ends.append(-1) }
+        })
+        let expired = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        clock.expirations[0]()
+        sync.queue.sync {
+            sync.bindManualFallback(expired)
+            XCTAssertNil(sync.manualFallback)
+        }
+        let active = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        sync.queue.sync { sync.bindManualFallback(active) }
+        clock.expirations[1]()
+        sync.queue.sync { XCTAssertNil(sync.manualFallback) }
+        let revoked = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        sync.queue.sync { sync.bindManualFallback(revoked) }
+        sync.bumpPurgeGeneration(forAccountId: id)
+        sync.queue.sync { XCTAssertNil(sync.manualFallback) }
+        let drained = expectation(description: "expiry and purge release once")
+        DispatchQueue.main.async {
+            XCTAssertEqual(clock.ends, [-1, 0, 1, 2])
+            drained.fulfill()
+        }
+        wait(for: [drained], timeout: 2)
+    }
+
     func testFullLANKickWritesSharedCompleteMarkers() {
         let serverEntries = [
             BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000),

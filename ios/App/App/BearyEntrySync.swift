@@ -565,9 +565,41 @@ final class BearyEntrySync {
 
     init() {}
 
-    /// The beginBackgroundTask id from the fallback path (.invalid = none).
-    /// Main thread only.
-    var manualFallbackTaskId: UIBackgroundTaskIdentifier = .invalid
+    // Only the sync queue changes the binding. UIKit and the end closure
+    // stay on main. Object identity survives reuse of a system task ID.
+    var manualFallback: ManualFallback?
+
+    final class ManualFallback {
+        let accountId: Int
+        let epoch: Int
+        let purge: Int
+        private var end: (() -> Void)?
+        private var finished = false
+        var expiredOnSyncQueue = false // Access only on the sync queue.
+
+        init(accountId: Int, epoch: Int, purge: Int) {
+            self.accountId = accountId
+            self.epoch = epoch
+            self.purge = purge
+        }
+
+        func install(_ release: () -> (() -> Void)?) -> Bool {
+            dispatchPrecondition(condition: .onQueue(.main))
+            guard let action = release() else { return false }
+            if finished { action(); return false }
+            end = action
+            return true
+        }
+
+        func finish() {
+            dispatchPrecondition(condition: .onQueue(.main))
+            guard !finished else { return }
+            finished = true
+            let action = end
+            end = nil
+            action?()
+        }
+    }
 
     /// Last combined state as computed on the sync queue (publishCombinedSyncState).
     /// Lets the BG launch handler report the true outcome when it fires
