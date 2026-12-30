@@ -157,11 +157,24 @@ extension BearyEntrySyncStore {
         let current: () -> Bool
 
         private static func bytes(_ url: URL) throws -> Data {
+            // Callers supply physical primary/trash store URLs only. FileHandle
+            // has no URLSession fallback; refuse any non-local-file scheme.
+            guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { throw invalid }
             let info = try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
             guard info.isRegularFile == true, info.isSymbolicLink != true,
-                  let size = info.fileSize, size <= 64 << 20 else { throw invalid }
-            let data = try Data(contentsOf:url)
-            guard data.count == size else { throw invalid }
+                  let size = info.fileSize, size >= 0, size <= 64 << 20 else { throw invalid }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            // Read at most the verified size plus one; a growing or truncated
+            // file cannot turn a failed read into a valid receipt.
+            var data = Data()
+            data.reserveCapacity(size)
+            while data.count < size {
+                guard let chunk = try handle.read(upToCount: min(size - data.count, 1 << 20)),
+                      !chunk.isEmpty else { throw invalid }
+                data.append(chunk)
+            }
+            guard data.count == size, (try handle.read(upToCount: 1) ?? Data()).isEmpty else { throw invalid }
             return data
         }
 

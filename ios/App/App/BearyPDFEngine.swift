@@ -127,7 +127,7 @@ enum BearyPDFEngine {
                             }
                         }
                     }
-                    try text(title,font:.boldSystemFont(ofSize:22))
+                    try text(title,font:.boldSystemFont(ofSize:22)) // beary-lint: allow fixed 22pt printed PDF heading; Dynamic Type must not change pagination
                     if options.layout != .reading { try images() }
                     try text(body,font:.systemFont(ofSize:[CGFloat(13),16,19][options.size]))
                     if options.layout == .reading { try images() }

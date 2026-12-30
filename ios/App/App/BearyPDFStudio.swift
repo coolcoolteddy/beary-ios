@@ -532,9 +532,9 @@ private struct Studio62: View {
     #endif
 
     private var header: some View {
-        HStack(spacing:4) {
+        HStack(spacing:BearySpace.xs) {
             if !typeSize.isAccessibilitySize {
-                VStack(alignment:.leading,spacing:1) {
+                VStack(alignment:.leading,spacing:1) { // beary-lint: allow fixed paired preview title and paper-size caption baseline gap from R6.2
                     Text(Copy62.preview).font(.headline)
                     Text(((result?.options.letter ?? options.letter) ? "Letter" : "A4")).font(.caption).foregroundStyle(gray)
                 }
@@ -559,18 +559,18 @@ private struct Studio62: View {
         }.padding(.horizontal,12)
     }
     private var preview: some View {
-        VStack(spacing:4) {
+        VStack(spacing:BearySpace.xs) {
             header
             if let document, let result {
-                HStack(spacing:4) {
+                HStack(spacing:BearySpace.xs) {
                     ScrollViewReader { reader in
                         ScrollView {
-                            LazyVStack(spacing:6) {
+                            LazyVStack(spacing:BearySpace.tightGap) {
                                 ForEach(0..<document.pageCount,id:\.self) { n in
                                     Button { go(n) } label: {
                                         Thumb62(bytes:result.bytes,number:n)
                                             .padding(2).frame(minWidth:44,minHeight:54)
-                                            .overlay(RoundedRectangle(cornerRadius:4).stroke(
+                                            .overlay(RoundedRectangle(cornerRadius:4).stroke( // beary-lint: allow 4pt thumbnail selection outline at miniature PDF page scale
                                                 n == index ? Color(uiColor:BearyColors.orange) : .clear,lineWidth:1.5))
                                     }.id(n).accessibilityLabel(Text(String(format:Copy62.page,n+1,count)))
                                         .accessibilityAddTraits(n == index ? .isSelected : [])
@@ -598,20 +598,20 @@ private struct Studio62: View {
         }
     }
     private func group<Content:View>(_ name:String,@ViewBuilder content:()->Content) -> some View {
-        VStack(alignment:.leading,spacing:7) {
+        VStack(alignment:.leading,spacing:7) { // beary-lint: allow fixed R6.2 caption-to-group optical gap
             Text(name).font(.footnote).foregroundStyle(gray).accessibilityAddTraits(.isHeader)
-            content().background(card,in:RoundedRectangle(cornerRadius:16))
+            content().background(card,in:RoundedRectangle(cornerRadius:BearyCorners.groupedCard))
         }
     }
     private func segments(_ values:[String], value:Binding<Int>) -> some View {
-        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:4)) : AnyLayout(HStackLayout(spacing:4))
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:BearySpace.xs)) : AnyLayout(HStackLayout(spacing:BearySpace.xs))
         return row {
             ForEach(values.indices,id:\.self) { n in
                 Button { value.wrappedValue = n } label: {
                     Text(values[n]).font(.subheadline).fontWeight(value.wrappedValue == n ? .semibold : .regular)
                         .fixedSize(horizontal:false,vertical:true)
                         .frame(maxWidth:.infinity,minHeight:44)
-                        .background(value.wrappedValue == n ? paper : .clear,in:RoundedRectangle(cornerRadius:12))
+                        .background(value.wrappedValue == n ? paper : .clear,in:RoundedRectangle(cornerRadius:BearyCorners.single))
                 }.accessibilityAddTraits(value.wrappedValue == n ? .isSelected : [])
             }
         }.padding(4)
@@ -624,9 +624,9 @@ private struct Studio62: View {
             ForEach(BearyPDFOptions.Layout.allCases,id:\.rawValue) { layout in
                 let n = layout.rawValue
                 Button { options.layout = layout } label: {
-                    HStack(spacing:11) {
+                    HStack(spacing:11) { // beary-lint: allow fixed R6.2 layout icon-to-description optical alignment
                         Image(systemName:["photo","square.grid.2x2","sidebar.left","text.alignleft"][n]).frame(width:29,height:42)
-                        VStack(alignment:.leading,spacing:2) {
+                        VStack(alignment:.leading,spacing:2) { // beary-lint: allow paired layout title and caption optical gap in approved R6.2
                             Text(titles[n]).font(.subheadline)
                             Text(captions[n]).font(.caption).foregroundStyle(gray)
                         }.multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
@@ -643,7 +643,7 @@ private struct Studio62: View {
     }
     private var settings: some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:20) {
+            VStack(alignment:.leading,spacing:20) { // beary-lint: allow approved R6.2 studio internal section rhythm, not page inset
                 group(Copy62.content) {
                     segments([Copy62.single,Copy62.collection],value:Binding(
                         get:{ options.collection ? 1 : 0 },
@@ -666,7 +666,7 @@ private struct Studio62: View {
                 }
                 group(Copy62.style) { layouts }
                 DisclosureGroup(isExpanded:$expanded) {
-                    VStack(spacing:16) {
+                    VStack(spacing:BearySpace.lg) {
                         group(Copy62.paper) { segments(["A4","Letter"],value:integer($options.letter)) }
                         group(Copy62.type) { segments([Copy62.small,Copy62.normal,Copy62.large],value:$options.size) }
                         group(Copy62.photos) { segments([Copy62.full,Copy62.compact],value:integer($options.compact)) }
@@ -676,7 +676,7 @@ private struct Studio62: View {
                             Toggle(Copy62.metadata,isOn:$options.metadata).frame(minHeight:48)
                             Divider()
                             Toggle(Copy62.numbers,isOn:$options.numbers).frame(minHeight:48)
-                        }.padding(.horizontal,14).background(card,in:RoundedRectangle(cornerRadius:16))
+                        }.padding(.horizontal,14).background(card,in:RoundedRectangle(cornerRadius:BearyCorners.groupedCard))
                     }.padding(.top,12)
                 } label: {
                     Text(Copy62.advanced).frame(minHeight:44)
@@ -689,7 +689,7 @@ private struct Studio62: View {
         GeometryReader { geo in
             VStack(spacing:0) {
                 preview.frame(height:geo.size.height*(geo.size.height<470 ? 0.38 : 0.45))
-                VStack(spacing:6) {
+                VStack(spacing:BearySpace.tightGap) {
                     HStack {
                         Button(Copy62.cancel) { cancel() }.frame(minHeight:44)
                         Spacer()
