@@ -1,4 +1,5 @@
 import UIKit
+import CryptoKit
 
 typealias SproutTicket = BearyLocalClearDurableState.LocalMutationTicket
 
@@ -6,14 +7,20 @@ struct SproutReceipt {
     let epoch = SessionManager.shared.currentAuthEpoch
     let session = SessionManager.shared.currentSessionGeneration
     let fence = BearyLocalClearDurableState.captureLocalMutation()
-    static var latest: (receipt: SproutReceipt, id: String)?
+    let generation = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+    static var commits = SproutCommits<SproutTicket>()
 
-    func commit(_ id: String, owner: Int, ticket: SproutTicket?) {
-        guard !id.isEmpty, owner == (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId),
+    func commit(_ id: String, time: Int, owner: Int, ticket: SproutTicket?,
+                revision: Int = BearyPeoplePublicationFence.shared.committedRevisionFloor) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let ticket, !id.isEmpty, time > 0, Date(millisecondsSince1970: time) <= Date(),
+              owner == (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId),
               epoch == SessionManager.shared.currentAuthEpoch,
               session == SessionManager.shared.currentSessionGeneration,
+              generation == BearyPeoplePublicationFence.shared.rowOwnerGeneration,
               ticket == fence, BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
-        Self.latest = (self, id)
+        let authority = SproutAuthority(owner: owner, generation: generation, epoch: epoch, session: session)
+        Self.commits.add(id, event: .init(authority: authority, ticket: ticket, revision: revision, timestamp: time))
     }
 }
 
@@ -34,7 +41,10 @@ final class BearySprout: NSObject {
         let scope: BearyPeopleStore.ExposureScope
         let ticket: SproutTicket
         let growth: SproutGrowth
-        let uniqueToday: String?
+        let today: [String: Int]
+        let count: Int
+        let now: Int
+        let proofs: [Int: Data]
         let next: Date
     }
 
@@ -47,7 +57,7 @@ final class BearySprout: NSObject {
             return Date(millisecondsSince1970: time) <= now
         }
         let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: valid)
-        guard let today = calendar.ordinality(of: .day, in: .era, for: now),
+        guard let today = SproutDay.ordinal(now, in: calendar),
               var next = BearyReviewMidnight.next(after: now, in: calendar) else { return nil }
         for row in rows {
             if let time = row.createdAt {
@@ -56,17 +66,32 @@ final class BearySprout: NSObject {
             }
         }
         var dates = [Int]()
-        var latest = [String]()
+        var latest = [String: Int]()
+        var first = [Int: (Int, String)]()
         for row in valid {
             guard let date = BearyProfilePersonalLogic.entryDayStart(row, calendar: calendar),
-                  let ordinal = calendar.ordinality(of: .day, in: .era, for: date) else { continue }
+                  let ordinal = SproutDay.ordinal(date, in: calendar) else { continue }
+            guard ordinal <= today, let id = row.id, let time = row.createdAt else { continue }
             dates.append(ordinal)
-            if ordinal == today, let id = row.id { latest.append(id) }
+            if ordinal == today { latest[id] = time }
+            if let prior = first[ordinal], prior <= (time, id) { continue }
+            first[ordinal] = (time, id)
         }
         let growth = SproutGrowth(dates, today: today)
+        // Bind a pending stage to its first eligible day representatives, never store dates or IDs.
+        var hash = SHA256()
+        var proofs = [Int: Data]()
+        for (index, day) in first.keys.sorted().prefix(100).enumerated() {
+            guard let (_, id) = first[day] else { continue }
+            hash.update(data: Data("\(day):\(id.utf8.count):\(id)".utf8))
+            if SproutGrowth.milestones.contains(index + 1) {
+                let copy = hash
+                proofs[index + 1] = Data(copy.finalize())
+            }
+        }
         guard source.scope.isCurrent() else { return nil }
         return Projection(scope: source.scope, ticket: ticket, growth: growth,
-                          uniqueToday: latest.count == 1 ? latest.first : nil, next: next)
+                          today: latest, count: first.count, now: Int(now.timeIntervalSince1970 * 1000), proofs: proofs, next: next)
     }
 
     let button = BearyGlassButton.navCircle(type: .custom)
@@ -110,6 +135,8 @@ final class BearySprout: NSObject {
         }.withRenderingMode(.alwaysTemplate)
     }
 
+    deinit { timer?.invalidate() }
+
     func dismiss() {
         sheet?.removeFromSuperview()
         sheet = nil
@@ -126,7 +153,7 @@ final class BearySprout: NSObject {
     }
 
     func apply(_ value: Projection?, to host: BearyProfileViewController) {
-        guard let value, value.scope.isCurrentInProcess(),
+        guard host.yearReviewPageActive, let value, value.scope.isCurrentInProcess(),
               BearyLocalClearDurableState.acceptsLocalMutation(value.ticket) else { withdraw(); return }
         if projection?.scope != value.scope { withdraw() }
         self.host = host
@@ -134,13 +161,13 @@ final class BearySprout: NSObject {
         let data = UserDefaults.standard.data(forKey: SproutLocal.key(value.scope.accountId))
         memory = data.flatMap { try? JSONDecoder().decode(SproutMemory.self, from: $0) } ?? SproutMemory()
         let old = memory
-        let event = SproutReceipt.latest
-        let published = SproutGate.accepts(event?.id, eligible: value.uniqueToday,
-                                           epoch: event?.receipt.epoch, currentEpoch: value.scope.authEpoch,
-                                           session: event?.receipt.session, currentSession: value.scope.sessionGeneration,
-                                           currentWrite: event?.receipt.fence == value.ticket)
-        SproutReceipt.latest = nil
-        memory.observe(value.growth.heightDay, published: published)
+        let scope = value.scope
+        let authority = SproutAuthority(owner: scope.accountId, generation: scope.ownerGeneration,
+                                         epoch: scope.authEpoch, session: scope.sessionGeneration)
+        let published = SproutReceipt.commits.take(today: value.today, authority: authority, ticket: value.ticket,
+                                                   revision: scope.publicationGeneration, now: value.now)
+        let stage = value.growth.stage
+        memory.observe(value.count, published: published, proof: value.proofs[stage])
         if old != memory { persist() }
         button.isHidden = false
         updateDot()
@@ -148,8 +175,9 @@ final class BearySprout: NSObject {
         if let day = host.reviewWeek?.days.last,
            let midnight = BearyReviewMidnight.next(after: day.date, in: day.calendar),
            midnight == value.next { return }
-        let timer = Timer(fire: value.next, interval: 0, repeats: false) { [weak host] _ in
-            DispatchQueue.main.async { [weak host] in host?.refreshReviewWeek() }
+        let timer = Timer(fire: value.next, interval: 0, repeats: false) { [weak self, weak host] timer in
+            guard let self, self.timer === timer, let host, host.yearReviewPageActive else { return }
+            host.refreshReviewWeek()
         }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
@@ -170,20 +198,23 @@ final class BearySprout: NSObject {
     }
 
     @objc private func open() {
-        guard let host, let projection, host.reviewExposure()?.scope == projection.scope,
+        guard let host, host.yearReviewPageActive, let projection, host.reviewExposure()?.scope == projection.scope,
               button.window != nil, sheet == nil else { return }
         let panel = SproutPanel(growth: projection.growth, memory: memory)
         sheet = panel
         panel.valid = { [weak self, weak panel] in
-            guard let self, let panel, self.sheet === panel, projection.scope.isCurrentInProcess(),
+            guard let self, let panel, self.sheet === panel, self.host?.yearReviewPageActive == true,
+                  self.host?.viewIfLoaded?.isHidden == false, self.button.window != nil,
+                  UIApplication.shared.applicationState == .active, projection.scope.isCurrentInProcess(),
                   BearyLocalClearDurableState.acceptsLocalMutation(projection.ticket) else { return false }
             return true
         }
         panel.close = { [weak self, weak panel] in
             guard let panel, self?.sheet === panel else { return }
+            let announce = panel.valid()
             self?.sheet?.removeFromSuperview()
             self?.sheet = nil
-            UIAccessibility.post(notification: .screenChanged, argument: self?.button)
+            if announce { UIAccessibility.post(notification: .screenChanged, argument: self?.button) }
         }
         panel.turn = { [weak self, weak panel] direction in
             guard let self, panel?.valid() == true else { return }

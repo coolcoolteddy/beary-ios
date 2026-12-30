@@ -84,7 +84,10 @@ enum BearyProfilePersonalLogic {
         let latest = entries.compactMap { entry -> (Int, Entry)? in
             guard let createdAt = entry.createdAt else { return nil }
             return (createdAt, entry)
-        }.max(by: { $0.0 < $1.0 })?.1
+        }.max(by: { lhs, rhs in
+            if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
+            return (lhs.1.id ?? "") < (rhs.1.id ?? "")
+        })?.1
         return latest?.diaryCalendar ?? fallback ?? BearyBeijingDay.deviceCalendar
     }
 

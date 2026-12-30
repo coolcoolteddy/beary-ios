@@ -48,16 +48,96 @@ final class BearySproutTests: XCTestCase {
         XCTAssertTrue(state.turns.isEmpty)
     }
 
-    func testPublicationABAAndRevocation() {
-        func accepts(_ eligible: String?, _ epoch: Int, _ session: Int, _ write: Bool) -> Bool {
-            SproutGate.accepts("synthetic", eligible: eligible, epoch: epoch, currentEpoch: 3,
-                               session: session, currentSession: 8, currentWrite: write)
+    private let owner = SproutAuthority(owner: 8, generation: 41, epoch: 3, session: 7)
+
+    func testRapidSameDayBatchAndStaleProjection() {
+        var queue = SproutCommits<Int>()
+        for id in ["a", "b", "b"] {
+            queue.add(id, event: .init(authority: owner, ticket: 9, revision: id == "a" ? 11 : 12, timestamp: 50))
         }
-        XCTAssertTrue(accepts("synthetic", 3, 8, true))
-        XCTAssertFalse(accepts(nil, 3, 8, true))
-        XCTAssertFalse(accepts("synthetic", 2, 8, true))
-        XCTAssertFalse(accepts("synthetic", 3, 7, true))
-        XCTAssertFalse(accepts("synthetic", 3, 8, false))
+        let both = ["a": 50, "b": 50]
+        XCTAssertFalse(queue.take(today: [:], authority: owner, ticket: 9, revision: 10, now: 51))
+        XCTAssertFalse(queue.take(today: both, authority: owner, ticket: 8, revision: 12, now: 51))
+        let changed = SproutAuthority(owner: 8, generation: 42, epoch: 3, session: 7)
+        XCTAssertFalse(queue.take(today: both, authority: changed, ticket: 9, revision: 12, now: 51))
+        XCTAssertTrue(queue.take(today: both, authority: owner, ticket: 9, revision: 12, now: 51))
+        XCTAssertFalse(queue.take(today: both, authority: owner, ticket: 9, revision: 12, now: 51))
+    }
+
+    func testExistingDayAndHiddenReceipt() {
+        var queue = SproutCommits<Int>()
+        queue.add("new", event: .init(authority: owner, ticket: 9, revision: 10, timestamp: 51))
+        XCTAssertFalse(queue.take(today: ["old": 50, "new": 51], authority: owner, ticket: 9, revision: 10, now: 51))
+        queue.add("blocked", event: .init(authority: owner, ticket: 9, revision: 11, timestamp: 52))
+        XCTAssertFalse(queue.take(today: [:], authority: owner, ticket: 9, revision: 12, now: 53))
+        XCTAssertFalse(queue.take(today: ["blocked": 52], authority: owner, ticket: 9, revision: 13, now: 54))
+    }
+
+    func testUnrelatedSnapshotAndABA() {
+        var queue = SproutCommits<Int>()
+        queue.add("entry", event: .init(authority: owner, ticket: 9, revision: 12, timestamp: 51))
+        for changed in [SproutAuthority(owner: 9, generation: 41, epoch: 3, session: 7),
+                        SproutAuthority(owner: 8, generation: 41, epoch: 4, session: 7),
+                        SproutAuthority(owner: 8, generation: 41, epoch: 3, session: 8)] {
+            XCTAssertFalse(queue.take(today: ["entry": 51], authority: changed, ticket: 9, revision: 12, now: 55))
+        }
+        XCTAssertFalse(queue.take(today: [:], authority: owner, ticket: 9, revision: 13, now: 50))
+        XCTAssertFalse(queue.take(today: ["other": 51], authority: owner, ticket: 9, revision: 12, now: 55))
+        XCTAssertTrue(queue.take(today: ["entry": 51], authority: owner, ticket: 9, revision: 12, now: 55))
+    }
+
+    func testEqualCountReplacement() {
+        var state = SproutMemory()
+        state.observe(14, published: true, proof: Data([1]))
+        state.observe(15, published: false, proof: Data([1]))
+        XCTAssertEqual(state.pending, 14)
+        state.observe(15, published: false, proof: Data([2]))
+        XCTAssertNil(state.pending)
+        state.observe(14, published: true, proof: Data([1]))
+        XCTAssertNil(state.pending)
+    }
+
+    func testDayAndTimeZoneBoundaries() throws {
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        var tokyo = pacific
+        tokyo.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        for (month, day, hours) in [(3, 10, 23), (11, 3, 25)] {
+            let date = try XCTUnwrap(pacific.date(from: DateComponents(year: 2024, month: month, day: day)))
+            let next = try XCTUnwrap(pacific.date(byAdding: .day, value: 1, to: date))
+            let first = try XCTUnwrap(SproutDay.ordinal(date, in: pacific))
+            let last = try XCTUnwrap(SproutDay.ordinal(next, in: pacific))
+            XCTAssertEqual(next.timeIntervalSince(date), Double(hours * 3600))
+            XCTAssertEqual(last - first, 1)
+            XCTAssertEqual(SproutGrowth([first, last], today: first).heightDay, 1)
+            let pm = date.addingTimeInterval(13 * 3600)
+            XCTAssertEqual(SproutDay.ordinal(pm, in: pacific), first)
+            XCTAssertEqual(SproutDay.ordinal(pm, in: tokyo), last)
+        }
+    }
+
+    func testCancelledOrReducedFeedback() {
+        for current in [false, true] {
+            for attached in [false, true] {
+                for active in [false, true] {
+                    for reduced in [false, true] {
+                        let result = SproutDay.feedback(current: current, attached: attached, active: active, reduced: reduced)
+                        XCTAssertEqual(result.show, current && attached && active)
+                        XCTAssertEqual(result.animate, result.show && !reduced)
+                    }
+                }
+            }
+        }
+    }
+
+    func testWeekOffRestoresInThreeWritingDays() {
+        let history = Array(1...14)
+        for i in 0...3 {
+            let days = history + Array(22..<(22 + i))
+            let value = SproutGrowth(days, today: max(22, 21 + i))
+            XCTAssertEqual(value.energy, 0.4 + 0.2 * Double(i), accuracy: 0.0001)
+            XCTAssertEqual(value.heightDay, 14 + i)
+        }
     }
 
     func testRestartAndSilentRestore() throws {

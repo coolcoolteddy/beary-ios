@@ -19,7 +19,7 @@ struct SproutGrowth: Equatable {
             let gap = day - last - 1
             if gap > 0 {
                 let retained = Self.retention(gap)
-                remaining = gap >= 14 ? 0 : min(7, max(min(gap, 2), (gap + 1) / 2))
+                remaining = gap >= 14 ? 0 : Self.recovery(gap)
                 increment = level * (1 - retained) / Double(max(1, remaining))
                 level *= retained
             }
@@ -31,6 +31,15 @@ struct SproutGrowth: Equatable {
             }
         }
         energy = min(1, level * Self.retention(today - (previous ?? today) - 1))
+    }
+
+    private static func recovery(_ gap: Int) -> Int {
+        switch gap {
+        case 1: return 1
+        case 2...3: return 2
+        case 4...7: return 3
+        default: return min(7, (gap + 1) / 2)
+        }
     }
 
     private static func retention(_ gap: Int) -> Double {
@@ -48,15 +57,22 @@ struct SproutMemory: Codable, Equatable {
     var turns: [Int: Int] = [:]
     private(set) var pending: Int?
     private var seen = 0
+    private var proof: Data?
 
-    mutating func observe(_ count: Int, published: Bool) {
+    mutating func observe(_ count: Int, published: Bool, proof newProof: Data? = nil) {
+        if pending != nil && proof != newProof {
+            // A replacement day, even at the same count, cannot inherit a badge.
+            read()
+        }
         turns = turns.filter { $0.key <= count }
-        if let pending, pending > count { self.pending = nil }
+        if let pending, pending > count { read() }
         let stage = SproutGrowth.milestones.last { $0 <= count } ?? 0
         if stage > seen && stage != pending {
             if published && count == stage {
+                proof = newProof
                 pending = stage
             } else {
+                proof = nil
                 pending = nil
                 seen = stage
             }
@@ -64,6 +80,7 @@ struct SproutMemory: Codable, Equatable {
     }
 
     mutating func read() {
+        proof = nil
         seen = max(seen, pending ?? 0)
         pending = nil
     }
@@ -86,10 +103,56 @@ struct SproutMemory: Codable, Equatable {
     }
 }
 
-enum SproutGate {
-    static func accepts(_ id: String?, eligible: String?, epoch: Int?, currentEpoch: Int,
-                        session: Int?, currentSession: Int, currentWrite: Bool) -> Bool {
-        guard let id, !id.isEmpty else { return false }
-        return currentWrite && id == eligible && epoch == currentEpoch && session == currentSession
+struct SproutAuthority: Equatable {
+    let owner: Int
+    let generation: UInt64
+    let epoch: Int
+    let session: Int
+}
+
+struct SproutCommits<Ticket: Equatable> {
+    struct Event {
+        let authority: SproutAuthority
+        let ticket: Ticket
+        let revision: Int
+        let timestamp: Int
+    }
+    private var events: [String: Event] = [:]
+
+    mutating func add(_ id: String, event: Event) {
+        guard !id.isEmpty else { return }
+        events = events.filter { $0.value.authority == event.authority && $0.value.ticket == event.ticket }
+        events[id] = event
+    }
+
+    // Only a complete authorized projection can acknowledge a batch.
+    // An older snapshot cannot consume a newer receipt.
+    mutating func take(today: [String: Int], authority: SproutAuthority, ticket: Ticket,
+                       revision: Int, now: Int) -> Bool {
+        var matching = Set<String>()
+        var consumed = [String]()
+        for (id, event) in events {
+            guard event.authority == authority, event.ticket == ticket,
+                  event.revision <= revision, event.timestamp <= now else { continue }
+            if today[id] == event.timestamp {
+                matching.insert(id)
+                consumed.append(id)
+            } else if revision > event.revision {
+                consumed.append(id)
+            }
+        }
+        for id in consumed { events.removeValue(forKey: id) }
+        return !today.isEmpty && matching.count == today.count
+    }
+}
+
+enum SproutDay {
+    static func ordinal(_ date: Date, in calendar: Calendar) -> Int? {
+        calendar.ordinality(of: .day, in: .era, for: date)
+    }
+
+    static func feedback(current: Bool, attached: Bool, active: Bool, reduced: Bool) -> (show: Bool, animate: Bool) {
+        let show = current && attached && active
+        return (show, show && !reduced)
     }
 }

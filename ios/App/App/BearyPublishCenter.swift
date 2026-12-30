@@ -883,6 +883,10 @@ final class BearyPublishCenter {
                         expected.locationRegion = snapshot.locationRegion
                         expected.locationCity = snapshot.locationCity
                         expected.locationStreet = snapshot.locationStreet
+                        if resp.deduped != true, let time = resp.publishAt {
+                            runningJob.sproutReceipt.commit(entryId, time: time,
+                                owner: snapshot.accountId ?? SessionManager.localAccountId, ticket: snapshot.songClearTicket)
+                        }
                         self.succeed(runningJob, entryId: entryId, expectedEntry: expected, requireExistingPrimary: resp.deduped == true)
                     } else {
                         // 成功回包无 id：按旧口径发布失败，草稿保留。
@@ -1004,7 +1008,6 @@ final class BearyPublishCenter {
         runningJob.finished = true
         running.removeValue(forKey: runningJob.key)
         receipts.removeValue(forKey: receiptKey(snapshot))
-        runningJob.sproutReceipt.commit(entryId, owner: accountId, ticket: snapshot.songClearTicket)
         BearyReviewPrompt.recordNewEntrySaved()
         BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
         if let voice = snapshot.voice, voice.voiceId != BearyVoiceStore.sanitizedId(entryId) {
@@ -1919,7 +1922,14 @@ extension BearyPublishCenter {
                    BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: snapshot.localBucket, hasSession: BearyAPI.shared.authAccountId != nil) {
                     BearyAPI.shared.deleteImages(keys: built.keysToDelete, entryId: nil) { _ in }
                 }
+                let publication = BearyPeoplePublicationFence.shared.committedRevisionFloor
+                let created = entry.createdAt
+                let readable = entry.isContentExposable
                 DispatchQueue.main.async {
+                    if safeToCreate, readable, let created {
+                        runningJob.sproutReceipt.commit(entryId, time: created, owner: diskAccountId,
+                                                      ticket: snapshot.songClearTicket, revision: publication)
+                    }
                     self.succeed(runningJob, entryId: entryId, retryReceipt: receipt)
                 }
             }

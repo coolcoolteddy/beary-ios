@@ -1070,6 +1070,7 @@ class BearyProfileViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         yearReviewPageActive = true
+        if sprout.button.isHidden { refreshReviewWeek() }
         refreshRandomPersonMemory()
         startPeopleRecognitionIfNeeded()
         mapSource.requestIfNeeded()
@@ -1091,8 +1092,8 @@ class BearyProfileViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        sprout.dismiss()
         yearReviewPageActive = false
+        retireSproutVisit()
         clearRandomPersonMemory()
         resetPeopleRecognitionVisit()
         cancelYearReviewBoundary()

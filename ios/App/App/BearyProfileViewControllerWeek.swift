@@ -108,10 +108,13 @@ extension BearyProfileViewController {
 
     func scheduleReviewMidnight() {
         reviewDayTimer?.invalidate()
-        guard let day = reviewWeek?.days.last,
+        guard yearReviewPageActive, let day = reviewWeek?.days.last,
               let end = BearyReviewMidnight.next(after: day.date, in: day.calendar) else { return }
-        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
-            DispatchQueue.main.async { [weak self] in self?.checkBeijingDayRollover() }
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] fired in
+            DispatchQueue.main.async { [weak self, weak fired] in
+                guard let self, let fired, self.reviewDayTimer === fired, self.yearReviewPageActive else { return }
+                self.checkBeijingDayRollover()
+            }
         }
         reviewDayTimer = timer
         RunLoop.main.add(timer, forMode: .common)

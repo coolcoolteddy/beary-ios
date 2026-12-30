@@ -54,6 +54,8 @@ final class SproutPanel: UIView {
     override func accessibilityPerformEscape() -> Bool { close(); return true }
 
     func present(in view: UIView, shown: @escaping () -> Void) {
+        guard valid() else { close(); return }
+        canvas.isCurrent = { [weak self] in self?.valid() == true }
         view.addSubview(self)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -64,9 +66,13 @@ final class SproutPanel: UIView {
         ])
         view.layoutIfNeeded()
         let finish = { [weak self] in
-            guard let self, self.window != nil else { return }
+            guard let self else { return }
+            let feedback = SproutDay.feedback(current: self.valid(), attached: self.window != nil,
+                                              active: UIApplication.shared.applicationState == .active,
+                                              reduced: UIAccessibility.isReduceMotionEnabled)
+            guard feedback.show else { self.close(); return }
             UIAccessibility.post(notification: .screenChanged, argument: self.canvas)
-            self.canvas.reveal()
+            if feedback.animate { self.canvas.reveal() } else { self.canvas.follow(0) }
             shown()
         }
         guard BearyMotion.animated(true) else { DispatchQueue.main.async(execute: finish); return }
@@ -134,6 +140,7 @@ private final class SproutCanvas: UIView {
     private var revealStage: Int?
     private var opening: CGFloat = 1
     var activate: () -> Void = {}
+    var isCurrent: () -> Bool = { false }
 
     init(_ growth: SproutGrowth, _ memory: SproutMemory) {
         self.growth = growth
@@ -183,6 +190,7 @@ private final class SproutCanvas: UIView {
     }
 
     @objc private func tick() {
+        guard window != nil, isCurrent() else { follow(0); isHidden = true; return }
         if opening < 1 {
             let t = min(1, CGFloat(CACurrentMediaTime() - start) / 0.78)
             opening = t * t * (3 - 2 * t)
