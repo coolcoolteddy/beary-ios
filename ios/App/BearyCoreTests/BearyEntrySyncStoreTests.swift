@@ -520,6 +520,45 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testMCPInboxStrictDayNeverClobbersRecoveryAndConfirmsNewDay() throws {
+        let account = testAccountId
+        let day = "2025-01-01"
+        var fixture = BearySyncTestHelpers.makeEntry(id: "mcp-synthetic", createdAtMs: 1735689600000)
+        fixture.tzName = "UTC"
+        fixture.authorId = account
+        let row = fixture
+        let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: day))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func seed(_ expected: Bool) {
+            let done = expectation(description: "strict physical inbox receipt")
+            DispatchQueue.global(qos: .userInitiated).async {
+                XCTAssertEqual(BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: account,
+                    entry: row, requirePrimaryReceipt: true), expected)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 10)
+        }
+        let unknown = Data([0xff])
+        try unknown.write(to: url)
+        seed(false)
+        XCTAssertEqual(try Data(contentsOf: url), unknown)
+        try FileManager.default.removeItem(at: url)
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: account))
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+        let previous = backup.appendingPathComponent(day + ".json")
+        try BearyJSON.encoder.encode([row]).write(to: previous)
+        seed(false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try FileManager.default.removeItem(at: previous)
+        seed(true)
+        let original = try Data(contentsOf: url)
+        seed(true)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        BearyTombstoneStore.record(.delete, entryId: "mcp-synthetic", accountId: account)
+        seed(false)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     // Exercise the same #4542 reader as detail/edit. Capture a NEW fence after each
     // mutation too: a current generation alone never proves that a row is exposable.
     func testDetailPaperRejectsFreshTrashBlockedDuplicateAndStaleProof() throws {

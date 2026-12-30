@@ -63,6 +63,7 @@ enum BearyDiaryBookStore {
     private static let editorCommitLock = NSRecursiveLock()
     private static var editorClearGeneration: UInt64 = 0
     private static var editorClearDepth = 0
+    private static var inboxReceiptGeneration: UInt64 = 0
 
     static func editorAdmission() -> UInt64? {
         editorCommitLock.lock()
@@ -377,6 +378,9 @@ enum BearyDiaryBookStore {
     /// 不整表覆盖坏文件；写成功后存一份 last-good 供自愈。
     @discardableResult
     static func saveState(accountId: Int, state: State) -> Bool {
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        inboxReceiptGeneration &+= 1
         // D23：高版本文件只读不写（先于损坏守卫判，免得把高版本当损坏隔离）。
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
@@ -416,8 +420,13 @@ enum BearyDiaryBookStore {
         }
         // D23：高版本文件解不出是版本问题不是损坏：不隔离、不自愈覆盖，
         // 原文件保留，写路径由 saveState 守卫拒绝（只读）。
-        if let data = try? Data(contentsOf: url),
-           BearyStoreSchema.isNewerThanSupported(data) { return nil }
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        if let data = try? Data(contentsOf: url) {
+            if BearyStoreSchema.isNewerThanSupported(data) { return nil }
+            if let current = try? JSONDecoder().decode(State.self, from: data) { return current }
+        }
+        inboxReceiptGeneration &+= 1
         BearyAuxStoreGuard.quarantineFile(at: url)
         guard BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
             (try? JSONDecoder().decode(State.self, from: $0)) != nil
@@ -812,14 +821,101 @@ enum BearyDiaryBookStore {
         return true
     }
 
-    static func completeInboxAssignment(accountId: Int, entryId: String, bookId: String?, bookName: String?) -> Bool {
+    private static func strictInboxCatalog(accountId: Int, ownerIsCurrent: () -> Bool) -> State? {
+        guard let url = fileURL(accountId: accountId) else { return nil }
+        guard ownerIsCurrent(),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path),
+              !names.contains(where: { $0.hasPrefix(url.lastPathComponent + ".corrupt-") ||
+                  $0.hasPrefix(url.lastPathComponent + ".lastgood.corrupt-") }),
+              let bytes = try? Data(contentsOf: url),
+              !BearyStoreSchema.isNewerThanSupported(bytes),
+              let state = completeExportState(accountId: accountId),
+              (try? Data(contentsOf: url)) == bytes,
+              Set(state.books.map(\.id)).count == state.books.count,
+              ownerIsCurrent() else { return nil }
+        return state
+    }
+
+    static func completeInboxAssignment(accountId: Int, entryId: String, bookId: String?, bookName: String?,
+                                        ownerIsCurrent: () -> Bool = { true }) -> Bool {
         guard bookId != nil || bookName != nil else { return true }
-        guard let state = loadStateStrict(accountId: accountId) else { return false }
-        if state.assignmentUpdatedAt[entryId] != nil || state.assignments[entryId] != nil { return true }
-        let book = state.books.first { $0.id == bookId }
-            ?? state.books.first { $0.name == bookName }
-        guard let book else { return true }
-        return assign(accountId: accountId, entryId: entryId, bookId: book.id)
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        guard editorClearDepth == 0, ownerIsCurrent() else { return false }
+        // A request naming a book needs positive, current physical catalog
+        // evidence. The display/recovery reader cannot prove absence.
+        func receipt() -> State? { strictInboxCatalog(accountId: accountId, ownerIsCurrent: ownerIsCurrent) }
+        guard let state = receipt() else { return false }
+        // Preserve a real local assignment or explicit local unassignment.
+        if let assigned = state.assignments[entryId] {
+            return state.books.contains(where: { $0.id == assigned }) && receipt() == state
+        }
+        if let changed = state.assignmentUpdatedAt[entryId] {
+            return changed > 0 && receipt() == state
+        }
+        let byID = state.books.filter { $0.id == bookId }
+        let byName = state.books.filter { $0.name == bookName }
+        guard byID.count <= 1, byName.count <= 1 else { return false }
+        guard let book = byID.first ?? byName.first else {
+            // A real complete catalog has no such book; do not invent it.
+            return receipt() == state
+        }
+        guard receipt() == state, ownerIsCurrent() else { return false }
+        var proposed = state
+        proposed.assignments[entryId] = book.id
+        proposed.assignmentUpdatedAt[entryId] = Int64(Date.nowMs)
+        guard saveState(accountId: accountId, state: proposed),
+              receipt() == proposed else { return false }
+        BearyBookSync.shared.noteLocalChange(accountId: accountId)
+        return ownerIsCurrent()
+    }
+
+    struct InboxAssignmentRequest {
+        let entryId: String
+        let bookId: String?
+        let bookName: String?
+    }
+
+    struct InboxAssignmentProof {
+        fileprivate let generation: UInt64?
+        fileprivate let clear: UInt64?
+        var isCurrent: Bool {
+            guard let generation, let clear else { return self.generation == nil && self.clear == nil }
+            guard BearyDiaryBookStore.editorCommitLock.try() else { return false }
+            defer { BearyDiaryBookStore.editorCommitLock.unlock() }
+            return BearyDiaryBookStore.editorClearDepth == 0 &&
+                BearyDiaryBookStore.editorClearGeneration == clear &&
+                BearyDiaryBookStore.inboxReceiptGeneration == generation
+        }
+    }
+
+    static func confirmInboxAssignments(accountId: Int, requests: [InboxAssignmentRequest],
+                                        ownerIsCurrent: () -> Bool) -> InboxAssignmentProof? {
+        let requested = requests.filter { $0.bookId != nil || $0.bookName != nil }
+        guard !requested.isEmpty else {
+            return ownerIsCurrent() ? InboxAssignmentProof(generation: nil, clear: nil) : nil
+        }
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        guard editorClearDepth == 0,
+              let state = strictInboxCatalog(accountId: accountId, ownerIsCurrent: ownerIsCurrent) else { return nil }
+        for request in requested {
+            if let assigned = state.assignments[request.entryId] {
+                guard state.books.contains(where: { $0.id == assigned }) else { return nil }
+                continue
+            }
+            if let changed = state.assignmentUpdatedAt[request.entryId] {
+                guard changed > 0 else { return nil }
+                continue
+            }
+            // Missing assignment is a genuine no-op only if the same
+            // positively read catalog still has no requested destination.
+            guard !state.books.contains(where: { $0.id == request.bookId || $0.name == request.bookName }) else { return nil }
+        }
+        guard strictInboxCatalog(accountId: accountId, ownerIsCurrent: ownerIsCurrent) == state else { return nil }
+        return InboxAssignmentProof(generation: inboxReceiptGeneration, clear: editorClearGeneration)
     }
 
     static func permitsPublicationRetry(accountId: Int, entryId: String, bookId: String?) -> Bool {

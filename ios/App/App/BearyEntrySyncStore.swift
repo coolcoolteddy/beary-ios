@@ -609,6 +609,7 @@ fileprivate struct SampleDestination {
     let prior: SampleNode
     let revision: URL
     let revisionNode: SampleNode
+    var staging: URL? = nil
 }
 
 /// In-process exposure fence independent of persistent revision.marker and
@@ -706,6 +707,7 @@ final class BearyPeoplePublicationFence {
                 guard dir.current, primary.deletingLastPathComponent().path == dir.url.path,
                       SampleNode.read(target.backup) == target.prior,
                       SampleNode.read(target.revision) == target.revisionNode,
+                      target.staging.map({ SampleNode.read($0) == .absent }) ?? true,
                       SampleNode.read(primary) == target.previous else { return nil }
                 status = createOnly
                     ? Darwin.linkat(AT_FDCWD, staged.path, dir.fd, primary.lastPathComponent, 0)
@@ -2355,11 +2357,12 @@ enum BearyEntrySyncStore {
     static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil,
                         primaryWriteAttempt: (() -> Void)? = nil,
                         primaryVerifiedRows: (([Entry]) -> Void)? = nil,
-                        editorVoiceReplacement: EditorVoiceReplacement? = nil) -> Bool {
+                        editorVoiceReplacement: EditorVoiceReplacement? = nil,
+                        inboxDay: MCPInboxDay? = nil) -> Bool {
         guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
         // D23：该日文件是高版本写的只读不写（未知字段不剥、不覆盖）。
         guard BearyStoreSchema.mayWrite(to: targetURL) else { return false }
-        let oldEntries = loadDay(accountId: accountId, dayKey: dayKey)
+        let oldEntries = inboxDay != nil ? inboxDay?.displayedRows : loadDay(accountId: accountId, dayKey: dayKey)
         if let localVoicePreservation {
             guard dayKey == localVoicePreservation.sourceDay,
                   let matches = primaryVoiceRows(accountId: accountId, dayKey: dayKey,
@@ -2504,13 +2507,19 @@ enum BearyEntrySyncStore {
             let matches = resolved.filter { $0.id == localVoicePreservation.entryId }
             guard matches.count == 1, localVoicePreservation.matches(matches[0]) else { return false }
         }
-        BearyPeoplePublicationFence.shared.begin()
-        defer { BearyPeoplePublicationFence.shared.end() }
-        // The receipt proves the exact resolved primary bytes, not a cached
-        // or backup projection with the same IDs. Side effects only follow it.
-        guard saveDayToDirectory(dayKey: dayKey, entries: resolved,
-                                 directory: accountDir(accountId: accountId),
-                                 willWrite: primaryWriteAttempt) != nil else { return false }
+        // Ordinary callers retain their existing full publication path. MCP
+        // uses the same fence's exact file CAS, after the same model resolution.
+        if inboxDay == nil { BearyPeoplePublicationFence.shared.begin() }
+        defer { if inboxDay == nil { BearyPeoplePublicationFence.shared.end() } }
+        if let inboxDay {
+            guard inboxDay.url == targetURL, inboxDay.install(resolved) else { return false }
+        } else {
+            // The receipt proves the exact resolved primary bytes, not a cached
+            // or backup projection with the same IDs.
+            guard saveDayToDirectory(dayKey: dayKey, entries: resolved,
+                                     directory: accountDir(accountId: accountId),
+                                     willWrite: primaryWriteAttempt) != nil else { return false }
+        }
         primaryVerifiedRows?(resolved)
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
         // 例外：游客/本地桶没有同步轮次来写标记，无标记时读侧
@@ -2540,7 +2549,7 @@ enum BearyEntrySyncStore {
         }
         // 活盘内容变了：记一次修订号（搜索侧按修订号快查，免全量读盘）。
         bumpRevision(accountId: accountId)
-        return true
+        return inboxDay?.verified(resolved) ?? true
     }
 
     /// 删语音库里某篇的录音文件（<sanitized entryId>.*，扩展名
@@ -3936,16 +3945,176 @@ enum BearyEntrySyncStore {
     /// 他人篇不落（authorId 与账号不符；游客桶不拦）。同步读盘
     /// 写盘，调用方须在后台／同步队列调（菜单收藏同上锁的同步
     /// 落盘口径除外，单日文件读写）。
+    // Final page admission: all ACK IDs must still name unique physical
+    // current rows; a stale/unknown/trashed row cannot authorize remote loss.
+    static func mcpInboxReceipt(accountId: Int, ids: Set<String>) -> RowSnapshot? {
+        guard !Thread.isMainThread, !ids.isEmpty, let source = RowSnapshot.capture(),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              blocked.isDisjoint(with: ids),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: source.trash, expectedPublication: source.publication),
+              trash.isDisjoint(with: ids),
+              let rows = strictReceiptEntries(accountId: accountId, matching: ids),
+              rows.count == ids.count, Set(rows.compactMap(\.id)) == ids,
+              rows.allSatisfy({ !$0.isPlaceholder && ($0.authorId == nil || $0.authorId == accountId) }), source.current() else { return nil }
+        return source
+    }
+
+    // One strict MCP day read/installation using the existing publication
+    // fence and its pinned physical destination. No display recovery is proof.
+    struct MCPInboxDay {
+        fileprivate let url: URL
+        fileprivate let bytes: Data?
+        fileprivate let target: SampleDestination
+        fileprivate let source: RowSnapshot
+        fileprivate let displayedRows: [Entry]
+        fileprivate let authorized: () -> Bool
+
+        fileprivate func install(_ rows: [Entry]) -> Bool {
+            let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            guard BearyEntrySyncStore.writeVerifiedDayFile(entries: rows, to: staged) != nil,
+                  let intended = BearyEntrySyncStore.primaryDayBytes(at: staged),
+                  source.current(), authorized(),
+                  BearyEntrySyncStore.primaryDayBytes(at: url) == bytes,
+                  SampleNode.read(url) == target.previous else { return false }
+            let fence = BearyPeoplePublicationFence.shared
+            let checked = fence.beforeRowCheck
+            guard source.current(), authorized() else { return false }
+            var generation: Int?
+            _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+                generation = fence.installRow(staged: staged, primary: url, publication: source.publication,
+                                              checked: checked, createOnly: bytes == nil, target: target)
+            }
+            guard let generation else { return false }
+            fence.notifyInstalledRow()
+            return authorized() && fence.current() == generation &&
+                BearyEntrySyncStore.primaryDayBytes(at: url) == intended
+        }
+
+        fileprivate func verified(_ rows: [Entry]) -> Bool {
+            var expected = rows
+            for i in expected.indices { expected[i].placeholder = nil }
+            guard authorized(), let data = BearyEntrySyncStore.primaryDayBytes(at: url),
+                  let actual = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder)
+            else { return false }
+            return BearyEntrySyncStore.sameModels(expected, actual) && authorized()
+        }
+    }
+
+    private static func captureMCPInboxDay(accountId: Int, dayKey: String, entryId: String,
+                                          authorized: @escaping () -> Bool) -> MCPInboxDay? {
+        guard !Thread.isMainThread, isDayKey(dayKey), authorized(), var source = RowSnapshot.capture(),
+              let dir = accountDir(accountId: accountId), let backup = backupDir(accountId: accountId),
+              let staging = stagingDir(accountId: accountId),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              !blocked.contains(entryId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: source.trash, expectedPublication: source.publication),
+              !trash.contains(entryId), source.current(),
+              let backupNode = SampleNode.read(backup), SampleNode.read(staging) == .absent,
+              var directoryNode = SampleNode.read(dir) else { return nil }
+        let fence = BearyPeoplePublicationFence.shared
+        // Clean first-use only. A missing live archive alongside recovery
+        // evidence is not a blank diary. Existing fenced mkdir is reused.
+        if directoryNode == .absent {
+            guard backupNode == .absent else { return nil }
+            func create(_ url: URL, parent: SampleDirectory, excluding other: URL?) -> SampleNode? {
+                let checked = fence.beforeRowCheck
+                guard source.current(), authorized() else { return nil }
+                var made: (Int, SampleNode)?
+                _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+                    made = fence.createSampleDirectory(url, parent: parent, backup: other,
+                                                      publication: source.publication, checked: checked)
+                }
+                guard let made else { return nil }
+                source = RowSnapshot(publication: made.0, trash: source.trash, tombstones: source.tombstones)
+                fence.notifyInstalledRow()
+                return made.1
+            }
+            let parentURL = dir.deletingLastPathComponent()
+            guard var parentNode = SampleNode.read(parentURL) else { return nil }
+            if parentNode == .absent {
+                let library = parentURL.deletingLastPathComponent()
+                guard parentURL.path == BearyPaths.appSupport?.path, library.path == BearyPaths.library?.path,
+                      let root = SampleNode.read(library), let parent = SampleDirectory(library, matching: root),
+                      let made = create(parentURL, parent: parent, excluding: nil) else { return nil }
+                parentNode = made
+            }
+            guard let parent = SampleDirectory(parentURL, matching: parentNode),
+                  let made = create(dir, parent: parent, excluding: backup) else { return nil }
+            directoryNode = made
+        }
+        guard let directory = SampleDirectory(dir, matching: directoryNode),
+              let matches = strictReceiptEntries(in: dir, matching: [entryId], allowMissing: false),
+              matches.count <= 1, matches.allSatisfy({ $0.authorId == nil || $0.authorId == accountId }) else { return nil }
+        let url = dir.appendingPathComponent(dayKey + ".json")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+              !names.contains(where: { $0.hasPrefix(url.lastPathComponent + ".bad-") }) else { return nil }
+        let revision = dir.appendingPathComponent(revisionMarkerName)
+        guard let previous = SampleNode.read(url), let revisionNode = SampleNode.read(revision),
+              BearyStoreSchema.mayWrite(to: url) else { return nil }
+        if revisionNode != .absent {
+            guard let bytes = primaryDayBytes(at: revision), !BearyStoreSchema.isNewerThanSupported(bytes),
+                  let marker = decodePlain(ArchiveRevision.self, from: bytes),
+                  marker.revision >= 0, marker.revision < Int.max else { return nil }
+        }
+        if matches.isEmpty {
+            // An undecodable quarantined row may be the same ID in another day.
+            guard !names.contains(where: { $0.contains(".json.bad-") }) else { return nil }
+            if backupNode != .absent {
+                guard let priorNames = try? FileManager.default.contentsOfDirectory(atPath: backup.path),
+                      !priorNames.contains(where: { $0.contains(".json.bad-") }) else { return nil }
+            }
+        }
+        let bytes = primaryDayBytes(at: url)
+        let raw: [Entry]
+        if previous == .absent {
+            guard bytes == nil, matches.isEmpty,
+                  SampleNode.read(backup.appendingPathComponent(dayKey + ".json")) == .absent,
+                  strictReceiptEntries(in: backup, matching: [entryId], allowMissing: true)?.isEmpty == true else { return nil }
+            raw = []
+        } else {
+            guard let bytes,
+                  let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: bytes, decoder: BearyJSON.decoder),
+                  rows.filter({ $0.id == entryId }).count == matches.count else { return nil }
+            if matches.isEmpty {
+                guard strictReceiptEntries(in: backup, matching: [entryId], allowMissing: true)?.isEmpty == true else { return nil }
+            }
+            raw = rows
+        }
+        // Reject raw duplicate IDs, partial recovery rows, and noncanonical
+        // namespace ambiguity before saveDay's compatibility deduplication.
+        let ids = raw.compactMap(\.id).filter { !$0.isEmpty }
+        guard Set(ids).count == ids.count,
+              raw.allSatisfy({ !$0.isPlaceholder }), source.current(), authorized(),
+              directory.current, SampleNode.read(url) == previous,
+              SampleNode.read(backup) == backupNode, SampleNode.read(staging) == .absent,
+              SampleNode.read(revision) == revisionNode else { return nil }
+        let displayed = raw.map { row -> Entry in
+            var row = row; row.isMine = true; row.placeholder = nil; return row
+        }
+        return MCPInboxDay(url: url, bytes: bytes,
+            target: SampleDestination(directory: directory, previous: previous, backup: backup,
+                                      prior: backupNode, revision: revision, revisionNode: revisionNode, staging: staging),
+            source: source, displayedRows: displayed, authorized: authorized)
+    }
+
     @discardableResult
     static func seedLocalCopyIfAbsent(accountId: Int, entry: Entry,
-                                      requirePrimaryReceipt: Bool = false) -> Bool {
+                                      requirePrimaryReceipt: Bool = false,
+                                      inboxAuthorized: @escaping () -> Bool = { true }) -> Bool {
         // D24：显示版落本地副本前钳未来时间戳。
         let entry = BearyClockClamp.entry(entry)
         guard let entryId = entry.id, !entryId.isEmpty,
               let createdAt = entry.createdAt,
               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
         else { return false }
-        var dayEntries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
+        guard !requirePrimaryReceipt || entry.authorId == nil || entry.authorId == accountId else { return false }
+        let inboxDay = requirePrimaryReceipt ? captureMCPInboxDay(accountId: accountId, dayKey: dayKey,
+            entryId: entryId, authorized: inboxAuthorized) : nil
+        guard !requirePrimaryReceipt || inboxDay != nil else { return false }
+        var dayEntries = inboxDay?.displayedRows ?? loadDay(accountId: accountId, dayKey: dayKey) ?? []
         if let index = dayEntries.firstIndex(where: { $0.id == entryId }) {
             let existing = dayEntries[index]
             guard existing.isLocalOrigin,
@@ -3954,6 +4123,7 @@ enum BearyEntrySyncStore {
                   contentFingerprint(entry) != baseline
             else {
                 guard requirePrimaryReceipt else { return true }
+                guard let inboxDay, inboxDay.source.current(), inboxAuthorized() else { return false }
                 // MCP 收件箱的 ACK 会删除服务端原件。显示读侧可能命中
                 // 缓存或 .bak，只有当前日主文件中的同一完整、唯一行
                 // 才能确认免写的既有本机胜者。
@@ -3967,7 +4137,7 @@ enum BearyEntrySyncStore {
                 // 与 loadDay 的顶层来源归一相同，不改物理内容。
                 verified.isMine = true
                 verified.placeholder = nil
-                return sameModels([existing], [verified])
+                return sameModels([existing], [verified]) && inboxDay.source.current() && inboxAuthorized()
             }
             var refreshed = entry
             refreshed.localOrigin = true
@@ -3977,7 +4147,7 @@ enum BearyEntrySyncStore {
             refreshed.archivedAt = existing.archivedAt
             refreshed.serverBaselineFingerprint = contentFingerprint(entry)
             dayEntries[index] = refreshed
-            return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+            return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries, inboxDay: inboxDay)
         }
         var copy = entry
         copy.isMine = true
@@ -3992,7 +4162,7 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
-        return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+        return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries, inboxDay: inboxDay)
     }
 
     /// 读侧合并（140 新发日记不见止血＋MCP 止血）：服务端列表

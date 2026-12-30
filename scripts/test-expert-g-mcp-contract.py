@@ -346,5 +346,29 @@ class SecretClipboard(unittest.TestCase):
         self.assertNotIn('copySecretExpiring', endpoint)
 
 
+class PhysicalInboxReceipt(unittest.TestCase):
+    def test_primary_and_sidecar_use_existing_physical_fences(self):
+        store = (ROOT / 'BearyEntrySyncStore.swift').read_text(encoding='utf-8')
+        books = (ROOT / 'BearyDiaryBookStore.swift').read_text(encoding='utf-8')
+        seed = section(store, 'private static func captureMCPInboxDay', 'static func seedLocalCopyIfAbsent')
+        for required in ('strictPeopleBlockedIds', 'strictPeopleTrashIds', 'strictReceiptEntries',
+                         'primaryDayBytes', 'SampleDestination', 'SampleNode.read(staging) == .absent',
+                         'decodeArrayForCompleteExport', '.json.bad-', 'createSampleDirectory'):
+            self.assertIn(required, seed)
+        install = section(store, 'fileprivate func install(_ rows: [Entry])', 'fileprivate func verified')
+        for required in ('writeVerifiedDayFile','installRow','createOnly: bytes == nil','primaryDayBytes(at: url) == intended'):
+            self.assertIn(required, install)
+        catalog = section(books, 'private static func strictInboxCatalog', 'static func completeInboxAssignment')
+        self.assertIn('completeExportState', catalog)
+        self.assertNotIn('loadStateStrict', catalog)
+        self.assertIn('.corrupt-', catalog)
+        self.assertIn('Data(contentsOf: url)) == bytes', catalog)
+        self.assertIn('inboxReceiptGeneration', books)
+        landing = section(MCP, 'private func land(', '// MARK: - ')
+        self.assertLess(landing.index('runDiaryDiskWriteSync'), landing.index('withLocalMutation'))
+        self.assertIn('confirmInboxAssignments', landing)
+        self.assertIn('mcpInboxReceipt', landing)
+        self.assertEqual(MCP.count('landed.bookReceipt?.isCurrent == true'), 2)
+
 if __name__ == '__main__':
     unittest.main()

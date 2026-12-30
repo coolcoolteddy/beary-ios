@@ -102,6 +102,13 @@ private final class BearyMCPExecutionGate {
         return true
     }
 
+    // A short writer-side check; no bookmark/token/network operation while
+    // the physical writer or book lock is held.
+    var inboxWriteStillAdmitted: Bool {
+        stillAdmitted && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch &&
+            BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
+    }
+
     // Only outside the bookmark lock. The ledger also uses this lifetime,
     // independently of permission to send a result.
     var storageIsCurrent: Bool {
@@ -266,6 +273,7 @@ final class BearyMCPInboxSync {
         }
         BearyAPI.shared.mcpInboxList(limit: 50, authorization: origin.authorization()) { [weak self] result in
             guard let self = self else { return }
+            self.queue.async {
             switch result {
             case .failure(let error):
                 // 服务端未部署（404）／离线：静默，不置退役标记。
@@ -302,7 +310,7 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: true)
                     return
                 }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization()) { [weak self] ackResult in
+                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: { landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true })) { [weak self] ackResult in
                     guard let self = self else { return }
                     switch ackResult {
                     case .failure(let error):
@@ -319,6 +327,7 @@ final class BearyMCPInboxSync {
                     }
                 }
             }
+            }
         }
     }
 
@@ -333,9 +342,12 @@ final class BearyMCPInboxSync {
     /// location_name 已在 Entry 里直解随篇落盘、book 按 id／名
     /// 找本机日记本指派（无此本落未分类，不新建本）。
     private func land(_ items: [MCPInboxItem], origin: BearyMCPExecutionGate)
-        -> (ackIds: [String], deadSkipped: Int) {
+        -> (ackIds: [String], deadSkipped: Int, receipt: BearyEntrySyncStore.RowSnapshot?, bookReceipt: BearyDiaryBookStore.InboxAssignmentProof?) {
         var ackIds: [String] = []
+        var assignmentRequests = [BearyDiaryBookStore.InboxAssignmentRequest]()
         var deadSkipped = 0
+        let duplicates = Set(Dictionary(grouping: items.compactMap { $0.entry.id }.filter { !$0.isEmpty },
+                                        by: { $0 }).filter { $0.value.count > 1 }.keys)
         for item in items {
             var entry = item.entry
             guard let entryId = entry.id, !entryId.isEmpty else {
@@ -344,6 +356,7 @@ final class BearyMCPInboxSync {
                 deadSkipped += 1
                 continue
             }
+            guard !duplicates.contains(entryId) else { continue }
             // N106/N108/N110/N111：MCP 落篇边界归一（标签/天气/气温/空图 key）。
             entry.tags = entry.tags?.normalizedTags
             if !BearyText.isValidWeatherKey(entry.weather) { entry.weather = nil }
@@ -355,22 +368,36 @@ final class BearyMCPInboxSync {
                 if entry.publishAt != nil { entry.publishAt = moved }
             }
             guard origin.canRun() else { break }
-            let complete = BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
-                guard origin.canRun() else { return false }
-                return BearyCommitCompletion.run(primary: {
-                    origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(
-                        accountId: origin.accountId, entry: entry, requirePrimaryReceipt: true)
-                }, sidecars: [{
-                    origin.canRun() && BearyDiaryBookStore.completeInboxAssignment(accountId: origin.accountId,
-                        entryId: entryId, bookId: item.bookId, bookName: item.bookName)
-                }])
+            let complete = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: origin.accountId) {
+                // Use the same serialized diary writer as MCP update and normal edits.
+                BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {
+                    guard origin.canRun() else { return false }
+                    return BearyCommitCompletion.run(primary: {
+                        origin.stillAdmitted && BearyEntrySyncStore.seedLocalCopyIfAbsent(
+                            accountId: origin.accountId, entry: entry, requirePrimaryReceipt: true,
+                            inboxAuthorized: { origin.inboxWriteStillAdmitted })
+                    }, sidecars: [{
+                        origin.canRun() && BearyDiaryBookStore.completeInboxAssignment(accountId: origin.accountId,
+                            entryId: entryId, bookId: item.bookId, bookName: item.bookName,
+                            ownerIsCurrent: { origin.inboxWriteStillAdmitted })
+                    }])
+                } ?? false
             }
             guard origin.canRun() else { break }
             if complete == true {
                 ackIds.append(entryId)
+                assignmentRequests.append(.init(entryId: entryId, bookId: item.bookId, bookName: item.bookName))
             }
         }
-        return (ackIds, deadSkipped)
+        guard !ackIds.isEmpty, Set(ackIds).count == ackIds.count else { return ([], deadSkipped, nil, nil) }
+        guard origin.canRun(), let receipt = BearyEntrySyncStore.mcpInboxReceipt(
+            accountId: origin.accountId, ids: Set(ackIds)),
+              let bookReceipt = BearyDiaryBookStore.confirmInboxAssignments(accountId: origin.accountId, requests: assignmentRequests,
+                  ownerIsCurrent: { origin.inboxWriteStillAdmitted }),
+              receipt.current(), bookReceipt.isCurrent, origin.canRun() else {
+            return ([], deadSkipped, nil, nil)
+        }
+        return (ackIds, deadSkipped, receipt, bookReceipt)
     }
 
     // MARK: - 收件箱死信（毒丸隔离账本）
@@ -418,6 +445,7 @@ final class BearyMCPInboxSync {
         }
         BearyAPI.shared.mcpLegacyPage(before: before, beforeId: beforeId, authorization: origin.authorization()) { [weak self] result in
             guard let self = self else { return }
+            self.queue.async {
             switch result {
             case .failure(let error):
                 BearyLog.debug(tag: "BearyMCPInboxSync", "legacy sweep failed error=%@", error.localizedDescription)
@@ -489,7 +517,7 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: true)
                     return
                 }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization()) { [weak self] ackResult in
+                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: { landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true })) { [weak self] ackResult in
                     guard let self = self else { return }
                     switch ackResult {
                     case .failure(let error):
@@ -499,6 +527,7 @@ final class BearyMCPInboxSync {
                         proceed()
                     }
                 }
+            }
             }
         }
     }
