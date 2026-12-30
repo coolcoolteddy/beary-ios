@@ -30,49 +30,13 @@ extension BearySettingsViewController {
         generation == currentGeneration && owner == auxOwner && owner.isCurrent
     }
 
-    /// 115 设置页空白守卫（根因未证实，针对两类未证实原因）：
-    /// ① 呈现时 view 帧 / 安全区异常导致顶栏被顶到屏中部；
-    /// ② 约束冲突时 solver 弃锚点导致 scrollView 可见高度归零。
-    /// 只做帧复位 + 一次重布局，不整页重建、不重播动效、不改字号
-    /// 跟随与 loadAll / 各分组 isHidden 口径。顶栏是 buildLayout 的
-    /// 局部变量（BearyTopBar 直接加在 view 上），这里经 view 子视图
-    /// 按类型取到，不新增存储属性。
-    func applySettingsLayoutGuard() {
-        guard !settingsFrameResetDone, let window = view.window else { return }
-        let bounds = window.bounds
-        guard bounds.width > 0, bounds.height > 0, view.bounds.width > 0 else { return }
-        let topBar = view.subviews.first { $0 is BearyTopBar }
-        let topBarMinY = topBar?.frame.minY ?? 0
-        let safeTop = view.safeAreaInsets.top
-        let viewFrameOff = abs(view.frame.origin.x) > 0.5 || abs(view.frame.origin.y) > 0.5
-            || abs(view.frame.width - bounds.width) > 0.5 || abs(view.frame.height - bounds.height) > 0.5
-        let topBarOff = topBar != nil && abs(topBarMinY - safeTop) > 20
-        let scrollCollapsed = scrollView.frame.height <= 0
-        guard viewFrameOff || topBarOff || scrollCollapsed else { return }
-        // 跟手拖动中 transform 非单位阵：此时 frame.origin 含跟手位移，
-        // 按 bounds 写 frame 会连 center 一起改掉——松手复位后整页停在
-        // 左侧、右侧露出后方内容（右滑返回中途不松手左滑复现）。
-        // 跳过本次、不消耗一次性守卫，等 transform 回到单位阵后的
-        // 下一次布局再复位。
-        if viewFrameOff, !view.transform.isIdentity {
-            return
-        }
-        settingsFrameResetDone = true
-        if viewFrameOff {
-            view.frame = bounds
-        }
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
-        logSettingsLayout(tag: "guard-reset")
-    }
-
     /// 115 设置页空白诊断：进场与守卫触发时各记一行，进现有 NSLog
     /// "[Diag]" 诊断通道，不弹 toast、不改 UI。复现时凭此行一次定位
     /// （顶栏 frame.y 是否偏离安全区顶、scrollView 是否有可见高度）。
     func logSettingsLayout(tag: String) {
-        guard !settingsLayoutLogged || tag == "guard-reset" else { return }
+        guard !settingsLayoutLogged else { return }
         if tag == "appear" { settingsLayoutLogged = true }
-        let topBar = view.subviews.first { $0 is BearyTopBar }
+        let topBar = view.subviews.first { $0 is BearySettingsIdentityHeader }
         BearyLog.debug(tag: "Diag", "settings-layout tag=%@ view=%@ topBar=%@ scrollView=%@ safeArea=%@",
               tag, NSCoder.string(for: view.frame),
               topBar.map { NSCoder.string(for: $0.frame) } ?? "nil",
