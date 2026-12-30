@@ -89,12 +89,17 @@ extension BearyLANSync {
         }
         guard message.kind == BearyLANMessage.Kind.request, let op = message.op else { return }
         guard liveConnection() === connection else { connection.close(); return }
+        let mediaScope = (op == Self.opFetchMediaBytes || op == Self.opFetchAttachmentBytes || op == Self.opFetchProfileAsset)
+            ? MediaAdmission(self, profile: op == Self.opFetchProfileAsset) : nil
         var bound = message
         let needsRows = [Self.opFetchEntries, Self.opFetchEntry, Self.opFetchTrash,
                          Self.opSyncBooks, Self.opSyncBookmarks, Self.opSyncProfileAssets,
                          Self.opFetchProfileAsset, Self.opSyncAttachments, Self.opFetchAttachmentBytes]
         bound.submission = exportSubmission(on: connection, rows: needsRows.contains(op),
             profile: op == Self.opFetchProfileAsset || (op == Self.opSyncProfileAssets && message.payload?["phase"] as? String == "negotiate"))
+        if let mediaScope, let ticket = bound.submission {
+            bound.submission = mediaScope.bind(ticket, on: self)
+        }
         let message = bound
         let payload = message.payload ?? [:]
         switch op {
@@ -414,6 +419,9 @@ extension BearyLANSync {
                 }
             }
         case Self.opFetchMediaBytes:
+            guard let scope = mediaScope, scope.connection === connection, scope.allows(self) else {
+                return reply(to: message, payload: nil, errorCode: "failed", on: connection)
+            }
             // 对端按哈希拉草稿媒体字节：只放行本机可同步草稿
             // 引用的哈希（只留本机草稿不进集、其字节不外发），
             // 本机走媒体会话把字节推回去，complete 后才回包。
@@ -429,6 +437,7 @@ extension BearyLANSync {
                   }),
                   let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: hash),
                   owner.isCurrent(),
+                  scope.allows(self),
                   let handle = try? FileHandle(forReadingFrom: fileURL),
                   let size = try? FileManager.default.attributesOfItem(
                     atPath: fileURL.path)[.size] as? NSNumber
@@ -436,7 +445,7 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "not-found", on: connection)
                 return
             }
-            runMediaSession(submission: message.submission,
+            runMediaSession(submission: message.submission, admission: scope,
                 totalSize: size.intValue,
                 mimeType: "application/octet-stream",
                 width: 0, height: 0,
@@ -457,7 +466,7 @@ extension BearyLANSync {
                 try? handle.close()
                 guard let self else { return }
                 switch result {
-                case .success(let uploaded) where uploaded.key == hash && owner.isCurrent():
+                case .success(let uploaded) where scope.allows(self) && uploaded.key == hash && owner.isCurrent():
                     self.reply(to: message, payload: ["hash": hash],
                                errorCode: nil, on: connection)
                 default:
@@ -541,6 +550,9 @@ extension BearyLANSync {
                 }
             }
         case Self.opFetchAttachmentBytes:
+            guard let scope = mediaScope, scope.connection === connection, scope.allows(self) else {
+                return reply(to: message, payload: nil, errorCode: "failed", on: connection)
+            }
             // 对端按哈希拉附件字节：本机走媒体会话把字节推
             // 回去（大附件分块，不进 JSON 帧），complete 后
             // 才回包；对端从媒体缓存装入附件目录。
@@ -549,7 +561,7 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+            let peer = scope.owner
             guard peer.isCurrentLANPeer(), let proof = BearyEntrySync
                 .diaryAdmission(accountId: accountId)
             else {
@@ -568,8 +580,8 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "not-found", on: connection)
                 return
             }
-            guard let stage = inventory.stage(record, authorized: { peer.isCurrentLANPeer() }),
-                  let url = stage.temporary, let handle = try? FileHandle(forReadingFrom: url),
+            guard let stage = inventory.stage(record, authorized: { scope.allows(self) && peer.isCurrentLANPeer() }),
+                  scope.allows(self), let url = stage.temporary, let handle = try? FileHandle(forReadingFrom: url),
                   stage.isUnchanged(), inventory.current, peer.isCurrentLANPeer() else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
@@ -581,7 +593,7 @@ extension BearyLANSync {
             var boundRequest = message
             boundRequest.submission = requestTicket.binding(inventory, file: stage)
             let stagedRequest = boundRequest
-            runMediaSession(submission: stagedRequest.submission,
+            runMediaSession(submission: stagedRequest.submission, admission: scope,
                 totalSize: Int(record.size),
                 mimeType: record.mimeType ?? "application/octet-stream",
                 width: 0, height: 0,
@@ -603,7 +615,7 @@ extension BearyLANSync {
                 try? handle.close()
                 guard let self else { return }
                 switch result {
-                case .success(let uploaded) where uploaded.key == hash && inventory.current && peer.isCurrentLANPeer() && stage.isUnchanged():
+                case .success(let uploaded) where scope.allows(self) && uploaded.key == hash && inventory.current && peer.isCurrentLANPeer() && stage.isUnchanged():
                     self.reply(to: stagedRequest, payload: ["hash": hash],
                                errorCode: nil, on: connection)
                 default:
@@ -617,7 +629,8 @@ extension BearyLANSync {
             guard let hash = payload["hash"] as? String,
                   BearyCloudKitSync.isContentHash(hash),
                   BearyProfileAssetsStore.syncSet(accountId: accountId).liveCommentImageHashes.contains(hash),
-                  let data = BearyProfileAssetsStore.assetData(forHash: hash),
+                  let scope = mediaScope, scope.connection === connection,
+                  let data = scope.profileData(for: hash, on: self),
                   data.count <= 8 * 1024 * 1024, BearyCrypto.sha256Hex(data) == hash else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return

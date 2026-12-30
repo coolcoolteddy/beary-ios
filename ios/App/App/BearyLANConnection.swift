@@ -31,6 +31,14 @@ final class BearyLANConnection {
     private var decoder = BearyLANFrameDecoder()
     private var pendingRequests: [String: (completion: (Result<BearyLANMessage, APIError>) -> Void, timeout: DispatchWorkItem)] = [:]
     private var pendingPartAcks: [String: (token: UUID, completion: (Result<String, APIError>) -> Void)] = [:]
+    // v1 replies carry no attempt nonce. Never reassign an uncertain wire
+    // key on this socket, even after another media-init or a late reply.
+    private var retiredPartKeys: Set<String> = []
+    #if DEBUG
+    // Accessed only by the serial upload queue in the loopback fixture.
+    var testPartTimeout: TimeInterval?
+    var testBeforeProfileMutation: (() -> Void)?
+    #endif
     private let lock = NSLock()
     private var closed = false
     private var readyFired = false
@@ -131,6 +139,8 @@ final class BearyLANConnection {
         let requests = pendingRequests
         let acks = pendingPartAcks
         pendingRequests.removeAll()
+        // A contentProcessed error can drain waiters before the socket closes.
+        retiredPartKeys.formUnion(acks.keys)
         pendingPartAcks.removeAll()
         lock.unlock()
         for (_, pending) in requests {
@@ -207,8 +217,14 @@ final class BearyLANConnection {
         return sendFrame(.mediaPart(header: headerData, bytes: bytes), admission: admission, completion: completion)
     }
 
+    func partRetired(uploadId: String, partNumber: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return retiredPartKeys.contains("\(uploadId):\(partNumber)")
+    }
+
     /// Register before sending. The serial upload queue owns the only deadline.
-    /// Retries reuse the wire id, so cleanup must belong to this attempt alone.
+    /// Discard is for unsent frames. Submitted timeouts must expire the key.
     func registerPartAck(
         uploadId: String,
         partNumber: Int,
@@ -220,22 +236,25 @@ final class BearyLANConnection {
     func registerPartAttempt(
         uploadId: String, partNumber: Int,
         completion: @escaping (Result<String, APIError>) -> Void
-    ) -> (discard: () -> Void, reject: () -> Void)? {
+    ) -> (discard: () -> Void, reject: () -> Void, expire: () -> Void)? {
         let key = "\(uploadId):\(partNumber)"
         let token = UUID()
         lock.lock()
         defer { lock.unlock() }
-        guard !closed, !failedFired, pendingPartAcks[key] == nil else { return nil }
+        guard !closed, !failedFired, !retiredPartKeys.contains(key), pendingPartAcks[key] == nil else { return nil }
         pendingPartAcks[key] = (token, completion)
-        let remove = { [weak self] () -> Bool in
+        let remove = { [weak self] (expire: Bool) -> Bool in
             guard let self else { return false }
             self.lock.lock()
             defer { self.lock.unlock() }
             guard self.pendingPartAcks[key]?.token == token else { return false }
+            if expire { self.retiredPartKeys.insert(key) }
             self.pendingPartAcks[key] = nil
             return true
         }
-        return ({ _ = remove() }, { if remove() { completion(.failure(.cancelled)) } })
+        return ({ _ = remove(false) },
+                { if remove(false) { completion(.failure(.cancelled)) } },
+                { _ = remove(true) })
     }
 
     @discardableResult

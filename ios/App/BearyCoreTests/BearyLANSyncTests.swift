@@ -1445,6 +1445,526 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(Set(harness.serverPeer.bookmarkRecords.map { $0.entryId }), ["server-e1", "client-e1"])
     }
 
+    #if DEBUG
+    private enum ProfileBoundary { case valid, delayed, commit, legacy, fetch, promotion }
+
+    func testProfileValidCommitStoresAvatar() throws { try exerciseProfileBoundary(.valid) }
+    func testProfileLateCommitAfterClear() throws { try exerciseProfileBoundary(.delayed) }
+    func testProfileClearInsideCommitReply() throws { try exerciseProfileBoundary(.commit) }
+    func testProfileClearInsideLegacyReply() throws { try exerciseProfileBoundary(.legacy) }
+    func testProfileClearInsideAssetReply() throws { try exerciseProfileBoundary(.fetch) }
+    func testProfileClearBeforeCachePromotion() throws { try exerciseProfileBoundary(.promotion) }
+
+    // Only the no-host fixture marker changes. No notification, sweep or live account.
+    private func exerciseProfileBoundary(_ mode: ProfileBoundary) throws {
+        typealias Clear = BearyLocalClearDurableState
+        try XCTSkipIf(Clear.hasUnresolved || BearyPaths.restoreAdmission.blocked, "Requires clean no-host fixture")
+        let original = try XCTUnwrap(Clear.captureLocalMutation())
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        let socket = try XCTUnwrap(harness.client.liveConnection())
+        let peer = try XCTUnwrap(harness.server.liveConnection())
+        let receive = try XCTUnwrap(BearyLANSync.queue.sync { peer.onMessage })
+        let bytes = Data(UUID().uuidString.utf8)
+        let hash = BearyCrypto.sha256Hex(bytes)
+        XCTAssertFalse(BearyProfileAssetsStore.hasAssetData(forHash: hash))
+        defer {
+            if let url = BearyProfileAssetsStore.persistentFileURL(forHash: hash) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            if let url = BearyCloudKitSync.localMediaFileURL(forKey: hash) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        let avatar = BearyAvatarSyncRecord(hash: hash, updatedAt: 1, deviceId: "fixture")
+        let remote = BearyProfileAssetsSet(avatar: avatar, comments: [])
+        let dict = try XCTUnwrap(BearyLANJSON.dictionary(from: remote))
+        if mode == .promotion {
+            XCTAssertEqual(BearyCloudKitSync.cacheMediaData(bytes), hash)
+            XCTAssertNil(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
+        }
+        let held = XCTestExpectation(description: "commit held on peer")
+        let done = expectation(description: "unique profile terminal")
+        done.assertForOverFulfill = true
+        var release: (() -> Void)?
+        var boundaries = 0
+        func retire() {
+            Clear.markUnresolved()
+            Clear.markCompleted()
+            XCTAssertFalse(Clear.acceptsLocalMutation(original))
+            XCTAssertNotNil(Clear.captureLocalMutation())
+        }
+        BearyLANSync.queue.sync {
+            socket.testBeforeProfileMutation = {
+                boundaries += 1
+                if mode != .valid && mode != .delayed { retire() }
+            }
+            peer.onMessage = { [weak peer] request in
+                func reply(_ payload: [String: Any]) {
+                    peer?.sendMessage(BearyLANMessage(id: request.id, kind: BearyLANMessage.Kind.response,
+                                                     op: request.op, payload: payload))
+                }
+                if request.op == BearyLANSync.opFetchProfileAsset {
+                    XCTAssertEqual(mode, .fetch)
+                    reply(["dataBase64": bytes.base64EncodedString(), "hash": hash])
+                    return
+                }
+                guard request.op == BearyLANSync.opSyncProfileAssets else { return receive(request) }
+                if request.payload?["phase"] as? String == "negotiate" && mode != .legacy {
+                    reply(["profileAssets": dict, "wantHashes": [String](),
+                           "offerHashes": mode == .fetch ? [hash] : [String]()])
+                    return
+                }
+                XCTAssertFalse(mode == .fetch || mode == .promotion)
+                let respond = { reply(["profileAssets": dict, "avatarDataBase64": bytes.base64EncodedString()]) }
+                if mode == .delayed {
+                    release = respond
+                    held.fulfill()
+                } else { respond() }
+            }
+        }
+        let local = BearyProfileAssetsSet(avatar: mode == .promotion ? avatar : .empty, comments: [])
+        harness.client.syncProfileAssets(local) { result in
+            switch result {
+            case .success: XCTAssertEqual(mode, .valid)
+            case .failure(.cancelled): XCTAssertNotEqual(mode, .valid)
+            default: XCTFail("unexpected profile terminal")
+            }
+            done.fulfill()
+        }
+        if mode == .delayed {
+            wait(for: [held], timeout: 8)
+            retire()
+            BearyLANSync.queue.sync { release?() }
+        }
+        wait(for: [done], timeout: 12)
+        BearyLANSync.queue.sync {
+            socket.testBeforeProfileMutation = nil
+            XCTAssertEqual(boundaries, mode == .delayed ? 0 : 1)
+        }
+        if mode == .valid {
+            let url = try XCTUnwrap(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        } else {
+            XCTAssertNil(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
+        }
+        XCTAssertEqual(BearyCloudKitSync.localMediaData(forKey: hash),
+                       mode == .valid || mode == .promotion ? bytes : nil)
+    }
+
+    private enum DraftBoundary { case valid, negotiateClear, sessionABA, queuedFile, betweenFiles }
+
+    func testDraftBatchTwoValidFiles() throws { try exerciseDraftBatch(.valid) }
+    func testDraftBatchClearDuringNegotiate() throws { try exerciseDraftBatch(.negotiateClear) }
+    func testDraftBatchSameAccountABA() throws { try exerciseDraftBatch(.sessionABA) }
+    func testDraftBatchClearAfterOpen() throws { try exerciseDraftBatch(.queuedFile) }
+    func testDraftBatchClearBeforeSecondFile() throws { try exerciseDraftBatch(.betweenFiles) }
+
+    // No-host only. Stub the draft exchange, never the actual TLS media frames.
+    private func exerciseDraftBatch(_ mode: DraftBoundary) throws {
+        typealias Clear = BearyLocalClearDurableState
+        try XCTSkipIf(Clear.hasUnresolved || Clear.captureLocalMutation() == nil, "Requires clean no-host fixture")
+        let initial = try XCTUnwrap(Clear.captureLocalMutation())
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        let client = harness.client
+        let socket = try XCTUnwrap(client.liveConnection())
+        let peer = try XCTUnwrap(harness.server.liveConnection())
+        let store = try XCTUnwrap(harness.server.mediaStore)
+        let receive = try XCTUnwrap(BearyLANSync.queue.sync { peer.onMessage })
+        let part = try XCTUnwrap(BearyLANSync.queue.sync { peer.onMediaPart })
+        let inbound = try XCTUnwrap(BearyLANSync.queue.sync { socket.onMessage })
+        let hashes = (0..<2).map { _ in BearyCloudKitSync.cacheMediaData(Data(UUID().uuidString.utf8)) }
+        defer {
+            for hash in hashes {
+                if let url = BearyCloudKitSync.localMediaFileURL(forKey: hash) {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+        let draft = BearyDraft(
+            draftId: "synthetic", content: "test",
+            images: hashes.map { BearyDraftImageItem(localFile: nil, serverKey: $0, state: .uploaded) },
+            clientReq: "test", updatedAt: 1,
+            weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
+            quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil, quoteCreatedAt: nil,
+            quoteContent: nil, quoteImages: [], quoteIsPublic: nil, quoteDeleted: false)
+        let row = try XCTUnwrap(BearyDraftSync.record(for: draft))
+        XCTAssertEqual(Set(BearyDraftSync.mediaHashes(inPayload: row.payload)), Set(hashes))
+        let held = XCTestExpectation(description: "TLS boundary")
+        let done = expectation(description: "single draft terminal")
+        done.assertForOverFulfill = true
+        var release: (() -> Void)?
+        var starts = 0, parts = 0, finishes = 0, commits = 0
+        let barrier = UUID().uuidString
+        BearyLANSync.queue.sync {
+            socket.onMessage = { message in
+                if message.id == barrier { held.fulfill() } else { inbound(message) }
+            }
+            peer.onMediaPart = { header, data in
+                XCTAssertEqual(BearyCrypto.sha256Hex(data), hashes[min(parts, 1)])
+                parts += 1
+                part(header, data)
+            }
+            peer.onMessage = { [weak peer] request in
+                func reply(_ payload: [String: Any]) {
+                    peer?.sendMessage(BearyLANMessage(id: request.id, kind: BearyLANMessage.Kind.response,
+                                                     op: request.op, payload: payload))
+                }
+                if request.op == BearyLANSync.opSyncDrafts {
+                    if request.payload?["phase"] as? String == "negotiate" {
+                        XCTAssertEqual(Set(request.payload?["presentHashes"] as? [String] ?? []), Set(hashes))
+                        let respond = { reply(["drafts": [Any](), "wantHashes": hashes, "offerHashes": [String]()]) }
+                        if mode == .negotiateClear || mode == .sessionABA {
+                            release = respond
+                            held.fulfill()
+                        } else {
+                            respond()
+                            // Ordered after the synchronous negotiate callback that opens the FD.
+                            if mode == .queuedFile {
+                                peer?.sendMessage(BearyLANMessage(id: barrier, kind: BearyLANMessage.Kind.request,
+                                                                 op: "fixture-barrier"))
+                            }
+                        }
+                    } else {
+                        commits += 1
+                        reply(["drafts": [Any]()])
+                    }
+                    return
+                }
+                if request.op == BearyLANSync.opMediaInit { starts += 1 }
+                if request.op == BearyLANSync.opMediaComplete {
+                    finishes += 1
+                    if mode == .betweenFiles && finishes == 1 {
+                        guard let payload = store.handleComplete(payload: request.payload ?? [:]) else {
+                            return XCTFail("first file rejected")
+                        }
+                        release = { reply(payload) }
+                        held.fulfill()
+                        return
+                    }
+                }
+                receive(request)
+            }
+        }
+        if mode == .queuedFile { client.uploadQueue.suspend() }
+        client.syncDrafts([row]) { result in
+            switch result {
+            case .success: XCTAssertEqual(mode, .valid)
+            case .failure(.cancelled): XCTAssertNotEqual(mode, .valid)
+            default: XCTFail("unexpected draft terminal")
+            }
+            done.fulfill()
+        }
+        if mode != .valid {
+            wait(for: [held], timeout: 8)
+            if mode == .sessionABA {
+                let user = SessionManager.shared.currentUser
+                SessionManager.shared.currentUser = nil
+                SessionManager.shared.currentSessionGeneration &+= 1
+                SessionManager.shared.currentUser = user
+                XCTAssertTrue(Clear.acceptsLocalMutation(initial))
+            } else {
+                Clear.markUnresolved()
+                Clear.markCompleted()
+                XCTAssertFalse(Clear.acceptsLocalMutation(initial))
+                XCTAssertNotNil(Clear.captureLocalMutation())
+            }
+            if mode == .queuedFile { client.uploadQueue.resume() }
+            else { BearyLANSync.queue.sync { release?() } }
+        }
+        wait(for: [done], timeout: 12)
+        let expected = mode == .valid ? 2 : (mode == .betweenFiles ? 1 : 0)
+        BearyLANSync.queue.sync {
+            XCTAssertEqual([starts, parts, finishes, commits], [expected, expected, expected, mode == .valid ? 1 : 0])
+        }
+    }
+
+    private enum LostAck { case absent, stored, cancelled, owner, clear, clearLateACK, purge, sessionABA, route, wrongHash }
+
+    func testLoopbackMissingPartRestartsOnce() throws { try exerciseLostAck(.absent) }
+    func testLoopbackStoredPartUsesConfirmedSHA() throws { try exerciseLostAck(.stored) }
+    func testLoopbackDifferentConfirmedSHAStops() throws { try exerciseLostAck(.wrongHash) }
+    func testLoopbackCancellationStopsRecovery() throws { try exerciseLostAck(.cancelled) }
+    func testLoopbackOwnerChangeStopsRecovery() throws { try exerciseLostAck(.owner) }
+    func testLoopbackPurgeStopsRecovery() throws { try exerciseLostAck(.purge) }
+    func testLoopbackSameAccountSessionABAStopsRecovery() throws { try exerciseLostAck(.sessionABA) }
+    func testLoopbackCompletedClearRejectsLateSuccess() throws { try exerciseLostAck(.clearLateACK) }
+    func testLoopbackClearStopsRecovery() throws { try exerciseLostAck(.clear) }
+    func testLoopbackRouteChangeStopsRecovery() throws { try exerciseLostAck(.route) }
+
+    private func exerciseLostAck(_ mode: LostAck) throws {
+        typealias Clear = BearyLocalClearDurableState
+        if mode == .clear || mode == .clearLateACK {
+            try XCTSkipIf(Clear.hasUnresolved || Clear.captureLocalMutation() == nil, "Requires clean no-host fixture")
+        }
+        let initialTicket = try XCTUnwrap(Clear.captureLocalMutation())
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        let client = harness.client
+        let socket = try XCTUnwrap(client.liveConnection())
+        let peer = try XCTUnwrap(harness.server.liveConnection())
+        let store = try XCTUnwrap(harness.server.mediaStore)
+        let receive = try XCTUnwrap(BearyLANSync.queue.sync { peer.onMediaPart })
+        let message = try XCTUnwrap(BearyLANSync.queue.sync { peer.onMessage })
+        let data = Data(repeating: 0x36, count: BearyLANConstants.mediaPartBytes + 1024)
+        let digest = BearyCrypto.sha256Hex(data)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let held = expectation(description: "withheld original reply")
+        let done = expectation(description: "one terminal result")
+        done.assertForOverFulfill = true
+        let stop = mode != .stored && mode != .absent && mode != .wrongHash
+        let flag = NSLock()
+        var cancelled = false
+        var requests: [String] = []
+        var sessions: [String] = []
+        var completes = 0
+        var seconds: [String] = []
+        BearyLANSync.queue.sync {
+            var old: BearyLANMediaPartHeader?
+            peer.onMessage = { [weak peer] request in
+                if request.op == BearyLANSync.opMediaComplete { completes += 1 }
+                if request.op == BearyLANSync.opMediaInit {
+                    requests.append(request.id)
+                    sessions.append(request.payload?["uploadId"] as? String ?? "")
+                    if mode == .stored, let old {
+                        // Queue the old success behind the actual JSON proof.
+                        message(request)
+                        peer?.sendMessage(BearyLANMessage(id: "\(old.uploadId):2", kind: BearyLANMessage.Kind.response,
+                            op: BearyLANSync.opMediaPartAck, payload: ["partNumber": 2, "sha256": old.sha256]))
+                        return
+                    }
+                }
+                message(request)
+            }
+            peer.onMediaPart = { header, bytes in
+                guard header.partNumber == 2 else { return receive(header, bytes) }
+                seconds.append(header.uploadId)
+                if let old {
+                    XCTAssertEqual(mode, .absent)
+                    XCTAssertNotEqual(header.uploadId, old.uploadId)
+                    receive(old, Data())
+                    receive(header, bytes)
+                    return
+                }
+                old = header
+                if mode == .stored || mode == .wrongHash {
+                    var stored = header
+                    let payload = mode == .stored ? bytes : Data(repeating: 0x37, count: bytes.count)
+                    stored.sha256 = BearyCrypto.sha256Hex(payload)
+                    XCTAssertEqual(store.handlePart(header: stored, bytes: payload), stored.sha256)
+                }
+                held.fulfill()
+            }
+        }
+        var checkpoints: [BearyMediaResumeState] = []
+        let poster = Data([0xff, 0xd8, 0xff])
+        client.uploadMediaFile(fileURL: url, mimeType: "video/mp4", duration: 10,
+            width: 1280, height: 720, fileSize: data.count, posterData: poster,
+            resume: BearyMediaResumeState(), progress: { _, _ in
+                socket.testPartTimeout = checkpoints.count == 2 ? (stop ? 2 : 0.5) : nil
+            }, onResumeState: { checkpoints.append($0) }, isCancelled: {
+                flag.lock()
+                defer { flag.unlock() }
+                return cancelled
+            }) { result in
+                socket.testPartTimeout = nil
+                switch result {
+                case .success(let uploaded):
+                    XCTAssertFalse(stop || mode == .wrongHash)
+                    XCTAssertEqual(uploaded.key, digest)
+                    XCTAssertEqual(uploaded.posterKey, BearyCrypto.sha256Hex(poster))
+                case .failure(.cancelled): XCTAssertTrue(stop)
+                case .failure(.http(400, _)): XCTAssertEqual(mode, .wrongHash)
+                default: XCTFail("unexpected recovery result")
+                }
+                done.fulfill()
+            }
+        wait(for: [held], timeout: 60)
+        let originalUser = SessionManager.shared.currentUser
+        defer { if mode == .owner { SessionManager.shared.currentUser = originalUser } }
+        switch mode {
+        case .owner: SessionManager.shared.currentUser = nil
+        case .route: BearySyncRouter.invalidateLANRuns()
+        case .purge: BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: testAccountId)
+        case .clear, .clearLateACK:
+            // Real runtime and durable marker, without a UI notification or sweep.
+            let peerBefore = BearyTransportCommitIdentity.captureLANPeer(accountId: testAccountId)
+            Clear.markUnresolved()
+            XCTAssertNil(Clear.captureLocalMutation())
+            Clear.markCompleted()
+            XCTAssertNotNil(Clear.captureLocalMutation())
+            XCTAssertFalse(Clear.acceptsLocalMutation(initialTicket))
+            if mode == .clearLateACK {
+                let id = try XCTUnwrap(BearyLANSync.queue.sync { seconds.first })
+                let sha = BearyCrypto.sha256Hex(Data(data.suffix(1024)))
+                peer.sendMessage(BearyLANMessage(id: "\(id):2", kind: BearyLANMessage.Kind.response,
+                    op: BearyLANSync.opMediaPartAck, payload: ["partNumber": 2, "sha256": sha]))
+            }
+            XCTAssertTrue(peerBefore.isCurrentLANPeer())
+        case .sessionABA:
+            // No-host SessionManager double. Same account and auth epoch,
+            // only the session generation distinguishes the new login.
+            let peerBefore = BearyTransportCommitIdentity.captureLANPeer(accountId: testAccountId)
+            SessionManager.shared.currentUser = nil
+            SessionManager.shared.currentSessionGeneration &+= 1
+            SessionManager.shared.currentUser = originalUser
+            XCTAssertTrue(peerBefore.isCurrentLANPeer())
+            XCTAssertTrue(Clear.acceptsLocalMutation(initialTicket))
+        case .cancelled:
+            flag.lock()
+            cancelled = true
+            flag.unlock()
+        default: break
+        }
+        wait(for: [done], timeout: 60)
+        let first = try XCTUnwrap(checkpoints.first?.uploadId)
+        // A delivered response consumes the pending waiter. Only a real
+        // timeout retires the wire key. Neither may publish stale progress.
+        XCTAssertEqual(socket.partRetired(uploadId: first, partNumber: 2), mode != .clearLateACK)
+        BearyLANSync.queue.sync {
+            XCTAssertEqual(completes, stop || mode == .wrongHash ? 0 : 1)
+            XCTAssertEqual(Set(requests).count, requests.count)
+            XCTAssertEqual(sessions.count, stop ? 1 : (mode == .absent ? 3 : 2))
+            XCTAssertEqual(Array(sessions.prefix(2)), stop ? [first] : [first, first])
+            XCTAssertEqual(seconds, mode == .absent ? [first, sessions.last ?? ""] : [first])
+            if mode == .absent {
+                XCTAssertNotEqual(sessions.last, first)
+                XCTAssertEqual(checkpoints.last?.uploadId, sessions.last)
+            }
+        }
+        if stop || mode == .wrongHash {
+            XCTAssertEqual(checkpoints.map { $0.nextPartIndex }, [0, 1])
+            return
+        }
+        XCTAssertEqual(checkpoints.map { $0.nextPartIndex }, mode == .stored ? [0, 1, 2] : [0, 1, 0, 1, 2])
+        let installed = try XCTUnwrap(BearyCloudKitSync.localMediaFileURL(forKey: digest))
+        XCTAssertEqual(BearyCrypto.sha256Hex(try Data(contentsOf: installed)), digest)
+    }
+
+    func testLoopbackLateMismatchCannotSettleAnotherPartOrResumedConnection() throws {
+        let psk = BearyLANPairingManager.generatePSK()
+        let harness = makeLoopbackHarness(serverEntries: [], psk: psk)
+        defer { harness.teardown() }
+        let client = harness.client
+        let socket = try XCTUnwrap(client.liveConnection())
+        let peer = try XCTUnwrap(harness.server.liveConnection())
+        let port = try XCTUnwrap(pollPort(of: harness.server))
+        let data = Data(repeating: 0x35, count: BearyLANConstants.mediaPartBytes + 1024)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let digest = BearyCrypto.sha256Hex(data)
+        let held = expectation(description: "withheld second part")
+        let released = expectation(description: "legacy mismatch before unrelated valid ACK")
+        released.assertForOverFulfill = true
+        // Negative control: emulate the former discard/re-register timeout.
+        // The real v1 decoder routes the late mismatch to the replacement.
+        let probe = "legacy-probe"
+        let discard = try XCTUnwrap(socket.registerPartAck(uploadId: probe, partNumber: 1) { _ in XCTFail() })
+        discard()
+        let stale = expectation(description: "legacy replacement consumes old 400")
+        let cleanup = try XCTUnwrap(socket.registerPartAck(uploadId: probe, partNumber: 1) { result in
+            if case .failure(.http(400, _)) = result { stale.fulfill() } else { XCTFail("expected mismatch") }
+        })
+        peer.sendMessage(BearyLANMessage(id: "legacy-probe:1", kind: BearyLANMessage.Kind.response,
+            op: BearyLANSync.opMediaPartAck, payload: ["partNumber": 1], errorCode: "mismatch"))
+        wait(for: [stale], timeout: 10)
+        cleanup()
+
+        let receive = try XCTUnwrap(BearyLANSync.queue.sync { peer.onMediaPart })
+        BearyLANSync.queue.sync {
+            var withheld = 0
+            var old: BearyLANMediaPartHeader?
+            peer.onMediaPart = { header, bytes in
+                if header.partNumber == 2 {
+                    withheld += 1
+                    // Exhaust both the original deadline and the sole restart.
+                    if withheld == 1 { return }
+                    guard let expired = old else {
+                        old = header
+                        held.fulfill()
+                        return
+                    }
+                    XCTAssertNotEqual(header.uploadId, expired.uploadId)
+                    // Real receiver sends a v1 mismatch for the held frame, then
+                    // the valid ACK for the new ID on the same ordered TLS stream.
+                    receive(expired, Data())
+                    released.fulfill()
+                }
+                receive(header, bytes)
+            }
+        }
+
+        func upload(_ state: BearyMediaResumeState, shortDeadline: Bool = false,
+                    checkpoint: @escaping (BearyMediaResumeState) -> Void = { _ in },
+                    done: @escaping (Result<BearyMediaUploadSuccess, APIError>) -> Void) {
+            client.uploadMediaFile(fileURL: url, mimeType: "video/mp4", duration: 10,
+                width: 1280, height: 720, fileSize: data.count, posterData: Data([0xff, 0xd8, 0xff]),
+                resume: state, progress: { _, _ in
+                    if shortDeadline { socket.testPartTimeout = 0.5 }
+                }, onResumeState: checkpoint, isCancelled: { false }, completion: done)
+        }
+
+        let timedOut = expectation(description: "one timeout")
+        timedOut.assertForOverFulfill = true
+        var saved: BearyMediaResumeState?
+        upload(BearyMediaResumeState(), shortDeadline: true, checkpoint: { saved = $0 }) { result in
+            socket.testPartTimeout = nil
+            if case .failure(.network(let error)) = result {
+                XCTAssertEqual((error as NSError).code, URLError.Code.timedOut.rawValue)
+            } else { XCTFail("expected uncertain part timeout") }
+            timedOut.fulfill()
+        }
+        wait(for: [held, timedOut], timeout: 60)
+        let resume = try XCTUnwrap(saved)
+        let id = try XCTUnwrap(resume.uploadId)
+        XCTAssertEqual(resume.nextPartIndex, 1)
+        XCTAssertEqual(resume.etags.count, 1)
+        XCTAssertNil(socket.registerPartAck(uploadId: id, partNumber: 2) { _ in XCTFail("late ACK escaped") })
+        let refused = expectation(description: "same connection cannot reuse uncertain part")
+        upload(resume) { result in
+            guard case .failure(.network) = result else { return XCTFail("expected reconnect required") }
+            refused.fulfill()
+        }
+        wait(for: [refused], timeout: 30)
+        let fresh = expectation(description: "independent upload unaffected")
+        upload(BearyMediaResumeState()) { result in
+            XCTAssertEqual((try? result.get())?.key, digest)
+            fresh.fulfill()
+        }
+        wait(for: [released, fresh], timeout: 60)
+
+        BearyLANSync.queue.sync {
+            client.closeCurrentConnection(reason: "fixture reconnect")
+            harness.server.closeCurrentConnection(reason: "fixture reconnect")
+        }
+        let connected = expectation(description: "new TLS connection")
+        client.connect(to: .hostPort(host: .ipv4(IPv4Address.loopback), port: port),
+                       psk: psk, peerDeviceId: "server-peer") { result in
+            if case .failure = result { XCTFail("reconnect failed") }
+            connected.fulfill()
+        }
+        wait(for: [connected], timeout: 30)
+        let replacement = try XCTUnwrap(client.liveConnection())
+        XCTAssertFalse(replacement === socket)
+        let finished = expectation(description: "checkpoint finishes once")
+        finished.assertForOverFulfill = true
+        var indices: [Int] = []
+        upload(resume, checkpoint: { state in
+            XCTAssertEqual(state.uploadId, id)
+            indices.append(state.nextPartIndex)
+        }) { result in
+            XCTAssertEqual((try? result.get())?.key, digest)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 60)
+        XCTAssertEqual(indices, [1, 2])
+    }
+    #endif
+
     func testLoopbackMediaUploadWithResume() {
         let harness = makeLoopbackHarness(serverEntries: [])
         defer { harness.teardown() }
@@ -1638,9 +2158,8 @@ final class BearyLANSyncTests: XCTestCase {
         }
     }
 
-    private func makeLoopbackHarness(serverEntries: [Entry]) -> LoopbackHarness {
+    private func makeLoopbackHarness(serverEntries: [Entry], psk: Data = BearyLANPairingManager.generatePSK()) -> LoopbackHarness {
         loopbackScope = BearyLANLoopbackScope(accountId: testAccountId)
-        let psk = BearyLANPairingManager.generatePSK()
         let serverManager = makeManager(peerId: "server-peer")
         let clientManager = makeManager(peerId: "client-peer")
         _ = serverManager.savePairing(
@@ -2187,6 +2706,21 @@ final class BearyLANSyncSettingsTests: XCTestCase {
 
 /// No listener, network start, pairing or account state.
 final class BearyLANPartAckTests: XCTestCase {
+    func testPartExpiryIsTokenAndSocketScoped() throws {
+        let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        let connection = BearyLANConnection(nwConnection: socket, isServer: false)
+        defer { connection.close() }
+        let old = try XCTUnwrap(connection.registerPartAttempt(uploadId: "one", partNumber: 1) { _ in XCTFail() })
+        old.discard()
+        let live = try XCTUnwrap(connection.registerPartAttempt(uploadId: "one", partNumber: 1) { _ in XCTFail() })
+        old.expire()
+        XCTAssertFalse(connection.partRetired(uploadId: "one", partNumber: 1))
+        live.expire()
+        XCTAssertNil(connection.registerPartAck(uploadId: "one", partNumber: 1) { _ in XCTFail() })
+        let other = try XCTUnwrap(connection.registerPartAck(uploadId: "one", partNumber: 2) { _ in XCTFail() })
+        other()
+    }
+
     func testRejectedMediaSubmissionSettlesOnceAndCannotCancelReplacement() throws {
         let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
         let connection = BearyLANConnection(nwConnection: socket, isServer: false)
