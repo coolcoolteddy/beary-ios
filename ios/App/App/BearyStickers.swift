@@ -1211,7 +1211,8 @@ extension StampBoard {
         body.layoutIfNeeded()
         precondition(nodes.isEmpty && editor.attachmentItems.isEmpty)
         precondition(body.textContainer.exclusionPaths.isEmpty)
-        precondition(abs(body.contentInset.bottom - baseline) < 0.01)
+        let geometryTolerance: CGFloat = 0.01
+        precondition(abs(body.contentInset.bottom - baseline) < geometryTolerance)
         precondition(body.contentOffset.y <= max(-body.adjustedContentInset.top,
             body.contentSize.height + body.adjustedContentInset.bottom - body.bounds.height) + 1)
     }
