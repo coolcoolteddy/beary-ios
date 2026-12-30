@@ -69,6 +69,78 @@ final class BearyScreenshotTests: XCTestCase {
         #endif
     }
 
+    func testIdentityRestoresScrolledRowsAndFooter() throws {
+        try checkIdentityScrollReturn(rotate: false)
+    }
+
+    func testIdentityScrollReturnReducedMotion() throws {
+        try XCTSkipUnless(UIAccessibility.isReduceMotionEnabled, "Use a Reduce Motion simulator")
+        try checkIdentityScrollReturn(rotate: false)
+    }
+
+    func testIdentityScrollReturnAfterIPadRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        try checkIdentityScrollReturn(rotate: true)
+    }
+
+    private func checkIdentityScrollReturn(rotate: Bool) throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let device = XCUIDevice.shared
+        let initialOrientation = device.orientation
+        defer { if rotate { device.orientation = initialOrientation } }
+        if rotate { device.orientation = .portrait }
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let row = app.buttons["settings.localName"]
+        let entry = app.buttons["settings.identity"]
+        let back = app.buttons["settings.identity.back"]
+        let footer = app.buttons["teddyhn.com/app"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        let list = app.scrollViews.firstMatch
+        let initialY = row.frame.midY
+        func scrollStep() {
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        func expectPosition(_ element: XCUIElement, _ y: CGFloat) {
+            let match = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                element.exists && element.isHittable && abs(element.frame.midY - y) < 2
+            }, object: nil)
+            wait(for: [match], timeout: 6)
+        }
+        scrollStep()
+        for _ in 0..<16 where !row.isHittable { scrollStep() }
+        XCTAssertTrue(row.isHittable)
+        let rowY = row.frame.midY
+        XCTAssertLessThan(rowY, initialY - 30)
+        row.tap()
+        let field = app.textFields["profile.localName"]
+        waitForHittable(app, field, name: "identity-nickname")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Disable the simulator hardware keyboard")
+        if rotate {
+            device.orientation = .landscapeLeft
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            waitForHittable(app, back, name: "identity-landscape")
+            device.orientation = .portrait
+            XCTAssertGreaterThan(app.frame.height, app.frame.width)
+        }
+        back.tap()
+        expectPosition(row, rowY)
+        for _ in 0..<18 where !footer.isHittable { list.swipeUp() }
+        XCTAssertTrue(footer.isHittable)
+        list.swipeUp()
+        let bottomY = footer.frame.midY
+        entry.tap()
+        waitForHittable(app, back, name: "identity-bottom")
+        back.tap()
+        expectPosition(footer, bottomY)
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     func testLocalIdentityAdaptiveSheet() throws {
         #if targetEnvironment(simulator)
         try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")

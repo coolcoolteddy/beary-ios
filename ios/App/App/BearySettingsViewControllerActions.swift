@@ -180,7 +180,11 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         let user = session.currentUser
         let local = session.isConfirmedLocalGuest
         edit.isEnabled = local || user?.id != nil
-        name.text = local ? BearyLocalDisplayName.value : user?.displayName
+        let accountName = user.flatMap { user -> String? in
+            guard user.id != nil else { return nil }
+            return BearySettingsViewController.accountCardText(user: user).name
+        }
+        name.text = local ? BearyLocalDisplayName.value : accountName
         edit.accessibilityValue = name.text
         let owner = BearyAvatarLocal.accountId
         portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: owner))

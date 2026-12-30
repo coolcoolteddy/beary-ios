@@ -73,14 +73,8 @@ extension BearySettingsViewController {
     }
 
     /// 账号行和读屏共用同一份文案。不能用邮箱前缀补昵称，否则两行可拼回原地址。
-    private static func accountCardText(user: MeUser) -> (name: String?, email: String?) {
-        let email = user.email?.trimmed
-        let masked = BearyAccountVault.maskedEmail(email)
-        if let name = user.displayName?.trimmed, !name.isEmpty, !name.dropFirst().contains("@"),
-           name.lowercased() != email?.components(separatedBy: "@").first?.lowercased() {
-            return (name, masked)
-        }
-        return (nil, masked)
+    static func accountCardText(user: MeUser) -> (name: String?, email: String?) {
+        (user.settingsDisplayName, BearyAccountVault.maskedEmail(user.email?.trimmed))
     }
 
     private func makeAccountCardRow(user: MeUser, title: String, email: String?) -> UIView {

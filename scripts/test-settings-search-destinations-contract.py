@@ -29,3 +29,12 @@ for token in ["grid.bounds.height", "context.maximumDetentValue", "sheet.animate
               "sheet.invalidateDetents()", "sheet.detents = [.large()]", "updateProfileHeight()"]:
     assert token in settings, token
 print("Adaptive identity sheet wiring OK")
+
+header = read("BearySettingsViewControllerActions").split("func refreshIdentity()", 1)[1].split("func beginEditingProfile()", 1)[0]
+assert "displayName" not in header and "accountCardText(user:" in header
+assert "edit.accessibilityValue = name.text" in header
+assert "name.text = local ? BearyLocalDisplayName.value : accountName" in header
+account = read("BearySettingsViewControllerAccount")
+assert "let text = Self.accountCardText(user: user)" in account
+assert "user.settingsDisplayName" in account and "BearyAccountVault.maskedEmail" in account
+print("Settings header and accessibility use the same account projection")

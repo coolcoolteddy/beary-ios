@@ -599,6 +599,20 @@ final class BearySettingsStructureTests: XCTestCase {
         return result
     }
 
+    func testSettingsNameNeverCompletesMaskedAddress() throws {
+        var user = try JSONDecoder().decode(MeUser.self, from: Data("{}".utf8))
+        user.email = "  Maple12@example.invalid  "
+        for unsafe in [nil, "", "   ", "mAPLe12", " Maple12 ", "Maple12@example.invalid", "other@example.invalid"] as [String?] {
+            user.displayName = unsafe
+            XCTAssertNil(user.settingsDisplayName)
+        }
+        user.displayName = "  Maple  "
+        XCTAssertEqual(user.settingsDisplayName, "Maple")
+        user.email = nil
+        user.displayName = "other@example.invalid"
+        XCTAssertNil(user.settingsDisplayName)
+    }
+
     func testSettingsGroupsAndTransferRoutes() throws {
         let layout = try source("BearySettingsViewControllerLayout.swift")
         XCTAssertFalse(layout.contains("settingsSearch"))
