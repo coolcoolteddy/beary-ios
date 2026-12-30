@@ -97,7 +97,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         } else {
             self.selectedTheme = .china
         }
-        if book?.customCoverImageFileName != nil {
+        if book?.customCoverImageFileName != nil || book?.customCoverImageKey != nil {
             self.selectedChoice = .custom
             let accountId = SessionManager.shared.currentUser?.id ?? -1
             if let fileName = book?.customCoverImageFileName,
@@ -403,6 +403,10 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             cover = .theme
         case .custom:
             if coverIntent == .image || (editingBook == nil && pendingCoverImage != nil) {
+                guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+                    BearyPlusGate.presentPlusPage(from: self)
+                    return
+                }
                 guard let image = pendingCoverImage,
                       let data = image.jpegData(compressionQuality: Self.coverImageJPEGQuality) else {
                     BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
@@ -419,7 +423,11 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         }
         guard let committed = BearyDiaryBookStore.saveEditorBook(accountId: editorAccountId,
             transaction: editorTransaction, name: name, theme: selectedTheme.rawValue,
-            font: selectedCoverFont, cover: cover, ownerIsCurrent: { self.editorOwnerIsCurrent }),
+            font: selectedCoverFont, cover: cover, ownerIsCurrent: {
+                guard case .image = cover else { return self.editorOwnerIsCurrent }
+                return BearyDiaryBookStore.EditorCover.permitsPhotoWrite(ownerIsCurrent: self.editorOwnerIsCurrent,
+                    hasPlus: BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser))
+            }),
             editorOwnerIsCurrent else {
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
@@ -459,6 +467,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         let page = BearyDiaryBookCustomCoverViewController(
             initialImage: selectedChoice == .custom ? pendingCoverImage : nil,
             initialColorHex: selectedChoice == .custom ? pendingCoverColorHex : nil)
+        page.ownerIsCurrent = { [weak self] in self?.editorOwnerIsCurrent == true }
         page.onDone = { [weak self] image, hex, imageChanged in
             guard let self = self, self.editorOwnerIsCurrent else { return }
             // 存量自定义封面原样完成（图未新裁、色未变）不拦；新裁图或
@@ -780,6 +789,26 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
     /// Mantis 裁剪回调转接（delegate 是 weak，须强持有到回调跑完）。
     private var mantisCropHandler: BearyMantisCropHandler?
     /// 待裁剪原图与选图退场门（两者都齐才呈现裁剪页）。
+    var ownerIsCurrent: () -> Bool = { false }
+    private weak var activePicker: PHPickerViewController?
+    private var photoRequest: UUID? {
+        didSet {
+            pickedCoverImage = nil
+            coverPickerDismissed = false
+        }
+    }
+
+    private func acceptsPhoto(_ request: UUID) -> Bool {
+        guard photoRequest == request else { return false }
+        guard !isBeingDismissed, BearyDiaryBookStore.EditorCover.acceptsPhotoResult(
+            request, active: photoRequest, ownerIsCurrent: ownerIsCurrent(),
+            hasPlus: BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)) else {
+            photoRequest = nil
+            return false
+        }
+        return true
+    }
+
     private var pickedCoverImage: UIImage?
     private var coverPickerDismissed = false
 
@@ -1163,10 +1192,12 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
     }
 
     @objc private func didTapBack() {
+        photoRequest = nil
         dismiss(animated: BearyMotion.animated(true))
     }
 
     @objc private func didTapDone() {
+        photoRequest = nil
         guard draftImage != nil || draftColorHex != nil else { return }
         let image = draftImage
         let hex = draftImage == nil ? draftColorHex : nil
@@ -1177,6 +1208,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
     }
 
     @objc private func didTapSwatch(_ sender: UIButton) {
+        photoRequest = nil
         draftColorHex = Self.presetColorHexes[sender.tag]
         draftImage = nil
         draftImageChanged = false
@@ -1185,6 +1217,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
 
     /// 彩虹圈：系统颜色选择器选任意色；点完成才进草稿，取消不动。
     @objc private func didTapRainbow() {
+        photoRequest = nil
         guard presentedViewController == nil else { return }
         let picker = UIColorPickerViewController()
         if let hex = draftColorHex, let color = BearyDiaryBookCoverView.color(fromHex: hex) {
@@ -1196,11 +1229,17 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
 
     /// 选图卡：系统图片选择器（编辑资料同款 PHPicker）。
     @objc private func didTapPhotoCard() {
-        guard presentedViewController == nil else { return }
+        guard ownerIsCurrent(), presentedViewController == nil else { return }
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .images
+        photoRequest = UUID()
         let picker = PHPickerViewController(configuration: config)
+        activePicker = picker
         picker.delegate = self
         present(picker, animated: BearyMotion.animated(true))
     }
@@ -1241,14 +1280,16 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
 extension BearyDiaryBookCustomCoverViewController: PHPickerViewControllerDelegate {
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        pickedCoverImage = nil
-        coverPickerDismissed = false
-        guard let result = results.first else {
+        guard picker === activePicker, let request = photoRequest else { return }
+        activePicker = nil
+        guard acceptsPhoto(request), let result = results.first else {
+            photoRequest = nil
             picker.dismiss(animated: BearyMotion.animated(true))
             return
         }
         let provider = result.itemProvider
         guard provider.canLoadObject(ofClass: UIImage.self) else {
+            photoRequest = nil
             picker.dismiss(animated: BearyMotion.animated(true))
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
@@ -1256,38 +1297,44 @@ extension BearyDiaryBookCustomCoverViewController: PHPickerViewControllerDelegat
         // 退场与读图并行：两者都完成才呈现裁剪页（防退场中 presented 检查误杀）；
         // 读图失败 toast，不动草稿。
         picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            self?.coverPickerDismissed = true
-            self?.maybePresentCoverCropEditor()
+            guard let self, self.acceptsPhoto(request) else { return }
+            self.coverPickerDismissed = true
+            self.maybePresentCoverCropEditor(request)
         }
         provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self, self.acceptsPhoto(request) else { return }
                 guard let image = object as? UIImage else {
+                    self.photoRequest = nil
                     BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
                     return
                 }
                 self.pickedCoverImage = image
-                self.maybePresentCoverCropEditor()
+                self.maybePresentCoverCropEditor(request)
             }
         }
     }
 
     /// 选图退场＋读图都完成才呈现 Mantis 裁剪页（固定 1:1）；确认后缩到
     /// 512px 进草稿、清纯色；取消不动草稿。
-    private func maybePresentCoverCropEditor() {
-        guard coverPickerDismissed, let image = pickedCoverImage, presentedViewController == nil else { return }
+    private func maybePresentCoverCropEditor(_ request: UUID) {
+        guard acceptsPhoto(request), coverPickerDismissed, let image = pickedCoverImage,
+              viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         pickedCoverImage = nil
         coverPickerDismissed = false
         let handler = BearyMantisCropHandler(
             onCrop: { [weak self] cropped in
-                guard let self = self, let resized = Self.resizedCoverImage(cropped) else { return }
+                guard let self, self.acceptsPhoto(request),
+                      let resized = Self.resizedCoverImage(cropped), self.acceptsPhoto(request) else { return }
                 self.draftImage = resized
                 self.draftImageChanged = true
                 self.draftColorHex = nil
                 self.updateDraftUI()
             },
             onFinished: { [weak self] in
-                self?.mantisCropHandler = nil
+                guard let self, self.photoRequest == request || self.photoRequest == nil else { return }
+                self.photoRequest = nil
+                self.mantisCropHandler = nil
             })
         mantisCropHandler = handler
         let cropViewController = BearyMantisCrop.makeCropViewController(image: image, aspectRatio: 1)
