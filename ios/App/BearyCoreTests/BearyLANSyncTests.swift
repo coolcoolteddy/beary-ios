@@ -77,6 +77,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var deletedIds: [String] = []
     var replicaRevokedIds: [String] = []
     var supportsReplicaRevoke = true
+    var onDependentExchange: (() -> Void)?
     var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
 
@@ -171,6 +172,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
                             commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
                             completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        onDependentExchange?()
         var merged: [BearyBookmarkSyncRecord] = []
         let outcome = commitIfAuthorized {
             self.lock.lock()
@@ -186,6 +188,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     // 头像腿已进组合态：替身成功回包（原样回调用方全集），
     // 否则默认失败会把整轮组合态压成失败、永不到已同步。
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
+        onDependentExchange?()
         completion(.success((set: set, avatarData: avatarData)))
     }
 }

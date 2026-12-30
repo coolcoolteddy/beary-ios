@@ -233,6 +233,12 @@ final class BearyLANRoutingTests: XCTestCase {
         // Day files landed, both legs complete, and the shared dedup
         // timestamp exists — the same marker a later cloud
         // fetchEntriesSince reads (empty page, stops).
+        BearyEntrySync.shared.queue.sync {
+            let sync = BearyEntrySync.shared
+            XCTAssertEqual(sync.bookmarkSyncedAccountIdThisLaunch, kickAccountId)
+            XCTAssertEqual(sync.profileAssetsSyncedAccountIdThisLaunch, kickAccountId)
+            XCTAssertTrue((sync.extraLegFailed[kickAccountId] ?? []).isEmpty)
+        }
         let stored = BearyEntrySyncStore.loadAllEntries(accountId: kickAccountId)
         XCTAssertEqual(stored?.map { $0.id }, ["e2", "e1"])
         XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: kickAccountId))
@@ -491,7 +497,15 @@ final class BearyLANRoutingTests: XCTestCase {
     /// Loopback pair whose SERVER serves the given in-memory entries
     /// (full-kick test: the client pulls them through the real sync loop).
     private func makePeerHarness(serverEntries: [Entry]) -> LoopbackHarness {
-        return makeHarness(peerServer: BearyLANTestPeerServer(entries: serverEntries))
+        let peer = BearyLANTestPeerServer(entries: serverEntries)
+        let account = kickAccountId
+        peer.onDependentExchange = {
+            // The peer and client share a process. Neither leg may negotiate
+            // against a row ticket from before this kick's archive/trash writes.
+            XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: account))
+            XCTAssertNotNil(BearyTrashSyncStore.loadAll(accountId: account))
+        }
+        return makeHarness(peerServer: peer)
     }
 
     private func makeHarness(peerServer: BearyLANPeerServing) -> LoopbackHarness {

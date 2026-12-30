@@ -284,6 +284,7 @@ extension BearyEntrySync {
     /// 按当前账号算组合状态并推到主线程快照＋广播。
     /// 在同步串行队列上调用；切号后到达的旧账号状态不覆盖新账号快照。
     func publishCombinedSyncState(for accountId: Int) {
+        resumeLANExportsIfReady(accountId: accountId)
         let extraSyncing = extraLegSyncing[accountId] ?? []
         let extraFailed = extraLegFailed[accountId] ?? []
         let state = Self.combinedSyncState(
