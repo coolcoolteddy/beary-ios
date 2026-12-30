@@ -310,7 +310,7 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertLessThan(page.frame.midY, share.frame.midY)
         // The system action can be exposed as a cell or a text descendant,
         // not necessarily a button. Resolve each presentation independently.
-        func systemCopy(_ name: String) throws -> (XCUIApplication, XCUIElement) {
+        func systemCopy(_ name: String, requireAction: Bool = false) throws -> (XCUIApplication, XCUIElement) {
             let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             let activityID = UIActivity.ActivityType.copyToPasteboard.rawValue
             let deadline = Date().addingTimeInterval(30)
@@ -321,8 +321,19 @@ final class BearyScreenshotTests: XCTestCase {
                     let match = host === app
                         ? NSPredicate(format: "identifier == %@ OR label == %@", activityID, "Copy")
                         : NSPredicate(format: "identifier == %@", activityID)
-                    let actions = elements.matching(match).allElementsBoundByIndex
-                    if let action = actions.first(where: { $0.isHittable }) {
+                    // A remote sheet can expose the action before its wrapper.
+                    // Track the same semantic query across the tap, never an index.
+                    let action: XCUIElement?
+                    if requireAction {
+                        let byID = elements.matching(identifier: activityID).firstMatch
+                        let cell = host.cells.matching(NSPredicate(
+                            format: "identifier == %@ AND label == %@", "actionGroupCell", "Copy"
+                        )).firstMatch
+                        action = [byID, cell].first { $0.exists && $0.isHittable }
+                    } else {
+                        action = elements.matching(match).allElementsBoundByIndex.first { $0.isHittable }
+                    }
+                    if let action {
                         print("[PDFNative] system Copy host=\(host === app ? "app" : "system") type=\(action.elementType.rawValue)")
                         return (host, action)
                     }
@@ -362,18 +373,21 @@ final class BearyScreenshotTests: XCTestCase {
         proof("|retired", "pdf-native-retired")
         waitForHittable(app, share, name: "pdf-native-share-again")
         share.tap()
-        let (copyHost, copy) = try systemCopy("pdf-native-copy-destination")
+        let (_, copy) = try systemCopy("pdf-native-copy-destination", requireAction: true)
         // An actual local native destination, not a synthetic completion.
         // The PDFLease probe requires real item-source bytes, successful Copy
         // completion, a changed system pasteboard with exactly the same PDF SHA,
         // and real PDFKit text extraction from those pasted bytes.
-        let copyList = copyHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
-        XCTAssertTrue(copyList.exists)
+        XCTAssertTrue(copy.exists && copy.isHittable, "System Copy action disappeared before tap")
         copy.tap()
-        let copiedDismissal = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: copyList)
-        guard XCTWaiter.wait(for: [copiedDismissal], timeout: 10) == .completed else {
+        let copiedDismissal = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: copy)
+        let studioReady = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
+            guard let button = object as? XCUIElement else { return false }
+            return button.exists && button.isHittable
+        }, object: share)
+        guard XCTWaiter.wait(for: [copiedDismissal, studioReady], timeout: 10) == .completed else {
             diagnose(app, name: "pdf-native-copy-sheet-still-open")
-            XCTFail("System share sheet remained visible after Copy")
+            XCTFail("Copy action remained visible or Studio did not regain interaction")
             return
         }
         proof("|delivered", "pdf-native-selected-destination")
