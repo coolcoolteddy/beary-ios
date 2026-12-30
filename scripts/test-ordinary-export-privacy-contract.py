@@ -10,6 +10,16 @@ def source(name):
 
 
 class OrdinaryPrivacy(unittest.TestCase):
+    def test_local_draft_snapshot(self):
+        b = source("Backup")
+        for proof in ("mediaLeases.acquire", "proof.sourceStamp == stamp", "proof.isUnchanged()",
+                      "allowReplacement: false, isCurrent: scope.current", "draftProofs[staged.name]",
+                      "swapped.finish()", "probe.finish()", "conflict.payload.drafts.isEmpty",
+                      "samples.allSatisfy", "stale.missingMedia == names.count"):
+            self.assertIn(proof, b)
+        self.assertLess(b.index("guard projectDrafts(drafts"), b.index("collectDraftFiles()"))
+        self.assertLess(b.index("BearyBackupPackage.writeZip"), b.rindex("guard draftSnapshotCurrent()"))
+
     def test_inputs_and_handoffs(self):
         ui = source("SettingsViewControllerExport")
         for proof in ("currentSessionGeneration", "currentAuthEpoch", "currentClearEpoch",
@@ -33,7 +43,8 @@ class OrdinaryPrivacy(unittest.TestCase):
                       "includedIds.contains($0.entryId)", "draftIDs: Set(payload.drafts"):
             self.assertIn(proof, b)
         self.assertLess(b.index("scope.projection("), b.index("collectExport("))
-        self.assertLess(b.index("payload.drafts = drafts.compactMap"), b.index("collectMediaKeys("))
+        self.assertIn("payload.drafts = drafts.compactMap", b)
+        self.assertLess(b.index("guard projectDrafts(drafts"), b.index("collectMediaKeys("))
 
     def test_strict_receipts(self):
         ui = source("SettingsViewControllerExport")

@@ -1347,11 +1347,15 @@ struct BearyOrdinaryExportScope {
 #if DEBUG
 // Run from an app-hosted test. No session, account store, downloader or share UI.
 extension BearyOrdinaryExportScope {
-    private init(syntheticOwner: Int) {
+    private init(syntheticOwner: Int, isCurrent: @escaping () -> Bool = { true }) {
         accountId = syntheticOwner
         publication = -1
         sequence = -1
-        current = { true }
+        current = isCurrent
+    }
+
+    static func syntheticLease(_ current: @escaping () -> Bool) -> Self {
+        Self(syntheticOwner: 42, isCurrent: current)
     }
 
     @MainActor static func runSyntheticExportCanary() throws {
