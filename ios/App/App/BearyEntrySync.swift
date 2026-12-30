@@ -254,7 +254,8 @@ final class BearyEntrySync {
     /// 只认这类轮次的收尾跳变，设置等单腿轮次不冒充整轮同步。
     var diaryTrashRoundAccounts: Set<Int> = []
     // Sync queue only. Registered legs retain their existing watchdog and run ID.
-    var pendingLANExports: [Int: [() -> Void]] = [:]
+    var pendingLANTrash: [Int: () -> Void] = [:]
+    var pendingLANExports: [Int: [(leg: BearySyncLeg, runId: Int, start: (Bool) -> Void)]] = [:]
     /// 手动同步（force）轮次的账号（只在同步串行队列上读写）：
     /// 手动轮次同步条照常显正在同步，不走 iCloud 无变化抑制。
     var manualSyncAccounts: Set<Int> = []
@@ -417,6 +418,8 @@ final class BearyEntrySync {
     /// Test seam: when set, the next kick uses this transport for both legs
     /// instead of resolving a road (loopback tests inject the harness
     /// client here). Production never sets it. Tests clear it in tearDown.
+    // Queue-confined observation only. Real timers always run.
+    var testWatchdogScheduled: ((String, TimeInterval) -> Void)?
     var testTransportOverride: BearySyncTransport?
 
     /// The background task attached to a user-tapped manual LAN sync
@@ -482,6 +485,7 @@ final class BearyEntrySync {
         /// 退出清理代次（kick 时捕获）：回调/收尾执行时复核——快照已在退出时
         /// 被清掉时，本轮回包不得再写盘重建，丢弃旧任务。
         var purgeGeneration = 0
+        var committedLANRows = false
 
         init(accountId: Int, identity: BearySyncTaskIdentity, transportKind: BearySyncTransportKind, transport: BearySyncTransport?) {
             self.accountId = accountId
@@ -521,6 +525,7 @@ final class BearyEntrySync {
         var seenIds: Set<String> = []
         /// 退出清理代次（kick 时捕获，同日记腿）。
         var purgeGeneration = 0
+        var committedLANRows = false
 
         init(accountId: Int, identity: BearySyncTaskIdentity, transportKind: BearySyncTransportKind, transport: BearySyncTransport?) {
             self.accountId = accountId
