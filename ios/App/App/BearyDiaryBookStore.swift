@@ -1143,6 +1143,31 @@ enum BearyDiaryBookStore {
             && (row.archived != nil || row.archivedAt == nil)
     }
 
+    // The caller has read the raw local primary under its original authority.
+    // A normalized complete read must describe the same identities and count.
+    static func ordinaryExportLocalProofAllows(primary: [Entry], complete: [Entry]?, isCurrent: () -> Bool) -> Bool {
+        guard isCurrent(), let complete, primary.count == complete.count else { return false }
+        let ids = primary.compactMap(\.id)
+        let completeIDs = complete.compactMap(\.id)
+        guard ids.count == primary.count, completeIDs.count == complete.count,
+              ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == primary.count,
+              Set(completeIDs).count == complete.count, Set(ids) == Set(completeIDs) else { return false }
+        let completeByID = Dictionary(uniqueKeysWithValues: zip(completeIDs, complete))
+        return primary.allSatisfy { row in
+            guard let id = row.id, let confirmed = completeByID[id] else { return false }
+            return row.createdAt == confirmed.createdAt && row.updatedAt == confirmed.updatedAt
+                && row.archived == confirmed.archived && row.faceLocked == confirmed.faceLocked
+                && row.deviceOnly == confirmed.deviceOnly
+        } && isCurrent()
+    }
+
+    // A server page cannot borrow the strict local bucket's ownership proof.
+    static func ordinaryExportServerAllows(_ row: Entry, accountId: Int) -> Bool {
+        row.authorId == accountId && row.isMine != false
+            && row.faceLocked == 0 && row.archived == 0
+            && ordinaryExportAllows(row)
+    }
+
     /// JSON sharing has one final diary projection, even if a caller passes
     /// an unfiltered legacy list. The reserved IDs, not the text, identify
     /// examples; legitimate journals with identical text stay in the export.

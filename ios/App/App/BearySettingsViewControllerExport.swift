@@ -1273,18 +1273,22 @@ struct BearyOrdinaryExportScope {
                 accountId: accountId, expectedSequence: sequence, expectedPublication: publication),
               let marks = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
               current() else { return nil }
-        if server == nil {
-            guard BearyDiaryBookStore.completeExportEntries(accountId: accountId) != nil else { return nil }
-        }
-        let result = Self.project(rows: rows, deleted: deleted, marks: marks, accountId: accountId,
-                                  server: server, includeTrash: includeTrash)
+        // The raw primary is not by itself a complete local-bucket proof.
+        guard BearyDiaryBookStore.ordinaryExportLocalProofAllows(
+            primary: rows, complete: BearyDiaryBookStore.completeExportEntries(accountId: accountId),
+            isCurrent: current), current() else { return nil }
+        let result = Self.project(verifiedLocalRows: rows, verifiedLocalTrash: deleted,
+                                  marks: marks, accountId: accountId, server: server, includeTrash: includeTrash)
         let checked = Set(result.entries.compactMap(\.id) + result.trash.map(\.id))
         guard current(), BearyEntrySyncStore.strictBackupVoiceOwners(
             accountId: accountId, matching: checked) != nil, current() else { return nil }
         return result
     }
 
-    static func project(rows: [Entry], deleted: [TrashItem], marks: [String: BearyTombstoneStore.Kind],
+    // Production callers can supply local rows only through the strict scope
+    // above. A server page never inherits that local ownership proof.
+    private static func project(verifiedLocalRows rows: [Entry], verifiedLocalTrash deleted: [TrashItem],
+                                marks: [String: BearyTombstoneStore.Kind],
                         accountId: Int, server: [Entry]?, includeTrash: Bool) -> Projection {
         let local = Set(rows.compactMap(\.id) + deleted.map(\.id))
         // Local wins ties. Never substitute old local text for a newer or
@@ -1295,9 +1299,7 @@ struct BearyOrdinaryExportScope {
         for (id, group) in incoming where local.contains(id) {
             guard let candidates = localRows[id], candidates.count == 1,
                   let here = candidates.first, group.count == 1, let there = group.first,
-                  there.authorId == accountId, there.isMine != false,
-                  there.faceLocked == 0, there.archived == 0,
-                  BearyDiaryBookStore.ordinaryExportAllows(there),
+                  BearyDiaryBookStore.ordinaryExportServerAllows(there, accountId: accountId),
                   let remoteRevision = there.updatedAt, let localRevision = here.updatedAt,
                   remoteRevision > 0, remoteRevision <= localRevision
             else { blocked.insert(id); continue }
@@ -1307,15 +1309,12 @@ struct BearyOrdinaryExportScope {
         let names = rows.compactMap(\.id) + deleted.map(\.id) + remote.compactMap(\.id)
         let counts = Dictionary(grouping: names, by: Self.stem)
         func unique(_ id: String) -> Bool { counts[Self.stem(id)]?.count == 1 }
-        func owned(_ entry: Entry) -> Bool {
-            entry.authorId == accountId && entry.isMine != false
-        }
         let confirmed = remote.filter {
-            $0.authorId == accountId && $0.archived == 0 && $0.faceLocked == 0
+            BearyDiaryBookStore.ordinaryExportServerAllows($0, accountId: accountId)
                 && marks[$0.id ?? ""] == nil
         }
         let live = (rows + confirmed).filter {
-            guard owned($0), BearyDiaryBookStore.ordinaryExportAllows($0),
+            guard BearyDiaryBookStore.ordinaryExportAllows($0),
                   let id = $0.id, unique(id), !blocked.contains(id) else { return false }
             return marks[id] != .delete && marks[id] != .purge
         }
@@ -1329,7 +1328,7 @@ struct BearyOrdinaryExportScope {
         let trash: [TrashItem] = includeTrash ? deleted.compactMap { item in
             guard item.isContentVisible, !item.isDeviceOnly, !item.isSample, unique(item.id),
                   marks[item.id] != .purge, marks[item.id] != .restore,
-                  let row = item.entrySnapshot, owned(row), row.id == item.id, BearyDiaryBookStore.ordinaryExportAllows(row) else { return nil }
+                  let row = item.entrySnapshot, row.id == item.id, BearyDiaryBookStore.ordinaryExportAllows(row) else { return nil }
             var result = item
             result.entrySnapshot = clean(row)
             result.content = row.content
@@ -1399,8 +1398,8 @@ extension BearyOrdinaryExportScope {
         device.id = "hidden-local"
         device.deviceOnly = true
         func selection(_ server: [Entry]) -> Projection {
-            project(rows: [row, locked, vault, unknown, device], deleted: [], marks: [:],
-                    accountId: 42, server: server, includeTrash: false)
+            project(verifiedLocalRows: [row, locked, vault, device], verifiedLocalTrash: [], marks: [:],
+                    accountId: 42, server: server + [unknown], includeTrash: false)
         }
         var newer = row
         newer.updatedAt = 1735689600001
@@ -1410,15 +1409,37 @@ extension BearyOrdinaryExportScope {
         precondition(selection([newer]).entries.isEmpty)
         let entries = selection([row]).entries
         precondition(entries.compactMap(\.id) == ["visible"])
-        let json = try JSONSerialization.data(withJSONObject: entries.map {
+        var cloud = row
+        cloud.authorId = nil
+        var former = cloud
+        former.id = "former"
+        former.authorId = 77
+        var guest = cloud
+        guest.id = "guest"
+        guest.authorId = -1
+        var trashRow = cloud
+        trashRow.id = "trashed"
+        let trash = TrashItem(id: "trashed", content: trashRow.content, createdAt: trashRow.createdAt,
+                              publishAt: nil, deletedAt: 1735689600001, daysLeft: nil, entrySnapshot: trashRow)
+        var foreign = former
+        foreign.id = "foreign"
+        let ownership = project(verifiedLocalRows: [cloud, former, guest, locked, vault, device],
+                                verifiedLocalTrash: [trash], marks: ["trashed": .delete],
+                                accountId: 42, server: [unknown, foreign], includeTrash: true)
+        precondition(Set(ownership.entries.compactMap(\.id)) == Set(["visible", "former", "guest"]))
+        precondition(ownership.trash.map(\.id) == ["trashed"] && ownership.unverifiedRemote)
+        let localEntries = project(verifiedLocalRows: [cloud], verifiedLocalTrash: [], marks: [:],
+                                   accountId: 42, server: [], includeTrash: false).entries
+        precondition(localEntries.count == 1 && localEntries.first?.authorId == nil)
+        let json = try JSONSerialization.data(withJSONObject: localEntries.map {
             BearySettingsViewController.ordinaryEntryFields(entry: $0, isPrivate: false, accountId: 42, readStores: false)
         })
-        let md = Data(entries.map {
+        let md = Data(localEntries.map {
             BearyMarkdownExport.syntheticDocument($0, photos: [hash: "shared.jpg"])
         }.joined().utf8)
         precondition(md.range(of: Data("shared.jpg".utf8)) != nil)
         let archive = try BearyBackup.syntheticArchive(
-            scope: Self(syntheticOwner: 42), entries: entries, directory: dir, photo: source)
+            scope: Self(syntheticOwner: 42), entries: localEntries, directory: dir, photo: source)
         precondition(archive.range(of: shared) != nil)
         for data in [json, md, archive] {
             precondition(data.range(of: Data("ordinary-body".utf8)) != nil)

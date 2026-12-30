@@ -73,8 +73,8 @@ class OrdinaryPrivacy(unittest.TestCase):
                       "purgeGeneration", "acceptsLocalMutation", "currentWriteSequence",
                       "strictPeopleProjectionEntries", "strictVoiceTrashItems", "strictBackupVoiceTombstones",
                       "strictBackupVoiceOwners", "BearyEditorPreparedFile.stamp", "result.quote = nil",
-                      "entry.isMine != false", "marks[id] != .delete", "marks[item.id] != .purge",
-                      "result.imageKeys = row.images", "owned(row)", "unique(item.id)"):
+                      "ordinaryExportServerAllows", "marks[id] != .delete", "marks[item.id] != .purge",
+                      "result.imageKeys = row.images", "verifiedLocalTrash: deleted", "unique(item.id)"):
             self.assertIn(proof, ui)
         self.assertEqual(ui.count("guard let self = self, scope.current() else"), 2)
         self.assertIn("if !pin.scope.current()", ui)
@@ -92,6 +92,21 @@ class OrdinaryPrivacy(unittest.TestCase):
         self.assertLess(b.index("scope.projection("), b.index("collectExport("))
         self.assertIn("payload.drafts = drafts.compactMap", b)
         self.assertLess(b.index("guard projectDrafts(drafts"), b.index("collectMediaKeys("))
+
+    def test_local_bucket_and_server_provenance_are_separate(self):
+        ui = source("SettingsViewControllerExport")
+        store = source("DiaryBookStore")
+        projection = ui.split("func projection(server:", 1)[1].split("private static func project", 1)[0]
+        for proof in ("strictPeopleProjectionEntries", "strictVoiceTrashItems",
+                      "strictBackupVoiceTombstones", "completeExportEntries",
+                      "ordinaryExportLocalProofAllows", "isCurrent: current", "current() else { return nil }"):
+            self.assertIn(proof, projection)
+        self.assertIn("private static func project(verifiedLocalRows rows:", ui)
+        self.assertIn("let live = (rows + confirmed).filter", ui)
+        self.assertIn("row.authorId == accountId && row.isMine != false", store)
+        self.assertIn("row.faceLocked == 0 && row.archived == 0", store)
+        self.assertIn("ownership.trash.map", ui)
+        self.assertIn("localEntries.first?.authorId == nil", ui)
 
     def test_strict_receipts(self):
         ui = source("SettingsViewControllerExport")

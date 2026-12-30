@@ -382,6 +382,67 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([normal]).first?.id, normal.id)
     }
 
+    func testOrdinaryExportSeparatesLocalArchiveAndServerOwnership() throws {
+        var original = BearySyncTestHelpers.makeEntry(id: "ordinary-owner", createdAtMs: 1735689600000)
+        original.authorId = 42
+        original.faceLocked = 0
+        original.archived = 0
+        original.images = [String(repeating: "a", count: 64)]
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(for: original))
+        let local = try XCTUnwrap(BearyCloudKitRecord.entry(from: record))
+        XCTAssertNil(local.authorId)
+        XCTAssertEqual(local.images, original.images)
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(local))
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(local, accountId: 42))
+
+        var former = original
+        former.authorId = 77
+        var guest = original
+        guest.authorId = -1
+        for row in [former, guest] {
+            let decoded = try JSONDecoder().decode(Entry.self, from: JSONEncoder().encode(row))
+            XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(decoded))
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(decoded, accountId: 42))
+        }
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportServerAllows(original, accountId: 42))
+        var otherViewer = original
+        otherViewer.isMine = false
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(otherViewer, accountId: 42))
+
+        let trash = TrashItem(id: "ordinary-owner", content: original.content,
+                              createdAt: original.createdAt, publishAt: nil, deletedAt: 1735689600001,
+                              daysLeft: nil, entrySnapshot: original)
+        let trashRecord = try XCTUnwrap(BearyCloudKitRecord.record(forTrash: trash))
+        let snapshot = try XCTUnwrap(BearyCloudKitRecord.trashItem(from: trashRecord)?.entrySnapshot)
+        XCTAssertNil(snapshot.authorId)
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(snapshot))
+
+        var locked = local
+        locked.faceLocked = 1
+        var vaulted = local
+        vaulted.archived = 1
+        var deviceOnly = local
+        deviceOnly.deviceOnly = true
+        for row in [locked, vaulted, deviceOnly] {
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportAllows(row))
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(row, accountId: 42))
+        }
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: nil) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: []) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local, local], complete: [local, local]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) { false })
+        var newer = local
+        newer.updatedAt = (local.updatedAt ?? 1735689600000) + 1
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [newer]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [locked]) { true })
+        var checks = 0
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) {
+            checks += 1
+            return checks == 1
+        })
+    }
+
     func testCommentExportChecksActualBytesWithoutRepairingSource() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
