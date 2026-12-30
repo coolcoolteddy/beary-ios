@@ -21,7 +21,17 @@ assert 'preferredLanguages.first ?? "en"' in resolver
 assert 'languageCode == "zh" ? "zh-Hans" : "en"' in resolver
 assert 'modeRawValue == "zh-Hans" ? "CN" : (regionCode ?? "US")' in resolver
 assert 'private static let key = BearyLanguageResolver.defaultsKey' in settings
-assert 'UserDefaults(suiteName: BearyLanguageResolver.appGroupID)?.set(mode.rawValue, forKey: key)' in settings
+assert (
+    "static func setMode(_ newMode: Mode) -> Bool { "
+    "setMode(newMode, phone: .standard, "
+    "widget: UserDefaults(suiteName: BearyLanguageResolver.appGroupID), "
+    "reload: { WidgetCenter.shared.reloadAllTimelines() }, didChange:"
+) in " ".join(settings.split())
+assert (
+    "if let widget, widget.string(forKey: key) != requested.rawValue { "
+    "widget.set(requested.rawValue, forKey: key) "
+    "if widget.string(forKey: key) == requested.rawValue { reload() } }"
+) in " ".join(resolver.split())
 assert 'BearyLanguageResolver.selection(defaults: UserDefaults(suiteName: BearyLanguageResolver.appGroupID))' in widget
 assert 'BearyLanguageResolver.mainCatalogs.localizedString(' in settings and 'BearyLanguageResolver.mainCatalogs.localizedString(' in widget
 assert 'selection: BearyLanguageResolver.currentSelection' in settings
