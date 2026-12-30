@@ -377,12 +377,16 @@ extension BearyDetailViewController {
     /// 附件区刷新（标签行同款）：读日记 sidecar meta.json，只留磁盘上还在
     /// 的文件（文件不在即丢项，不谎称有）；无附件时整区隐藏、不占位。
     func renderAttachments() {
+        let admission = BearyPaths.restoreAdmission
+        attachmentReadRevision = admission.beginAttachmentRead()
+        let read = attachmentReadRevision
+        defer { if read != nil { admission.endAttachmentRead() } }
         for view in detailAttachmentRowsStack.arrangedSubviews {
             detailAttachmentRowsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         let accountId = BearyDraftStore.currentAccountId
-        guard let entryId = entry.id, !entryId.isEmpty else {
+        guard let read, let entryId = entry.id, !entryId.isEmpty else {
             if DiaryStamp.enabled { stampBoard.reset() }
             detailAttachments = []
             detailAttachmentsStack.isHidden = true
@@ -394,7 +398,10 @@ extension BearyDetailViewController {
             let identity = BearyDiaryLock.MutationIdentity()
             let proof = BearyEntrySyncStore.RowSnapshot.capture()
             stampBoard.detailAdmission = { [weak self] in
-                guard let self, !self.bodyStack.isHidden, self.entry.id == entryId,
+                guard let self, self.attachmentReadRevision == read,
+                      admission.beginAttachmentRead(matching: read) != nil else { return false }
+                defer { admission.endAttachmentRead() }
+                guard !self.bodyStack.isHidden, self.entry.id == entryId,
                       !self.entry.isPlaceholder, identity?.active == true, proof?.current() == true else { return false }
                 if self.entry.isArchived { return self.responseVaultAccess?.permits(self.entry) == true }
                 return !self.entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: self.entry)
@@ -492,6 +499,10 @@ extension BearyDetailViewController {
 
     /// 附件预览入口（点按手势与 VoiceOver 激活共用）。
     func openDetailAttachment(index: Int) {
+        let admission = BearyPaths.restoreAdmission
+        guard let revision = attachmentReadRevision,
+              admission.beginAttachmentRead(matching: revision) != nil else { return }
+        defer { admission.endAttachmentRead() }
         guard detailAttachments.indices.contains(index) else { return }
         let preview = QLPreviewController()
         preview.dataSource = self
@@ -502,6 +513,10 @@ extension BearyDetailViewController {
     /// 附件行移除钮（仅作者可见）：危险操作走确认底 sheet（删除后无法恢复）。
     /// 确认后先重写 meta.json、再删盘、再刷新；空列时整目录随 meta 一起清掉。
     @objc func detailAttachmentDeleteTapped(_ sender: UIButton) {
+        let admission = BearyPaths.restoreAdmission
+        guard let revision = attachmentReadRevision,
+              admission.beginAttachmentRead(matching: revision) != nil else { return }
+        defer { admission.endAttachmentRead() }
         let index = sender.tag
         guard detailAttachments.indices.contains(index), let entryId = entry.id, !entryId.isEmpty else { return }
         let item = detailAttachments[index]
@@ -513,6 +528,11 @@ extension BearyDetailViewController {
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self else { return }
+                    guard self.attachmentReadRevision == revision,
+                          admission.beginAttachmentRead(matching: revision) != nil else { return }
+                    defer { admission.endAttachmentRead() }
+                    guard self.detailAttachments.indices.contains(index),
+                          self.detailAttachments[index] == item else { return }
                     guard self.entry.id == entryId, BearyDraftStore.currentAccountId == accountId,
                           !self.bodyStack.isHidden else { return }
                     BearyDiaryAttachmentStore.removeDisplayedAttachment(item,entryId: entryId,accountId: accountId)
@@ -526,10 +546,19 @@ extension BearyDetailViewController {
     // MARK: - QLPreviewControllerDataSource（附件预览）
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
-        detailAttachments.count
+        guard let revision = attachmentReadRevision else { return 0 }
+        return BearyPaths.restoreAdmission.withAttachmentRead(matching: revision) { _ in
+            detailAttachments.count
+        } ?? 0
     }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        let admission = BearyPaths.restoreAdmission
+        guard let revision = attachmentReadRevision, detailAttachments.indices.contains(index),
+              admission.beginAttachmentRead(matching: revision) != nil else {
+            return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) as QLPreviewItem
+        }
+        defer { admission.endAttachmentRead() }
         let item = detailAttachments[index]
         let accountId = BearyDraftStore.currentAccountId
         if let entryId = entry.id, let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {

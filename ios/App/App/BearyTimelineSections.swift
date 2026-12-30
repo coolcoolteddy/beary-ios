@@ -7,18 +7,63 @@ extension BearyTimelineViewController {
     // MARK: - 列表分区与空态/脚部
 
 
+    func updatePaperOrder() {
+        let button = calendarCard.paperOrder
+        let latest = NSLocalizedString("timeline.order.latest", comment: "")
+        let earliest = NSLocalizedString("timeline.order.earliest", comment: "")
+        button.accessibilityLabel = NSLocalizedString("timeline.order.title", comment: "")
+        button.accessibilityValue = oldestPaperFirst ? earliest : latest
+        button.setImage(oldestPaperFirst ? PaperOrderInk.earliest : PaperOrderInk.latest, for: .normal)
+        button.menu = UIMenu(children: [false, true].map { ascending in
+            UIAction(title: ascending ? earliest : latest, state: ascending == self.oldestPaperFirst ? .on : .off) { [weak self] _ in
+                guard let self, self.batchSelect?.isActive != true, self.oldestPaperFirst != ascending else { return }
+                self.paperArrival.stop()
+                self.clearStaggerEntries()
+                self.oldestPaperFirst = ascending
+                UserDefaults.standard.set(ascending, forKey: "beary.timeline.paper.oldest")
+                self.cachedSections = nil
+                self.updatePaperOrder()
+                self.timelineCacheLoad &+= 1
+                let keys = self.paperSupplementKeys()
+                self.timelineEntries = []
+                self.timelineLoadingMore = false
+                self.timelineHasMore = false
+                self.tableView.reloadData()
+                self.tableView.setContentOffset(CGPoint(x: 0, y: -self.tableView.adjustedContentInset.top), animated: false)
+                self.loadTimelineFirstPage(force: true, paperKeys: keys)
+            }
+        })
+    }
+
     /// R15 P2-8：分区快照读取点——有缓存直接返回同一份 [DaySection]，
     /// 无缓存（输入刚变、快照已被 didSet 清掉）时重建一次并缓存。
     /// 数据、选中日期或当日状态改变时快照即失效，下一次读取即新快照；
     /// 同一窗口内的所有读取点（数据源、组头、高度、滑动操作、willDisplay、
     /// diff 新旧快照等）读的是同一份结果。
+
     func currentSections() -> [DaySection] {
         if let tag = selectedTagFilter, validTagFilterSnapshot(tag: tag) == nil {
             // A cached section is not independent authority for tag names/rows.
+            tagFilterSnapshot = nil
             cachedSections = nil
         }
         if let cached = cachedSections { return cached }
-        let built = buildSections()
+        var built = buildSections()
+        for index in built.indices where built[index].dayKey != Self.pinnedSectionDayKey {
+            built[index].entries.sort { left, right in
+                let a = left.createdAt ?? 0, b = right.createdAt ?? 0
+                if a == b {
+                    let lhs = left.id ?? "", rhs = right.id ?? ""
+                    return oldestPaperFirst ? lhs < rhs : lhs > rhs
+                }
+                return oldestPaperFirst ? a < b : a > b
+            }
+        }
+        if oldestPaperFirst {
+            let fixed = built.prefix { selectedTagFilter == nil &&
+                ($0.dayKey == Self.pinnedSectionDayKey || $0.dayKey == selectedDayKey) }
+            built = Array(fixed) + built.dropFirst(fixed.count).sorted { $0.dayKey < $1.dayKey }
+        }
         cachedSections = built
         return built
     }
@@ -33,7 +78,7 @@ extension BearyTimelineViewController {
         var seen: Set<String> = []
         var pinned: [Entry] = []
         for entry in dayEntries + timelineEntries + dayEntriesCache.values.flatMap({ $0 }) {
-            guard entry.isPinned, !entry.isArchived, let id = entry.id, !id.isEmpty, !seen.contains(id) else { continue }
+            guard entry.isPinned, !entry.isArchived, !entry.isPlaceholder, let id = entry.id, !id.isEmpty, !seen.contains(id) else { continue }
             // 跨 id 副本（clientReq 版与 lan-/dav- 版）只留一份。
             guard !pinned.contains(where: { BearyDiaryPin.isSameEntryAcrossIds($0, entry) }) else { continue }
             seen.insert(id)
@@ -41,7 +86,10 @@ extension BearyTimelineViewController {
         }
         // 按置顶时间倒序，最新置顶的在最前；pinnedAt 缺失排最后。
         // 显示上限与置顶上限同口径：全开期／Plus 不限，免费档只留前 3 篇。
-        pinned.sort { ($0.pinnedAt ?? 0) > ($1.pinnedAt ?? 0) }
+        pinned.sort {
+            let a = $0.pinnedAt ?? 0, b = $1.pinnedAt ?? 0
+            return a == b ? ($0.id ?? "") < ($1.id ?? "") : a > b
+        }
         if BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) { return pinned }
         return Array(pinned.prefix(BearyDiaryPin.maxPinnedCount))
     }
@@ -146,18 +194,20 @@ extension BearyTimelineViewController {
 
     /// 标签筛选分区只读快照：快照身份（标签／当前本／账号）对上
     /// 且归档修订号与本状态戳未变才算就绪；未就绪时踢后台重算，
-    /// 同身份旧快照先显（数据变化后不闪空），无旧快照回空分区并
+    /// 失效的旧快照不再展示，回空分区并
     /// 置 pending，空态据此不宣称无命中。整桶扫描永不进数据源。
     private func validTagFilterSnapshot(tag: String) -> TagFilterSnapshot? {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         let bookId = selectedBookId
         let owner = BearyBookmarkStore.currentOwner()
-        guard let snapshot = tagFilterSnapshot,
+        guard UIApplication.shared.isProtectedDataAvailable,
+              let snapshot = tagFilterSnapshot,
               snapshot.tag == tag, snapshot.bookId == bookId,
               snapshot.accountId == accountId, snapshot.owner == owner,
               BearyLocalClearDurableState.acceptsLocalMutation(snapshot.clear),
               snapshot.source.current(),
-              snapshot.revision == BearyEntrySyncStore.archiveRevision(accountId: accountId),
+              let url = BearyEntrySyncStore.revisionMarkerURL(accountId: accountId),
+              BearyEntrySyncStore.TagMarkerIdentity.capture(url) == snapshot.marker,
               snapshot.bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
         else { return nil }
         return snapshot
@@ -182,6 +232,7 @@ extension BearyTimelineViewController {
         guard selectedTagFilter != nil else { return }
         tagFilterLoadSeq += 1
         tagFilterLoadKey = nil
+        tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagFilterSnapshot = nil
         cachedSections = nil
@@ -206,20 +257,24 @@ extension BearyTimelineViewController {
 
     func refreshTagFilterSnapshot(tag: String, accountId: Int, bookId: String?) {
         let owner = BearyBookmarkStore.currentOwner()
-        guard let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+        guard UIApplication.shared.isProtectedDataAvailable,
+              let url = BearyEntrySyncStore.revisionMarkerURL(accountId: accountId),
+              let marker = BearyEntrySyncStore.TagMarkerIdentity.capture(url),
+              let ticket = BearyLocalClearDurableState.captureLocalMutation(),
               let admitted = BearyEntrySyncStore.RowSnapshot.capture() else { return }
         let requestedBookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
         let key = "\(accountId)|\(owner.sessionGeneration)|\(owner.authEpoch)|\(bookId ?? "")|\(requestedBookStamp)|\(tag)|\(admitted.publication)|\(admitted.trash)|\(admitted.tombstones)"
-        guard tagFilterLoadKey != key, tagFilterUnavailableKey != key else { return }
+        guard tagFilterLoadKey != key,
+              tagFilterUnavailableKey != key || tagFilterUnavailableMarker != marker else { return }
         tagFilterLoadKey = key
         tagFilterLoadSeq += 1
         let seq = tagFilterLoadSeq
         dayDiskReadQueue.async { [weak self] in
-            let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
+            let revision = marker.verifiedRevision(url)
             let bookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
             let assignments = bookId == nil
                 ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
-            let local = BearyTagStats.strictProjection(accountId: accountId, proof: admitted)
+            let local = revision.flatMap { _ in BearyTagStats.strictProjection(accountId: accountId, proof: admitted) }
             let matched = (local?.entries ?? []).filter { entry in
                 guard let id = entry.id,
                       (entry.tags ?? []).contains(where: { BearyTagPath.matchesBranch($0, query: tag) })
@@ -227,28 +282,31 @@ extension BearyTimelineViewController {
                 guard let bookId else { return true }
                 return assignments[id] == bookId
             }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let verified = revision != nil && marker.verifiedRevision(url) == revision
             DispatchQueue.main.async {
                 guard let self, seq == self.tagFilterLoadSeq else { return }
                 self.tagFilterLoadKey = nil
-                guard self.selectedTagFilter == tag, self.selectedBookId == bookId,
+                guard UIApplication.shared.isProtectedDataAvailable,
+                      self.selectedTagFilter == tag, self.selectedBookId == bookId,
                       BearyBookmarkStore.currentOwner() == owner,
                       BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
                 guard admitted.current(),
-                      revision == BearyEntrySyncStore.archiveRevision(accountId: accountId),
+                      BearyEntrySyncStore.TagMarkerIdentity.capture(url) == marker,
                       bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId) else {
                     self.scheduleTagFilterRetry()
                     return
                 }
-                guard let local else {
+                guard verified, let revision, let local else {
                     // Unknown/corrupt primary data: wait for a real source
                     // invalidation rather than retrying forever or claiming zero.
+                    self.tagFilterUnavailableMarker = marker
                     self.tagFilterUnavailableKey = key
                     return
                 }
                 let oldSections = self.cachedSections ?? []
                 self.tagFilterSnapshot = TagFilterSnapshot(
                     tag: tag, bookId: bookId, accountId: accountId,
-                    revision: revision, bookStamp: bookStamp, owner: owner, clear: ticket,
+                    marker: marker, revision: revision, bookStamp: bookStamp, owner: owner, clear: ticket,
                     source: admitted, complete: local.complete, entries: matched)
                 self.cachedSections = nil
                 _ = self.currentSections()
@@ -557,6 +615,7 @@ extension BearyTimelineViewController {
     /// 坐标 reloadRows（行数再核一遍，对不上宁可不刷也不带病刷）。
     @discardableResult
     func applySectionDiff(oldSections: [DaySection], completion: (() -> Void)? = nil) -> Bool {
+        guard batchSelect?.isActive != true else { return false }
         guard view.window != nil, !view.isHidden else { return false }
         guard tableView.numberOfSections == oldSections.count else { return false }
         for section in oldSections.indices {
@@ -914,5 +973,40 @@ extension BearyTimelineViewController {
         // 审计-时间线：present 前统一守卫，已有弹窗时不叠页（筛子呈现留给 11b 气泡，本支不动）。
         guard presentedViewController == nil else { return }
         BearyConfirmSheet.showGrouped(from: self, title: "", message: nil, groups: groups)
+    }
+}
+
+
+@MainActor
+private enum PaperOrderInk {
+    static let latest = draw(ascending: false)
+    static let earliest = draw(ascending: true)
+
+    private static func draw(ascending: Bool) -> UIImage {
+        let size = CGSize(width: 19, height: 19)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            let c = renderer.cgContext
+            c.scaleBy(x: size.width / 24, y: size.height / 24)
+            c.setLineWidth(2.15)
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+            c.move(to: CGPoint(x: 3, y: 6))
+            c.addQuadCurve(to: CGPoint(x: 13.6, y: 5.9), control: CGPoint(x: 8, y: 5.6))
+            c.move(to: CGPoint(x: 3, y: 11.9))
+            c.addQuadCurve(to: CGPoint(x: 10.5, y: 11.9), control: CGPoint(x: 6, y: 11.6))
+            c.move(to: CGPoint(x: 3, y: 17.9))
+            c.addLine(to: CGPoint(x: 7.2, y: 17.8))
+            c.strokePath()
+            if ascending {
+                c.translateBy(x: 0, y: 24)
+                c.scaleBy(x: 1, y: -1)
+            }
+            c.move(to: CGPoint(x: 18.1, y: 5.4))
+            c.addQuadCurve(to: CGPoint(x: 18, y: 18.9), control: CGPoint(x: 17.7, y: 11))
+            c.move(to: CGPoint(x: 14.3, y: 15.3))
+            c.addLine(to: CGPoint(x: 18, y: 19.2))
+            c.addLine(to: CGPoint(x: 21.6, y: 15.2))
+            c.strokePath()
+        }.withRenderingMode(.alwaysTemplate)
     }
 }

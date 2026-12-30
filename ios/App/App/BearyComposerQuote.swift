@@ -632,9 +632,17 @@ extension BearyComposerViewController {
 
     private func currentBookMenuActions(owner: BookMenuOwner) -> [UIMenuElement] {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
-        let books = BearyDiaryBookStore.loadBooks(accountId: accountId)
+        let books = BearyDiaryBookStore.completeExportState(accountId: accountId)?.books ?? []
+        // Only project the fallback in the menu. Mutating selectedBookId here
+        // would invalidate the committed draft fingerprint on a retry.
+        let uncategorized = selectedBookId.map { id in
+            !books.contains(where: { $0.id == id }) &&
+                BearyDiaryBookStore.deletedDraftBook(accountId: accountId, bookId: id) {
+                    self.canAcceptBookSelection(owner: owner)
+                }
+        } ?? true
         var actions: [UIMenuElement] = []
-        actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
+        actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: uncategorized ? .on : .off) { [weak self] _ in
             self?.commitUserBookSelection(nil, owner: owner)
         })
         for book in books {
@@ -900,6 +908,8 @@ extension BearyComposerViewController {
             // 预览选中态见循环顶（isSelectedRow 已算好）：选中行淡橙底 + 右侧对勾，
             // 未选行仍走页面底色。
             let rowButton = UIButton(type: .custom)
+            let paper = BearyPaperFace.install(in: rowButton, id: entry.id)
+            paper.alpha = isSelectedRow ? 0.45 : 0.82
             rowButton.translatesAutoresizingMaskIntoConstraints = false
             // 行底色透明：面板已在系统底 sheet 里，整列表只露同一层无色玻璃；
             // 旧口径走页面底色 bg（深色 11,11,13 近纯黑）是面板还在页内时的写法，

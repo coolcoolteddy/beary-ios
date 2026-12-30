@@ -178,9 +178,16 @@ extension BearyDraftStore {
     /// 按失败处理（卡片恢复 + toast），不静默丢数据。
     @discardableResult
     static func delete(draftId: String, forAccount accountId: Int?, matchingFingerprint: String? = nil) -> Bool {
+        delete(draftId: draftId, matchingFingerprint: matchingFingerprint, files: .live(accountId),
+               onDelete: { BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId) },
+               removeAttachments: { BearyDiaryAttachmentStore.deleteDraftFiles($0, accountId: accountId) })
+    }
+
+    static func delete(draftId: String, matchingFingerprint: String?, files: CommitFiles,
+                       onDelete: () -> Void, removeAttachments: ([BearyDiaryAttachment]) -> Void) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard case .success(let all) = loadAllResult(forAccount: accountId) else {
+        guard let all = files.load() else {
             return false
         }
         if let matchingFingerprint {
@@ -189,49 +196,45 @@ extension BearyDraftStore {
         // 草稿同步：只对库里真有的一篇记删除（库里没有=没删到东西，不推墓碑，
         // 否则会误删其他设备上的同名草稿）。
         let existed = all.contains(where: { $0.draftId == draftId })
-        for draft in all where draft.draftId == draftId {
-            guard BearyRecordingRecovery.Marker.withdraw(draft.voice?.voiceId) else { return false }
+        // A failed migration can leave the only copy in the legacy source.
+        // A cached row is not evidence that we can remove it from this store.
+        guard let url = files.destination() else { return false }
+        if !FileManager.default.fileExists(atPath: url.path) {
+            guard all.isEmpty else { return false }
+            files.committed()
+            return true
         }
+        guard files.retire(all.filter { $0.draftId == draftId }) else { return false }
         let doomedAttachments = all.first(where: { $0.draftId == draftId })?.attachments ?? []
         var kept: [BearyDraft] = []
         for draftValue in all where draftValue.draftId != draftId {
             kept.append(draftValue)
         }
         if kept.isEmpty {
-            guard let url = fileURL(for: accountId) else { return false }
-            if !FileManager.default.fileExists(atPath: url.path) {
-                // B5：库文件本就不存在也 bump——迁移写盘失败后缓存里可能仍有
-                // 该篇，删篇成功必须让旧快照失效，不凭空残留已删篇。
-                noteCommittedWrite()
-                if existed {
-                    BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
-                }
-                return true
-            }
             // D23：高版本草稿文件不删。
             guard BearyStoreSchema.mayWrite(to: url) else { return false }
             do {
                 try FileManager.default.removeItem(at: url)
                 // B5：删空清文件即一次提交，旧快照失效。
-                noteCommittedWrite()
+                files.committed()
                 if existed {
-                    BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
+                    onDelete()
                 }
                 // 草稿附件文件随草稿一起清掉（已发布搬走的已不在草稿目录，无操作）。
-                BearyDiaryAttachmentStore.deleteDraftFiles(doomedAttachments, accountId: accountId)
+                removeAttachments(doomedAttachments)
                 return true
             } catch {
                 return false
             }
         }
         // The outgoing recording was already fenced above, including the last-row path.
-        let ok = saveAll(kept, files: .live(accountId), affected: [])
+        let ok = saveAll(kept, files: files, affected: [])
         if ok {
             // 写盘成功才清附件文件；写盘失败时草稿还在，文件留着。
-            BearyDiaryAttachmentStore.deleteDraftFiles(doomedAttachments, accountId: accountId)
+            removeAttachments(doomedAttachments)
         }
         if ok, existed {
-            BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
+            onDelete()
         }
         return ok
     }
@@ -311,7 +314,7 @@ extension BearyDraftStore {
                                                _ body: (Set<String>) -> Void) {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard let base = BearyPaths.appSupport,
+        guard let base = BearyPaths.restoredStoreRoot,
               let drafts = completeExportDrafts(forAccount: SessionManager.localAccountId),
               let referenced = strictPhysicalReferences(in: base, drafts: drafts, forLogicalAccountId: accountId) else { return }
         body(referenced)

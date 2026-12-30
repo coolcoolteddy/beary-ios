@@ -64,7 +64,7 @@ extension BearyTimelineViewController {
         loadTimelineFirstPage()
     }
 
-    func loadTimelineFirstPage(completion: (() -> Void)? = nil, force: Bool = false) {
+    func loadTimelineFirstPage(completion: (() -> Void)? = nil, force: Bool = false, paperKeys: Set<String>? = nil) {
         // 截图测试种子：只画缓存快照，不发首拉——种子态网络模拟为离线，首拉必失败，
         // 失败态会顶掉已落表的种子内容；静默对齐／下拉／重载都走这里，种子态一律跳过。
         // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
@@ -110,6 +110,11 @@ extension BearyTimelineViewController {
         // Resolve known local routes first. Their terminal page already
         // performs the local read, so no provisional repaint/merge is needed.
         let authEpoch = SessionManager.shared.currentAuthEpoch
+        if oldestPaperFirst && !BearyDevPreviewState.fakeEntriesEnabled {
+            timelineLoadingMore = false
+            readPaperPage(first: true, completion: completion, keys: paperKeys)
+            return
+        }
         if BearyDevPreviewState.fakeEntriesEnabled {
             fetchTimelineFirstPageFromServer(
                 seq: seq, oldSections: oldSections, hadOldRows: hadOldRows,
@@ -366,6 +371,7 @@ extension BearyTimelineViewController {
         }
         // 刷新跑完后栏回到可见（下拉刷新/首拉均经此收口）。
         restoreChromeAfterTimelineAction()
+        if timelineState == .loaded { refreshPaperPins() }
     }
 
     /// 113 since 增量刷新：只拉比首条新的时间线条目，前插合并，不动
@@ -618,7 +624,7 @@ extension BearyTimelineViewController {
     }
 
     func mergeLocalOnlyIntoTimeline(seq: Int, completion: (() -> Void)? = nil, retryCount: Int = 0) {
-        guard let uid = SessionManager.shared.currentUser?.id else { completion?(); return }
+        guard !oldestPaperFirst, let uid = SessionManager.shared.currentUser?.id else { completion?(); return }
         let authEpoch = SessionManager.shared.currentAuthEpoch
         // 合并裁决（overlay＋签名）整段移后台（专家 E 组 07-3）：
         // 入参快照已加载 entries 与模型代际，主线程只 diff 落表。
@@ -892,6 +898,14 @@ extension BearyTimelineViewController {
             if manual { showTimelineToast(message: NSLocalizedString("common.network_unstable", comment: "")) }
             return
         }
+        if oldestPaperFirst && !BearyDevPreviewState.fakeEntriesEnabled {
+            guard !timelineFirstPageInFlight else { return }
+            timelineLoadingMore = true
+            timelinePageFailed = false
+            updateChrome()
+            readPaperPage(first: false, completion: nil)
+            return
+        }
         guard let last = timelineEntries.last else { return }
         guard let lastEntryIdValue = last.id, let lastCreated = last.createdAt else { return }
         timelineLoadingMore = true
@@ -1101,5 +1115,96 @@ extension BearyTimelineViewController {
             }
         }
         return (rows, sections, stagger)
+    }
+}
+
+
+extension BearyTimelineViewController {
+    func paperSupplementKeys() -> Set<String> {
+        var keys = Set(pinnedEntriesForTimelineSection().compactMap { row in
+            row.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: row.tzName) }
+        })
+        if let selectedDayKey { keys.insert(selectedDayKey) }
+        return keys
+    }
+
+    func installPaperDays(_ days: [String: [Entry]]) {
+        for (key, rows) in days {
+            cacheProjectedDay(key: key, entries: rows)
+            if key == selectedDayKey {
+                dayEntries = rows
+                dayEntriesKey = key
+                dayState = .loaded
+            }
+        }
+    }
+
+    private func readPaperPage(first: Bool, completion: (() -> Void)?, keys: Set<String>? = nil) {
+        let seq = timelineFirstPageSeq
+        let version = timelineEntriesVersion
+        let owner = BearyBookmarkStore.currentOwner()
+        let bucket = BearyLocalBucket.confirmedBucket() ?? ""
+        let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket))
+        let extra: Set<String> = first ? (keys ?? paperSupplementKeys()) : []
+        let proof = BearyEntrySyncStore.RowSnapshot.capture()
+        let displayed: [Entry] = first ? [] : timelineEntries
+        let limit = first ? max(firstPageLimit, timelineEntries.count) : pageLimit
+        dayDiskReadQueue.async { [weak self] in
+            let page = proof.flatMap {
+                BearyEntrySyncStore.oldestPaperPage(accountId: owner.accountId, proof: $0,
+                    after: displayed.last, seenIds: Set(displayed.compactMap { $0.id }), limit: limit, supplemental: extra)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.timelineFirstPageSeq == seq, self.oldestPaperFirst else { return }
+                if first { self.timelineFirstPageInFlight = false }
+                self.timelineLoadingMore = false
+                guard owner == BearyBookmarkStore.currentOwner() else { return }
+                let oldSections = self.currentSections()
+                guard let page, proof?.current() == true,
+                      authority?.admits(self.timelineReadContext(bucket)) == true, self.timelineEntriesVersion == version else {
+                    if first {
+                        self.timelineState = .failed
+                        self.finishTimelineFirstPage(diffEligible: false, oldSections: oldSections,
+                            hadOldRows: !self.timelineEntries.isEmpty, completion: completion)
+                    } else {
+                        self.finishTimelineNextPageFailure()
+                    }
+                    return
+                }
+                let hadRows = !self.timelineEntries.isEmpty
+                if first { self.timelineEntries = page.entries }
+                else { self.timelineEntries.append(contentsOf: page.entries) }
+                self.registerFooterCorpus(entries: page.entries + page.days.values.flatMap { $0 }, owner: owner, replacing: first)
+                self.dayEntries = self.patchedEntries(self.dayEntries, withFresh: page.entries)
+                self.timelineState = .loaded
+                self.timelineHasMore = !page.exhaustedArchive
+                self.timelinePageFailed = false
+                self.timelinePageFailureCount = 0
+                self.timelinePageRetryNotBefore = nil
+                if first {
+                    self.lastTimelineFirstPageSuccessAt = Date()
+                    self.deferredDayKeyForFirstPage = nil
+                    self.installPaperDays(page.days)
+                    self.updateCountsLabel()
+                    self.refreshHeaderHeight()
+                    self.finishTimelineFirstPage(diffEligible: true, oldSections: oldSections,
+                        hadOldRows: hadRows, completion: completion)
+                    return
+                }
+                if let diff = self.appendedPageDiff(oldSections: oldSections),
+                   self.tableView.window != nil {
+                    self.staggerInsertOrder.removeAll()
+                    self.staggerInsertFirstLoad = false
+                    self.staggerQueueGeneration = self.staggerGeneration
+                    self.tableView.performBatchUpdates({
+                        if !diff.sections.isEmpty { self.tableView.insertSections(diff.sections, with: .none) }
+                        if !diff.rows.isEmpty { self.tableView.insertRows(at: diff.rows, with: .none) }
+                    }, completion: nil)
+                } else {
+                    self.tableView.reloadData()
+                }
+                self.updateChrome()
+            }
+        }
     }
 }

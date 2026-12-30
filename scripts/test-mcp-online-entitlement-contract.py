@@ -22,6 +22,29 @@ SCOPE=MCP.split('struct FavoriteCommandScope',1)[1].split('static func isFavorit
 def allows(plus,free,until,now,store):
     return store or ((until >= 4102444800000 or until > now) if until is not None else plus is True or free is True)
 class Contract(unittest.TestCase):
+    def test_auxiliary_generations_at_resume(self):
+        proof=ENTRY.split('struct MCPResultProof',1)[1].split('struct RowSnapshot',1)[0]
+        for word in ('captureMCPBooks()', 'cardRevision()', 'receipt.submitIfCurrent(start)',
+                     'submitIfCardCurrent(revision, start)', 'source.submitExport({ started = auxiliary.submit(start)'):
+            self.assertIn(word, proof)
+        self.assertIn('command: type), let rows = proof.entries()',MCP)
+        self.assertIn('command: unsupported ? nil : command.type',MCP)
+        self.assertIn('generation: inboxReceiptGeneration, clear: editorClearGeneration',BOOKS)
+        for word in ('defaultsEvidenceLock.try()', 'current.isIdle, current.generation == generation',
+                     'expected.write == cardWriteGeneration', 'liveForMCP: true', 'result.isComplete'):
+            self.assertIn(word,PROFILE)
+        self.assertEqual(MCP.count('BearyProfileAssetsStore.strictMCPComments('),2)
+
+    def test_generic_result_start(self):
+        gate=MCP.split('func submitResult(',1)[1].split('func submitInboxAck',1)[0]
+        self.assertLess(gate.index('validatedToken()'),gate.index('proof.submit'))
+        self.assertIn('proof.submit { self.submitAuthorized(resume) }',gate)
+        self.assertIn('origin.submitResult(preparedToken: token, proof: proof, resume: resume)',MCP)
+        self.assertIn('submit: submit',API.split('func mcpCommandResult(',1)[1].split('\n    }',1)[0])
+        self.assertIn('submission(token, resume)',API)
+        self.assertNotIn('BearyDiaryBookStore.localEntries(',MCP)
+        self.assertIn('source.submitExport(',ENTRY.split('struct MCPResultProof',1)[1].split('struct RowSnapshot',1)[0])
+
     def test_expired_unknown_and_real_union(self):
         for plus in [None,False,True]:
             for free in [None,False,True]:
@@ -338,7 +361,7 @@ class Contract(unittest.TestCase):
             self.assertTrue(outside.lstrip().startswith(after))
             for token in ['.post(', 'BearyAPI.shared.', 'await ', '.async', 'main.sync', '.wait(']:
                 self.assertNotIn(token,lease)
-        body=MCP.split('static func execute(commandId:',1)[1].split('// MARK: 通用',1)[0]
+        body=MCP.split('static func reader(type:',1)[1].split('// MARK: 通用',1)[0]
         self.assertIn('favoriteScope: FavoriteCommandScope) -> ResultDict?',body)
         self.assertEqual(body.count('\n        case '),13)
         for token in ['@escaping','completion(','.main.sync','await ','.wait(','BearyAPI.shared.']:

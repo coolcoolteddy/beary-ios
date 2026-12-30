@@ -985,6 +985,52 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - Sync-loop wiring (stub transport, real BearyEntrySync loop)
 
+    #if DEBUG
+    func testManualConfirmedDualRoad() { checkRoad(manual: true, confirmed: true, expected: .lan) }
+    func testAutomaticConfirmedDualRoad() { checkRoad(manual: false, confirmed: true, expected: .iCloud) }
+    func testAutomaticUnconfirmedDualRoad() { checkRoad(manual: false, confirmed: false, expected: .iCloud) }
+
+    func testUnconfirmedPeerCannotWinEvenWithLANPreference() {
+        checkRoad(manual: false, confirmed: false, expected: .iCloud, preferLAN: true)
+    }
+
+    private func checkRoad(manual: Bool, confirmed: Bool, expected: BearySyncTransportKind, preferLAN: Bool = false) {
+        let key = "beary.lan.first-sync-confirmed"
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        let peer = UUID().uuidString
+        let pairing = BearyLANPairingManager(store: BearyLANTestPSKStore(),
+                                             localPeerID: UUID().uuidString, localDeviceName: "fixture")
+        if confirmed { pairing.markFirstSyncConfirmed(peerDeviceId: peer) }
+        XCTAssertEqual(pairing.isFirstSyncConfirmed(peerDeviceId: peer), confirmed)
+        let sync = BearyEntrySync()
+        let cloud = StubICloudTransport(entries: [])
+        let lan = StubICloudTransport(entries: [])
+        lan.transportKind = .lan
+        var resolutions = 0
+        sync.testRoads = .init(cloud: cloud, lan: lan, pairing: pairing, peer: peer,
+                               resolved: { resolutions += 1 })
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        let done = expectation(description: "both diary and trash finished")
+        done.assertForOverFulfill = false
+        let token = NotificationCenter.default.addObserver(forName: .bearySyncStateDidChange,
+                                                            object: nil, queue: .main) { _ in
+            if sync.currentSyncState == .synced {
+                done.fulfill()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        if manual { sync.syncNow() } else { sync.kickForCurrentUser(preferLAN: preferLAN, reason: .save) }
+        wait(for: [done], timeout: 60)
+        sync.queue.sync {
+            XCTAssertEqual(resolutions, 1)
+            XCTAssertEqual(sync.roadKind(for: self.accountId), expected)
+            XCTAssertEqual([lan.diaryRequests, lan.trashRequests], expected == .lan ? [1, 1] : [0, 0])
+            XCTAssertEqual([cloud.diaryRequests, cloud.trashRequests], expected == .iCloud ? [1, 1] : [0, 0])
+        }
+    }
+    #endif
+
     func testICloudKickRunsTrashLegAndSyncsDiary() {
         let serverEntries = [
             BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000),
@@ -1584,7 +1630,9 @@ private final class StubICloudTransport: BearySyncTransport {
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
         if let draftExchange { draftExchange(local, completion) } else { completion(.success(local)) }
     }
-    var transportKind: BearySyncTransportKind { .iCloud }
+    var transportKind: BearySyncTransportKind = .iCloud
+    private(set) var diaryRequests = 0
+    private(set) var trashRequests = 0
     var isAvailable: Bool { true }
     let entries: [Entry]
     var fetchTrashCalled = false
@@ -1598,6 +1646,7 @@ private final class StubICloudTransport: BearySyncTransport {
         since: Int?, sinceId: String?, vis: String?, forceRefresh: Bool,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
+        diaryRequests += 1
         completion(.success(EntryList(entries: entries, mailboxCount: nil, trashCount: nil,
                                       tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
     }
@@ -1611,6 +1660,7 @@ private final class StubICloudTransport: BearySyncTransport {
     }
 
     func fetchTrash(before: String?, beforeId: String?, completion: @escaping (Result<TrashPage, APIError>) -> Void) {
+        trashRequests += 1
         fetchTrashCalled = true
         completion(.success(TrashPage(items: [], hasMore: false)))
     }

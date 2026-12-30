@@ -389,6 +389,7 @@ extension BearyAPI {
     /// 回传一条指令结果：{id, command_id, status, ok, result, error}。
     /// id 与 command_id 同值双写，服务端认哪个都行；status=done／failed。
     func mcpCommandResult(id: String, status: String, result: [String: Any], authorization: MCPRequestAuthorization,
+                          submit: MCPSubmission? = nil,
                           completion: @escaping (Result<Void, APIError>) -> Void) {
         let ok = status == "done"
         let idValue: Any = Int(id) ?? id
@@ -402,6 +403,6 @@ extension BearyAPI {
         if let error = result["error"] as? String {
             body["error"] = error
         }
-        mcpPost("/beary/api/mcp-commands/result", body: body, authorization: authorization, completion: completion)
+        mcpPost("/beary/api/mcp-commands/result", body: body, authorization: authorization, submit: submit, completion: completion)
     }
 }

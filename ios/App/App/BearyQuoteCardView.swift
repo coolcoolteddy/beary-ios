@@ -185,6 +185,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 审计八轮第 1 项：当前引用 ID——同引用重配时保留展开态的判定键；
     /// clear()（复用／失效占位）不碰它：判定只认 ID 相等，旧 ID 遇新引用
     /// 自然不等即重置，不会串位。
+    private var quotePaper: UIView?
     private var currentQuoteId: String?
     /// A2：本次 configure 的视图外展开键（宿主 ID + 引用 ID）；展开时按
     /// 它记入 BearyQuoteExpandState，clear() 不碰它（与 currentQuoteId 同口径）。
@@ -682,6 +683,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     func clear() {
+        quotePaper?.isHidden = true
         pendingQuoteResize = nil
         quoteExpanded = false
         quoteAuthorText = ""
@@ -811,6 +813,13 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         }
         clear()
         currentQuoteId = quoteId
+        if let quoteId, !quoteId.isEmpty {
+            let paper = quotePaper ?? BearyPaperFace.install(in: self, id: quoteId)
+            quotePaper = paper
+            paper.isHidden = false
+            paper.alpha = 0.65
+            BearyPaperFace.style(paper, id: quoteId)
+        }
         currentExpandKey = expandKey
         // 32 注销口径：引用原作者已注销时，来源行与读屏文案统一显“已注销用户”。
         let authorName = bearyDeletedAuthorDisplayName(authorName) ?? authorName

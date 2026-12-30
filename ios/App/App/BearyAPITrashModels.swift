@@ -215,3 +215,30 @@ struct TrashPage: Decodable {
         self.hasMore = hasMore
     }
 }
+
+/// All step replies arrive on main. A failed suffix cannot undo a committed prefix.
+enum BearyTrashExpiryBatch {
+    static func run(items: [TrashItem], current: @escaping () -> Bool,
+                    step: @escaping (TrashItem, @escaping (Bool) -> Void) -> Void,
+                    refresh: @escaping () -> Void, completion: @escaping (Bool) -> Void) {
+        var changed = false
+        func finish(_ success: Bool) {
+            guard current() else { completion(false); return }
+            if changed { refresh() }
+            completion(success)
+        }
+        func next(_ index: Int) {
+            guard current() else { completion(false); return }
+            guard index < items.count else { finish(true); return }
+            let item = items[index]
+            step(item) { ok in
+                guard ok else { finish(false); return }
+                if item.isContentExposable && !item.id.hasPrefix("dev-fake-trash") {
+                    changed = true
+                }
+                next(index + 1)
+            }
+        }
+        next(0)
+    }
+}

@@ -217,6 +217,7 @@ final class SessionManager {
                 if storedMeCredential != newValue { mcpRevision = UUID() }
                 storedMeCredential = newValue
             }
+            BearyPaths.requestRestoreRetry()
         }
     }
 
@@ -254,6 +255,7 @@ final class SessionManager {
                 }
                 restoredBinding = newValue
             }
+            BearyPaths.requestRestoreRetry()
         }
     }
 
@@ -315,6 +317,7 @@ final class SessionManager {
     }
 
     private func notifyUserChanged(_ user: MeUser?) {
+        BearyPaths.requestRestoreRetry()
         DispatchQueue.main.async { [weak self] in self?.onUserChanged?(user) }
     }
 

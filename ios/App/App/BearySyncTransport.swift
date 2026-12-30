@@ -1894,7 +1894,7 @@ protocol BearySyncTransport: AnyObject {
     /// directories before completion. The caller applies
     /// the merged set with
     /// BearyDiaryAttachmentStore.applyRemoteAttachments.
-    func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void)
+    func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory, completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void)
 
     // MARK: - Custom templates
 
@@ -2017,7 +2017,7 @@ extension BearySyncTransport {
 
     /// Default no-op for roads that do not sync attachments
     /// (server road): fail loudly instead of dropping the set.
-    func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+    func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory, completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "attachment sync is not supported by this transport"]))))
     }
 

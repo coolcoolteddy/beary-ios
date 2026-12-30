@@ -51,6 +51,9 @@ enum BearyBackup {
     struct RestoreReport {
         var diaries: Int = 0
         var diariesSkippedNewer: Int = 0
+        var keptCrossDay = 0
+        var keptUnverified = 0
+        var interrupted = false
         var collections: Int = 0
         var drafts: Int = 0
         var trash: Int = 0
@@ -62,6 +65,7 @@ enum BearyBackup {
         var attachments: Int = 0
         /// 包内记的缺失＋恢复时落盘失败的媒体数，明说不静默。
         var missingMedia: Int = 0
+        var deferredAttachmentDeletes = 0
         var failed: Int = 0
         /// 恢复中途账号已切、后续段未再写入（已写入部分是幂等
         /// 合并、计数如实，界面须明说已取消不冒充完整恢复）。
@@ -1138,18 +1142,22 @@ enum BearyBackup {
         shouldContinue: @escaping () -> Bool = { true },
         completion: @escaping (RestoreReport) -> Void
     ) {
+        let owner = SessionManager.shared.handoffLocalOwner()
+        let ownerGeneration = BearyPeoplePublicationFence.shared.rowOwnerGeneration
         let draftTicket = BearyLocalClearDurableState.captureLocalMutation()
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
         let purgeGeneration = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
         let clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
         let scopeIsCurrent = {
-            shouldContinue() && SessionManager.shared.currentSessionGeneration == sessionGeneration
+            owner == accountId && ownerGeneration == BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                && BearyLocalClearDurableState.acceptsLocalMutation(draftTicket)
+                && shouldContinue() && SessionManager.shared.currentSessionGeneration == sessionGeneration
                 && SessionManager.shared.currentAuthEpoch == authEpoch
                 && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
                 && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        restoreQueue.async {
             let (restored, pendingSettings) = restoreSync(
                 package, accountId: accountId, draftTicket: draftTicket, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {
@@ -1418,14 +1426,172 @@ enum BearyBackup {
         return sameVersion ? .keepLocal : .ready(hash: hash, fileExtension: ext)
     }
 
-    /// 返回报告与待主线程应用的设置快照（空 = 无设置或已取消）。
+    private static let restoreQueue = DispatchQueue(label: "beary.restore.serial", qos: .userInitiated)
+
+    // Same queue, owner checks and original clear ticket as cold launch.
+    static func retryInterruptedRestoreFromSettings(_ completion: @escaping () -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        resumeInterruptedRestore()
+        restoreQueue.async { DispatchQueue.main.async { completion() } }
+    }
+
+    static func resumeInterruptedRestore() {
+        guard BearyPaths.restoreAdmission.blocked else { return }
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { resumeInterruptedRestore() }
+            return
+        }
+        guard let owner = SessionManager.shared.handoffLocalOwner() else {
+            restoreQueue.async { releaseAfterRecovery() }
+            return
+        }
+        let generation = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let session = SessionManager.shared.currentSessionGeneration
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: owner)
+        let epoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        restoreQueue.async {
+            defer { releaseAfterRecovery() }
+            _ = recover(owner, ticket: ticket) {
+                generation == BearyPeoplePublicationFence.shared.rowOwnerGeneration &&
+                    session == SessionManager.shared.currentSessionGeneration &&
+                    auth == SessionManager.shared.currentAuthEpoch &&
+                    purge == BearyEntrySync.shared.purgeGeneration(forAccountId: owner) &&
+                    epoch == BearyCloudKitCheckpointStore.currentClearEpoch
+            }
+        }
+    }
+
+    // Serial with the original writer. Never lift a barrier on a failed
+    // replay, unknown file state or an unresolved explicit clear.
+    private static func releaseAfterRecovery() {
+        guard !BearyLocalClearDurableState.hasUnresolved,
+              BearyPaths.restoreAdmission.reconcile() else { return }
+        DispatchQueue.main.async {
+            guard !BearyPaths.restoreAdmission.blocked else { return }
+            BearyBroadcast.post(name: .restoreBucketAvailable, object: nil)
+        }
+    }
+
+    private static func recoveryURL() -> URL? { BearyPaths.restoreIntent }
+
+    private static func recoveryRootIdentity(_ url: URL) -> Int? {
+        guard case let .present(_, inode, _, _, _, _, _, _)? =
+            BearyEditorPreparedFile.stamp(url.deletingLastPathComponent()) else { return nil }
+        return Int(truncatingIfNeeded: inode)
+    }
+
+    private static func recover(_ owner: Int, ticket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                current: () -> Bool) -> Bool {
+        guard current(), !BearyLocalClearDurableState.hasUnresolved, let url = recoveryURL() else { return false }
+        if BearyEditorPreparedFile.stamp(url) == .absent { return true }
+        guard BearyEditorPreparedFile.safeRestorePath(url), let data = try? Data(contentsOf: url),
+              let intent = try? JSONDecoder().decode(BearyRestoreJournal.Intent.self, from: data),
+              intent.owner == owner, intent.epoch == recoveryRootIdentity(url) else { return false }
+        return BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: owner) {
+            BearyLocalClearDurableState.withLocalMutation(ticket) {
+                let revision = BearyTombstoneStore.currentPeopleExposureRevision()
+                func replay() -> Bool {
+                    BearyRestoreJournal.replay(url: url, owner: owner, epoch: intent.epoch, current: {
+                        current() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) &&
+                            revision == BearyTombstoneStore.currentPeopleExposureRevision()
+                    }, authorize: { log in
+                        guard log.kind == intent.kind, log.ids == intent.ids,
+                              let root = BearyPaths.appSupport,
+                              let terminal = log.pairs.last else { return false }
+                        let home = URL(fileURLWithPath: NSHomeDirectory())
+                        let primary = home.appendingPathComponent(terminal.path)
+                        let shelfRoot = root.appendingPathComponent("beary_entry_attachments_-1")
+                            .appendingPathComponent(".sticker-library-\(owner)")
+                        for pair in log.pairs.dropLast() {
+                            let file = home.appendingPathComponent(pair.path)
+                            let parent = file.deletingLastPathComponent()
+                            if log.kind == .draft {
+                                guard pair.old == .absent, parent.deletingLastPathComponent().path == root.path,
+                                      ["beary_draft_images_-1", "beary_draft_attachments_-1", "beary_voice_-1"]
+                                        .contains(parent.lastPathComponent) else { return false }
+                            } else {
+                                if parent.deletingLastPathComponent().path == shelfRoot.path {
+                                    guard log.ids.contains(parent.lastPathComponent),
+                                          BearyDiaryAttachmentStore.isValidSyncId(parent.lastPathComponent),
+                                          file.lastPathComponent == "meta.json" ||
+                                            file.lastPathComponent == pair.hash + ".pdf" else { return false }
+                                    continue
+                                }
+                                guard log.ids.contains(parent.lastPathComponent),
+                                      parent.deletingLastPathComponent().path ==
+                                        root.appendingPathComponent("beary_entry_attachments_-1").path,
+                                      file.lastPathComponent == "meta.json" ||
+                                        BearyDiaryAttachmentStore.isValidStoredNameShape(file.lastPathComponent)
+                                else { return false }
+                            }
+                        }
+                        // Only replay can resolve these paths while normal
+                        // readers, repair-on-read and writers are suspended.
+                        let trash = root.appendingPathComponent("beary_trash_sync_-1/trash.json")
+                        switch log.kind {
+                        case .draft:
+                            return primary.path == root.appendingPathComponent("beary_draft_v3_-1.json").path
+                        case .day:
+                            guard primary.deletingLastPathComponent().path ==
+                                root.appendingPathComponent("beary_entry_sync_-1").path,
+                                  primary.pathExtension == "json" else { return false }
+                        case .trash:
+                            guard primary.path == trash.path else { return false }
+                        case .retry:
+                            guard let id = log.ids.first, BearyDiaryAttachmentStore.isValidSyncId(id),
+                                  primary.path == shelfRoot.appendingPathComponent(id).appendingPathComponent("meta.json").path ||
+                                  primary.path == root.appendingPathComponent("beary_entry_attachments_-1")
+                                    .appendingPathComponent(id).appendingPathComponent("meta.json").path,
+                                  let proof = log.retryTrash,
+                                  BearyEditorPreparedFile.hashFile(trash, isCurrent: current) == proof else { return false }
+                        }
+                        if let proof = log.deletionProof {
+                            guard BearyDiaryAttachmentStore.restoreDeletionProofLocked() == proof else { return false }
+                        } else if log.pairs.count > 1 { return false }
+                        guard let table = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: owner)
+                        else { return false }
+                        return log.ids.allSatisfy {
+                            table[$0] != .purge && table[$0] != (log.kind == .day ? .delete : .restore)
+                        }
+                    })
+                }
+                if intent.kind == .draft {
+                    return BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket, mutation: replay)
+                }
+                return BearyDiaryAttachmentStore.withRestoreLocks {
+                    BearyTrashSyncStore.withRestoreLock(replay)
+                }
+            } == true
+        }
+    }
+
     private static func restoreSync(
         _ package: RestorePackage,
         accountId: Int,
         draftTicket: BearyLocalClearDurableState.LocalMutationTicket?,
-        shouldContinue: () -> Bool
+        shouldContinue: @escaping () -> Bool
     ) -> (RestoreReport, [(key: String, value: String, updatedAtMs: Int64?)]) {
         var report = RestoreReport()
+        guard shouldContinue() else { report.cancelled = true; return (report, []) }
+        guard let support = BearyPaths.appSupport, BearyEditorPreparedFile.safeRestorePath(support),
+              (try? FileManager.ensureDirectory(at: support)) != nil,
+              let logURL = recoveryURL(), let rootIdentity = recoveryRootIdentity(logURL) else {
+            report.failed += 1
+            return (report, [])
+        }
+        guard recover(accountId, ticket: draftTicket, current: shouldContinue) else {
+            report.interrupted = BearyEditorPreparedFile.stamp(logURL) != .absent
+            report.failed += 1
+            return (report, [])
+        }
+        releaseAfterRecovery()
+        guard !BearyPaths.restoreAdmission.blocked else { report.interrupted = true; return (report, []) }
+        func transaction(_ kind: BearyRestoreJournal.Kind, _ ids: [String]) -> BearyRestoreJournal {
+            BearyRestoreJournal(url: logURL, owner: accountId,
+                epoch: rootIdentity, kind: kind, ids: ids)
+        }
         report.missingMedia = package.manifest.missingMedia
         let payload = package.payload
         let initialEntries = BearyDiaryBookStore.localEntries(accountId: accountId)
@@ -1506,22 +1672,76 @@ enum BearyBackup {
         for entry in existing {
             if let id = entry.id, !id.isEmpty { existingById[id] = entry }
         }
+        var installedIds = Set<String>()
+        let byEntry = Dictionary(grouping: payload.attachments, by: { $0.entryId })
+        let byItem = Dictionary(grouping: payload.attachments, by: { $0.item.id })
+        let diaryCounts = Dictionary(grouping: payload.diaries.compactMap { $0.id }, by: { $0 })
+        let records = Dictionary(grouping: package.manifest.files, by: { $0.path })
+        func matchesManifest(_ path: String, _ plan: BearyEditorPreparedFile) -> Bool {
+            guard let listed = records[path], listed.count == 1, let item = listed.first else { return false }
+            return plan.bytes == item.bytes && plan.hash == item.sha256.lowercased()
+        }
+        func prepareAttachments(_ refs: [AttachmentRef], current: () -> Bool)
+            -> [(BearyDiaryAttachment, BearyEditorPreparedFile)]? {
+            var plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)] = []
+            for ref in refs {
+                guard current(), byItem[ref.item.id]?.count == 1,
+                      let source = package.filesOnDisk[ref.path],
+                      let dest = BearyDiaryAttachmentStore.restoreTarget(
+                        for: ref.item, entryId: ref.entryId, accountId: accountId),
+                      let file = BearyEditorPreparedFile.prepareRestore(
+                        source: source, target: dest, isCurrent: current),
+                      matchesManifest(ref.path, file) else { return nil }
+                plans.append((ref.item, file))
+            }
+            return plans
+        }
+        let admitted = {
+            shouldContinue() && BearyLocalClearDurableState.acceptsLocalMutation(draftTicket)
+        }
         var restoredEntryIds = Set<String>()
         for var entry in payload.diaries {
+            guard BearyEditorPreparedFile.stamp(logURL) == .absent else { report.interrupted = true; return (report, []) }
             let backupVoiceVersion = entry.updatedAt ?? entry.createdAt
             guard shouldContinue() else { report.cancelled = true; return (report, []) }
-            // N112：createdAt 缺失/<=0 补恢复时刻保内容，不显 1970 分组。
-            if (entry.createdAt ?? 0) <= 0 { entry.createdAt = Date.nowMs }
-            if (entry.updatedAt ?? 0) <= 0 { entry.updatedAt = entry.createdAt }
-            // 旧包夹带的示例篇跳过不恢复（不算失败）。
             if entry.isSample { continue }
             guard !entry.isArchived, let id = entry.id, !id.isEmpty else {
                 report.failed += 1
                 continue
             }
-            if let local = existingById[id],
-               (local.updatedAt ?? 0) > (entry.updatedAt ?? 0) {
-                report.diariesSkippedNewer += 1
+            // Compare the package revision before synthesizing any display date.
+            let now = Date.nowMs
+            let latest = now + Int(BearyClockClamp.toleranceMs)
+            let revision = BearyEntrySyncStore.restoreRevision(updated: entry.updatedAt,
+                created: entry.createdAt, existing: existingById[id] != nil, latest: latest)
+            if let local = existingById[id] {
+                guard let revision, entry.updatedAt == revision, let prior = local.updatedAt ?? local.createdAt,
+                      prior > 0 else {
+                    report.keptUnverified += 1
+                    continue
+                }
+                guard prior <= revision else {
+                    report.diariesSkippedNewer += 1
+                    continue
+                }
+                if (entry.createdAt ?? 0) <= 0 { entry.createdAt = local.createdAt ?? revision }
+                entry.updatedAt = revision
+                if let before = local.createdAt, let after = BearyClockClamp.entry(entry).createdAt,
+                   BearyBeijingDay.dayKey(ofMs: before, tzName: local.tzName) !=
+                    BearyBeijingDay.dayKey(ofMs: after, tzName: entry.tzName) {
+                    report.keptCrossDay += 1
+                    continue
+                }
+            } else {
+                // N112: only an absent ID may acquire a restore-time revision.
+                if (entry.createdAt ?? 0) <= 0 || (entry.createdAt ?? 0) > latest { entry.createdAt = now }
+                entry.updatedAt = revision ?? entry.createdAt
+            }
+            let refs = byEntry[id] ?? []
+            guard diaryCounts[id]?.count == 1,
+                  let plans = prepareAttachments(refs, current: admitted) else {
+                report.failed += 1
+                report.missingMedia += refs.count
                 continue
             }
             var mapped = remapEntry(entry)
@@ -1530,6 +1750,14 @@ enum BearyBackup {
             let saved = BearyEntrySync.shared.runDiaryDiskWriteSync(
                 accountId: accountId) {
                 guard shouldContinue() else { return false }
+                if revision == nil {
+                    guard let owners = BearyEntrySyncStore.strictBackupVoiceOwners(
+                        accountId: accountId, matching: [id]) else { return false }
+                    guard owners.isEmpty else { keptVoiceOwner = true; return false }
+                }
+                guard let day = BearyEntrySyncStore.captureRestoreDay(
+                    accountId: accountId, incoming: mapped, expected: existingById[id],
+                    authorized: admitted) else { return false }
                 let decision = prepareBackupVoice(entryId: id, entry: entry, kind: .diary,
                     version: backupVoiceVersion, sources: voiceSources, package: package,
                     keyMap: keyMap, accountId: accountId, shouldContinue: shouldContinue)
@@ -1542,8 +1770,30 @@ enum BearyBackup {
                     mapped.voiceFileExtension = ext
                 case .notApplicable: break
                 }
-                guard shouldContinue(), BearyEntrySyncStore.upsertEntry(
-                    accountId: accountId, entry: mapped, removeFromOtherDays: true) else { return false }
+                let committed = BearyLocalClearDurableState.withLocalMutation(draftTicket) {
+                    func publish() -> Bool {
+                        guard admitted() else { return false }
+                        return BearyEntrySyncStore.upsertEntry(
+                            accountId: accountId, entry: mapped, removeFromOtherDays: true, restoreDay: day)
+                    }
+                    let journal = transaction(.day, [id])
+                    day.installation.journal = journal
+                    if plans.isEmpty {
+                        let verified = publish()
+                        journal.finish(verified || day.installation.published)
+                        return verified
+                    }
+                    var verified = false
+                    let installed = BearyDiaryAttachmentStore.restoreAttachment(plans,
+                        entryId: id, accountId: accountId, isCurrent: admitted, journal: journal) {
+                        verified = publish()
+                        // A late retirement cannot undo a published row. Keep
+                        // matching media, but do not count an unverified write.
+                        return verified || day.installation.published
+                    }
+                    return installed && verified
+                }
+                guard committed == true else { return false }
                 if case .ready(let hash, let ext) = decision {
                     let expected = BearyClockClamp.entry(mapped)
                     guard let actual = BearyEntrySyncStore.strictBackupVoiceOwners(
@@ -1566,6 +1816,8 @@ enum BearyBackup {
             } else if saved {
                 report.diaries += 1
                 restoredEntryIds.insert(id)
+                installedIds.formUnion(refs.map { $0.item.id })
+                report.attachments += refs.count
                 existingById[id] = mapped
             } else {
                 report.failed += 1
@@ -1574,78 +1826,6 @@ enum BearyBackup {
 
         // R2 P1-16：段前查账号，切号后后续段不再写入。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
-
-        // 附件字节＋meta 并集（同 id 以包内为准，本地独有保留）。
-        // 回收站篇的附件同样落盘（按 entryId 挂，恢复回收站时
-        // 附件随篇回来）；旧包无回收站附件段时此集为空集多余项。
-        let trashEntryIds = Set(payload.trash
-            .filter { !$0.isVaulted && !$0.isSample }
-            .map { $0.id })
-        var attachmentsByEntry: [String: [BearyDiaryAttachment]] = [:]
-        for ref in payload.attachments where restoredEntryIds.contains(ref.entryId)
-            || existingById[ref.entryId] != nil
-            || trashEntryIds.contains(ref.entryId) {
-            if ref.item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) {
-                guard shouldContinue() else { report.cancelled = true; return (report, []) }
-                guard let source = package.filesOnDisk[ref.path],
-                      BearyDiaryAttachmentStore.restoreShelf(ref.item,from: source,entry: ref.entryId,account: accountId)
-                else { report.missingMedia += 1; continue }
-                report.attachments += 1
-                continue
-            }
-            guard let source = package.filesOnDisk[ref.path],
-                  let dir = BearyDiaryAttachmentStore.entryDirectory(
-                    entryId: ref.entryId, accountId: accountId),
-                  let dest = BearyDiaryAttachmentStore.entryFileURL(
-                    for: ref.item, entryId: ref.entryId, accountId: accountId)
-            else {
-                report.missingMedia += 1
-                continue
-            }
-            do {
-                try FileManager.default.createDirectory(
-                    at: dir, withIntermediateDirectories: true)
-                let staged = dir.appendingPathComponent(".restore-" + UUID().uuidString)
-                defer { try? FileManager.default.removeItem(at: staged) }
-                try FileManager.default.copyItem(at: source,to: staged)
-                try BearyDiaryAttachmentStore.installRestoredAttachment(staged,to: dest,entry: ref.entryId,account: accountId)
-                // N120：size 按拷贝后实测重写，不信任包内值。
-                var item = ref.item
-                if let measured = (try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber {
-                    item.size = measured.intValue
-                }
-                attachmentsByEntry[ref.entryId, default: []].append(item)
-                report.attachments += 1
-            } catch {
-                report.missingMedia += 1
-            }
-        }
-        for (entryId, items) in attachmentsByEntry {
-            let local = BearyDiaryAttachmentStore.entryAttachments(
-                entryId: entryId, accountId: accountId)
-            var merged = local
-            for item in items {
-                if let index = merged.firstIndex(where: { $0.id == item.id }) {
-                    merged[index] = item
-                } else {
-                    merged.append(item)
-                }
-            }
-            BearyDiaryAttachmentStore.saveEntryAttachments(
-                merged, entryId: entryId, accountId: accountId)
-        }
-
-        // 附件墓碑：包内已删附件的墓碑带回，同步不复活；
-        // 本次恢复出的活附件同 id 不记墓碑。
-        let restoredAttachmentIds = Set(
-            attachmentsByEntry.values.flatMap { $0.map { $0.id } })
-        for tombstone in payload.attachmentTombstones
-        where !restoredAttachmentIds.contains(tombstone.item.id) {
-            if !BearyDiaryAttachmentStore.restoreAttachmentTombstone(
-                tombstone.item,entry: tombstone.entryId,account: accountId) {
-                report.missingMedia += 1
-            }
-        }
 
         // Published voice bytes are bound only by prepareBackupVoice's
         // verified content hash and actual record receipt. Do not write an
@@ -1704,22 +1884,45 @@ enum BearyBackup {
                 winningDraftIds.insert(draft.draftId)
             }
             guard !winningDraftIds.isEmpty else { return }
-            let merged = Array(draftsById.values)
-            guard let expected = DraftRestoreSource.receipt(merged.map(\.quoteReferenceOnly)) else {
-                report.failed += winningDraftIds.count
-                return
-            }
             let saved = BearyLocalClearDurableState.withLocalMutation(draftTicket) {
                 BearyDraftStore.performAdmittedAsyncMutation(ticket: draftTicket) {
                     guard isCurrent(), source.isCurrent(), isCurrent() else { return false }
-                    // Preserve the existing file-first policy and separate missingMedia count.
-                    restoreDraftFiles(
+                    var files: [BearyEditorPreparedFile] = []
+                    var committed = false
+                    let journal = transaction(.draft, Array(winningDraftIds))
+                    defer { journal.finish(committed) }
+                    guard restoreDraftFiles(
                         package, payload: payload,
                         winningDraftIds: winningDraftIds,
-                        draftsById: draftsById, accountId: accountId,
-                        report: &report)
+                        draftsById: &draftsById, accountId: accountId, installed: &files,
+                        matchesManifest: matchesManifest,
+                        isCurrent: isCurrent, sourceCurrent: { source.isCurrent() && isCurrent() },
+                        report: &report) else { return false }
+                    journal.media = files
+                    let merged = Array(draftsById.values)
+                    guard let expected = DraftRestoreSource.receipt(merged.map(\.quoteReferenceOnly)) else { return false }
                     guard isCurrent(), source.isCurrent(), isCurrent(),
-                          BearyDraftStore.saveAll(merged, forAccount: accountId),
+                          BearyDraftStore.saveAll(merged, forAccount: accountId, restore: { tmp, url in
+                              guard url == source.url,
+                                    let index = BearyEditorPreparedFile.prepareRestore(
+                                        source: tmp, target: url, forceSwap: true, isCurrent: isCurrent),
+                                    journal.begin(index, current: { source.isCurrent() && isCurrent() }),
+                                    source.isCurrent(), files.allSatisfy({ $0.restoreIntact }),
+                                    index.installRestore(isCurrent: isCurrent) else { return false }
+                              guard index.restoreIntact, isCurrent(),
+                                    let data = try? Data(contentsOf: url),
+                                    BearyCrypto.sha256Hex(data) == index.hash,
+                                    let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+                                        BearyDraft.self, from: data, decoder: JSONDecoder()),
+                                    DraftRestoreSource.receipt(rows) == expected else {
+                                  index.finishRestore(commit: false)
+                                  return false
+                              }
+                              committed = true
+                              guard index.finishRestore(commit: true) else { return false }
+                              journal.finish(true)
+                              return !BearyPaths.restoreAdmission.blocked
+                          }),
                           let verified = try? DraftRestoreSource.read(accountId: accountId),
                           DraftRestoreSource.receipt(Array(verified.rows.values)) == expected
                     else { return false }
@@ -1733,6 +1936,7 @@ enum BearyBackup {
             draftsSaved = true
             report.drafts += winningDraftIds.count
         }
+        guard BearyEditorPreparedFile.stamp(logURL) == .absent else { report.interrupted = true; return (report, []) }
         restoreDrafts()
 
         // R2 P1-16：段前查账号，切号后后续段不再写入。
@@ -1740,14 +1944,25 @@ enum BearyBackup {
 
         // 回收站：并集，deletedAt 新者为准；彻底删除墓碑由
         // saveAll 拦回桶，暗格条目不恢复。
+        guard BearyEditorPreparedFile.stamp(logURL) == .absent else { report.interrupted = true; return (report, []) }
         let trashBaseline = BearyTrashSyncStore.currentWriteSequence()
-        let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        guard let localTrash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+              Set(localTrash.map(\.id)).count == localTrash.count,
+              let trashURL = BearyTrashSyncStore.fileURL(accountId: accountId),
+              let trashPrior = BearyEditorPreparedFile.stamp(trashURL) else {
+            report.failed += 1
+            return (report, [])
+        }
         var scopedTrashWrites = Set<String>()
         var trashById: [String: TrashItem] = [:]
         var restoredTrashIds = Set<String>()
+        var trashRetry = [String: TrashItem]()
         for item in localTrash { trashById[item.id] = item }
         var preparedTrashVoices: [String: (hash: String, fileExtension: String)] = [:]
+        var trashPlans: [String: [(BearyDiaryAttachment, BearyEditorPreparedFile)]] = [:]
+        let occurrences = Dictionary(grouping: payload.trash, by: { $0.id })
         for var item in payload.trash where !item.isVaulted && !item.isSample {
+            guard occurrences[item.id]?.count == 1 else { report.failed += 1; continue }
             guard shouldContinue() else { report.cancelled = true; return (report, []) }
             let decision = prepareBackupVoice(entryId: item.id, entry: item.entrySnapshot,
                 kind: .trash, version: item.deletedAt, sources: voiceSources, package: package,
@@ -1771,25 +1986,34 @@ enum BearyBackup {
                 }
             }
             if let local = trashById[item.id],
-               (local.deletedAt ?? 0) >= (item.deletedAt ?? 0) { continue }
+               (local.deletedAt ?? 0) >= (item.deletedAt ?? 0) {
+                if let deleted = item.deletedAt, deleted > 0, local.deletedAt == deleted {
+                    trashRetry[item.id] = item
+                }
+                continue
+            }
+            if let refs = byEntry[item.id] {
+                guard diaryCounts[item.id] == nil, let plans = prepareAttachments(refs, current: admitted),
+                      plans.allSatisfy({ $0.0.contentHash == nil || $0.0.contentHash == $0.1.hash }) else {
+                    report.failed += 1
+                    report.missingMedia += refs.count
+                    continue
+                }
+                trashPlans[item.id] = plans
+            }
             trashById[item.id] = item
             restoredTrashIds.insert(item.id)
             switch decision {
-            case .notApplicable: break
+            case .notApplicable where byEntry[item.id] == nil: break
             default: scopedTrashWrites.insert(item.id)
             }
             report.trash += 1
         }
         if report.trash > 0 {
             let saved: Bool
-            if scopedTrashWrites.isEmpty {
-                saved = BearyTrashSyncStore.saveAll(accountId: accountId, items: Array(trashById.values))
-            } else {
-                // The primary trash write's own lock checks its baseline;
-                // live proof is refreshed on the diary writer queue rather
-                // than acting on the pre-diary-restore view. Still not a
-                // cross-store transaction; no mutable voice file is written.
-                saved = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+            scopedTrashWrites.formUnion(restoredTrashIds)
+            saved = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                    let revision = BearyTombstoneStore.currentPeopleExposureRevision()
                     guard shouldContinue(),
                           let live = BearyEntrySyncStore.strictBackupVoiceOwners(
                             accountId: accountId, matching: scopedTrashWrites), live.isEmpty,
@@ -1799,9 +2023,51 @@ enum BearyBackup {
                               !scopedTrashWrites.contains(id) || backupVoicePlaybackMatches(
                                 entryId: id, hash: voice.hash, fileExtension: voice.fileExtension, accountId: accountId)
                           }) else { return false }
-                    return BearyTrashSyncStore.saveAll(accountId: accountId, items: Array(trashById.values),
-                                                      unchangedSince: trashBaseline)
-                }
+                    let journal = transaction(.trash, Array(restoredTrashIds))
+                    func valid() -> Bool {
+                        admitted() && BearyTombstoneStore.currentPeopleExposureRevision() == revision
+                    }
+                    return BearyLocalClearDurableState.withLocalMutation(draftTicket) {
+                        BearyDiaryAttachmentStore.withRestoreLocks {
+                            var done = false
+                            defer { journal.finish(done) }
+                            for (id, plans) in trashPlans {
+                                guard BearyDiaryAttachmentStore.collectRestoreAttachment(plans,
+                                    entryId: id, accountId: accountId, isCurrent: valid, journal: journal)
+                                else { return false }
+                            }
+                            guard valid(), BearyEditorPreparedFile.stamp(trashURL) == trashPrior else { return false }
+                            done = BearyTrashSyncStore.saveAll(accountId: accountId, items: Array(trashById.values),
+                                unchangedSince: trashBaseline, restore: { tmp, url, rows in
+                                    guard url == trashURL, valid(),
+                                          restoredTrashIds.allSatisfy({ id in
+                                              let matches = rows.filter { $0.id == id }
+                                              guard matches.count == 1, let expected = trashById[id] else { return false }
+                                              return matches[0].deletedAt == BearyClockClamp.trashItem(expected).deletedAt
+                                                  && matches[0].entrySnapshot?.voiceKey == expected.entrySnapshot?.voiceKey
+                                          }),
+                                          let primary = BearyEditorPreparedFile.prepareRestore(
+                                            source: tmp, target: url, forceSwap: true, isCurrent: valid),
+                                          primary.targetStamp == trashPrior, journal.begin(primary, current: valid)
+                                    else { return false }
+                                    var installed = false
+                                    var verified = false
+                                    defer { if !verified { primary.finishRestore(commit: false) } }
+                                    _ = BearyTombstoneStore.performIfPeopleExposureCurrent(revision) {
+                                        installed = primary.installRestore(isCurrent: valid)
+                                    }
+                                    guard installed, primary.restoreIntact, valid(),
+                                          BearyEditorPreparedFile.hashFile(url, isCurrent: valid) == primary.hash,
+                                          primary.restoreIntact, valid() else {
+                                        return false
+                                    }
+                                    verified = primary.finishRestore(commit: true)
+                                    return verified
+                                })
+                            if done { BearyDiaryAttachmentStore.refreshRestoreIndexes(journal) }
+                            return done
+                        }
+                    } == true
             }
             if !saved {
                 report.failed += 1
@@ -1832,6 +2098,78 @@ enum BearyBackup {
             }
         }
 
+        // Resolve media only after both primary and trash decisions. A payload
+        // ID alone is not a receipt. Never use the tolerant display projection.
+        guard BearyEditorPreparedFile.stamp(logURL) == .absent else { report.interrupted = true; return (report, []) }
+        let attachmentOwners = Set(byEntry.keys).subtracting(diaryCounts.keys)
+        if !attachmentOwners.isEmpty {
+            let trashCounts = Dictionary(grouping: payload.trash, by: { $0.id })
+            let publication = BearyPeoplePublicationFence.shared.current()
+            let sequence = BearyTrashSyncStore.currentWriteSequence()
+            let deletionRevision = BearyTombstoneStore.currentPeopleExposureRevision()
+            var retryJournal: BearyRestoreJournal?
+            func mediaCurrent() -> Bool {
+                shouldContinue() && BearyLocalClearDurableState.acceptsLocalMutation(draftTicket)
+                    && publication != nil && BearyPeoplePublicationFence.shared.restorePublication(retryJournal) == publication
+                    && BearyTrashSyncStore.currentWriteSequence() == sequence
+                    && BearyTombstoneStore.currentPeopleExposureRevision() == deletionRevision
+            }
+            let primary = BearyEntrySyncStore.strictBackupVoiceOwners(
+                accountId: accountId, matching: attachmentOwners)
+            let tombstones = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId)
+            let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId)
+            let liveRows = Dictionary(grouping: primary ?? [], by: { $0.id ?? "" })
+            let deletedRows = Dictionary(grouping: trash ?? [], by: { $0.id })
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            func matches<T: Encodable>(_ actual: T, _ expected: T) -> Bool {
+                guard let data = try? encoder.encode(actual) else { return false }
+                return data == (try? encoder.encode(expected))
+            }
+            var winners = Set<String>()
+            for id in attachmentOwners where primary != nil && trash != nil && tombstones != nil {
+                if liveRows[id] == nil, trashCounts[id]?.count == 1, tombstones?[id] != .purge,
+                          tombstones?[id] != .restore,
+                          let expected = (restoredTrashIds.contains(id) ? trashById[id] : trashRetry[id]),
+                          let rows = deletedRows[id], rows.count == 1,
+                          matches(rows[0], BearyClockClamp.trashItem(expected)) {
+                    winners.insert(id)
+                }
+            }
+            for (id, refs) in byEntry where winners.contains(id) {
+                guard BearyEditorPreparedFile.stamp(logURL) == .absent else { report.interrupted = true; return (report, []) }
+                if trashPlans[id] != nil {
+                    guard mediaCurrent(), restoredTrashIds.contains(id) else {
+                        report.missingMedia += refs.count
+                        continue
+                    }
+                    installedIds.formUnion(refs.map { $0.item.id })
+                    report.attachments += refs.count
+                    continue
+                }
+                let retry = transaction(.retry, [id])
+                retryJournal = retry
+                guard mediaCurrent(), let plans = prepareAttachments(refs, current: mediaCurrent),
+                      BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId, {
+                          BearyLocalClearDurableState.withLocalMutation(draftTicket) {
+                              BearyDiaryAttachmentStore.restoreAttachment(plans,
+                                  entryId: id, accountId: accountId, isCurrent: mediaCurrent,
+                                  journal: retry, commit: mediaCurrent)
+                          } == true
+                      }) else { report.missingMedia += refs.count; continue }
+                installedIds.formUnion(refs.map { $0.item.id })
+                report.attachments += refs.count
+            }
+            report.missingMedia += payload.attachments.filter {
+                !winners.contains($0.entryId) && restoredTrashIds.contains($0.entryId)
+            }.count
+        }
+        guard BearyEditorPreparedFile.stamp(logURL) == .absent else { report.interrupted = true; return (report, []) }
+        // The wire record has no original owner/clear receipt. A successful
+        // diary write does not authorize deleting independently edited files.
+        // Never route imported history through the live deletion clock.
+        report.deferredAttachmentDeletes = payload.deferredAttachmentDeletes(installed: installedIds)
+
         // 转录 sidecar（R3 15-02）：只给本次实际写入的篇／
         // 回收站篇／胜出且已落盘草稿配对落，不拿包内 id 集
         // 合冒充（本机更新篇被保留时其 sidecar 不被旧包盖）。
@@ -1839,15 +2177,24 @@ enum BearyBackup {
         // 幂等键不回滚）；解码失败只跳过该条计 missingMedia，
         // 不中断其余恢复、不覆盖本机记录。
         if let sidecars = payload.transcriptSidecars, shouldContinue() {
-            var writtenKeys = restoredEntryIds.union(restoredTrashIds)
+            let writtenKeys = restoredEntryIds.union(restoredTrashIds)
+            var voiceTargets: [String: Set<String>] = [:]
             if draftsSaved {
                 for draftId in winningDraftIds {
-                    if let voiceId = draftsById[draftId]?.voice?.voiceId {
-                        writtenKeys.insert(voiceId)
+                    if let voiceId = draftsById[draftId]?.voice?.voiceId,
+                       let original = payload.drafts.first(where: { $0.draftId == draftId })?.voice?.voiceId {
+                        voiceTargets[original, default: []].insert(voiceId)
                     }
                 }
             }
-            for ref in sidecars where writtenKeys.contains(ref.key) {
+            for ref in sidecars {
+                var targets = voiceTargets[ref.key] ?? []
+                if writtenKeys.contains(ref.key) { targets.insert(ref.key) }
+                guard !targets.isEmpty else { continue }
+                guard targets.count == 1, let key = targets.first, admitted() else {
+                    report.missingMedia += 1
+                    continue
+                }
                 guard let source = package.filesOnDisk[ref.path],
                       let data = try? Data(contentsOf: source),
                       let record = try? JSONDecoder().decode(
@@ -1858,14 +2205,14 @@ enum BearyBackup {
                 // 本机空占位（无文本无分段）不挡包内有效记录，
                 // 哪怕它的 updatedAt 更新（镜像播种／建行时刻）。
                 if let local = BearyTranscriptStore.load(
-                        forKey: ref.key, accountId: accountId),
+                        forKey: key, accountId: accountId),
                    local.updatedAt >= record.updatedAt,
                    (local.transcriptText ?? "").isEmpty == false
                        || local.segmentTexts.contains(where: { $0 != nil }) {
                     continue
                 }
                 if !BearyTranscriptStore.saveRestored(
-                        record, forKey: ref.key, accountId: accountId) {
+                        record, forKey: key, accountId: accountId) {
                     report.missingMedia += 1
                 }
             }
@@ -1973,6 +2320,8 @@ enum BearyBackup {
 
     /// Backup cannot use a cached, normalized, partially salvaged or unowned draft list.
     private struct DraftRestoreSource {
+        let global: URL
+        let v2: URL
         let url: URL
         let stamp: BearyEditorPreparedFile.Stamp
         let version: UInt64
@@ -2012,8 +2361,6 @@ enum BearyBackup {
             }
             guard BearyDraftStore.currentCommittedVersion() == version,
                   BearyEditorPreparedFile.stamp(url) == stamp,
-                  let global = BearyDraftStore.legacyGlobalFileURL(),
-                  let v2 = BearyDraftStore.legacyV2FileURL(),
                   BearyEditorPreparedFile.stamp(global) == .absent,
                   BearyEditorPreparedFile.stamp(v2) == .absent,
                   UserDefaults.standard.object(forKey: BearyDraftStore.v1Key) == nil else { return false }
@@ -2031,7 +2378,9 @@ enum BearyBackup {
         static func read(accountId: Int) throws -> DraftRestoreSource {
             BearyDraftStore.writeLock.lock()
             defer { BearyDraftStore.writeLock.unlock() }
-            guard let url = BearyDraftStore.fileURL(for: accountId, createDirectory: false),
+            guard let global = BearyDraftStore.legacyGlobalFileURL(),
+                  let v2 = BearyDraftStore.legacyV2FileURL(),
+                  let url = BearyDraftStore.fileURL(for: accountId, createDirectory: false),
                   let stamp = BearyEditorPreparedFile.stamp(url) else { throw ReadError.unreadable }
             let drafts: [BearyDraft]
             let digest: String?
@@ -2052,7 +2401,7 @@ enum BearyBackup {
                 guard draft.draftId.nonBlank != nil, rows[draft.draftId] == nil else { throw ReadError.invalidData }
                 rows[draft.draftId] = draft
             }
-            let source = Self(url: url, stamp: stamp, version: BearyDraftStore.currentCommittedVersion(),
+            let source = Self(global: global, v2: v2, url: url, stamp: stamp, version: BearyDraftStore.currentCommittedVersion(),
                               rows: rows, digest: digest)
             guard source.isCurrent() else { throw ReadError.ambiguousSource }
             return source
@@ -2063,14 +2412,16 @@ enum BearyBackup {
         _ package: RestorePackage,
         payload: Payload,
         winningDraftIds: Set<String>,
-        draftsById: [String: BearyDraft],
+        draftsById: inout [String: BearyDraft],
         accountId: Int,
+        installed: inout [BearyEditorPreparedFile],
+        matchesManifest: (String, BearyEditorPreparedFile) -> Bool,
+        isCurrent: () -> Bool, sourceCurrent: () -> Bool,
         report: inout RestoreReport
-    ) {
+    ) -> Bool {
         // 只落胜出草稿引用的文件，避免旧包文件盖掉本地新草稿。
-        var wanted = Set<String>()
-        for draftId in winningDraftIds {
-            guard let draft = draftsById[draftId] else { continue }
+        func references(_ draft: BearyDraft) -> Set<String> {
+            var wanted = Set<String>()
             for image in draft.images {
                 if let name = image.localFile { wanted.insert("draft-image/" + name) }
                 if let name = image.liveVideoFile { wanted.insert("draft-image/" + name) }
@@ -2084,25 +2435,42 @@ enum BearyBackup {
             if let voice = draft.voice {
                 wanted.insert("draft-voice/" + voice.voiceId + "." + voice.fileExtension)
             }
+            return wanted
         }
+        var wanted = Set<String>()
+        for (id, draft) in draftsById where winningDraftIds.contains(id) {
+            wanted.formUnion(references(draft))
+        }
+        // Never overwrite a shared draft namespace. Preserve paired Live Photo
+        // and poster stems. Only the winning metadata points at these new files.
+        var stems: [String: String] = [:]
+        var names: [String: String] = [:]
         for ref in payload.draftFiles where wanted.contains(ref.kind + "/" + ref.name) {
-            guard let source = package.filesOnDisk[ref.path] else {
+            let key = ref.kind + "/" + ref.name
+            guard let source = package.filesOnDisk[ref.path], names[key] == nil,
+                  let stem = ref.name.split(whereSeparator: { $0 == "." || $0 == "_" }).first,
+                  UUID(uuidString: String(stem)) != nil, ref.name.hasPrefix(String(stem)), !ref.name.contains("/"), !ref.name.contains("\\") else {
                 report.missingMedia += 1
-                continue
+                return false
             }
+            let group = ref.kind + "/" + String(stem)
+            let fresh = stems[group] ?? UUID().uuidString
+            stems[group] = fresh
+            let name = fresh + String(ref.name.dropFirst(stem.count))
+            names[key] = name
             let dest: URL?
             switch ref.kind {
             case "draft-image":
-                dest = BearyDraftImageStore.fileURL(for: ref.name, accountId: accountId)
+                dest = BearyDraftImageStore.fileURL(for: name, accountId: accountId)
             case "draft-attachment":
                 dest = BearyDiaryAttachmentStore.draftDirectory(forAccount: accountId)
                     .flatMap { dir in
-                        BearyDiaryAttachmentStore.isAllowedStoredName(ref.name, in: dir)
-                            ? dir.appendingPathComponent(ref.name) : nil
+                        BearyDiaryAttachmentStore.isAllowedStoredName(name, in: dir)
+                            ? dir.appendingPathComponent(name) : nil
                     }
             case "draft-voice":
-                let stem = (ref.name as NSString).deletingPathExtension
-                let ext = (ref.name as NSString).pathExtension.lowercased()
+                let stem = (name as NSString).deletingPathExtension
+                let ext = (name as NSString).pathExtension.lowercased()
                 dest = BearyVoiceStore.supportedExtensions.contains(ext)
                     ? BearyVoiceStore.fileURL(
                         forVoiceId: stem, fileExtension: ext, accountId: accountId)
@@ -2110,22 +2478,55 @@ enum BearyBackup {
             default:
                 dest = nil
             }
-            guard let dest = dest else {
+            guard let dest, let file = BearyEditorPreparedFile.prepareRestore(
+                source: source, target: dest, isCurrent: isCurrent),
+                  matchesManifest(ref.path, file), file.targetStamp == .absent,
+                  ref.kind != "draft-attachment" || winningDraftIds.allSatisfy({ id in
+                      (draftsById[id]?.attachments ?? []).allSatisfy {
+                          $0.storedName != ref.name || $0.contentHash == nil || $0.contentHash == file.hash
+                      }
+                  }),
+                  sourceCurrent(), file.isUnchanged() else {
                 report.missingMedia += 1
-                continue
+                return false
             }
-            do {
-                try FileManager.default.createDirectory(
-                    at: dest.deletingLastPathComponent(),
-                    withIntermediateDirectories: true)
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.copyItem(at: source, to: dest)
-            } catch {
-                report.missingMedia += 1
-            }
+            installed.append(file)
         }
+        let missing = wanted.subtracting(names.keys)
+        guard missing.isEmpty else {
+            report.missingMedia += missing.count
+            return false
+        }
+        func image(_ name: String?) -> String? {
+            name.flatMap { names["draft-image/" + $0] ?? $0 }
+        }
+        for id in winningDraftIds {
+            guard var draft = draftsById[id] else { return false }
+            for i in draft.images.indices {
+                draft.images[i].localFile = image(draft.images[i].localFile)
+                draft.images[i].originalFile = image(draft.images[i].originalFile)
+                draft.images[i].liveVideoFile = image(draft.images[i].liveVideoFile)
+            }
+            if var video = draft.video {
+                video.localFile = image(video.localFile)
+                video.posterFile = image(video.posterFile)
+                draft.video = video
+            }
+            if var items = draft.attachments {
+                for i in items.indices {
+                    let old = items[i].storedName
+                    items[i].storedName = names["draft-attachment/" + old] ?? old
+                }
+                draft.attachments = items
+            }
+            if var voice = draft.voice,
+               let name = names["draft-voice/" + voice.voiceId + "." + voice.fileExtension] {
+                voice.voiceId = (name as NSString).deletingPathExtension
+                draft.voice = voice
+            }
+            draftsById[id] = draft
+        }
+        return true
     }
 }
 

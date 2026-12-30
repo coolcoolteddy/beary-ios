@@ -3399,6 +3399,24 @@ final class BearyPeopleTombstoneAndFeatureProofTests: XCTestCase {
 }
 
 final class BearyPeopleModuleVisibilityTests: XCTestCase {
+    func testPeoplePublicationRejectsPendingForeignAndExpiredRestoreTokens() {
+        let intent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gate = BearyRestoreAdmission(url: intent)
+        let token = UUID()
+        XCTAssertTrue(gate.permitsPublication(nil))
+        XCTAssertFalse(gate.permitsPublication(token))
+        XCTAssertTrue(gate.enter(token))
+        XCTAssertFalse(gate.permitsPublication(nil))
+        XCTAssertFalse(gate.permitsPublication(UUID()))
+        XCTAssertTrue(gate.permitsPublication(token))
+        gate.leave(token)
+        XCTAssertFalse(gate.permitsPublication(token))
+        XCTAssertTrue(gate.permitsPublication(nil))
+        let pending = BearyRestoreAdmission(url: nil)
+        XCTAssertFalse(pending.permitsPublication(nil))
+        XCTAssertFalse(pending.permitsPublication(token))
+    }
+
     func testEmptyPeopleModuleHidesAndNonEmptyStaysVisible() throws {
         let appDir = URL(fileURLWithPath: #file)
             .deletingLastPathComponent()
@@ -3516,7 +3534,11 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertTrue(ownerGate.contains("!BearyLocalClearDurableState.hasUnresolved&&BearyLocalClearDurableState.acceptsLocalMutation(clear)"))
         XCTAssertTrue(authority.contains("varisCurrent:Bool{ownerIsCurrent&&rows?.current()==true}"))
         let rows = try compact("BearyEntrySyncStore")
-        XCTAssertTrue(rows.contains("BearyTrashSyncStore.currentWriteSequence()==trash&&BearyTombstoneStore.currentPeopleExposureRevision()==tombstones&&BearyPeoplePublicationFence.shared.current()==(installed??publication)"))
+        let rowProof = try section(rows, "structRowSnapshot{", "staticfuncmatchesCommentSource(")
+        XCTAssertTrue(rowProof.contains("funccurrent(atinstalled:Int?=nil,journal:BearyRestoreJournal?=nil)->Bool{BearyTrashSyncStore.currentWriteSequence()==trash&&BearyTombstoneStore.currentPeopleExposureRevision()==tombstones&&BearyPeoplePublicationFence.shared.restorePublication(journal)==(installed??publication)}"))
+        XCTAssertTrue(rows.contains("funcrestorePublication(_journal:BearyRestoreJournal?)->Int?{lock.withLock{guardBearyPaths.restoreAdmission.permitsPublication(journal?.publicationToken),writers==0else{returnnil}returngeneration}}"))
+        let colors = try compact("BearyColors")
+        XCTAssertTrue(colors.contains("funcpermitsPublication(_token:UUID?)->Bool{lock.withLock{!pending&&active==token}}"))
         XCTAssertTrue(profileSource.contains("funchandleLocalDataDidClear(){clearStatsForSourceChange()modulesGeneration+=1modulesCorpus=[]"))
         let snapshot = try compact("BearyProfileViewControllerSnapshot")
         XCTAssertTrue(snapshot.contains("funchandleProfileUserChanged(){guardisViewLoadedelse{return}clearStatsForSourceChange()"))
@@ -5183,6 +5205,55 @@ final class BearyAdditionalFestivalDateTests: XCTestCase {
 }
 
 final class BearyBatchSelectionTests: XCTestCase {
+    func testInterruptedPaperTurnAndReverse() {
+        for reduce in [false, true] {
+            for voice in [false, true] {
+                var pile = BearyPaperOrder()
+                pile.publish(["a", "b", "c"], ["a", "b", "c"])
+                let allowed = BearyPaperOrder.allowsTurn(motion: true, reduceMotion: reduce, voiceOver: voice)
+                XCTAssertEqual(allowed, !reduce && !voice)
+                XCTAssertFalse(pile.finishTurn(from: "a", to: "b", ended: false, allowed: true, progress: 1, velocity: 999))
+                XCTAssertFalse(pile.finishTurn(from: "a", to: "c", ended: true, allowed: true, progress: 1, velocity: 999))
+                XCTAssertEqual(pile.finishTurn(from: "a", to: "b", ended: true, allowed: allowed, progress: 0.8, velocity: 0), allowed)
+                XCTAssertEqual(pile.focus, allowed ? "b" : "a")
+                if !allowed {
+                    XCTAssertTrue(pile.finishTurn(from: "a", to: "b", ended: true, allowed: true, progress: 0.2, velocity: 600))
+                }
+                XCTAssertTrue(pile.finishTurn(from: "b", to: "a", ended: true, allowed: true, progress: 0.6, velocity: 0))
+                XCTAssertEqual(pile.focus, "a")
+            }
+        }
+        XCTAssertFalse(BearyPaperOrder.allowsTurn(motion: false, reduceMotion: false, voiceOver: false))
+    }
+
+    func testPaperOrderAndReturnAcrossPages() {
+        for count in [3, 8, 32] {
+            let original = (0...count).map { String($0) }
+            let source = [original[0]] + original
+            var selection = BearyBatchSelection()
+            var pile = BearyPaperOrder()
+            for id in original.dropLast().reversed() {
+                selection.insert(id)
+                pile.publish(source, selection.ids)
+                XCTAssertEqual(pile.focus, id)
+            }
+            XCTAssertEqual(pile.slots.compactMap { $0 }.map { source[$0] }, selection.ids + [String(count)])
+            pile.focus = "1"
+            pile.folded = true
+            selection.insert(String(count))
+            pile.publish(source, selection.ids)
+            XCTAssertEqual(pile.focus, "1")
+            XCTAssertEqual(pile.slots.compactMap { $0 }.count, 1)
+            pile.folded = false
+            selection.remove("1")
+            pile.publish(source, selection.ids)
+            XCTAssertNotEqual(pile.focus, "1")
+            XCTAssertEqual(source[pile.slots.compactMap { $0 }.last!], "1")
+            pile.publish(source, [])
+            XCTAssertEqual(pile.slots.compactMap { $0 }, Array(source.indices))
+        }
+    }
+
     func testSameCountReplacementAndDuplicates() {
         var selection = BearyBatchSelection()
         selection.toggleAll(["a", "b", "a", ""])

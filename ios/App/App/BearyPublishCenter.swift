@@ -1,26 +1,6 @@
 import UIKit
 
 
-/// 信号量桥结果盒（14 L2）：超时后迟到回调写 captured var
-/// 是数据竞态且字节成孤儿。盒内锁＋finished 旗，超时先
-/// 封盒再取消任务，迟到回调直接丢弃。
-private final class BearySemaphoreBox<T> {
-    private let lock = NSLock()
-    private var value: T?
-    private var finished = false
-    func complete(_ newValue: T?) {
-        lock.lock()
-        if !finished { value = newValue; finished = true }
-        lock.unlock()
-    }
-    func sealAndTake() -> T? {
-        lock.lock()
-        finished = true
-        let taken = value
-        lock.unlock()
-        return taken
-    }
-}
 /// 第一次点按时拍下的不可变完整发布快照（quote-freeze）：正文、
 /// 天气、气温、引用、可见性、标题、位置、clientReq 全在点按瞬间
 /// 定格；发布在途期间用户改什么都不再进提交载荷，
@@ -92,7 +72,9 @@ struct PublishSnapshot {
     /// 同口径（见 succeed 的 voice 补丁）。须是 var，同 attachments。
     var voice: BearyDraftVoiceItem? = nil
     var bookId: String? = nil
-    /// Original editor clear generation, used only for song sidecar cleanup.
+    let bookOwner = BearyBookmarkStore.currentOwner()
+    let bookAdmission = BearyDiaryBookStore.editorAdmission()
+    /// Original editor clear generation for book and song sidecars.
     var songClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
@@ -961,7 +943,6 @@ final class BearyPublishCenter {
                           receipt.permitsSidecarRetry(accountId: accountId, clientReq: snapshot.clientReq,
                             draftFingerprint: runningJob.draftFingerprint, current: entries.first, resolvedId: entryId,
                             trashed: false, purged: false),
-                          BearyDiaryBookStore.permitsPublicationRetry(accountId: accountId, entryId: entryId, bookId: snapshot.bookId),
                           BearyDiaryAttachmentStore.permitsPublicationRetry(snapshot.attachments, entryId: entryId, accountId: accountId),
                           BearyVoiceStore.permitsPublicationRetry(voice: snapshot.voice, entryId: entryId, accountId: accountId)
                     else { return false }
@@ -969,7 +950,16 @@ final class BearyPublishCenter {
                 let success = BearyCommitCompletion.run(primary: { true }, sidecars: [
                     {
                         guard let bookId = snapshot.bookId else { return true }
-                        return BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookId)
+                        return BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket) {
+                            BearyDiaryBookStore.completePublicationBook(
+                                accountId: accountId, entryId: entryId, bookId: bookId,
+                                admission: snapshot.bookAdmission
+                            ) {
+                                snapshot.bookOwner.accountId == accountId &&
+                                    snapshot.bookOwner == BearyBookmarkStore.currentOwner() &&
+                                    BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket)
+                            }
+                        } ?? false
                     },
                     {
                         BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: accountId).isEmpty

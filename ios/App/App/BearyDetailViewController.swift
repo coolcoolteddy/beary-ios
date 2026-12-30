@@ -959,6 +959,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 附件区当前列（renderAttachments 从 sidecar 读回的单源事实；预览数据源同读这里）。
     let stampBoard = StampBoard()
     var detailAttachments: [BearyDiaryAttachment] = []
+    var attachmentReadRevision: UUID?
 
     /// 回复条实测高（未布局时按版式值算：上下各 8＋输入框单行高）。
     var commentReplyBarHeight: CGFloat {

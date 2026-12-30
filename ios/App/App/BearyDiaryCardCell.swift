@@ -33,6 +33,16 @@ import Photos
 // MARK: - 日记卡片 cell（首页 F1–F13 ＋个人主页列表行合并体）
 
 class BearyDiaryCardCell: UITableViewCell {
+    private var listPaper: UIView?
+
+    func showListPaper(for entry: Entry) {
+        guard entry.isContentVisible else { listPaper?.isHidden = true; return }
+        let sheet = listPaper ?? BearyPaperFace.install(in: contentView, id: entry.id)
+        listPaper = sheet
+        sheet.isHidden = false
+        BearyPaperFace.style(sheet, id: entry.id)
+    }
+
 
     let cardMode: BearyDiaryCardMode
 
@@ -890,6 +900,7 @@ class BearyDiaryCardCell: UITableViewCell {
     override func prepareForReuse() {
         BearyBatchOperations.invalidateRowPresentation(self)
         super.prepareForReuse()
+        listPaper?.isHidden = true
         resetImageStripPinch()
         imageCarousel.deactivate(scrollView: imagesScrollView)
         // iCity 举报退场动画只动 contentView（alpha/transform），复用时复位，防残留到下一行。
