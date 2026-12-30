@@ -252,18 +252,18 @@ private enum StampVision {
             addGestureRecognizer(g)
         }
         let actions: [(String,CGFloat,CGFloat,CGFloat,CGFloat)] = [
-            ("left",-0.05,0,1,0),("right",0.05,0,1,0),("up",0,-0.05,1,0),("down",0,0.05,1,0),
-            ("larger",0,0,1.12,0),("smaller",0,0,0.89,0),("rotate",0,0,1,0.2),
-            ("front",0,0,1,0),("delete",0,0,1,0),("undo",0,0,1,0)]
+            ("stamp.left",-0.05,0,1,0),("stamp.right",0.05,0,1,0),("stamp.up",0,-0.05,1,0),("stamp.down",0,0.05,1,0),
+            ("stamp.larger",0,0,1.12,0),("stamp.smaller",0,0,0.89,0),("stamp.rotate",0,0,1,0.2),
+            ("stamp.front",0,0,1,0),("stamp.delete",0,0,1,0),("stamp.undo",0,0,1,0)]
         accessibilityCustomActions = actions.map { key, dx, dy, factor, rotation in
-            UIAccessibilityCustomAction(name: NSLocalizedString("stamp."+key, comment: "")) { [weak self] _ in
+            UIAccessibilityCustomAction(name: NSLocalizedString(key, comment: "")) { [weak self] _ in
                 guard let self, let board = self.board, board.active == nil else { return false }
-                if key == "undo" { board.editor?.textView.undoManager?.undo(); return true }
+                if key == "stamp.undo" { board.editor?.textView.undoManager?.undo(); return true }
                 self.pose.x += dx
                 self.pose.y += dy
                 self.pose.width *= factor
                 self.pose.angle += rotation
-                board.commit(self, remove: key == "delete")
+                board.commit(self, remove: key == "stamp.delete")
                 return true
             }
         }

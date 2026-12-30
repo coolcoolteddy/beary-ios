@@ -2439,8 +2439,13 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let bytes = Data("synthetic".utf8)
-        let media = dir.appendingPathComponent("fixture.pdf")
+        let media = dir.appendingPathComponent(UUID().uuidString + ".pdf")
         try bytes.write(to: media)
+        let attachment = BearyDiaryAttachment(id: UUID().uuidString, fileName: "fixture.pdf",
+            storedName: media.lastPathComponent, size: bytes.count, mimeType: "application/pdf")
+        BearyDiaryAttachmentStore.saveEntryAttachments([attachment], entryId: item.id, accountId: account)
+        let listed = try XCTUnwrap(BearyDiaryAttachmentStore.completeExportAttachments(entryId: item.id, accountId: account))
+        XCTAssertEqual(listed.map(\.storedName), [media.lastPathComponent])
         try fm.createDirectory(at: day.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("[42]".utf8).write(to: day)
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
@@ -2449,7 +2454,14 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearyTrashSyncStore.registerTerminalPurge(accountId: account, expected: item, authorized: { true }))
         XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
         XCTAssertEqual(try Data(contentsOf: media), bytes)
+        // Even a repaired day cannot authorize removal of unlisted bytes.
+        let orphan = dir.appendingPathComponent("unlisted.pdf")
+        try bytes.write(to: orphan)
         try Data("[]".utf8).write(to: day)
+        XCTAssertFalse(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
+        XCTAssertEqual(try Data(contentsOf: orphan), bytes)
+        XCTAssertEqual(try Data(contentsOf: media), bytes)
+        try fm.removeItem(at: orphan)
         XCTAssertTrue(BearyTombstonePropagation.resumeTerminalPurges(accountId: account, admission: .fixture(account, check: { true })))
         XCTAssertFalse(fm.fileExists(atPath: media.path))
     }
@@ -2695,7 +2707,17 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: url), mine)
             XCTAssertEqual(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.first?.id, id)
         }
+        // A refresh cannot rebind the preceding mismatched snapshot.
         item.entrySnapshot = purgeEntry(id)
+        let trashURL = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: account))
+        let prior = try Data(contentsOf: trashURL)
+        XCTAssertFalse(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
+        XCTAssertEqual(try Data(contentsOf: trashURL), prior)
+        XCTAssertEqual(apply(), [])
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+        // Start the valid case with fresh synthetic trash, keeping the live day.
+        BearyTrashSyncStore.purgeAccount(accountId: account)
+        XCTAssertEqual(try Data(contentsOf: url), mine)
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
         XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { false }))
         XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
