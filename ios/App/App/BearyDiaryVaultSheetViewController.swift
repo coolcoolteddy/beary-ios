@@ -3,30 +3,6 @@ import Network
 import UIKit
 
 
-/// 信号量桥结果盒（14 L2）：超时后迟到回调写 captured var
-/// 是数据竞态且字节成孤儿。盒内锁＋finished 旗，超时先
-/// 封盒再取消任务，迟到回调直接丢弃。
-private final class BearySemaphoreBox<T> {
-    private let lock = NSLock()
-    private var value: T?
-    private var finished = false
-    @discardableResult
-    func complete(_ newValue: T?) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !finished else { return false }
-        value = newValue
-        finished = true
-        return true
-    }
-    func sealAndTake() -> T? {
-        lock.lock()
-        finished = true
-        let taken = value
-        lock.unlock()
-        return taken
-    }
-}
 // ===== 暗格页（2026-12-09 暗格；2026-12-13 Li 定入口挪位＋精简）=====
 // 卡片／详情页 ⋯ 菜单「移入暗格／移出暗格」开的一页，选项行按当前
 // 状态给：未进暗格首屏直接给同步范围两行（移入暗格并同步／移入暗格
@@ -1167,14 +1143,18 @@ enum BearyDeviceOnlyMediaBackfill {
             recordFailure(entryId: entryId, accountId: accountId)
             return
         }
-        var outcome: BearyDeviceOnlyConverter.Outcome?
+        let outcomeBox = BearySemaphoreBox<BearyDeviceOnlyConverter.Outcome>()
         let convertSem = DispatchSemaphore(value: 0)
         BearyDeviceOnlyConverter.convert(entry: stored) { result in
-            if case .success(let value) = result { outcome = value }
+            if case .success(let value) = result {
+                outcomeBox.complete(value)
+            } else {
+                outcomeBox.complete(nil)
+            }
             convertSem.signal()
         }
         _ = convertSem.wait(timeout: .now() + 300)
-        guard let outcome else {
+        guard let outcome = outcomeBox.sealAndTake() else {
             recordFailure(entryId: entryId, accountId: accountId)
             return
         }
@@ -1382,15 +1362,17 @@ enum BearyHistoricalMediaMigration {
             let attemptKey = "\(accountId)|\(entryId)"
             guard attempted.insert(attemptKey).inserted else { continue }
             attempts += 1
-            var mapping: [String: String] = [:]
+            let mappingBox = BearySemaphoreBox<[String: String]>()
             let sem = DispatchSemaphore(value: 0)
             BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false, historical: historical) { result in
-                if case .success(let value) = result { mapping = value.replacements }
+                if case .success(let value) = result { mappingBox.complete(value.replacements) }
+                else { mappingBox.complete(nil) }
                 sem.signal()
             }
             // Do not inspect a late callback's result on timeout.
-            guard sem.wait(timeout: .now() + 300) == .success, !mapping.isEmpty else { continue }
-            let replacements = mapping
+            let waited = sem.wait(timeout: .now() + 300)
+            let mapping = mappingBox.sealAndTake()
+            guard waited == .success, let replacements = mapping, !replacements.isEmpty else { continue }
             // Hash large files off the diary writer. Never publish a failed conversion.
             guard authorized(), source.current(), Set(replacements.values).allSatisfy({ hash in
                 guard let url = BearyCloudKitSync.editorLocalMediaURL(forKey: hash, clearTicket: ticket) else { return false }
