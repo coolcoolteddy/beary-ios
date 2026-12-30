@@ -246,10 +246,35 @@ final class BearyLANRoutingTests: XCTestCase {
         statusStore.clear(accountId: kickAccountId, peerDeviceId: "server-peer")
     }
 
+    private func installGuestSession() -> () -> Void {
+        let session = SessionManager.shared
+        let user = session.currentUser
+        let prior = session.hasPriorSession
+        let cached = session.hasCachedSession
+        let resolved = session.identityResolved
+        let handoff = session.handoffConfirmedAccountId
+        session.currentUser = nil
+        session.hasPriorSession = false
+        session.hasCachedSession = false
+        session.handoffConfirmedAccountId = nil
+        session.identityResolved = true
+        XCTAssertTrue(session.isConfirmedLocalGuest)
+        XCTAssertEqual(session.handoffLocalOwner(), BearyGuestLANIdentity.accountId)
+        return {
+            session.identityResolved = resolved
+            session.handoffConfirmedAccountId = handoff
+            session.hasCachedSession = cached
+            session.hasPriorSession = prior
+            session.currentUser = user
+        }
+    }
+
     /// 游客轮次（accountId -1、无 currentUser）的组合态发布广播必须发得
     /// 出来，局域网页靠它刷新上次同步时间；守卫后的主线程快照仍不被
     /// 游客轮次改动（旧广播口径不变）。
     func testGuestSyncStatePublishBroadcastsBeforeCurrentUserGuard() {
+        let restoreSession = installGuestSession()
+        defer { restoreSession() }
         let sync = BearyEntrySync.shared
         // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
         // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
@@ -289,6 +314,8 @@ final class BearyLANRoutingTests: XCTestCase {
     /// 完成广播必须发得出来，时间线靠它自动刷新；守卫后的主线程快照
     /// 仍不被游客轮次改动（旧广播口径不变）。
     func testGuestSyncDidCompleteBroadcastsOnLeavingSyncing() {
+        let restoreSession = installGuestSession()
+        defer { restoreSession() }
         let sync = BearyEntrySync.shared
         // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
         // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
