@@ -429,7 +429,7 @@ extension BearyLANSync {
     }
 
     private func commitAttachments(
-        ticket: @escaping BearyLANMessage.Submission,
+        ticket: BearyLANMessage.Submission,
         local: [BearyAttachmentSyncRecord], dicts: [[String: Any]], peer: BearyLANConnection?,
         completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void
     ) {
@@ -493,7 +493,7 @@ extension BearyLANSync {
     }
 
     /// 逐份推附件字节：媒体会话分块读文件，大附件不进内存。
-    private func pushAttachmentBytes(ticket: @escaping BearyLANMessage.Submission,
+    private func pushAttachmentBytes(ticket: BearyLANMessage.Submission,
         records: [BearyAttachmentSyncRecord], index: Int, boundPeer: BearyLANConnection,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -551,7 +551,7 @@ extension BearyLANSync {
     /// 逐份拉附件字节：请对端走媒体会话推回，单份失败先
     /// 继续拉其余份；commit 后复算缺字节，仍缺整腿报失败
     /// （09 主要5），不记本启动已同步。
-    private func pullAttachmentBytes(ticket: @escaping BearyLANMessage.Submission,
+    private func pullAttachmentBytes(ticket: BearyLANMessage.Submission,
         hashes: [String], index: Int, peer: BearyLANConnection?, completion: @escaping () -> Void
     ) {
         guard index < hashes.count else {
@@ -883,7 +883,7 @@ extension BearyLANSync {
     /// commit 阶段：字节已补齐，正式交换全集＋头像内联字节；
     /// 对端回带的头像字节先验哈希落盘，再把记录集交腿合并。
     private func commitProfileAssets(
-        ticket: @escaping BearyLANMessage.Submission,
+        ticket: BearyLANMessage.Submission,
         local: BearyProfileAssetsSet, dict: [String: Any],
         completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void
     ) {
@@ -922,7 +922,7 @@ extension BearyLANSync {
     /// （init 带 profileAssetHash，对端 complete 验总哈希后落
     /// 小资产持久目录）。串行推，任一份失败整腿失败、下轮重试
     /// （记录尚未 commit，不会留下指向空气的记录）。
-    private func pushProfileAssetBytes(ticket: @escaping BearyLANMessage.Submission,
+    private func pushProfileAssetBytes(ticket: BearyLANMessage.Submission,
         hashes: [String], index: Int,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -972,7 +972,7 @@ extension BearyLANSync {
 
     /// 逐份拉对端表情／评论图字节：单份 fetch、验哈希落持久目录；
     /// 单份失败静默继续（记录照常 commit、显示占位，下轮再补）。
-    private func pullProfileAssetBytes(ticket: @escaping BearyLANMessage.Submission,
+    private func pullProfileAssetBytes(ticket: BearyLANMessage.Submission,
         hashes: [String], index: Int, completion: @escaping () -> Void
     ) {
         guard index < hashes.count else {

@@ -1412,6 +1412,55 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(list?.bookmarks, records)
     }
 
+    func testBusyTableDefersOriginalBookmarkFrameExactlyOnce() throws {
+        try exerciseBusyFrame(retire: false, cancel: false)
+    }
+
+    func testRetirementDuringBusyTableCannotRecaptureFrame() throws {
+        try exerciseBusyFrame(retire: true, cancel: false)
+    }
+
+    func testClosedConnectionCannotResumeBusyFrame() throws {
+        try exerciseBusyFrame(retire: false, cancel: true)
+    }
+
+    private func exerciseBusyFrame(retire: Bool, cancel: Bool) throws {
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        let connection = try XCTUnwrap(harness.client.liveConnection())
+        var request = BearyLANMessage(id: UUID().uuidString, kind: BearyLANMessage.Kind.request,
+                                      op: BearyLANSync.opSyncBookmarks, payload: ["bookmarks": [[String: Any]]()])
+        request.submission = harness.client.exportSubmission(on: connection, rows: true)
+        let delivered = expectation(description: "only unchanged authority reaches peer")
+        delivered.isInverted = retire || cancel
+        delivered.assertForOverFulfill = true
+        harness.serverPeer.onDependentExchange = { delivered.fulfill() }
+        let done = expectation(description: "exact request settled")
+        done.assertForOverFulfill = true
+        let rev = BearyTombstoneStore.currentPeopleExposureRevision()
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            XCTAssertTrue(BearyTombstoneStore.performIfPeopleExposureCurrent(rev) {
+                held.signal()
+                XCTAssertEqual(release.wait(timeout: .now() + 3), .success)
+            })
+        }
+        guard held.wait(timeout: .now() + 2) == .success else { XCTFail("table not held"); return }
+        connection.request(request) { result in
+            switch result {
+            case .success: XCTAssertFalse(retire || cancel)
+            case .failure: XCTAssertTrue(retire || cancel)
+            }
+            done.fulfill()
+        }
+        if retire { BearyPeoplePublicationFence.shared.retirePreparedRow() }
+        if cancel { connection.close() }
+        release.signal()
+        wait(for: [done], timeout: 5)
+        wait(for: [delivered], timeout: 0.5)
+    }
+
     func testLoopbackSyncBookmarksRoundTrip() throws {
         let harness = makeLoopbackHarness(serverEntries: [])
         defer { harness.teardown() }
@@ -2214,7 +2263,7 @@ final class BearyLANPartAckTests: XCTestCase {
             failures += 1
         })
         let header = BearyLANMediaPartHeader(uploadId: "fixture", partNumber: 1, offset: 0, length: 1, sha256: "fixture")
-        connection.sendMediaPart(header: header, bytes: Data([1]), admission: { _ in false }) { sent in
+        connection.sendMediaPart(header: header, bytes: Data([1]), admission: .init(attempt: { _, _ in false })) { sent in
             XCTAssertFalse(sent)
             attempt.reject()
         }

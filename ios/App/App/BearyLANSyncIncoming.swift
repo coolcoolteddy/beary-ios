@@ -13,15 +13,19 @@ extension BearyLANSync {
     // Capture BEFORE deriving a response or encoding a request. No disk work,
     // JSON, peer lookup or callback inside the shared writer locks.
     func exportSubmission(on connection: BearyLANConnection, rows: Bool, profile: Bool = false) -> BearyLANMessage.Submission {
+        let retirement = BearyEntrySyncStore.RowSnapshot.exportRetirement
         let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
         let revision = profile ? BearyProfileAssetsStore.cardRevision() : nil
         let source = rows ? BearyEntrySyncStore.RowSnapshot.capture() : nil
-        return { [weak self, weak connection] send in
-            guard let self, let connection, self.isLifecycleActive,
-                  self.liveConnection() === connection, peer.isCurrentLANPeer() else { return false }
-            if profile, revision == nil || revision != BearyProfileAssetsStore.cardRevision() { return false }
-            guard rows else { send(); return true }
-            return source?.submitExport(send) == true
+        return BearyLANMessage.Submission { [weak self, weak connection] send, busy in
+            guard let self, let connection else { return false }
+            return self.transportLifetime.performIfActive {
+                guard self.isLifecycleActive, self.liveConnection() === connection,
+                      peer.isCurrentLANPeer() else { return false }
+                if profile, revision == nil || revision != BearyProfileAssetsStore.cardRevision() { return false }
+                guard rows else { send(); return true }
+                return source?.submitExport(send, retirement: retirement, onBusy: busy) == true
+            } ?? false
         }
     }
 

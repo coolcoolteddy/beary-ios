@@ -161,7 +161,6 @@ extension BearySettingsViewController {
         hapticsToggle?.setOn(true, animated: false)
         refreshPersonalizeRowDetails()
         refreshGeneralRowDetails()
-        refreshSettingsSearchRecent()
         let current = UIApplication.shared.alternateIconName
         // Preserve the existing default/seasonal equivalence; a custom icon
         // requires an actual system receipt before the full restore succeeds.
