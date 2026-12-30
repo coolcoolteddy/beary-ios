@@ -694,6 +694,47 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
+    var isAvatarOnly: Bool {
+        guard comments.isEmpty, avatar.updatedAt > 0 else { return false }
+        guard let hash = avatar.hash else { return true }
+        return hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    func resolvingAvatar(_ companion: BearyAvatarSyncRecord?) -> Self {
+        guard let companion else { return self }
+        return Self(avatar: .merge(avatar, companion), comments: comments)
+    }
+
+    func avatarChange(over remote: Self) -> Self? {
+        guard avatar != remote.avatar, BearyAvatarSyncRecord.merge(avatar, remote.avatar) == avatar else { return nil }
+        let value = Self(avatar: avatar, comments: [])
+        return value.isAvatarOnly ? value : nil
+    }
+
+    func acceptsAvatarReceipt(_ saved: BearyAvatarSyncRecord, proof: BearyEntrySync.DiaryAdmission,
+                              lifetimeCurrent: Bool) -> Bool {
+        lifetimeCurrent && proof.current && isAvatarOnly && BearyAvatarSyncRecord.merge(avatar, saved) == saved
+    }
+
+    // Legacy clients replace one JSON field. An unresolved remote row cannot
+    // be omitted (destructive) or echoed (unproven), so defer that replacement.
+    func legacyExchange(remote: Self, proof: BearyEntrySync.DiaryAdmission?)
+        -> (outgoing: Self?, deferred: Set<String>) {
+        var deferred = Set<String>()
+        func admitted(_ row: BearyCommentSyncRecord) -> Bool {
+            if proof?.permits(.comment, row.entryId) == true { return true }
+            if proof?.excluded.contains(row.entryId) != true && !Entry.sampleEntryIds.contains(row.entryId) {
+                deferred.insert(row.entryId)
+            }
+            return false
+        }
+        let inbound = Self(avatar: remote.avatar, comments: remote.comments.filter(admitted))
+        let unresolvedRemote = !deferred.isEmpty
+        let local = Self(avatar: avatar, comments: comments.filter(admitted))
+        guard !unresolvedRemote, proof?.current == true else { return (nil, deferred) }
+        return (Self.merge(local: local, remote: inbound), deferred)
+    }
+
     static let empty = BearyProfileAssetsSet(avatar: .empty, comments: [])
 
     init(avatar: BearyAvatarSyncRecord, comments: [BearyCommentSyncRecord]) {
@@ -1859,16 +1900,17 @@ enum BearyProfileAssetsStore {
         return true
     }
 
-    /// 外发同步集：本地全集滤掉只留本机篇的评论（仿收藏
-    /// syncRecords 的 deviceOnly 过滤——只留本机篇不产生同步
-    /// 内容，其评论不出本机，本地仍可写可读）。本地找不到的篇
-    /// （尚未同步到本机／已删）照发，对端存下、详情打开即显；
-    /// 读盘损坏（loadEntries 回 nil）fail-closed：本轮评论一条
-    /// 不发（头像照走），不拿猜测的过滤结果外泄。示例篇
+    /// 外发同步集：本地全集滤掉只留本机篇的评论（排除集走
+    /// BearyEntrySync.syncExcludedEntryIds 共享口径：活篇＋
+    /// 回收站＋purge 集——只留本机篇进回收站后评论同样不出
+    /// 本机，本地仍可写可读）。本地找不到的篇（尚未同步到
+    /// 本机）照发，对端存下、详情打开即显；排除集算不出
+    /// fail-closed：本轮评论一条不发（头像照走），不拿猜测
+    /// 的过滤结果外泄。示例篇
     /// 评论恒不发。暗格篇评论照常同步（暗格日记本身默认随
     /// iCloud／LAN／WebDAV 同步，收藏记录同口径；只留本机是
     /// 独立开关，打开才滤）。调用方须在同步／后台队列
-    /// （loadEntries 同步读盘）。
+    /// （排除集同步读盘）。
     static func syncSet(accountId: Int) -> BearyProfileAssetsSet {
         // 本地集损坏且无 last-good 可恢复时本轮只发空集：评论
         // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
@@ -1876,14 +1918,11 @@ enum BearyProfileAssetsStore {
         guard var result = setStrict(accountId: accountId) else { return .empty }
         result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
-        let ids = Set(result.comments.map { $0.entryId })
-        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else {
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else {
             result.comments = []
             return result
         }
-        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
-        guard !deviceOnlyIds.isEmpty else { return result }
-        result.comments.removeAll { deviceOnlyIds.contains($0.entryId) }
+        result.comments.removeAll { !proof.permits(.comment, $0.entryId) }
         return result
     }
 
