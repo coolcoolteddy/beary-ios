@@ -16,7 +16,7 @@ extension BearySettingsViewController {
 
     @objc func editLocalProfile() {
         guard SessionManager.shared.isConfirmedLocalGuest else { return }
-        onEditProfile?()
+        identityHeader.beginEditingProfile()
     }
 
 
@@ -71,5 +71,302 @@ extension BearySettingsViewController {
             },
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil),
         ])
+    }
+}
+
+extension BearySettingsViewController: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+        identityHeader.requestBack()
+    }
+}
+
+final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
+    private weak var host: BearySettingsViewController?
+    private let portrait = UIImageView()
+    private let name = UITextField()
+    private let edit = UIButton(type: .custom)
+    private let back = UIButton(type: .system)
+    private let done = UIButton(type: .system)
+    private let picker = UIScrollView()
+    private var choices = [UIButton]()
+    private var originalName = ""
+    private var initialAsset: String?
+    private var selectedAsset: String?
+    private var valid: (() -> Bool)?
+    private var commit: ((String, Data?) -> Bool)?
+    private var revision = 0
+    private var editing: Bool { valid != nil }
+    private var draft: String { (name.text ?? "").trimmed }
+    private var changed: Bool { originalName != draft || initialAsset != selectedAsset }
+    private let assets = BearyWinkfoldAvatars.groups.flatMap { group in
+        group.slugs.map { BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: $0) }
+    }
+
+    func install(in controller: BearySettingsViewController) {
+        host = controller
+        translatesAutoresizingMaskIntoConstraints = false
+        portrait.contentMode = .scaleAspectFit
+        name.font = .preferredFont(forTextStyle: .title2)
+        name.adjustsFontForContentSizeCategory = true
+        name.textColor = BearyColors.ink
+        name.textAlignment = .center
+        name.placeholder = NSLocalizedString("editprofile.name_label", comment: "")
+        name.accessibilityLabel = name.placeholder
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        name.returnKeyType = .done
+        name.delegate = self
+        name.addTarget(self, action: #selector(updateDone), for: .editingChanged)
+        edit.accessibilityIdentifier = "settings.identity"
+        name.accessibilityIdentifier = "profile.localName"
+        back.accessibilityIdentifier = "settings.identity.back"
+        edit.accessibilityLabel = NSLocalizedString("editprofile.title", comment: "")
+        edit.addTarget(self, action: #selector(beginEditingProfile), for: .touchUpInside)
+        back.setImage(BearyIconImages.image(named: "icon_back", pointSize: 22), for: .normal)
+        back.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
+        back.addTarget(self, action: #selector(requestBack), for: .touchUpInside)
+        done.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
+        done.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        done.titleLabel?.adjustsFontForContentSizeCategory = true
+        done.addTarget(self, action: #selector(finish), for: .touchUpInside)
+        for item in [portrait, name, edit, back, done] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            item.tintColor = BearyColors.ink
+            addSubview(item)
+        }
+        let size = portrait.widthAnchor.constraint(equalToConstant: 84)
+        size.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            portrait.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xxl),
+            portrait.centerXAnchor.constraint(equalTo: centerXAnchor),
+            size, portrait.heightAnchor.constraint(equalTo: portrait.widthAnchor),
+            portrait.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            name.topAnchor.constraint(equalTo: portrait.bottomAnchor, constant: BearySpace.sm),
+            name.leadingAnchor.constraint(equalTo: leadingAnchor),
+            name.trailingAnchor.constraint(equalTo: trailingAnchor),
+            name.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            name.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
+            edit.topAnchor.constraint(equalTo: portrait.topAnchor),
+            edit.bottomAnchor.constraint(equalTo: name.bottomAnchor),
+            edit.leadingAnchor.constraint(equalTo: leadingAnchor),
+            edit.trailingAnchor.constraint(equalTo: trailingAnchor),
+            done.trailingAnchor.constraint(equalTo: trailingAnchor),
+            done.leadingAnchor.constraint(greaterThanOrEqualTo: portrait.trailingAnchor),
+            back.leadingAnchor.constraint(equalTo: leadingAnchor)
+        ])
+        for button in [done, back] {
+            NSLayoutConstraint.activate([
+                button.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.md),
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+                button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            ])
+        }
+        setMode(false)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshIdentity),
+            name: BearyProfileAssetsStore.changedName, object: nil)
+    }
+
+    @objc func refreshIdentity() {
+        if valid?() == true { return }
+        if editing {
+            leave()
+            return
+        }
+        let session = SessionManager.shared
+        let user = session.currentUser
+        let local = session.isConfirmedLocalGuest
+        edit.isEnabled = local || user?.id != nil
+        name.text = local ? BearyLocalDisplayName.value : user?.displayName
+        edit.accessibilityValue = name.text
+        let owner = BearyAvatarLocal.accountId
+        portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: owner))
+        if edit.isEnabled, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
+            portrait.image = UIImage(data: data) ?? portrait.image
+        } else if let id = user?.id, let url = BearyAvatarLocal.ownAvatarURL(serverPath: user?.avatar, accountId: id) {
+            portrait.bearySetImage(url: url)
+        }
+    }
+
+    @objc func beginEditingProfile() {
+        guard let host, !editing, host.presentedViewController == nil, !host.isBeingDismissed else { return }
+        let session = SessionManager.shared
+        guard session.isConfirmedLocalGuest else { host.editProfileTapped(); return }
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        let generation = session.currentSessionGeneration
+        let epoch = session.currentAuthEpoch
+        let original = BearyLocalDisplayName.value
+        let record = BearyProfileAssetsStore.set(accountId: -1).avatar
+        let current = {
+            session.isConfirmedLocalGuest && session.currentSessionGeneration == generation
+                && session.currentAuthEpoch == epoch && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+        }
+        valid = current
+        commit = { value, data in
+            guard current(), BearyLocalDisplayName.value == original else { return false }
+            if value != original && !BearyLocalDisplayName.save(value, ticket: ticket) { return false }
+            if let data, !BearyProfileAssetsStore.replaceLocalAvatar(data, expected: record, ticket: ticket, mayCommit: current) {
+                if current(), original != value, BearyLocalDisplayName.value == value {
+                    _ = BearyLocalDisplayName.save(original, ticket: ticket)
+                }
+                return false
+            }
+            return current()
+        }
+        originalName = original
+        name.text = original
+        initialAsset = record.hash == nil ? BearyWinkfoldAvatars.defaultAssetName(accountId: -1)
+            : BearyProfileAssetsStore.avatarData(accountId: -1).flatMap { BearyWinkfoldAvatars.assetName(forData: $0) }
+        selectedAsset = initialAsset
+        if choices.isEmpty { buildGrid(host) }
+        picker.setContentOffset(.zero, animated: false)
+        setMode(true)
+    }
+
+    private func buildGrid(_ controller: BearySettingsViewController) {
+        picker.translatesAutoresizingMaskIntoConstraints = false
+        picker.keyboardDismissMode = .interactive
+        controller.view.addSubview(picker)
+        let grid = UIStackView()
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.axis = .vertical
+        grid.spacing = BearySpace.md
+        picker.addSubview(grid)
+        let aboveKeyboard = picker.bottomAnchor.constraint(equalTo: controller.view.keyboardLayoutGuide.topAnchor)
+        aboveKeyboard.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            picker.topAnchor.constraint(equalTo: bottomAnchor),
+            picker.centerXAnchor.constraint(equalTo: centerXAnchor),
+            picker.widthAnchor.constraint(equalTo: widthAnchor),
+            aboveKeyboard, picker.heightAnchor.constraint(greaterThanOrEqualToConstant: 0),
+            grid.topAnchor.constraint(equalTo: picker.contentLayoutGuide.topAnchor, constant: BearySpace.md),
+            grid.bottomAnchor.constraint(equalTo: picker.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            grid.centerXAnchor.constraint(equalTo: picker.frameLayoutGuide.centerXAnchor),
+            grid.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor),
+            picker.contentLayoutGuide.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor)
+        ])
+        for start in stride(from: 0, to: assets.count, by: 5) {
+            let row = UIStackView()
+            row.distribution = .fillEqually
+            grid.addArrangedSubview(row)
+            for index in start..<min(start + 5, assets.count) {
+                let button = BearySettingsAvatarChoice(type: .custom)
+                button.accessibilityIdentifier = "settings.avatar.\(index)"
+                button.tag = index
+                button.accessibilityLabel = BearyWinkfoldAvatars.groups[0].slugs[index]
+                button.addTarget(self, action: #selector(selectPortrait(_:)), for: .touchUpInside)
+                let image = UIImageView(image: UIImage(named: assets[index]))
+                image.contentMode = .scaleAspectFit
+                image.translatesAutoresizingMaskIntoConstraints = false
+                button.addSubview(image)
+                row.addArrangedSubview(button)
+                let square = button.heightAnchor.constraint(equalTo: button.widthAnchor)
+                square.priority = .defaultHigh
+                NSLayoutConstraint.activate([
+                    square, button.heightAnchor.constraint(lessThanOrEqualToConstant: 80),
+                    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+                    image.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                    image.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                    image.widthAnchor.constraint(equalTo: button.heightAnchor, multiplier: 0.8),
+                    image.heightAnchor.constraint(equalTo: image.widthAnchor)
+                ])
+                choices.append(button)
+            }
+        }
+    }
+
+    @objc private func selectPortrait(_ sender: UIButton) {
+        guard valid?() == true else { return }
+        name.resignFirstResponder()
+        selectedAsset = assets[sender.tag]
+        portrait.image = UIImage(named: assets[sender.tag])
+        updateDone()
+    }
+
+    @objc private func updateDone() {
+        done.isEnabled = !editing || (changed && name.markedTextRange == nil)
+        for button in choices {
+            let selected = selectedAsset == assets[button.tag]
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+            button.layer.borderWidth = selected ? 1 : 0
+        }
+    }
+
+
+    private func setMode(_ active: Bool) {
+        guard let host else { return }
+        host.isModalInPresentation = active
+        done.accessibilityIdentifier = active ? "profile.localSave" : "settings.identity.done"
+        edit.isHidden = active
+        name.isUserInteractionEnabled = active
+        name.isAccessibilityElement = active
+        back.isHidden = !active
+        picker.isHidden = !active
+        host.scrollView.isHidden = active
+        updateDone()
+        host.failureStateView.accessibilityElementsHidden = active
+        host.failureStateView.isUserInteractionEnabled = !active
+        host.failureStateView.alpha = active ? 0 : 1
+        if window != nil {
+            let incoming = active ? picker : host.scrollView
+            incoming.alpha = 0
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.micro,
+                           delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                incoming.alpha = 1
+            }
+            UIAccessibility.post(notification: .layoutChanged, argument: active ? name : edit)
+        }
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    @objc func requestBack() {
+        guard editing, let host, host.presentedViewController == nil else { return }
+        name.resignFirstResponder()
+        guard changed else { leave(); return }
+        let token = revision
+        BearyConfirmSheet.show(from: host, title: NSLocalizedString("editprofile.discard_changes_title", comment: ""), message: nil, actions: [
+            .init(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
+            .init(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive) { [weak self] in
+                guard let self, self.revision == token else { return }
+                self.leave()
+            }
+        ])
+    }
+
+    @objc private func finish() {
+        guard let host, host.presentedViewController == nil, !host.isBeingDismissed else { return }
+        guard let commit else { host.closeButtonTapped(); return }
+        guard changed, name.markedTextRange == nil else { return }
+        guard draft.utf16.count <= 30 || draft == originalName else {
+            BearyToast.show(in: host.view, message: NSLocalizedString("editprofile.name_too_long", comment: ""))
+            return
+        }
+        let data = selectedAsset == initialAsset ? nil : portrait.image?.pngData()
+        guard (initialAsset == selectedAsset || data != nil), commit(draft, data) else {
+            BearyToast.show(in: host.view, message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+            return
+        }
+        leave()
+        host.onLocalProfileSaved?()
+    }
+
+    private func leave() {
+        revision += 1
+        name.resignFirstResponder()
+        valid = nil
+        commit = nil
+        setMode(false)
+        host?.refreshAccountCard()
+    }
+}
+
+
+private final class BearySettingsAvatarChoice: UIButton {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+        layer.borderColor = BearyColors.ink.resolvedColor(with: traitCollection).cgColor
     }
 }

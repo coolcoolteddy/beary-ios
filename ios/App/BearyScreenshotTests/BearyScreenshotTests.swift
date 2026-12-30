@@ -69,6 +69,39 @@ final class BearyScreenshotTests: XCTestCase {
         #endif
     }
 
+    func testSettingsAvatarDiscardSaveAndReopen() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let entry = app.buttons["settings.identity"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        entry.tap()
+        let first = app.buttons["settings.avatar.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let original = first.isSelected
+        let choice = original ? "settings.avatar.1" : "settings.avatar.0"
+        XCTAssertFalse(app.buttons["profile.localSave"].isEnabled)
+        app.buttons[choice].tap()
+        app.buttons["settings.identity.back"].tap()
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertEqual(first.isSelected, original)
+        app.buttons[choice].tap()
+        app.buttons["profile.localSave"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, language: "en", dark: true)
+        XCTAssertTrue(reopened.buttons["settings.identity"].waitForExistence(timeout: 30))
+        reopened.buttons["settings.identity"].tap()
+        XCTAssertTrue(reopened.buttons[choice].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons[choice].isSelected)
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     // MARK: - 启动与截图
 
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
@@ -230,7 +263,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     func test13Settings() {
         let app = launch(page: "settings", seeded: true)
-        waitFor(app, textContaining(app, "设置"), name: "13-settings", timeout: 60)
+        waitFor(app, app.buttons["settings.identity"], name: "13-settings", timeout: 60)
         capture(app, name: "13-settings")
     }
 
@@ -655,24 +688,21 @@ final class BearyScreenshotTests: XCTestCase {
         waitForHittable(app, entry, name: "editor-restored")
     }
 
-    func test61EditorSettingsSearchDarkAX3() {
+    func test61EditorSettingsDarkAX3() {
         let app = launch(page: "settings", seeded: true, language: "en", dark: true, ax3: true)
-        let search = app.textFields["Search Settings"]
-        waitFor(app, search, name: "editor-search", timeout: 60)
-        if !search.isHittable { app.swipeDown() }
-        waitForHittable(app, search, name: "editor-search")
-        search.tap()
-        search.typeText("indent")
-        let result = app.buttons["First-line indent"]
-        waitForHittable(app, result, name: "editor-result")
+        let result = app.buttons["Editor"]
+        waitFor(app, result, name: "editor-entry", timeout: 60)
+        XCTAssertFalse(app.textFields["Search Settings"].exists)
+        for _ in 0..<18 where !result.isHittable { app.swipeUp() }
+        waitForHittable(app, result, name: "editor-entry")
         result.tap()
-        let done = app.buttons["Done"]
-        waitForHittable(app, done, name: "editor-search-done")
+        let done = app.buttons["Done"].firstMatch
+        waitForHittable(app, done, name: "editor-done")
         let smart = app.switches["Smart calculations"]
-        waitFor(app, smart, name: "editor-search-calc")
+        waitFor(app, smart, name: "editor-calc")
         let scroll = app.scrollViews["settings.editor.scroll"]
         for _ in 0..<4 where !smart.isHittable { scroll.swipeUp() }
-        waitForHittable(app, smart, name: "editor-search-calc")
+        waitForHittable(app, smart, name: "editor-calc")
         XCTAssertTrue(done.isHittable)
         capture(app, name: "61-settings-editor-dark-ax3")
         done.tap()

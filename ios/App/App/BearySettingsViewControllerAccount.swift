@@ -10,7 +10,6 @@ extension BearySettingsViewController {
     @objc func handleUserChanged() {
         reconcileAuxOwner()
         refreshAccountCard()
-        refreshSettingsSearchAvailability()
         loadPlusDetail()
     }
 
@@ -19,6 +18,7 @@ extension BearySettingsViewController {
     }
 
     func refreshAccountCard() {
+        identityHeader.refreshIdentity()
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
             subview.removeFromSuperview()
