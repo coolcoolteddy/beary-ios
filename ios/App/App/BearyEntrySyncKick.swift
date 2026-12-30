@@ -43,6 +43,12 @@ extension BearyEntrySync {
             if let fallback { DispatchQueue.main.async { fallback.finish() } }
             return
         }
+        // Local recovery must also run offline, before network policy exits.
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(userId)
+        runTrashDiskWrite(accountId: userId) {
+            guard Self.accountMatchesCurrentUser(userId) else { return }
+            BearyTombstonePropagation.resumeTerminalPurges(accountId: userId, admission: admission)
+        }
         // 仅 WiFi：自动轮次整轮不跑（手动 force 不拦）；被拦也要
         // 广播一次，待同步靠状态广播刷同步条。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {

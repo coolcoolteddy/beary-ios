@@ -91,6 +91,7 @@ extension BearyComposerViewController {
             view.removeFromSuperview()
         }
         for (index, item) in attachmentItems.enumerated() {
+            if DiaryStamp.enabled && item.diaryStamp != nil && !stampBoard.unavailable.contains(item.id) { continue }
             let row = UIStackView()
             row.axis = .horizontal
             row.spacing = BearySpace.sm
@@ -152,7 +153,8 @@ extension BearyComposerViewController {
             attachmentRowView.addArrangedSubview(row)
         }
         contentStack.setCustomSpacing(0, after: attachmentRowView)
-        BearyMotion.setHidden(attachmentItems.isEmpty, on: attachmentRowView)
+        BearyMotion.setHidden(attachmentRowView.arrangedSubviews.isEmpty, on: attachmentRowView)
+        if DiaryStamp.enabled { stampBoard.refresh(self) }
         updateTextViewHeight()
         updatePreferredContentSize()
     }

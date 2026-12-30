@@ -87,6 +87,8 @@ extension BearyTrashViewController {
 
     private func batchPurge(items: [TrashItem], done: @escaping (Bool) -> Void) {
         let current = batchScope()
+        let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let request = BearyTombstonePropagation.CleanupAdmission.capture(account)
         verifyVaultIfNeeded(items: items) { [weak self] granted in
             guard let self = self, granted, current() else { done(false); return }
             let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.purge_confirm_format", comment: "") as NSString,
@@ -99,7 +101,7 @@ extension BearyTrashViewController {
                                          handler: { [weak self] in
                     guard let self = self else { done(false); return }
                     BearyTrashExpiryBatch.run(items: items, current: current, step: { item, completion in
-                        self.purgeTrashItem(item, completion: completion)
+                        self.purgeTrashItem(item, admission: request, completion: completion)
                     }, refresh: Self.refreshBatchReminders) { [weak self] ok in
                         guard let self = self else { done(false); return }
                         if ok {
@@ -194,24 +196,21 @@ extension BearyTrashViewController {
         }
     }
 
-    private func purgeTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
+    private func purgeTrashItem(_ item: TrashItem, admission: BearyTombstonePropagation.CleanupAdmission?, completion: @escaping (Bool) -> Void) {
         if item.id.hasPrefix("dev-fake-trash") {
             BearyDevPreviewState.trashFakeRemovedIds.insert(item.id)
             completion(true)
             return
         }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        let attachmentAccountId = BearyDraftStore.currentAccountId
         let propagate = item.isSyncable
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-            let ok = BearyTombstonePropagation.writePurge(accountId: account, item: item)
+            let ok = BearyTombstonePropagation.writePurge(accountId: account, admission: admission, item: item)
             DispatchQueue.main.async {
                 if ok {
                     // 媒体随篇清理（单篇彻底删除同口径，此前批量路漏了）。
                     BearyImageLoader.shared.evictEntryImages(
                         keys: (item.imageKeys ?? []) + (item.entrySnapshot?.images ?? []))
-                    BearyDiaryAttachmentStore.deleteEntryAttachments(
-                        entryId: item.id, accountId: attachmentAccountId)
                     BearyTombstonePropagation.notePurged(entryId: item.id, accountId: account, propagate: propagate)
                 }
                 completion(ok)
