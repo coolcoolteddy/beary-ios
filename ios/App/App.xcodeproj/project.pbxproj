@@ -520,6 +520,8 @@
 		E21B00000000000000000002 /* BearySettingsIconChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21B00000000000000000001 /* BearySettingsIconChange.swift */; };
 		E21B00000000000000000003 /* BearySettingsIconChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21B00000000000000000001 /* BearySettingsIconChange.swift */; };
 		E25B00000000000000000002 /* BearyEditorIndentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000001 /* BearyEditorIndentation.swift */; };
+		B4A41E000000000000000007 /* BreezeWeather in Resources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000006 /* BreezeWeather */; };
+		B4A41E000000000000000008 /* BreezeWeather in Resources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000006 /* BreezeWeather */; };
 		B4A41E000000000000000002 /* BearyComposerWeatherIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */; };
 		E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000001 /* BearyEditorIndentation.swift */; };
 		B4A41E000000000000000003 /* BearyComposerWeatherIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */; };
@@ -2069,6 +2071,7 @@
 		C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsPreferences.swift; sourceTree = "<group>"; };
 		E21B00000000000000000001 /* BearySettingsIconChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsIconChange.swift; sourceTree = "<group>"; };
 		E25B00000000000000000001 /* BearyEditorIndentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorIndentation.swift; sourceTree = "<group>"; };
+		B4A41E000000000000000006 /* BreezeWeather */ = {isa = PBXFileReference; lastKnownFileType = folder; path = BreezeWeather; sourceTree = "<group>"; };
 		B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerWeatherIntro.swift; sourceTree = "<group>"; };
 		E25B00000000000000000004 /* BearyEditorIndentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorIndentationTests.swift; sourceTree = "<group>"; };
 		B4A41E000000000000000004 /* BearyComposerWeatherIntroTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerWeatherIntroTests.swift; sourceTree = "<group>"; };
@@ -3528,6 +3531,7 @@
 				C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */,
 				E21B00000000000000000001 /* BearySettingsIconChange.swift */,
 				E25B00000000000000000001 /* BearyEditorIndentation.swift */,
+				B4A41E000000000000000006 /* BreezeWeather */,
 				B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */,
 				D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */,
 				F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */,
@@ -4849,6 +4853,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B4A41E000000000000000007 /* BreezeWeather in Resources */,
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				A32612280000000000000007 /* BearyIllustrations.xcassets in Resources */,
@@ -5690,6 +5695,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B4A41E000000000000000008 /* BreezeWeather in Resources */,
 				A12207050000000000000002 /* legacy-entries-2025.json in Resources */,
 				A32612280000000000000008 /* BearyIllustrations.xcassets in Resources */,
 			);
