@@ -5,10 +5,7 @@ import Foundation
 // 头像＋
 // 校验清单，打成一个 .zip 分享；导入侧认清单先逐文件校验
 // SHA-256，校验不过整包拒绝，校验过按原 id 合并恢复。
-// 口径守定版：不含暗格（篇、回收站条目、其集合记录一律不进
-// 包）；上锁篇明文进包，调用方导出前必须先过 Face ID（与
-// JSON 导出同一道门）。可选密码不在本支：清单 encryption
-// 字段预留，另支落地，旧版读到非 none 直接拒绝。
+// Ordinary backups exclude vault, locked and device-only entries even after authentication.
 // JSON／Markdown 自此是分享格式，不承担恢复职责，入口与
 // 文件内都明示不含什么。
 
@@ -73,22 +70,30 @@ enum BearyBackup {
 
     // MARK: - 导出
 
-    /// 收集并打包。调用方须已过 Face ID（包含上锁篇明文）。
+    /// Device authentication is required before starting.
     /// 完成时在主线程回调。媒体先找本机字节，找不到的旧
     /// 服务端 key 尝试下载原图／原视频，仍取不到计入
     /// missingMedia 并写进清单，不静默当完整。
     static func exportAll(
-        accountId: Int,
+        accountId: Int, scope: BearyOrdinaryExportScope,
         completion: @escaping (Result<ExportReport, Error>) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
-            Builder(accountId: accountId).run { result in
+            Builder(accountId: accountId, scope: scope).run { result in
                 DispatchQueue.main.async { completion(result) }
             }
         }
     }
 
+    #if DEBUG
+    static func syntheticArchive(scope: BearyOrdinaryExportScope, entries: [Entry],
+                                 directory: URL, photo: URL) throws -> Data {
+        try Builder.syntheticArchive(scope: scope, entries: entries, directory: directory, photo: photo)
+    }
+    #endif
+
     private final class Builder {
+        let scope: BearyOrdinaryExportScope
         let accountId: Int
         let stagingDir: URL
         let ioQueue = DispatchQueue(label: "beary.backup.io")
@@ -98,7 +103,8 @@ enum BearyBackup {
         var stagedFiles: [(name: String, source: URL)] = []
         var counter = 0
 
-        init(accountId: Int) {
+        init(accountId: Int, scope: BearyOrdinaryExportScope) {
+            self.scope = scope
             self.accountId = accountId
             stagingDir = FileManager.default.temporaryDirectory.appendingPathComponent(
                 "beary-backup-" + UUID().uuidString, isDirectory: true)
@@ -176,30 +182,21 @@ enum BearyBackup {
 
         /// 同步收集全部记录与本机文件引用（后台队列）。
         private func collectRecords() -> Bool {
-            guard let allEntries = BearyDiaryBookStore.completeExportEntries(accountId: accountId),
-                  let allTrash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
-                  let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId),
+            guard scope.accountId == accountId, let projection = scope.projection(includeTrash: true),
+                  scope.current(), let base = BearyPaths.appSupport,
+                  let inventory = BearyDraftStore.physicalExportInventory(in: base, accountId: accountId),
+                  scope.current(), let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId, requireOwnedFile: true),
                   let templates = BearyDiaryTemplateStore.completeExportState(accountId: accountId),
                   let tombstones = BearyDiaryAttachmentStore.completeExportTombstones(),
                   let assets = BearyProfileAssetsStore.completeExportSet(accountId: accountId)
             else { return false }
-            let vaultIds = BearyExportCollections.backupVaultEntryIds(entries: allEntries, trash: allTrash)
-            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
-            guard var collections = BearyExportCollections.collectExport(
-                accountId: accountId, excludingEntryIds: excludedIds, requireComplete: true)
+            let entries = projection.entries
+            let trash = projection.trash
+            let includedIds = Set(entries.compactMap(\.id) + trash.map(\.id))
+            guard scope.current(), var collections = BearyExportCollections.collectExport(
+                accountId: accountId, entryIds: includedIds, includeAllBooks: true, requireComplete: true)
             else { return false }
-            // 示例日记不进包不计数（与集合侧排示例同口径）。
-            let entries = allEntries.filter {
-                !$0.isArchived && !$0.isSample && !vaultIds.contains($0.id ?? "")
-            }
             payload.diaries = entries
-
-            let trash = allTrash
-                .filter {
-                    !$0.isVaulted && !vaultIds.contains($0.id)
-                        && !$0.isSample && $0.entrySnapshot?.isSample != true
-                        && $0.entrySnapshot?.isArchived != true
-                }
             payload.trash = trash
 
             // 集合全量收集后滤掉暗格篇的记录；日记本全量
@@ -214,10 +211,14 @@ enum BearyBackup {
             payload.collections = collections
             missingMedia += BearyExportCollections.missingMediaCount(collections)
 
-            payload.drafts = drafts.map(\.quoteReferenceOnly)
+            publishedVoiceIDs = Set(drafts.compactMap { $0.voice?.voiceId })
+            guard projectDrafts(drafts, reserved: projection.reserved, includedIds: includedIds,
+                                inventory: inventory) else { return false }
+            collectDraftFiles()
+            guard scope.current(), inventory.isCurrent() else { return false }
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
             payload.attachmentTombstones = tombstones
-                .filter { !excludedIds.contains($0.entryId) }
+                .filter { includedIds.contains($0.entryId) }
                 .map {
                     AttachmentTombstone(
                         entryId: $0.entryId,
@@ -245,12 +246,67 @@ enum BearyBackup {
                 draftIDs: Set(payload.drafts.map { $0.draftId }))
             payload.draftSongs = draftSongRecords.isEmpty ? nil : draftSongRecords
 
+            guard scope.current() else { return false }
             collectMediaKeys(entries: entries, trash: trash)
             guard collectAttachments(entries: entries, trash: trash) else { return false }
+            guard scope.current() else { return false }
             collectVoice(entries: entries, trash: trash)
-            collectDraftFiles()
+            guard scope.current() else { return false }
             collectTranscriptSidecars(entries: entries, trash: trash)
             return true
+        }
+
+        private var publishedVoiceIDs = Set<String>()
+        private var physicalInventory: BearyDraftStore.PhysicalExportInventory?
+        private var draftLease: BearyDraftMediaLeaseRegistry.Lease?
+        private var draftProofs: [String: BearyEditorPreparedFile] = [:]
+
+        private func projectDrafts(_ drafts: [BearyDraft], reserved published: Set<String>, includedIds: Set<String>,
+                                   inventory: BearyDraftStore.PhysicalExportInventory) -> Bool {
+            guard scope.current(), inventory.isCurrent() else { return false }
+            physicalInventory = inventory
+            let reserved = published.union(inventory.reserved)
+            let stem = BearyOrdinaryExportScope.stem
+            func identities(_ draft: BearyDraft) -> Set<String> {
+                var keys = [draft.draftId, draft.clientReq]
+                if let voice = draft.voice { keys.append(voice.voiceId) }
+                return Set(keys.map(stem))
+            }
+            func files(_ draft: BearyDraft) -> Set<String> {
+                var names = [draft.video?.localFile, draft.video?.posterFile]
+                for image in draft.images {
+                    names += [image.localFile, image.liveVideoFile, image.originalFile]
+                }
+                let attachments = (draft.attachments ?? []).map { "attachment/" + $0.storedName.lowercased() }
+                return Set(names.compactMap { name -> String? in
+                    guard let name else { return nil }
+                    return BearyDraftStore.PhysicalExportInventory.family(name)
+                }).union(attachments)
+            }
+            // Draft and published voice sidecars share a filename namespace.
+            guard drafts.allSatisfy({ draft in
+                guard let voice = draft.voice else { return true }
+                return !reserved.contains(stem(voice.voiceId))
+            }) else { return false }
+            let owners = Dictionary(grouping: drafts.flatMap { identities($0) }, by: { $0 })
+            let paths = Dictionary(grouping: drafts.flatMap { files($0) }, by: { $0 })
+            payload.drafts = drafts.compactMap { draft in
+                guard draft.updatedAt.isFinite, draft.updatedAt > 0,
+                      draft.draftId.nonBlank != nil, draft.clientReq.nonBlank != nil,
+                      !draft.deviceOnly, !draft.sourcePublished, draft.committedReceipt == nil,
+                      identities(draft).allSatisfy({ !reserved.contains($0) && owners[$0]?.count == 1 }),
+                      files(draft).allSatisfy({ paths[$0]?.count == 1 && !inventory.excludedFiles.contains($0) }) else { return nil }
+                var clean = draft.quoteReferenceOnly
+                if !includedIds.contains(clean.quoteId ?? "") { clean.quoteId = nil }
+                return clean
+            }
+            guard scope.current() else { return false }
+            let names = payload.drafts.flatMap { draft in
+                draft.images.flatMap { [$0.localFile, $0.liveVideoFile, $0.originalFile] }
+                    + [draft.video?.localFile, draft.video?.posterFile]
+            }
+            draftLease = BearyDraftImageStore.mediaLeases.acquire(Set(names.compactMap { $0 }))
+            return draftSnapshotCurrent()
         }
 
         private func mediaKeys(entries: [Entry], trash: [TrashItem]) -> [String] {
@@ -293,10 +349,19 @@ enum BearyBackup {
         private var pendingDownloads: [(key: String, url: URL, isVideo: Bool)] = []
         private var videoKeys = Set<String>()
 
-        private func collectMediaKeys(entries: [Entry], trash: [TrashItem]) {
+        private func collectMediaKeys(entries: [Entry], trash: [TrashItem],
+                                      lookup: (String) -> [URL] = {
+                                          BearyCloudKitSync.localMediaCandidates(forKey: $0, createDirectories: false)
+                                      }) {
             for key in mediaKeys(entries: entries, trash: trash) {
-                if let local = BearyCloudKitSync.localMediaFileURL(forKey: key),
-                   FileManager.default.fileExists(atPath: local.path) {
+                guard scope.current(), BearyOrdinaryExportScope.canonical(key) else {
+                    missingMedia += 1
+                    continue
+                }
+                let candidates = lookup(key)
+                if let local = candidates.lazy.compactMap({ url in
+                    BearyOrdinaryExportScope.verifiedCopy(url, hash: key, directory: self.stagingDir)
+                }).first {
                     let path = nextPath(prefix: "media")
                     payload.media.append(MediaRef(key: key, path: path))
                     stagedFiles.append((name: path, source: local))
@@ -324,6 +389,7 @@ enum BearyBackup {
             let mediaSlots = DispatchSemaphore(value: 4)
             for job in pendingDownloads {
                 mediaSlots.wait()
+                guard scope.current() else { mediaSlots.signal(); break }
                 group.enter()
                 if job.isVideo {
                     // The download belongs to this one UUID staging directory,
@@ -344,7 +410,8 @@ enum BearyBackup {
                                 mediaSlots.signal()
                                 group.leave()
                             }
-                            if let fileURL {
+                            if let fileURL, self.scope.current(),
+                               BearyCloudKitSync.verifyMediaFile(at: fileURL, expectedHash: job.key) {
                                 let path = self.nextPath(prefix: "media")
                                 self.payload.media.append(MediaRef(key: job.key, path: path))
                                 self.stagedFiles.append((name: path, source: fileURL))
@@ -375,7 +442,7 @@ enum BearyBackup {
                             mediaSlots.signal()
                             group.leave()
                         }
-                        if let data, !data.isEmpty {
+                        if let data, !data.isEmpty, self.scope.current(), BearyCrypto.sha256Hex(data) == job.key {
                             let path = self.nextPath(prefix: "media")
                             let dest = self.stagingDir.appendingPathComponent(
                                 path.replacingOccurrences(of: "/", with: "-"))
@@ -412,7 +479,18 @@ enum BearyBackup {
 
         /// 附件字节：活篇＋回收站篇（恢复回收站后附件还在，
         /// 取不到计 missingMedia 明说，与活篇同口径）。
-        private func collectAttachments(entries: [Entry], trash: [TrashItem]) -> Bool {
+        private func collectAttachments(
+            entries: [Entry], trash: [TrashItem],
+            lookup: (String, Int) -> [BearyDiaryAttachment]? = {
+                BearyDiaryAttachmentStore.completeExportAttachments(entryId: $0, accountId: $1)
+            },
+            shelfLookup: (String, Int) -> [BearyDiaryAttachment]? = { id, account in
+                DiaryStamp.enabled ? BearyDiaryAttachmentStore.shelfItems(id, account) : []
+            },
+            resolve: (BearyDiaryAttachment, String, Int) -> URL? = {
+                BearyDiaryAttachmentStore.entryFileURL(for: $0, entryId: $1, accountId: $2)
+            }
+        ) -> Bool {
             var entryIds: [String] = []
             var seenIds = Set<String>()
             for entry in entries {
@@ -424,32 +502,33 @@ enum BearyBackup {
                 entryIds.append(item.id)
             }
             for entryId in entryIds {
-                guard let items = BearyDiaryAttachmentStore.completeExportAttachments(
-                    entryId: entryId, accountId: accountId) else { return false }
-                if DiaryStamp.enabled {
-                    guard let members = BearyDiaryAttachmentStore.shelfItems(entryId,accountId) else { return false }
-                    for item in members {
-                        guard let source = BearyDiaryAttachmentStore.shelfURL(item,entry: entryId,account: accountId),
-                              BearyDiaryAttachmentStore.fileHash(at: source) == item.contentHash else {
-                            missingMedia += 1
-                            continue
-                        }
-                        let path = nextPath(prefix: "attachments")
-                        payload.attachments.append(AttachmentRef(entryId: entryId,item: item,path: path))
-                        stagedFiles.append((name: path,source: source))
+                guard scope.current(), let items = lookup(entryId, accountId) else { return false }
+                guard scope.current(), let members = shelfLookup(entryId, accountId) else { return false }
+                for item in members {
+                    guard scope.current() else { return false }
+                    guard let hash = item.contentHash, BearyOrdinaryExportScope.canonical(hash),
+                          let url = BearyDiaryAttachmentStore.shelfURL(item, entry: entryId, account: accountId),
+                          let frozen = BearyOrdinaryExportScope.verifiedCopy(url, hash: hash, directory: stagingDir),
+                          scope.current() else {
+                        missingMedia += 1
+                        continue
                     }
+                    let path = nextPath(prefix: "attachments")
+                    payload.attachments.append(AttachmentRef(entryId: entryId, item: item, path: path))
+                    stagedFiles.append((name: path, source: frozen))
                 }
                 for item in items {
-                    guard let source = BearyDiaryAttachmentStore.entryFileURL(
-                        for: item, entryId: entryId, accountId: accountId),
-                        FileManager.default.fileExists(atPath: source.path) else {
+                    guard let hash = item.contentHash, BearyOrdinaryExportScope.canonical(hash),
+                          let url = resolve(item, entryId, accountId),
+                          let frozen = BearyOrdinaryExportScope.verifiedCopy(url, hash: hash, directory: stagingDir),
+                          scope.current() else {
                         missingMedia += 1
                         continue
                     }
                     let path = nextPath(prefix: "attachments")
                     payload.attachments.append(
                         AttachmentRef(entryId: entryId, item: item, path: path))
-                    stagedFiles.append((name: path, source: source))
+                    stagedFiles.append((name: path, source: frozen))
                 }
             }
             return true
@@ -486,60 +565,118 @@ enum BearyBackup {
                     }
                     continue
                 }
+                guard let hash = owner.voiceKey, scope.current(),
+                      let frozen = BearyOrdinaryExportScope.verifiedCopy(source, hash: hash, directory: stagingDir)
+                else { missingMedia += 1; continue }
                 let path = nextPath(prefix: "voice")
                 payload.voice.append(VoiceRef(
                     entryId: entryId,
                     fileExtension: source.pathExtension.lowercased(),
                     path: path))
-                stagedFiles.append((name: path, source: source))
+                stagedFiles.append((name: path, source: frozen))
             }
         }
 
-        private func collectDraftFiles() {
-            var seen = Set<String>()
-            func add(kind: String, name: String?, source: URL?) {
-                guard let name = name, !name.isEmpty,
-                      seen.insert(kind + "/" + name).inserted else { return }
-                guard let source = source,
-                      FileManager.default.fileExists(atPath: source.path) else {
-                    missingMedia += 1
-                    return
-                }
-                let path = nextPath(prefix: "draft-files")
-                payload.draftFiles.append(DraftFileRef(kind: kind, name: name, path: path))
-                stagedFiles.append((name: path, source: source))
+        // Revalidate the physical namespace as well as the session. prepare
+        // calls this before opening a file and before each chunk it reads.
+        private func draftReadCurrent() -> Bool {
+            scope.current() && physicalInventory?.isCurrent() == true
+        }
+
+        private func collectDraftFiles(resolveLocal: (String, String, Int) -> URL? = { kind, name, owner in
+            if kind == "draft-voice" {
+                return BearyVoiceStore.readOnlyDirectory(forAccount: owner)?.appendingPathComponent(name)
             }
+            return BearyDraftImageStore.fileURL(for: name, accountId: owner, createDirectory: false)
+        }, resolveAttachment: (BearyDiaryAttachment, Int) -> URL? = {
+            BearyDiaryAttachmentStore.draftFileURL(for: $0, accountId: $1)
+        }) {
+            var seen = Set<String>()
             for draft in payload.drafts {
+                func add(kind: String, name: String?, hash: String?, local: Bool = false, source: @autoclosure () -> URL?) {
+                    guard let name, !name.isEmpty, seen.insert(kind + "/" + name).inserted else { return }
+                    let path = nextPath(prefix: "draft-files")
+                    let resolvedURL: URL
+                    let stamp: BearyEditorPreparedFile.Stamp
+                    if let expected = hash {
+                        // A digest authenticates the bytes, not continued permission to read them.
+                        guard draftReadCurrent(), BearyOrdinaryExportScope.canonical(expected),
+                              let resolved = source(), let observed = BearyEditorPreparedFile.stamp(resolved)
+                        else { missingMedia += 1; return }
+                        resolvedURL = resolved
+                        stamp = observed
+                    } else {
+                        // Only uniquely admitted local media can establish a new digest.
+                        guard local, draftReadCurrent(), let url = resolveLocal(kind, name, accountId),
+                              url.lastPathComponent == name,
+                              let parent = try? url.deletingLastPathComponent().resourceValues(forKeys: [.isSymbolicLinkKey]),
+                              parent.isSymbolicLink == false,
+                              let observed = BearyEditorPreparedFile.stamp(url),
+                              case .present(_, _, _, let size, let sec, let ns, let changed, let nanos) = observed,
+                              size > 0, Double(sec) + Double(ns) / 1e9 <= draft.updatedAt,
+                              Double(changed) + Double(nanos) / 1e9 <= draft.updatedAt,
+                              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                              (attrs[.referenceCount] as? NSNumber)?.intValue == 1
+                        else { missingMedia += 1; return }
+                        stamp = observed
+                        resolvedURL = url
+                    }
+                    guard draftReadCurrent(), let proof = BearyEditorPreparedFile.prepare(source: resolvedURL,
+                              target: stagingDir.appendingPathComponent(UUID().uuidString),
+                              allowReplacement: false, isCurrent: draftReadCurrent),
+                          draftReadCurrent(), proof.sourceStamp == stamp, proof.isUnchanged(),
+                          let frozen = proof.temporary else { missingMedia += 1; return }
+                    if let expected = hash {
+                        guard proof.hash == expected else { missingMedia += 1; return }
+                    }
+                    draftProofs[path] = proof
+                    payload.draftFiles.append(DraftFileRef(kind: kind, name: name, path: path))
+                    stagedFiles.append((name: path, source: frozen))
+                }
+                func valid(_ name: String?, extensions: [String]) -> Bool {
+                    guard let name, let dot = name.lastIndex(of: "."),
+                          extensions.contains(String(name[name.index(after: dot)...])) else { return false }
+                    return UUID(uuidString: String(name[..<dot])) != nil
+                }
                 for image in draft.images {
-                    add(kind: "draft-image", name: image.localFile,
-                        source: image.localFile.flatMap {
+                    add(kind: "draft-image", name: image.localFile, hash: image.serverKey,
+                        local: valid(image.localFile, extensions: ["jpg"]), source: image.localFile.flatMap {
                             BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                         })
-                    add(kind: "draft-image", name: image.liveVideoFile,
+                    add(kind: "draft-image", name: image.liveVideoFile, hash: image.liveVideoKey,
+                        local: valid(image.localFile, extensions: ["jpg"]) &&
+                            image.liveVideoFile == image.localFile.map { BearyDraftImageStore.videoFileName(for: $0) },
                         source: image.liveVideoFile.flatMap {
                             BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                         })
-                    add(kind: "draft-image", name: image.originalFile,
+                    add(kind: "draft-image", name: image.originalFile, hash: nil,
+                        local: valid(image.localFile, extensions: ["jpg"]) &&
+                            image.originalFile == image.localFile.map { BearyDraftImageStore.originalFileName(for: $0) },
                         source: image.originalFile.flatMap {
                             BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                         })
                 }
-                add(kind: "draft-image", name: draft.video?.localFile,
+                add(kind: "draft-image", name: draft.video?.localFile, hash: draft.video?.serverKey, local: valid(draft.video?.localFile, extensions: ["mov", "mp4"]),
                     source: draft.video?.localFile.flatMap {
                         BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                     })
-                add(kind: "draft-image", name: draft.video?.posterFile,
+                add(kind: "draft-image", name: draft.video?.posterFile, hash: draft.video?.posterKey,
+                    local: valid(draft.video?.localFile, extensions: ["mov", "mp4"]) &&
+                        draft.video?.posterFile == draft.video?.localFile.map { ($0 as NSString).deletingPathExtension + "_poster.jpg" },
                     source: draft.video?.posterFile.flatMap {
                         BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                     })
                 for item in draft.attachments ?? [] {
-                    add(kind: "draft-attachment", name: item.storedName,
-                        source: BearyDiaryAttachmentStore.draftFileURL(
-                            for: item, accountId: accountId))
+                    add(kind: "draft-attachment", name: item.storedName, hash: item.contentHash,
+                        source: resolveAttachment(item, accountId))
                 }
                 if let voice = draft.voice {
+                    guard UUID(uuidString: voice.voiceId) != nil,
+                          BearyVoiceStore.supportedExtensions.contains(voice.fileExtension)
+                    else { missingMedia += 1; continue }
                     add(kind: "draft-voice",
-                        name: voice.voiceId + "." + voice.fileExtension,
+                        name: voice.voiceId + "." + voice.fileExtension, hash: voice.transcriptSourceHash,
+                        local: true,
                         source: BearyVoiceStore.fileURL(
                             forVoiceId: voice.voiceId,
                             fileExtension: voice.fileExtension,
@@ -554,29 +691,57 @@ enum BearyBackup {
         /// 不计数——镜像播种可重建 done 记录，缺 sidecar 不是
         /// 媒体缺失。
         private func collectTranscriptSidecars(entries: [Entry], trash: [TrashItem]) {
-            var keys: [String] = []
-            var seen = Set<String>()
-            func add(_ key: String?) {
-                guard let key = key, !key.isEmpty,
-                      seen.insert(key).inserted else { return }
-                keys.append(key)
-            }
-            for entry in entries { add(entry.id) }
-            for item in trash { add(item.id) }
-            for draft in payload.drafts { add(draft.voice?.voiceId) }
             var refs: [TranscriptSidecarRef] = []
-            for key in keys {
-                guard let source = BearyTranscriptStore.existingSidecarURL(
-                        forKey: key, accountId: accountId) else { continue }
+            func collect(_ key: String, hash: String?, text: String?, revision: TimeInterval) {
+                guard let hash, BearyOrdinaryExportScope.canonical(hash),
+                      let text, !text.isEmpty, scope.current(),
+                      let snapshot = BearyTranscriptStore.snapshot(forKey: key, accountId: accountId),
+                      snapshot.receipt.fingerprint != nil, snapshot.record.state == .done,
+                      snapshot.record.sourceHash == hash, snapshot.record.transcriptText == text,
+                      snapshot.record.updatedAt.isFinite, snapshot.record.updatedAt > 0,
+                      revision.isFinite, snapshot.record.updatedAt <= revision,
+                      BearyTranscriptStore.receiptIsCurrent(snapshot.receipt, accountId: accountId),
+                      scope.current() else { return }
+                // Only project text already authorized by this exact row.
+                var record = BearyTranscriptRecord()
+                record.transcriptText = text
+                record.state = .done
+                record.sourceHash = hash
+                record.updatedAt = snapshot.record.updatedAt
+                let source = stagingDir.appendingPathComponent(UUID().uuidString)
+                do { try JSONEncoder().encode(record).write(to: source, options: .atomic) }
+                catch { missingMedia += 1; return }
                 let path = nextPath(prefix: "transcript")
                 refs.append(TranscriptSidecarRef(key: key, path: path))
                 stagedFiles.append((name: path, source: source))
             }
+            for row in entries + trash.compactMap(\.entrySnapshot) {
+                if let id = row.id, let revision = row.updatedAt {
+                    collect(id, hash: row.voiceKey, text: row.transcriptText, revision: Double(revision) / 1000)
+                }
+            }
+            for draft in payload.drafts {
+                if let voice = draft.voice {
+                    collect(voice.voiceId, hash: voice.transcriptSourceHash, text: voice.transcriptText,
+                            revision: draft.updatedAt)
+                }
+            }
             payload.transcriptSidecars = refs.isEmpty ? nil : refs
+        }
+
+        private func draftSnapshotCurrent() -> Bool {
+            guard scope.current() else { return false }
+            if !publishedVoiceIDs.isEmpty {
+                guard let live = BearyEntrySyncStore.strictBackupVoiceOwners(
+                    accountId: accountId, matching: publishedVoiceIDs), live.isEmpty else { return false }
+            }
+            return physicalInventory?.isCurrent() == true
+                && draftProofs.values.allSatisfy { $0.isUnchanged() } && scope.current()
         }
 
         private func finish() -> Result<ExportReport, Error> {
             // 媒体引用按 key 排序，包内容稳定可比对。
+            guard draftSnapshotCurrent() else { cleanup(); return .failure(ExportError.buildFailed) }
             payload.media.sort { $0.key < $1.key }
             // Stage the v1 metadata as bounded records, not a single Data that
             // would remain resident throughout media hashing and ZIP writing.
@@ -612,7 +777,8 @@ enum BearyBackup {
             payload = Payload()
             var records: [BearyBackupPackage.FileRecord] = [metadata.record]
             for staged in stagedFiles {
-                guard let measured = BearyBackupPackage.sha256(fileURL: staged.source) else {
+                guard let measured = BearyBackupPackage.sha256(fileURL: staged.source),
+                      draftProofs[staged.name].map({ $0.hash == measured.hex }) ?? true else {
                     cleanup()
                     return .failure(ExportError.buildFailed)
                 }
@@ -625,7 +791,7 @@ enum BearyBackup {
                 formatVersion: BearyBackupPackage.formatVersion,
                 exportedAt: ISO8601DateFormatter().string(from: Date()),
                 encryption: "none",
-                excludes: ["vault"],
+                excludes: ["vault", "locked", "device_only"],
                 missingMedia: missingMedia,
                 counts: counts,
                 files: records)
@@ -660,10 +826,247 @@ enum BearyBackup {
                 return .failure(hasDiskSpace(forBytes: requiredBytes)
                     ? ExportError.buildFailed : ExportError.diskFull)
             }
+            guard draftSnapshotCurrent() else {
+                try? FileManager.default.removeItem(at: zipURL)
+                cleanup()
+                return .failure(ExportError.buildFailed)
+            }
             cleanup()
             return .success(ExportReport(
                 zipURL: zipURL, counts: counts, missingMedia: missingMedia))
         }
+
+        #if DEBUG
+        static func syntheticArchive(scope: BearyOrdinaryExportScope, entries: [Entry],
+                                     directory: URL, photo: URL) throws -> Data {
+            let builder = Builder(accountId: scope.accountId, scope: scope)
+            try FileManager.default.createDirectory(at: builder.stagingDir, withIntermediateDirectories: false)
+            defer { builder.cleanup() }
+            builder.payload.diaries = entries
+            builder.collectMediaKeys(entries: entries, trash: [], lookup: { _ in [photo] })
+            precondition(builder.pendingDownloads.isEmpty && builder.payload.media.count == 1)
+            let bytes = Data("ordinary-attachment".utf8)
+            let hash = BearyCrypto.sha256Hex(bytes)
+            let bad = Data("hidden-swapped-bytes".utf8)
+            let draftURL = directory.appendingPathComponent("draft-good")
+            try bytes.write(to: draftURL)
+            let goodURL = directory.appendingPathComponent("attachment")
+            let badURL = directory.appendingPathComponent("corrupt")
+            try bytes.write(to: goodURL)
+            try bad.write(to: badURL)
+            func item(_ name: String, _ digest: String?) -> BearyDiaryAttachment {
+                BearyDiaryAttachment(id: name, fileName: name, storedName: name, size: bytes.count,
+                                     mimeType: nil, contentHash: digest)
+            }
+            let items = [item("ordinary-a", hash), item("ordinary-b", hash),
+                         item("hidden-swap", hash), item("hidden-legacy", nil)]
+            let collected = builder.collectAttachments(entries: entries, trash: [], lookup: { id, _ in
+                precondition(id == "visible")
+                return items
+            }, shelfLookup: { id, _ in
+                precondition(id == "visible")
+                return []
+            }, resolve: { record, _, _ in
+                record.id == "hidden-swap" ? badURL : goodURL
+            })
+            precondition(collected && builder.payload.attachments.count == 2)
+            var draft = BearyDraft(draftId: "draft", content: "ordinary", images: [], clientReq: "req",
+                                   updatedAt: 123, weather: nil, recipientId: nil, recipientName: nil,
+                                   recipientAvatar: nil, quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+                                   quoteCreatedAt: nil, quoteContent: nil, quoteImages: [],
+                                   quoteIsPublic: nil, quoteDeleted: false)
+            draft.attachments = [item("draft-good", hash), item("draft-corrupt", hash), item("draft-legacy", nil)]
+            let stem = UUID().uuidString
+            let video = UUID().uuidString
+            let voice = UUID().uuidString
+            let names = [stem + ".jpg", stem + ".mov", stem + ".orig", video + ".mp4",
+                         video + "_poster.jpg", voice + ".m4a"]
+            func local(_ kind: String, _ name: String, _ owner: Int) -> URL? {
+                precondition(owner == scope.accountId && names.contains(name))
+                return directory.appendingPathComponent(name)
+            }
+            let samples = names.map { Data(("ordinary-local-" + $0).utf8) }
+            for (name, data) in zip(names, samples) {
+                try data.write(to: directory.appendingPathComponent(name))
+            }
+            draft.images = [BearyDraftImageItem(localFile: names[0], serverKey: nil, state: .pending,
+                                                 liveVideoFile: names[1], originalFile: names[2])]
+            draft.video = BearyDraftVideoItem(localFile: names[3], posterFile: names[4])
+            draft.voice = BearyDraftVoiceItem(voiceId: voice, duration: 1)
+            draft.updatedAt = Date().timeIntervalSince1970
+            var other = draft
+            other.draftId = "other"
+            other.clientReq = "other-req"
+            other.deviceOnly = true
+            other.voice = nil
+            other.attachments = nil
+            other.video = nil
+            let history = directory.appendingPathComponent("beary_draft_v3_77.json")
+            let checkpoint = directory.appendingPathComponent("beary_edit_checkpoint_77_protected.json")
+            func scan() -> BearyDraftStore.PhysicalExportInventory? {
+                BearyDraftStore.physicalExportInventory(in: directory, accountId: scope.accountId)
+            }
+            let originalInventory = scan()!
+            try JSONEncoder().encode([other]).write(to: history)
+            precondition(!originalInventory.isCurrent())
+            let historical = scan()!
+            let denied = Builder(accountId: scope.accountId, scope: scope)
+            precondition(denied.projectDrafts([draft], reserved: [], includedIds: [], inventory: historical))
+            precondition(denied.payload.drafts.isEmpty)
+            let edit = BearyDraftStore.BearyEditCheckpoint(entryId: "protected", accountId: 77,
+                content: "hidden-edit", images: draft.images, voice: draft.voice, updatedAt: draft.updatedAt)
+            try JSONEncoder().encode(edit).write(to: checkpoint)
+            precondition(!historical.isCurrent())
+            try JSONEncoder().encode([BearyDraft]()).write(to: history, options: .atomic)
+            let editing = scan()!
+            precondition(editing.excludedFiles.contains(stem.lowercased()))
+            precondition(!denied.projectDrafts([draft], reserved: [], includedIds: [], inventory: editing))
+            try bad.write(to: checkpoint, options: .atomic)
+            precondition(scan() == nil && !editing.isCurrent())
+            try FileManager.default.removeItem(at: checkpoint)
+            var pending = draft
+            pending.attachments = nil
+            let editBytes = try JSONEncoder().encode(edit)
+            let beforeOpen = Builder(accountId: scope.accountId, scope: scope)
+            precondition(beforeOpen.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
+            try editBytes.write(to: checkpoint, options: .atomic)
+            beforeOpen.collectDraftFiles(resolveLocal: { _, _, _ in preconditionFailure() })
+            precondition(beforeOpen.draftProofs.isEmpty && beforeOpen.payload.draftFiles.isEmpty)
+            try FileManager.default.removeItem(at: checkpoint)
+
+            // After resolution the checks are pre-prepare, prepare entry,
+            // hashFile open and first chunk. Change only the inventory.
+            var resolved = false
+            var polls = 0
+            let changing = BearyOrdinaryExportScope.syntheticLease {
+                if resolved {
+                    polls += 1
+                    if polls == 4 {
+                        do { try editBytes.write(to: checkpoint, options: .atomic) }
+                        catch { preconditionFailure("Synthetic checkpoint write failed") }
+                    }
+                }
+                return true
+            }
+            let duringRead = Builder(accountId: changing.accountId, scope: changing)
+            precondition(duringRead.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
+            duringRead.collectDraftFiles(resolveLocal: { kind, name, owner in
+                precondition(!resolved)
+                resolved = true
+                return local(kind, name, owner)
+            })
+            precondition(polls >= 4 && duringRead.draftProofs.isEmpty && duringRead.payload.draftFiles.isEmpty)
+            try FileManager.default.removeItem(at: checkpoint)
+            let revisionProbe = Builder(accountId: scope.accountId, scope: scope)
+            precondition(revisionProbe.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
+            revisionProbe.collectDraftFiles(resolveLocal: local)
+            precondition(revisionProbe.draftSnapshotCurrent())
+            try JSONEncoder().encode([other]).write(to: history, options: .atomic)
+            precondition(!revisionProbe.draftSnapshotCurrent())
+            if case .success = revisionProbe.finish() { preconditionFailure() }
+            try JSONEncoder().encode([BearyDraft]()).write(to: history, options: .atomic)
+            let inventory = scan()!
+            let published = Builder(accountId: scope.accountId, scope: scope)
+            precondition(!published.projectDrafts([draft], reserved: [voice.lowercased()],
+                                                  includedIds: [], inventory: inventory))
+            // A matching digest is valid even when the file is newer than the draft.
+            // Revoke in the middle of the first attachment, before resolving the second.
+            let large = Data(repeating: 0x61, count: 2 * 1024 * 1024 + 1)
+            let largeURL = directory.appendingPathComponent("large")
+            try large.write(to: largeURL)
+            var hashed = draft
+            hashed.updatedAt = 1
+            hashed.images = []
+            hashed.voice = nil
+            hashed.video = nil
+            hashed.attachments = [item("large", BearyCrypto.sha256Hex(large)), item("draft-good", hash)]
+            let allowed = Builder(accountId: scope.accountId, scope: scope)
+            precondition(allowed.projectDrafts([hashed], reserved: [], includedIds: [], inventory: inventory))
+            allowed.collectDraftFiles(resolveAttachment: { record, _ in record.id == "large" ? largeURL : draftURL })
+            precondition(allowed.draftProofs.count == 2 && allowed.draftSnapshotCurrent())
+            var started = false
+            var reads = 0
+            let revocable = BearyOrdinaryExportScope.syntheticLease {
+                if started { reads += 1 }
+                return reads < 5
+            }
+            let cancelled = Builder(accountId: revocable.accountId, scope: revocable)
+            precondition(cancelled.projectDrafts([hashed], reserved: [], includedIds: [], inventory: inventory))
+            cancelled.collectDraftFiles(resolveAttachment: { record, _ in
+                precondition(!started && record.id == "large")
+                started = true
+                return largeURL
+            })
+            precondition(reads >= 5 && cancelled.draftProofs.isEmpty && cancelled.payload.draftFiles.isEmpty)
+            if case .success = cancelled.finish() { preconditionFailure() }
+            try bad.write(to: largeURL, options: .atomic)
+            precondition(!allowed.draftSnapshotCurrent())
+            let conflict = Builder(accountId: scope.accountId, scope: scope)
+            precondition(conflict.projectDrafts([draft, other], reserved: [], includedIds: [], inventory: inventory))
+            precondition(conflict.payload.drafts.isEmpty)
+            conflict.collectDraftFiles(resolveLocal: { _, _, _ in preconditionFailure() })
+
+            var ordinary = draft
+            ordinary.attachments = nil
+            var authorized = true
+            let lease = BearyOrdinaryExportScope.syntheticLease { authorized }
+            let probe = Builder(accountId: lease.accountId, scope: lease)
+            precondition(probe.projectDrafts([ordinary], reserved: [], includedIds: [], inventory: inventory))
+            probe.collectDraftFiles(resolveLocal: local)
+            precondition(probe.draftProofs.count == names.count && probe.draftSnapshotCurrent())
+            authorized = false
+            precondition(!probe.draftSnapshotCurrent())
+            if case .success = probe.finish() { preconditionFailure() }
+            let swapped = Builder(accountId: scope.accountId, scope: scope)
+            precondition(swapped.projectDrafts([ordinary], reserved: [], includedIds: [], inventory: inventory))
+            swapped.collectDraftFiles(resolveLocal: local)
+            precondition(swapped.draftSnapshotCurrent())
+            let original = directory.appendingPathComponent(names[2])
+            try bad.write(to: original, options: .atomic)
+            precondition(!swapped.draftSnapshotCurrent())
+            if case .success = swapped.finish() { preconditionFailure() }
+            ordinary.updatedAt = 1
+            let stale = Builder(accountId: scope.accountId, scope: scope)
+            precondition(stale.projectDrafts([ordinary], reserved: [], includedIds: [], inventory: inventory))
+            stale.collectDraftFiles(resolveLocal: local)
+            precondition(stale.payload.draftFiles.isEmpty && stale.missingMedia == names.count)
+            try samples[2].write(to: original, options: .atomic)
+            draft.updatedAt = Date().timeIntervalSince1970
+            precondition(builder.projectDrafts([draft], reserved: [], includedIds: [], inventory: inventory))
+            builder.collectDraftFiles(resolveLocal: local, resolveAttachment: { record, _ in
+                precondition(record.id != "draft-legacy")
+                return record.id == "draft-good" ? draftURL : badURL
+            })
+            precondition(Set(builder.payload.draftFiles.map { $0.name }) == Set(names + ["draft-good"]))
+            precondition(builder.draftSnapshotCurrent())
+            // A mutable source changes after admission. ZIP must use the frozen copy.
+            try bad.write(to: goodURL)
+            let comment = Data("ordinary-comment-image".utf8)
+            let commentURL = directory.appendingPathComponent("comment")
+            try comment.write(to: commentURL)
+            let commentHash = BearyCrypto.sha256Hex(comment)
+            let comments = [commentHash, hash, "legacy"].enumerated().map { index, key in
+                BearyCommentSyncRecord(uuid: "comment-\(index)", entryId: "visible", content: "note",
+                                       imageHash: key, createdAt: 1, deleted: false)
+            }
+            builder.payload.collections.comments = comments
+            builder.payload.collections.commentImageData = BearyExportCollections.verifiedCommentImages(comments) {
+                $0 == commentHash ? [badURL, commentURL] : [badURL]
+            }
+            builder.missingMedia += BearyExportCollections.missingMediaCount(builder.payload.collections)
+            let report = try builder.finish().get()
+            defer { try? FileManager.default.removeItem(at: report.zipURL) }
+            let data = try Data(contentsOf: report.zipURL)
+            precondition(report.missingMedia == 6 && report.counts.attachments == 2)
+            precondition(samples.allSatisfy { data.range(of: $0) != nil })
+            precondition(data.range(of: bytes) != nil && data.range(of: bad) == nil)
+            precondition(data.range(of: bad.base64EncodedData()) == nil)
+            precondition(data.range(of: comment.base64EncodedData()) != nil)
+            let unchanged = try Data(contentsOf: badURL)
+            precondition(unchanged == bad)
+            return data
+        }
+        #endif
 
         private static func zipFileURL() -> URL {
             let formatter = DateFormatter()

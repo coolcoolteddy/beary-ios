@@ -330,7 +330,7 @@ final class BearySettingsViewController: UIViewController {
     /// token（只读一次，之后全程用它发隔离请求）；epoch = 同一时刻的
     /// 鉴权代际；userId = 隔离 /me 回包确认后的账号 id（导出开始时
     /// currentUser 可能尚未刷新，故先以 /me 为准，之后各步再比对）。
-    typealias BearyExportPin = (userId: Int?, token: String, epoch: Int)
+    typealias BearyExportPin = (userId: Int?, token: String, epoch: Int, scope: BearyOrdinaryExportScope)
 
     /// 审计四轮 16：启动时清掉过期导出临时文件——只认 teddyhn-data- 前缀、
     /// 只清超过 24 小时的文件，不碰 tmp 里其他东西。分享收起即删仍是主路径，

@@ -50,6 +50,7 @@ extension BearyProfileViewController {
     }
 
     @objc func withdrawReviewWeek() {
+        sprout.withdraw()
         reviewDayTimer?.invalidate()
         reviewDayTimer = nil
         reviewWeekRequest &+= 1
@@ -77,19 +78,27 @@ extension BearyProfileViewController {
         let ticket = source.ticketOnly
         let now = Date()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let plant = BearySprout.project(exposure, now: now)
             let result = BearyReviewWeek(exposure: exposure, generation: generation,
                                          rows: rows, proof: proof, now: now)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.reviewWeekRequest == request else { return }
                 guard self.reviewPhotoRevision == generation, ticket.isCurrent,
-                      self.reviewExposure()?.scope == exposure.scope, let result else {
+                      self.reviewExposure()?.scope == exposure.scope else {
                     self.withdrawReviewWeek()
                     self.refreshFooter()
+                    return
+                }
+                guard let result else {
+                    self.withdrawReviewWeek()
+                    self.refreshFooter()
+                    self.sprout.apply(plant, to: self)
                     return
                 }
                 guard let end = result.days.last, !BearyReviewMidnight.changed(from: end.date, to: Date(), calendar: end.calendar)
                 else { self.refreshReviewWeek(); return }
                 self.reviewWeek = result
+                self.sprout.apply(plant, to: self)
                 self.scheduleReviewMidnight()
                 let retained = self.reviewRetainedOwner == ticket.owner ? self.reviewRetainedDate : nil
                 self.pickReviewDay(result.selection(retaining: retained), animate: false)
@@ -99,10 +108,13 @@ extension BearyProfileViewController {
 
     func scheduleReviewMidnight() {
         reviewDayTimer?.invalidate()
-        guard let day = reviewWeek?.days.last,
+        guard yearReviewPageActive, let day = reviewWeek?.days.last,
               let end = BearyReviewMidnight.next(after: day.date, in: day.calendar) else { return }
-        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
-            DispatchQueue.main.async { [weak self] in self?.checkBeijingDayRollover() }
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] fired in
+            DispatchQueue.main.async { [weak self, weak fired] in
+                guard let self, let fired, self.reviewDayTimer === fired, self.yearReviewPageActive else { return }
+                self.checkBeijingDayRollover()
+            }
         }
         reviewDayTimer = timer
         RunLoop.main.add(timer, forMode: .common)

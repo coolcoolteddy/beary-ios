@@ -801,6 +801,7 @@ final class SessionManager {
         // 去重记录、旧按账号分桶的最近搜索残留键（单桶现行
         // 键随日记留本机）。清本机日记走设置里独立的
         // 「清除本机数据」（Face ID＋二次确认），与注销是两个动作。
+        _ = SproutLocal.clear(owner: accountId)
         BearyWidgetSnapshotWriter.purgeForDeletedAccount(accountId: accountId)
         BearyLocalNotifications.shared.purgeForDeletedAccount(accountId: accountId)
         UserDefaults.standard.removeObject(forKey: "beary_transcript_consent_v1_\(accountId)")

@@ -1071,7 +1071,7 @@ enum BearyDiaryBookStore {
     /// 是真空（本机没有本地篇可并），算完整。同步读盘，后台队列调。
     /// 示例 ID 不属于用户导出内容，但完整性仍依据真实存档，不以
     /// 投影后的篇数猜测读盘成功。暗格篇由 JSON 分享最终出口排除，
-    /// 上锁篇保原有认证口径；原始存档与其他读取入口不改。
+    /// 上锁和只留本机篇也在最终出口排除；原始存档与其他读取入口不改。
     static func localExportEntries(accountId: Int) -> (entries: [Entry], complete: Bool) {
         if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
             return (all.filter { !$0.isSample }, true)
@@ -1134,11 +1134,45 @@ enum BearyDiaryBookStore {
         }
     }
 
+    static func ordinaryExportAllows(_ row: Entry) -> Bool {
+        guard let id = row.id, !id.isEmpty, id.trimmingCharacters(in: .whitespacesAndNewlines) == id, row.isContentExposable, !row.isDeviceOnly,
+              (row.updatedAt ?? row.createdAt ?? 0) > 0 else { return false }
+        // Legacy rows omit false flags. Reject inconsistent or unknown values.
+        return (row.faceLocked ?? 0) == 0 && (row.archived ?? 0) == 0
+            && (row.faceLocked != nil || row.faceLockedAt == nil)
+            && (row.archived != nil || row.archivedAt == nil)
+    }
+
+    // The caller has read the raw local primary under its original authority.
+    // A normalized complete read must describe the same identities and count.
+    static func ordinaryExportLocalProofAllows(primary: [Entry], complete: [Entry]?, isCurrent: () -> Bool) -> Bool {
+        guard isCurrent(), let complete, primary.count == complete.count else { return false }
+        let ids = primary.compactMap(\.id)
+        let completeIDs = complete.compactMap(\.id)
+        guard ids.count == primary.count, completeIDs.count == complete.count,
+              ids.allSatisfy({ !$0.isEmpty }), Set(ids).count == primary.count,
+              Set(completeIDs).count == complete.count, Set(ids) == Set(completeIDs) else { return false }
+        let completeByID = Dictionary(uniqueKeysWithValues: zip(completeIDs, complete))
+        return primary.allSatisfy { row in
+            guard let id = row.id, let confirmed = completeByID[id] else { return false }
+            return row.createdAt == confirmed.createdAt && row.updatedAt == confirmed.updatedAt
+                && row.archived == confirmed.archived && row.faceLocked == confirmed.faceLocked
+                && row.deviceOnly == confirmed.deviceOnly
+        } && isCurrent()
+    }
+
+    // A server page cannot borrow the strict local bucket's ownership proof.
+    static func ordinaryExportServerAllows(_ row: Entry, accountId: Int) -> Bool {
+        row.authorId == accountId && row.isMine != false
+            && row.faceLocked == 0 && row.archived == 0
+            && ordinaryExportAllows(row)
+    }
+
     /// JSON sharing has one final diary projection, even if a caller passes
     /// an unfiltered legacy list. The reserved IDs, not the text, identify
     /// examples; legitimate journals with identical text stay in the export.
     static func jsonShareEntries(_ entries: [Entry]) -> [Entry] {
-        entries.filter { !$0.isArchived && !$0.isSample }
+        entries.filter(ordinaryExportAllows)
     }
 
     /// 展示用本地日记：默认过滤暗格（isArchived）与上锁
