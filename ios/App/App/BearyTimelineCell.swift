@@ -2499,7 +2499,7 @@ extension BearyTimelineCell: UIScrollViewDelegate {
         guard let page else { return }
         guard press.state == .began else {
             if press.state == .ended && !UIAccessibility.isReduceMotionEnabled {
-                UIView.animate(withDuration: 0.13, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                     page.transform.ty = 0
                     page.layer.shadowOpacity = 0
                 }
@@ -2512,7 +2512,7 @@ extension BearyTimelineCell: UIScrollViewDelegate {
         }
         page.layer.shadowOffset = CGSize(width: 0, height: 3)
         page.layer.shadowRadius = 5
-        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             page.layer.shadowOpacity = 0.11
             page.transform.ty = -3
         }
