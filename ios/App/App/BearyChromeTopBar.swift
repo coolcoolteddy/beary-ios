@@ -91,46 +91,6 @@ enum BearySyncSeamTiming {
     static let pullDisarmProgress: CGFloat = 0.82
 }
 
-/// 滚动收栏进度跟踪（Li 2026-12-21 定根本修法：顶栏＋吸顶条合成
-/// 整体、位置由滚动实时驱动，不再各跑动画）。滚动位移 1:1 换算成
-/// 收起进度（60pt 行程走满 0→1），手指停哪栏停哪；松手后由容器
-/// 吸附到最近的显／藏终态。近顶进度封顶为离顶距离占比，回顶过程
-/// 栏随位置自然展开，不等到顶才整块弹回。返回新进度，nil=不变。
-struct BearyChromeScrollTracker {
-    private var lastOffset: CGFloat?
-
-    mutating func reset() {
-        lastOffset = nil
-    }
-
-    mutating func rebase(offsetY: CGFloat) {
-        lastOffset = offsetY
-    }
-
-    /// userScrolling=false（程序化跳位／布局纠正）不按位移推进，
-    /// 只认近顶封顶，免得切日／回顶动画误藏；回顶动画本身靠封顶
-    /// 逐帧展开，与滚动同速。
-    mutating func update(offsetY: CGFloat, topInset: CGFloat,
-                         userScrolling: Bool,
-                         currentProgress: CGFloat) -> CGFloat? {
-        defer { lastOffset = offsetY }
-        let distanceFromTop = offsetY + topInset
-        if distanceFromTop <= 1 { // beary-lint: allow
-            return currentProgress == 0 ? nil : 0
-        }
-        // 近顶封顶：离顶不足一个行程时，收起量不得超过离顶距离。
-        let cap = min(distanceFromTop / 60, 1)
-        if currentProgress > cap {
-            return cap
-        }
-        guard userScrolling, let last = lastOffset else { return nil }
-        let delta = offsetY - last
-        guard delta != 0 else { return nil }
-        let progress = min(max(currentProgress + delta / 60, 0), cap)
-        return progress == currentProgress ? nil : progress
-    }
-}
-
 // O-2 拆分：顶栏／横幅／登录态／点按（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {
@@ -1616,7 +1576,12 @@ extension BearyChromeViewController {
     /// 拍内写 transform／alpha，不各跑动画、不改约束（滚动逐帧零
     /// 布局）。滚动时 animated=false 逐帧直写跟手；松手吸附与
     /// 程序化显隐 animated=true，整组同时长同曲线一起走。
-    func applyChromeHideProgress(_ progress: CGFloat, animated: Bool = false) {
+    func applyChromeHideProgress(_ progress: CGFloat, animated: Bool = false,
+                                 timelineSettlement: Bool = false) {
+        if let animator = timelineChromeSettlement {
+            timelineChromeSettlement = nil
+            if animator.state == .active { animator.stopAnimation(true) }
+        }
         chromeHideProgress = min(max(progress, 0), 1)
         let apply = {
             let topProgress = self.chromeTopHideProgress
@@ -1657,6 +1622,17 @@ extension BearyChromeViewController {
             self.timelineVC?.applyStickyChromeProgress(topProgress)
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
+            if timelineSettlement {
+                let animator = UIViewPropertyAnimator(duration: BearyMotion.normal, curve: .easeInOut, animations: apply)
+                animator.isUserInteractionEnabled = true
+                animator.addCompletion { [weak self, weak animator] _ in
+                    guard let self, self.timelineChromeSettlement === animator else { return }
+                    self.timelineChromeSettlement = nil
+                }
+                timelineChromeSettlement = animator
+                animator.startAnimation()
+                return
+            }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0,
                            options: [.beginFromCurrentState, .allowUserInteraction],
                            animations: apply)
@@ -1665,13 +1641,21 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 松手吸附：进度过半收满、未过半展开，整组同拍动画；
+    /// 只接管时间线自己的吸附，避免反拖从已经写入的模型终点起步。
+    func interruptTimelineChromeSettlement(distanceFromTop: CGFloat) {
+        guard timelineChromeSettlement?.state == .active, headerVisible else { return }
+        let visible = topGlass.layer.presentation().map { CGFloat($0.opacity) } ?? topGlass.alpha
+        let cap = BearyChromeScrollTracker.cap(distance: distanceFromTop)
+        applyChromeHideProgress(min(1 - visible, cap))
+    }
+
+    /// 松手只停在全显或全藏；不足一个行程时必须全显。
     /// 已在终态不动作。减动效直设终值（apply 内处理）。
-    func settleChromeHideProgress() {
-        let target: CGFloat = chromeHideProgress < 0.5 ? 0 : 1
+    func settleChromeHideProgress(distanceFromTop: CGFloat = .infinity) {
+        let target = BearyChromeScrollTracker.settle(progress: chromeHideProgress, distance: distanceFromTop)
         barsVisible = target == 0
         guard chromeHideProgress != target else { return }
-        applyChromeHideProgress(target, animated: true)
+        applyChromeHideProgress(target, animated: true, timelineSettlement: distanceFromTop.isFinite)
     }
 
     /// 顶栏是否允许出现（只在时间线）：只翻标志并按当前进度

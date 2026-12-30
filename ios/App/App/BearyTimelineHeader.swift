@@ -508,14 +508,16 @@ extension BearyTimelineViewController {
         // 滚动收栏（2026-12-21 根本修法）：位移逐帧换算统一进度，
         // 顶栏＋吸顶条＋横幅＋底栏同拍落位；多选激活时栏给操作条
         // 让位，滚动不驱动。进度先落，吸顶再按新呈现位置算。
+        let userScrolling = scrollView.isDragging || scrollView.isDecelerating
         var stickyUpdated = false
         if batchSelect?.isActive == true {
             chromeScrollTracker.reset()
         } else if let progress = chromeScrollTracker.update(
             offsetY: scrollView.contentOffset.y,
             topInset: scrollView.adjustedContentInset.top,
-            userScrolling: scrollView.isDragging || scrollView.isDecelerating,
+            userScrolling: userScrolling,
             currentProgress: SceneDelegate.chrome?.chromeHideProgress ?? 0) {
+            if !userScrolling && progress == 0 { SceneDelegate.chrome?.barsVisible = true }
             SceneDelegate.chrome?.applyChromeHideProgress(progress)
             stickyUpdated = SceneDelegate.chrome != nil
         }
@@ -554,7 +556,8 @@ extension BearyTimelineViewController {
         seamGeometry.releasing = false
         // 松手不减速：收栏进度吸附到最近终态。
         if !decelerate, batchSelect?.isActive != true {
-            SceneDelegate.chrome?.settleChromeHideProgress()
+            SceneDelegate.chrome?.settleChromeHideProgress(
+                distanceFromTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
         }
         // 秒开批·图片预热：不减速即已停稳，直接预热下一屏。
         if !decelerate {
@@ -570,7 +573,8 @@ extension BearyTimelineViewController {
         guard scrollView === tableView else { return }
         // 减速停稳：收栏进度吸附到最近终态。
         if batchSelect?.isActive != true {
-            SceneDelegate.chrome?.settleChromeHideProgress()
+            SceneDelegate.chrome?.settleChromeHideProgress(
+                distanceFromTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
         }
         prefetchNextScreen()
         consumePendingSyncRefreshIfNeeded()
@@ -579,6 +583,12 @@ extension BearyTimelineViewController {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        if batchSelect?.isActive != true, let chrome = SceneDelegate.chrome,
+           chrome.timelineChromeSettlement?.state == .active {
+            chrome.interruptTimelineChromeSettlement(
+                distanceFromTop: scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+            chromeScrollTracker.rebase(offsetY: scrollView.contentOffset.y)
+        }
         BearyImagePrefetcher.shared.cancel()
         // 用户接管滚动：定位高亮挂起作废，不在滚走后误闪。
         pendingLocateHighlight = nil
