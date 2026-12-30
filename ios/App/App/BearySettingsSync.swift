@@ -510,8 +510,7 @@ final class BearySettingsSync {
             return true
         case "beary_app_language":
             guard let mode = BearyAppLanguage.Mode(rawValue: entry.value) else { return false }
-            BearyAppLanguage.setMode(mode)
-            return true
+            return BearyAppLanguage.setMode(mode)
         case "beary.localNotifications.dailyReminder":
             return applyNotification(entry, kind: .dailyReminder)
         case "beary.localNotifications.pastDay":
