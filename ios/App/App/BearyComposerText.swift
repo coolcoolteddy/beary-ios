@@ -228,11 +228,21 @@ extension BearyComposerViewController {
             }
         }
         updateCountLabel()
-        updatePublishState()
+        // Only share this callback's committed projection. Publishing may change
+        // editability and scheduling can retire a cleared document.
+        let revision = editorEditVersion
+        func canShareBody() -> Bool {
+            textView === self.textView && textView.isEditable && !hasMarkedText
+                && !writingToolsSessionActive && !editDocumentRetiredByClear
+                && !isPublishing && !isClosing && !isDraftExitSaving && !editOriginFrozen
+        }
+        let body = canShareBody() ? committedContent() : nil
+        updatePublishState(committedBody: body)
         scheduleDraftSave()
+        let unchanged = editorEditVersion == revision && canShareBody()
         // 正文仅表情放大：≤3 个纯表情时 2 倍字，4 个以上或有文字时恢复正常
         //（组词中不切，落字后下一轮 textViewDidChange 补上）。
-        updateBodyEmojiOnlyFont()
+        updateBodyEmojiOnlyFont(committedBody: unchanged ? body : nil)
         // S10：contentSize 高度不变时跳过高度重算（同行内敲字不触发布局）；
         // 折行、增删、旋转都会改变 contentSize 高度，变化时正常重算并更新缓存。
         // 高度计算公式与下限不动（见 updateTextViewHeight）。
@@ -416,9 +426,9 @@ extension BearyComposerViewController {
     /// 按当前正文重算“仅表情放大”态并落字体：态变了才动（不打断输入）；
     /// 已是放大态时新插的记号附件按需重建尺寸；组词中不切，落字后下一轮
     /// textViewDidChange 补上。
-    func updateBodyEmojiOnlyFont() {
+    func updateBodyEmojiOnlyFont(committedBody: String? = nil) {
         guard textView.markedTextRange == nil else { return }
-        let only = BearyText.isEmojiOnlyBodyText(committedContent()) && !Self.bodyHasNonTokenAttachment(textView.attributedText)
+        let only = BearyText.isEmojiOnlyBodyText(committedBody ?? committedContent()) && !Self.bodyHasNonTokenAttachment(textView.attributedText)
         if only != bodyEmojiOnlyEnlarged {
             bodyEmojiOnlyEnlarged = only
             applyEffectiveBodyFont()
@@ -795,6 +805,10 @@ extension BearyComposerViewController {
     }
 
     func updatePublishState() {
+        updatePublishState(committedBody: nil)
+    }
+
+    private func updatePublishState(committedBody: String?) {
         // C11：超长时发布钮保持可用（不禁用），点发布时 toast 报当前字数。
         // 媒体迁移片4：新建／编辑都不预上传，上传中只剩选图
         // 准备（读图／编码／视频压缩）未落盘的占位态。新建态
@@ -814,8 +828,8 @@ extension BearyComposerViewController {
         // 编辑态脏门（2026-11-18 Li 定）：内容与原文一致时保存钮置灰不可点，
         // 任一改动即恢复可点；新建态不受此门限制。
         let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
-        // 仅本次按钮判断共享已落字正文。新建态被短路时不取正文，冻结刷新后须重新读取。
-        lazy var body = self.committedContent()
+        // 没有传入同次输入快照时，仍按需读取已落字正文。
+        lazy var body = committedBody ?? self.committedContent()
         let editDirty = !isEditMode || isEditDirtyVsOriginal(committedBody: body)
         publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && hasPublishableContent(committedBody: body) && editDirty
         refreshPublishAppearance()
