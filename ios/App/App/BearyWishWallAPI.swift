@@ -9,10 +9,9 @@ struct BearyWish: Decodable {
     var status: String
     var createdAt: Int
     var authorName: String?
-    /// 作者账号 id（服务端一直回包；匿名作者为 0）。拉黑键兜底用，0 不是作者键。
+    /// 用于核对发布结果与旧名单本机过滤，不能用来拼拉黑目标。
     var authorId: Int?
-    /// 不透明作者键（服务端治理改动后回包）：登录作者 "u"+账号 id，
-    /// 匿名作者 "d"+设备 id 的 SHA-256 前 16 位十六进制。原始 device_id 不回包。
+    /// 可选作者键。旧部署可能缺失，实际线上版本仍需核验。
     var authorKey: String?
     var upCount: Int
     var downCount: Int
@@ -20,20 +19,28 @@ struct BearyWish: Decodable {
 
     var isDone: Bool { status == "done" }
 
-    /// 拉黑认的作者键：优先服务端 author_key；服务端未部署时登录作者用
-    /// author_id 兜底（与服务端 "u" 式同形，部署后本地旧键仍对得上）；
-    /// 匿名作者无键时为 nil（只能隐藏单条，绝不用 0 当键误伤全部匿名作者）。
-    var blockKey: String? {
-        if let authorKey, !authorKey.isEmpty { return authorKey }
-        if let authorId, authorId > 0 { return "u\(authorId)" }
-        return nil
+    /// 仅按已核对的 worker 源码识别显式键。保留原值，不从 authorId 派生请求目标。
+    var blockKey: String? { Self.opaqueKey(authorKey) }
+
+    static func opaqueKey(_ key: String?) -> String? {
+        guard let key, key.count > 1 else { return nil }
+        let suffix = key.dropFirst()
+        switch key.first {
+        case "u":
+            guard suffix.first != "0", suffix.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        case "d":
+            guard suffix.count == 16, suffix.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        default:
+            return nil
+        }
+        return key
     }
 
     /// 是不是自己发的（匿名键与本机设备 id 同式可算；服务端未回 author_key
     /// 时认不出，按他人处理，举报自己由服务端回 cannot report own 兜底）。
     var isMine: Bool {
         guard let authorKey else { return false }
-        return authorKey == BearyWishWallModeration.ownAuthorKey
+        return authorKey.lowercased() == BearyWishWallModeration.ownAuthorKey
     }
 
     var netVotes: Int { max(0, upCount).saturatingSubtract(max(0, downCount)) }
@@ -56,8 +63,7 @@ enum BearyWishWallError: Error {
     case network(Error)
     case server(Int)
     case decoding
-    /// 远程开关关停（disabled_features 含 wishwall）：perform 收口
-    /// 停发，不发请求；调用方显维护文案，不走普通失败重试口径。
+    /// 保留历史错误映射。当前请求链不读取远程开关。
     case disabled
 
     /// 超时、回包缺失或无法解码都不能证明服务器没有收到发布。
@@ -72,8 +78,7 @@ enum BearyWishWallError: Error {
         }
     }
 
-    /// perform 以 .network(.disabled) 透传时也能认出关停，
-    /// 调用点不必逐个改映射（避 #4022 请求头 hunk）。
+    /// 兼容旧的嵌套错误。
     var isDisabled: Bool {
         switch self {
         case .disabled:
@@ -87,6 +92,8 @@ enum BearyWishWallError: Error {
 }
 
 private struct BearyWishListResponse: Decodable {
+    var ok: Bool?
+    var error: String?
     var wishes: [BearyWish]?
 }
 
@@ -111,9 +118,11 @@ struct BearyWishVoteResponse: Decodable {
     var myVote: Int?
 }
 
-private struct BearyWishBlockResponse: Decodable {
-    var ok: Bool?
-    var authorKey: String?
+private struct BearyWishModerationResponse: Decodable {
+    let ok: Bool
+    let duplicate: Bool?
+    let error: String?
+    let authorKey: String?
 }
 
 private struct BearyWishErrorBody: Decodable {
@@ -121,22 +130,46 @@ private struct BearyWishErrorBody: Decodable {
     var message: String?
 }
 
-/// 许愿墙原生客户端（2026-12-08）：调已上线的三个端点，服务端零改动。
-/// 大坑——必须走匿名隔离会话：登录态发愿服务端回 403 not_plus，只有匿名分支能发愿；
-/// BearyAPI 共享请求会自动带 teddy_session cookie，登录用户一发愿就 403、列表的
-/// my_vote 也会按登录票表算（与网页版匿名票对不上）。本文件用 ephemeral 会话＋
-/// httpCookieStorage = nil＋httpShouldSetCookies = false，与 BearyAPI.swift
-/// isolatedSession（:1075-1083）同款配置，不读不写任何 cookie。
-/// 联网例外登记见 tools/check-local-first.py 登记表（为何联网／发什么／
-/// 断网降级／远程关停同源对齐）：只发匿名设备 UUID＋用户自填愿望＋
-/// 投票值，不带账号 cookie、不发日记；远程开关关停时 perform 停发。
-/// 回调在 URLSession 回调队列上调起（与 BearyAPI.request 同口径），调用方自行切主线程。
-enum BearyWishWallAPI {
+/// 这次点按绑定的目标。只在主队列读写，回包不依赖页面存活。
+final class BearyWishBlockTarget {
+    let wishId: Int
+    let key: String
+    private(set) var consistent = true
+
+    init?(_ wish: BearyWish) {
+        guard let key = wish.blockKey, !wish.isMine else { return nil }
+        self.wishId = wish.id
+        self.key = key
+    }
+
+    func checkRefresh(_ rows: [BearyWish]) {
+        // 列表缺席（含分页）既不能证明成功，也不能推翻原目标。
+        if rows.contains(where: { $0.id == wishId && $0.blockKey != key }) {
+            consistent = false
+        }
+    }
+}
+
+/// 许愿墙原生客户端。每张墙单独持有匿名会话，退出时只取消本页的请求。
+/// 不读写账号 cookie，不发送日记。请求路径与回包检查仅代表客户端预期。
+final class BearyWishWallAPI {
+    private(set) var isClosed = false
+    private let deviceID = BearyWishWallDeviceID.shared
+    var isCurrentDevice: Bool { deviceID == BearyWishWallDeviceID.shared }
+
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        anonymousSession.invalidateAndCancel()
+    }
+
+    deinit { close() }
 
     /// 隔离会话：ephemeral＋不接共享 cookie 存储＋不自动存取 cookie。
-    private static let anonymousSession: URLSession = {
+    private let anonymousSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
         config.httpShouldSetCookies = false
         // 断网降级：小 JSON 端点 15 秒超时、不断网死等网络恢复
         // （waitsForConnectivity 显式关），失败走空态／重试／回滚。
@@ -151,7 +184,7 @@ enum BearyWishWallAPI {
     /// 拉列表：GET /beary/api/wishes（含 my_vote）。device_id 走请求头
     /// X-Beary-Device-Id，不进查询串（查询串会进服务端与代理访问日志、
     /// 缓存键）；服务端同步认此头，旧 query 方式保留兼容网页版。
-    static func fetchWishes(completion: @escaping (Result<[BearyWish], BearyWishWallError>) -> Void) {
+    func fetchWishes(completion: @escaping (Result<[BearyWish], BearyWishWallError>) -> Void) {
         guard let url = URL(string: "/beary/api/wishes", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
@@ -159,7 +192,7 @@ enum BearyWishWallAPI {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
-        request.setValue(BearyWishWallDeviceID.shared, forHTTPHeaderField: "X-Beary-Device-Id")
+        request.setValue(deviceID, forHTTPHeaderField: "X-Beary-Device-Id")
         perform(request) { data, status, error in
             if let error {
                 completion(.failure(.network(error)))
@@ -174,11 +207,13 @@ enum BearyWishWallAPI {
                 return
             }
             guard status >= 200, status < 300 else {
-                completion(.failure(mapErrorBody(data, status: status)))
+                completion(.failure(Self.mapErrorBody(data, status: status)))
                 return
             }
-            guard let response = try? decoder.decode(BearyWishListResponse.self, from: data),
-                  let wishes = response.wishes else {
+            guard let response = try? Self.decoder.decode(BearyWishListResponse.self, from: data),
+                  response.ok != false, (response.error ?? "").isEmpty,
+                  let wishes = response.wishes, wishes.allSatisfy({ $0.id > 0 }),
+                  Set(wishes.map(\.id)).count == wishes.count else {
                 completion(.failure(.decoding))
                 return
             }
@@ -188,7 +223,7 @@ enum BearyWishWallAPI {
 
     /// 发愿：POST /beary/api/wishes {title, detail, device_id}（匿名分支，作者匿名，不走 Plus 门）。
     /// 成功时服务端回新建行 id（60 秒内同设备同标题去重命中时直接回既有行）。
-    static func createWish(title: String, detail: String, completion: @escaping (Result<Int, BearyWishWallError>) -> Void) {
+    func createWish(title: String, detail: String, completion: @escaping (Result<Int, BearyWishWallError>) -> Void) {
         guard let url = URL(string: "/beary/api/wishes", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
@@ -216,10 +251,10 @@ enum BearyWishWallAPI {
                 return
             }
             guard status >= 200, status < 300 else {
-                completion(.failure(mapErrorBody(data, status: status)))
+                completion(.failure(Self.mapErrorBody(data, status: status)))
                 return
             }
-            guard let response = try? decoder.decode(BearyWishCreateResponse.self, from: data),
+            guard let response = try? Self.decoder.decode(BearyWishCreateResponse.self, from: data),
                   response.confirmsCreation else {
                 completion(.failure(.decoding))
                 return
@@ -230,7 +265,7 @@ enum BearyWishWallAPI {
 
     /// 投票／改投／取消：POST /beary/api/wishes/:id/vote {vote: 1|-1|0, device_id}。
     /// 回权威计数 {ok, up, down, my_vote}，调用方以它覆盖本地乐观值。
-    static func vote(wishId: Int, vote: Int, completion: @escaping (Result<BearyWishVoteResponse, BearyWishWallError>) -> Void) {
+    func vote(wishId: Int, vote: Int, completion: @escaping (Result<BearyWishVoteResponse, BearyWishWallError>) -> Void) {
         guard let url = URL(string: "/beary/api/wishes/\(wishId)/vote", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
@@ -257,10 +292,10 @@ enum BearyWishWallAPI {
                 return
             }
             guard status >= 200, status < 300 else {
-                completion(.failure(mapErrorBody(data, status: status)))
+                completion(.failure(Self.mapErrorBody(data, status: status)))
                 return
             }
-            guard let response = try? decoder.decode(BearyWishVoteResponse.self, from: data),
+            guard let response = try? Self.decoder.decode(BearyWishVoteResponse.self, from: data),
                   response.ok == true else {
                 completion(.failure(.decoding))
                 return
@@ -269,51 +304,43 @@ enum BearyWishWallAPI {
         }
     }
 
-    /// 举报：POST /beary/api/wishes/:id/report {reason, device_id}。
-    /// reason 是英文枚举码（violation／spam／harassment／other），界面文案走 catalog，
-    /// 不把中文理由写进代码。重复举报服务端幂等回 ok。
-    static func reportWish(wishId: Int, reason: String, completion: @escaping (Result<Void, BearyWishWallError>) -> Void) {
-        postGovernance(path: "/beary/api/wishes/\(wishId)/report", body: ["reason": reason], completion: completion)
+    /// 举报与拉黑只传愿望 id、匿名设备标识和适用的理由，不自报目标。
+    /// 回执进入主队列后先按原请求的设备身份记账，再由页面决定是否更新 UI。
+    /// close 取消尚未完成的传输，不抹掉已经收到的明确成功。
+    func reportWish(wishId: Int, reason: String, completion: @escaping (Result<Void, BearyWishWallError>) -> Void) {
+        postGovernance(path: "/beary/api/wishes/\(wishId)/report", body: ["reason": reason]) { [deviceID] result in
+            DispatchQueue.main.async {
+                completion(result.flatMap { response in
+                    guard deviceID == BearyWishWallDeviceID.shared else { return .failure(.invalidDevice) }
+                    guard response.duplicate != nil, response.authorKey == nil else { return .failure(.decoding) }
+                    BearyWishWallModeration.hideWish(id: wishId)
+                    return .success(())
+                })
+            }
+        }
     }
 
-    /// 拉黑作者：POST /beary/api/wishes/:id/block {device_id}，服务端按愿望的
-    /// 作者派生被拉黑键记账（客户端不自报 blocked_key），回 author_key。
-    /// 本地过滤先行生效，本请求失败不回滚本地拉黑。
-    static func blockAuthor(wishId: Int, completion: @escaping (Result<String?, BearyWishWallError>) -> Void) {
-        guard let url = URL(string: "/beary/api/wishes/\(wishId)/block", relativeTo: BearyAPI.baseURL)?.absoluteURL else {
-            completion(.failure(.decoding))
+    func blockAuthor(_ target: BearyWishBlockTarget, completion: @escaping (Result<String, BearyWishWallError>) -> Void) {
+        postGovernance(path: "/beary/api/wishes/\(target.wishId)/block", body: [:]) { [deviceID] result in
+            DispatchQueue.main.async {
+                completion(result.flatMap { response in
+                    guard deviceID == BearyWishWallDeviceID.shared else { return .failure(.invalidDevice) }
+                    guard response.duplicate == nil, target.consistent,
+                          let key = BearyWish.opaqueKey(response.authorKey), key == target.key,
+                          key.lowercased() != BearyWishWallModeration.ownAuthorKey else { return .failure(.decoding) }
+                    BearyWishWallModeration.blockAuthor(key: key)
+                    return .success(key)
+                })
+            }
+        }
+    }
+
+    private func postGovernance(path: String, body: [String: String],
+                                completion: @escaping (Result<BearyWishModerationResponse, BearyWishWallError>) -> Void) {
+        guard isCurrentDevice, !deviceID.isEmpty, deviceID.utf8.count <= 128 else {
+            completion(.failure(.invalidDevice))
             return
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "device_id": BearyWishWallDeviceID.shared,
-        ])
-        perform(request) { data, status, error in
-            if let error {
-                completion(.failure(.network(error)))
-                return
-            }
-            guard let data else {
-                completion(.failure(.server(status)))
-                return
-            }
-            if status == 429 {
-                completion(.failure(.rateLimited))
-                return
-            }
-            guard status >= 200, status < 300 else {
-                completion(.failure(mapErrorBody(data, status: status)))
-                return
-            }
-            let response = try? decoder.decode(BearyWishBlockResponse.self, from: data)
-            completion(.success(response?.authorKey))
-        }
-    }
-
-    private static func postGovernance(path: String, body: [String: String], completion: @escaping (Result<Void, BearyWishWallError>) -> Void) {
         guard let url = URL(string: path, relativeTo: BearyAPI.baseURL)?.absoluteURL else {
             completion(.failure(.decoding))
             return
@@ -323,7 +350,7 @@ enum BearyWishWallAPI {
         request.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var payload = body
-        payload["device_id"] = BearyWishWallDeviceID.shared
+        payload["device_id"] = deviceID
         request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         perform(request) { data, status, error in
             if let error {
@@ -339,14 +366,24 @@ enum BearyWishWallAPI {
                 return
             }
             guard status >= 200, status < 300 else {
-                completion(.failure(mapErrorBody(data, status: status)))
+                completion(.failure(Self.mapErrorBody(data, status: status)))
                 return
             }
-            completion(.success(()))
+            // HTTP 成功不能替代业务确认。拒绝空包、错误页及矛盾回包。
+            guard let response = try? Self.decoder.decode(BearyWishModerationResponse.self, from: data),
+                  response.ok, (response.error ?? "").isEmpty else {
+                completion(.failure(Self.mapErrorBody(data, status: status)))
+                return
+            }
+            completion(.success(response))
         }
     }
 
-    private static func perform(_ request: URLRequest, completion: @escaping (Data?, Int, Error?) -> Void) {
+    private func perform(_ request: URLRequest, completion: @escaping (Data?, Int, Error?) -> Void) {
+        guard !isClosed, isCurrentDevice else {
+            completion(nil, 0, URLError(.cancelled))
+            return
+        }
         let task = anonymousSession.dataTask(with: request) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             completion(data, status, error)
@@ -355,7 +392,7 @@ enum BearyWishWallAPI {
     }
 
     private static func mapErrorBody(_ data: Data, status: Int) -> BearyWishWallError {
-        if let body = try? decoder.decode(BearyWishErrorBody.self, from: data) {
+        if let body = try? Self.decoder.decode(BearyWishErrorBody.self, from: data) {
             switch body.error {
             case "rate_limited":
                 return .rateLimited
@@ -377,69 +414,77 @@ enum BearyWishWallAPI {
     }
 }
 
-/// 许愿墙本地治理存储（举报隐藏＋拉黑过滤＋拉黑待同步标记，
-/// 2026-12-20 UGC 治理；待同步标记 2026-12-26 B1）。
-/// 许愿墙是匿名设备口径（不绑账号），本地存储同为设备口径：换账号不串，
-/// 重装／换设备不带走——服务端记账只认同一 device_id，确认文案按此口径写。
-/// 三份名单各封顶 500 条先进先出，防只增不减。
+/// 只提交已确认的本设备隐藏记录。旧待重试记录保留原值，不自动重发。
 enum BearyWishWallModeration {
     private static let hiddenIdsKey = "wishwall.hiddenWishIds"
     private static let blockedKeysKey = "wishwall.blockedAuthorKeys"
-    private static let pendingBlockIdsKey = "wishwall.pendingBlockWishIds"
     private static let cap = 500
 
-    /// 本机匿名作者键（与服务端同式：设备 id 的 SHA-256 前 16 位十六进制加 "d" 前缀）。
+    // 只用版本判断内存列表是否过期，过滤仍读原名单。通知不携带身份或内容。
+    static let didConfirm = Notification.Name("BearyWishWallModeration.didConfirm")
+    private static var revisions: [String: UInt64] = [:]
+    static var revision: UInt64 { revisions[ownAuthorKey] ?? 0 }
+
+    private static func didInsertConfirmation() {
+        // 两个写入点都在业务回执的主队列处理内，发通知前已落盘。
+        precondition(Thread.isMainThread)
+        revisions[ownAuthorKey, default: 0] &+= 1
+        BearyBroadcast.post(name: didConfirm)
+    }
+
+    /// 设备作用域与本地 worker 源码一致。线上版本待核。
     static var ownAuthorKey: String {
         let digest = SHA256.hash(data: Data(BearyWishWallDeviceID.shared.utf8))
         return "d" + digest.map { String(format: "%02x", $0) }.joined().prefix(16)
     }
 
-    static func isVisible(_ wish: BearyWish) -> Bool {
-        if hiddenWishIds.contains(wish.id) { return false }
-        if let key = wish.blockKey, blockedAuthorKeys.contains(key) { return false }
-        return true
+    // 三份旧名单只读。旧版可能在收到回执前就写入名单，不能由此推定成功。
+    static var unconfirmedLegacyBlockIDs: [Int] {
+        UserDefaults.standard.array(forKey: "wishwall.pendingBlockWishIds") as? [Int] ?? []
+    }
+
+    private static var reportKey: String { hiddenIdsKey + ".confirmed." + ownAuthorKey }
+    private static var blockKey: String { blockedKeysKey + ".confirmed." + ownAuthorKey }
+
+    static func visibleWishes(in rows: [BearyWish]) -> [BearyWish] {
+        // 每次 GET 只读取一次名单，不依据缺席、分页或空列表改写记录。
+        let defaults = UserDefaults.standard
+        let hidden = Set(unconfirmedLegacyBlockIDs)
+            .union(defaults.array(forKey: hiddenIdsKey) as? [Int] ?? [])
+            .union(defaults.array(forKey: reportKey) as? [Int] ?? [])
+        let legacy = Set(defaults.stringArray(forKey: blockedKeysKey) ?? [])
+        let confirmed = Set(defaults.stringArray(forKey: blockKey) ?? [])
+        let legacyIDs = Set(legacy.compactMap { key -> String? in
+            guard key.first == "u", BearyWish.opaqueKey(key) != nil else { return nil }
+            return String(key.dropFirst())
+        })
+        return rows.filter { wish in
+            if hidden.contains(wish.id) { return false }
+            if let key = wish.authorKey, !key.isEmpty {
+                // 只延续本地过滤，旧任意字符串不得作为新操作目标。
+                return !legacy.contains(key) && !confirmed.contains(key)
+            }
+            // 缺键时仅与旧名单中合法的 u 键比对，不构造新键，不记账。
+            if let id = wish.authorId, id > 0 { return !legacyIDs.contains(String(id)) }
+            return true
+        }
     }
 
     static func hideWish(id: Int) {
-        var ids = hiddenWishIds
+        let storageKey = reportKey
+        var ids = UserDefaults.standard.array(forKey: storageKey) as? [Int] ?? []
         guard !ids.contains(id) else { return }
         ids.append(id)
-        UserDefaults.standard.set(Array(ids.suffix(cap)), forKey: hiddenIdsKey)
+        UserDefaults.standard.set(Array(ids.suffix(cap)), forKey: storageKey)
+        didInsertConfirmation()
     }
 
     static func blockAuthor(key: String) {
-        var keys = blockedAuthorKeys
+        let storageKey = blockKey
+        var keys = UserDefaults.standard.stringArray(forKey: storageKey) ?? []
         guard !keys.contains(key) else { return }
         keys.append(key)
-        UserDefaults.standard.set(Array(keys.suffix(cap)), forKey: blockedKeysKey)
-    }
-
-    /// 服务端还没记账的拉黑愿望 id（B1）：发请求前先落标记、成功
-    /// 才清，App 中途被杀也留得下；下次进许愿墙逐条重试。本地过滤
-    /// 不等服务端，标记只管记账不影响已拉黑的可见性。
-    static var pendingBlockWishIds: [Int] {
-        (UserDefaults.standard.array(forKey: pendingBlockIdsKey) as? [Int]) ?? []
-    }
-
-    static func markPendingBlock(wishId: Int) {
-        var ids = pendingBlockWishIds
-        guard !ids.contains(wishId) else { return }
-        ids.append(wishId)
-        UserDefaults.standard.set(Array(ids.suffix(cap)), forKey: pendingBlockIdsKey)
-    }
-
-    static func clearPendingBlock(wishId: Int) {
-        var ids = pendingBlockWishIds
-        guard ids.contains(wishId) else { return }
-        ids.removeAll { $0 == wishId }
-        UserDefaults.standard.set(ids, forKey: pendingBlockIdsKey)
-    }
-
-    private static var hiddenWishIds: [Int] {
-        (UserDefaults.standard.array(forKey: hiddenIdsKey) as? [Int]) ?? []
-    }
-
-    private static var blockedAuthorKeys: [String] {
-        UserDefaults.standard.stringArray(forKey: blockedKeysKey) ?? []
+        UserDefaults.standard.set(Array(keys.suffix(cap)), forKey: storageKey)
+        didInsertConfirmation()
     }
 }
