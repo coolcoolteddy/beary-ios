@@ -91,46 +91,6 @@ enum BearySyncSeamTiming {
     static let pullDisarmProgress: CGFloat = 0.82
 }
 
-/// 滚动收栏进度跟踪（Li 2026-12-21 定根本修法：顶栏＋吸顶条合成
-/// 整体、位置由滚动实时驱动，不再各跑动画）。滚动位移 1:1 换算成
-/// 收起进度（60pt 行程走满 0→1），手指停哪栏停哪；松手后由容器
-/// 吸附到最近的显／藏终态。近顶进度封顶为离顶距离占比，回顶过程
-/// 栏随位置自然展开，不等到顶才整块弹回。返回新进度，nil=不变。
-struct BearyChromeScrollTracker {
-    private var lastOffset: CGFloat?
-
-    mutating func reset() {
-        lastOffset = nil
-    }
-
-    mutating func rebase(offsetY: CGFloat) {
-        lastOffset = offsetY
-    }
-
-    /// userScrolling=false（程序化跳位／布局纠正）不按位移推进，
-    /// 只认近顶封顶，免得切日／回顶动画误藏；回顶动画本身靠封顶
-    /// 逐帧展开，与滚动同速。
-    mutating func update(offsetY: CGFloat, topInset: CGFloat,
-                         userScrolling: Bool,
-                         currentProgress: CGFloat) -> CGFloat? {
-        defer { lastOffset = offsetY }
-        let distanceFromTop = offsetY + topInset
-        if distanceFromTop <= 1 { // beary-lint: allow
-            return currentProgress == 0 ? nil : 0
-        }
-        // 近顶封顶：离顶不足一个行程时，收起量不得超过离顶距离。
-        let cap = min(distanceFromTop / 60, 1)
-        if currentProgress > cap {
-            return cap
-        }
-        guard userScrolling, let last = lastOffset else { return nil }
-        let delta = offsetY - last
-        guard delta != 0 else { return nil }
-        let progress = min(max(currentProgress + delta / 60, 0), cap)
-        return progress == currentProgress ? nil : progress
-    }
-}
-
 // O-2 拆分：顶栏／横幅／登录态／点按（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {
@@ -288,37 +248,21 @@ extension BearyChromeViewController {
         let drawerMenu = makeTopIconButton(imageName: "icon_menu", officialFallback: "icon_menu", tint: gray, action: #selector(didTapDrawerMenu))
         drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")
         drawerMenuButton = drawerMenu
-        // 栏内按钮：顶栏登录 pill，玻璃范围 Token 允许（栏内），点亮橙色与功能不动。
-        let login = BearyGlassButton(type: .custom)
-        login.glassTint = BearyColors.ink
-        login.setTitle(NSLocalizedString("login.email.login", comment: ""), for: .normal)
-        // 网页登录 pill：14 semibold，走 buttonCompactFont，跟随系统字号缩放（L7/N4）。
-        login.titleLabel?.font = BearyDynamicType.buttonCompactFont()
-        login.titleLabel?.adjustsFontForContentSizeCategory = true
-        login.titleLabel?.numberOfLines = 1
-        login.titleLabel?.lineBreakMode = .byTruncatingTail
-        login.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        login.setTitleColor(BearyColors.bg, for: .normal)
-        login.backgroundColor = .clear
-        login.layer.cornerRadius = BearyCorners.single
-        login.addTarget(self, action: #selector(didTapLogin), for: .touchUpInside)
-        login.bearyAddPressFeedback()
-        login.translatesAutoresizingMaskIntoConstraints = false
-        login.sizeToFit()
-        // 高度扫查：登录 pill 与同行许愿墙／搜索图标钮（makeTopIconButton，40×40）
-        // 同处 actionsStack，旧 32 比邻钮矮 8pt、一边高一边矮；改 40 与邻钮等高
-        //（个人页头行编辑 pill／齿轮钮同为 40 的同款口径）；字号／圆角／宽度不动。
-        // 宽下限降 defaultHigh：窄屏／大字号时胶囊可收窄、文字截断，不挤 logo 与搜索钮。
-        let loginMinWidth = login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30)
-        loginMinWidth.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            login.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            loginMinWidth,
+        drawerMenu.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("search.placeholder.diary_or_user", comment: "")) { [weak self] _ in
+                self?.didTapSearch()
+                return true
+            }
+        ]
+        drawerMenu.menu = UIMenu(children: [
+            UIAction(title: NSLocalizedString("search.placeholder.diary_or_user", comment: "")) { [weak self] _ in
+                self?.didTapSearch()
+            }
         ])
-        loginButton = login
         let search = makeTopIconButton(imageName: "icon_search", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
+        search.isHidden = true
         // 圣诞活动入口（2026-12-22 Li 定）：原邀请好友礼盒位，
         // 官方 icon_gift，活动期（12月22–28日）才显，活动后
         // 已集齐未领保留至 1月4日，其余撤下。游客可点可参加，
@@ -330,15 +274,10 @@ extension BearyChromeViewController {
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
         // 顶栏右钮剩登录／搜索两钮，trailing 锚不变、两钮自动右移贴右边缘。
         let spacer = UIView()
-        // 顶栏钮间距 8（规范 §3）：右侧登录／搜索两钮另建 8pt 水平栈；
-        // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
-        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋搜索 40
-        // ＝约 179，组内一档 8pt，合计约 187 ≤ 288，spacer 吸约 101，不溢出。
-        let actionsStack = UIStackView(arrangedSubviews: [login, christmas, search])
+        let actionsStack = UIStackView(arrangedSubviews: [christmas, search])
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = BearySpace.sm
-        topActionsStack = actionsStack
         let topStack = UIStackView(arrangedSubviews: [drawerMenu, logo, spacer, actionsStack])
         topStack.setCustomSpacing(BearySpace.sm, after: drawerMenu)
         topStack.axis = .horizontal
@@ -1544,7 +1483,6 @@ extension BearyChromeViewController {
         if visible {
             let wasHidden = button.isHidden
             button.isHidden = false
-            syncActionsStackSpacing()
             if UIAccessibility.isReduceMotionEnabled {
                 button.alpha = 1
                 return
@@ -1558,25 +1496,16 @@ extension BearyChromeViewController {
             if UIAccessibility.isReduceMotionEnabled {
                 button.alpha = 0
                 button.isHidden = true
-                syncActionsStackSpacing()
                 return
             }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState], animations: {
                 button.alpha = 0
-            }) { [weak self] _ in
+            }) { _ in
                 if button.alpha == 0 {
                     button.isHidden = true
-                    self?.syncActionsStackSpacing()
                 }
             }
         }
-    }
-
-    /// 顶栏操作组间距：登录→搜索固定 8pt（许愿墙钮已随 1.0 撤出，不再有藏钮补间距的逻辑）。
-    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响。
-    func syncActionsStackSpacing() {
-        guard let actionsStack = topActionsStack, let loginButton = loginButton else { return }
-        actionsStack.setCustomSpacing(8, after: loginButton)
     }
 
     /// F5 回顶：我页/搜索页均无公开回顶方法（不编方法名），容器内 BFS 找页级滚动视图——
@@ -1647,7 +1576,12 @@ extension BearyChromeViewController {
     /// 拍内写 transform／alpha，不各跑动画、不改约束（滚动逐帧零
     /// 布局）。滚动时 animated=false 逐帧直写跟手；松手吸附与
     /// 程序化显隐 animated=true，整组同时长同曲线一起走。
-    func applyChromeHideProgress(_ progress: CGFloat, animated: Bool = false) {
+    func applyChromeHideProgress(_ progress: CGFloat, animated: Bool = false,
+                                 timelineSettlement: Bool = false) {
+        if let animator = timelineChromeSettlement {
+            timelineChromeSettlement = nil
+            if animator.state == .active { animator.stopAnimation(true) }
+        }
         chromeHideProgress = min(max(progress, 0), 1)
         let apply = {
             let topProgress = self.chromeTopHideProgress
@@ -1688,6 +1622,17 @@ extension BearyChromeViewController {
             self.timelineVC?.applyStickyChromeProgress(topProgress)
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
+            if timelineSettlement {
+                let animator = UIViewPropertyAnimator(duration: BearyMotion.normal, curve: .easeInOut, animations: apply)
+                animator.isUserInteractionEnabled = true
+                animator.addCompletion { [weak self, weak animator] _ in
+                    guard let self, self.timelineChromeSettlement === animator else { return }
+                    self.timelineChromeSettlement = nil
+                }
+                timelineChromeSettlement = animator
+                animator.startAnimation()
+                return
+            }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0,
                            options: [.beginFromCurrentState, .allowUserInteraction],
                            animations: apply)
@@ -1696,13 +1641,21 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 松手吸附：进度过半收满、未过半展开，整组同拍动画；
+    /// 只接管时间线自己的吸附，避免反拖从已经写入的模型终点起步。
+    func interruptTimelineChromeSettlement(distanceFromTop: CGFloat) {
+        guard timelineChromeSettlement?.state == .active, headerVisible else { return }
+        let visible = topGlass.layer.presentation().map { CGFloat($0.opacity) } ?? topGlass.alpha
+        let cap = BearyChromeScrollTracker.cap(distance: distanceFromTop)
+        applyChromeHideProgress(min(1 - visible, cap))
+    }
+
+    /// 松手只停在全显或全藏；不足一个行程时必须全显。
     /// 已在终态不动作。减动效直设终值（apply 内处理）。
-    func settleChromeHideProgress() {
-        let target: CGFloat = chromeHideProgress < 0.5 ? 0 : 1
+    func settleChromeHideProgress(distanceFromTop: CGFloat = .infinity) {
+        let target = BearyChromeScrollTracker.settle(progress: chromeHideProgress, distance: distanceFromTop)
         barsVisible = target == 0
         guard chromeHideProgress != target else { return }
-        applyChromeHideProgress(target, animated: true)
+        applyChromeHideProgress(target, animated: true, timelineSettlement: distanceFromTop.isFinite)
     }
 
     /// 顶栏是否允许出现（只在时间线）：只翻标志并按当前进度
@@ -1732,6 +1685,7 @@ extension BearyChromeViewController {
     func applyHeaderTopInsetForPage(_ page: ContainerPage) {
         switch page {
         case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
+        case .today: break
         case .memory: memoryVC?.applyHeaderTopInset(visible: false)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
@@ -1765,16 +1719,15 @@ extension BearyChromeViewController {
     /// 直接 applyChromeHideProgress 逐帧落位）。
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
-    /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
+    /// 本地日记始终保留搜索，账号变化时刷新活动入口与同步状态。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     func applyLoginState(_ user: MeUser?) {
         // G26：登录态未知（网络失败）时保持旧顶栏，不按未登录渲染。
         // 401 与显式退出都会先清 authUnknown，故此守卫不影响真实登出/过期路径。
         if user == nil && SessionManager.shared.authUnknown { return }
-        setTopButtonVisible(loginButton, visible: user == nil)
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
-        setTopButtonVisible(searchButton, visible: true)
+        searchButton.isHidden = true
         if let christmasActivityButton {
             setTopButtonVisible(christmasActivityButton,
                                 visible: BearyChristmasActivityStore.shouldShowEntry)
@@ -1784,8 +1737,6 @@ extension BearyChromeViewController {
     }
 
     @objc func didTapLogo() { showPage(.timeline) }
-    // 顶栏入口：登录弹原生登录页，搜索走 tab 页。
-    @objc func didTapLogin() { presentLogin() }
     @objc func didTapSearch() { showPage(.search) }
 
     /// 圣诞活动页：全屏视差同设置页；点进活动页当天首次给 1 币
@@ -1803,11 +1754,11 @@ extension BearyChromeViewController {
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }
-    /// 悬浮写日记钮：点按直接开编辑器（音效＋presentComposer 内含登录门），
+    /// 悬浮写日记钮：点按直接开编辑器，
     /// 不改 currentPage、不留选中态。
     @objc func didTapCompose() {
         BearySoundPlayer.play(.fabPop)
-        presentComposer()
+        presentComposer(todayOrigin: currentPage == .today)
     }
 
     // F4 深链入口（SceneDelegate 调用）：BearyRoute.parse 命中则 navigator.open，

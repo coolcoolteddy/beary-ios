@@ -458,6 +458,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
+        BearyBackup.resumeInterruptedRestore()
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
         if let window {
             BearyAppLockManager.shared.activate(on: window) { [generation = sceneObservationGeneration] in
@@ -980,6 +981,7 @@ final class BearyChromeViewController: UIViewController {
     /// 滚动逐帧驱动，顶栏／吸顶条／横幅／缝线／底栏同认此值，
     /// 落位见 BearyChromeTopBar.applyChromeHideProgress。
     var chromeHideProgress: CGFloat = 0
+    var timelineChromeSettlement: UIViewPropertyAnimator?
     /// 底栏显隐态（setBarsVisible 写）：底栏 transform 拼抽屉 X 位移＋
     /// 收起 Y 下移时读它，与 headerVisible 同口径，免得两处直写互相盖掉。
     var barsVisible = true
@@ -1042,25 +1044,23 @@ final class BearyChromeViewController: UIViewController {
     ///（时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与
     /// 填色版 IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
     let tabOutlineIcons: [(String, String)] = [
-        ("icon_home", "icon_home"),
-        ("icon_grid_four", "icon_grid_four"),
+        ("TabDawn", "TabDawn"),
+        ("TabPages", "TabPages"),
+        ("TabMemories", "TabMemories"),
     ]
     let tabFilledIcons: [String] = [
-        "IconHomeFilled", "icon_grid_four_filled",
+        "TabDawnFilled", "TabPagesFilled", "TabMemoriesFilled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
     var lastRetapPage: ContainerPage?
     var lastRetapTime = Date.distantPast
     var lastRetapDidScrollToTop = false
-    var loginButton: UIButton!
     /// 顶栏搜索钮（buildChrome 内建；显隐见 applyLoginState）。
     var searchButton: UIButton!
     /// 圣诞活动礼盒钮（原邀请好友礼盒位，活动期才显，见
     /// BearyChristmasActivityStore.shouldShowEntry）。
     var christmasActivityButton: UIButton?
-    /// 顶栏右侧操作组（登录／搜索，间距 8）。
-    var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 下终值、随 veil 淡出露面）。
     var topLogoButton: UIButton?
     /// 时间线抽屉（空壳子，2026-12-07 Li 定做）：左边缘右滑＋顶栏菜单钮双入口。
@@ -1115,9 +1115,11 @@ final class BearyChromeViewController: UIViewController {
     var launchVeilLastResort: DispatchWorkItem?
     // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     enum ContainerPage {
-        case timeline, memory, me, search, user
+        case today, timeline, memory, me, search, user
     }
     var currentPage: ContainerPage?
+    var todayVC: BearyToday?
+    var searchPull: BearySearchPull?
     var placeholderVCs: [ContainerPage: UIViewController] = [:]
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
     var timelineVC: BearyTimelineViewController?
@@ -1156,6 +1158,7 @@ final class BearyChromeViewController: UIViewController {
     var startupMeWorkItem: DispatchWorkItem?
     /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     var composerMeWaitPending = false
+    var pendingTodayComposer = false
     /// 直达编辑器初始态（voice／photo）等 /me 回包时暂存，补开时带上。
     var pendingCaptureAction: String?
     /// 深链／通知落点排队（冷启动锁未解或 modal 在栈时）：FIFO 队列
@@ -1272,23 +1275,13 @@ final class BearyChromeViewController: UIViewController {
         // P0-3：语言切换重建容器后无新广播也会到此——按当前快照同步一次，
         // 离线重建不漏横幅（首报前 isOnline 为 true，不误报）。
         setOfflineBannerVisible(!BearyReachability.shared.isOnline)
-        // 初始态：本地有有效会话 cookie 时首帧直接按缓存登录态出（登录钮藏），
-        // 后台验出 401 才切未登录态；无 cookie 时仍按未登录首帧。旧口径“恒按未登录首帧”
-        // 会让已登录用户每次重开都先见登录钮、几秒后才翻态，体感即“检测几秒是否登录”。
-        // 首帧直设显隐（不走 setTopButtonVisible 的 0.26s 淡入淡出）。
-        if SessionManager.shared.hasCachedSession {
-            loginButton.isHidden = true
-            loginButton.alpha = 0
-        }
         // 冷启动快照先行恢复（2026-11-04）：本地有会话残留（活 cookie 或钥匙串
         // 快照）时，首帧即恢复已登录态，不再等 /me 回包才翻态；弱网/断网时
         // /me 回不来也不退登，旧内容照常从本地缓存出。后台 /me 仍按原口径
         // 校验，401 时走原有清态路径；首帧翻转与数据刷新仍由 /me 回包驱动，
-        // 这里只立内存态、藏登录钮、切草稿/图片桶（迁移提示仍由 /me 回包
+        // 这里只立内存态、切草稿/图片桶（迁移提示仍由 /me 回包
         // 的 onUserChanged 按原口径弹，不在这里重复）。
         if let cachedUser = SessionManager.shared.restoreCachedUserFromVault() {
-            loginButton.isHidden = true
-            loginButton.alpha = 0
             // S1：setAccount 只在主线程提交账号，旧文件迁移在后台排队；
             // 迁移提示仍由 /me 回包的 onUserChanged 按原口径弹，不在这里重复。
             BearyDraftStore.setAccount(cachedUser.id)

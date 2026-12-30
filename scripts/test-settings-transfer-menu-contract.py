@@ -8,16 +8,14 @@ import unittest
 root = Path(__file__).resolve().parents[1] / "ios/App/App"
 source = (root / "BearySettingsViewControllerLayout.swift").read_text()
 catalog = json.loads((root / "Localizable.xcstrings").read_text())["strings"]
-entry = source.split("private func showImportExportChoices(", 1)[1].split("@objc func openExportFormats()", 1)[0]
+entry = source.split("private func showImportExportChoices(", 1)[1].split("private func showExportFormats(", 1)[0]
 formats = source.split("private func showExportFormats(", 1)[1].split("@objc func openStorageSettingsPage()", 1)[0]
 gate = source.split("private func canPresentTransferMenu(", 1)[1].split("private func transferMenuAction", 1)[0]
 handler = source.split("private func transferMenuAction(", 1)[1].split("@objc func openImportExportPage()", 1)[0]
-picker = source.split("@objc func openImportPickerFromSearch()", 1)[1].split("private func showExportFormats(", 1)[0]
 confirm = (root / "BearyConfirmSheet.swift").read_text()
 confirm_tap = confirm.split("@objc private func actionTapped(", 1)[1].split("override func viewDidDisappear", 1)[0]
 export = (root / "BearySettingsViewControllerExport.swift").read_text()
 imp = (root / "BearySettingsViewControllerImport.swift").read_text()
-index = source.split("private var settingsSearchEntries", 1)[1].split("func refreshSettingsSearchAvailability", 1)[0]
 
 def titles(section):
     return re.findall(r'BearyConfirmSheet.Action\(title: NSLocalizedString\("([^"]+)"', section)
@@ -42,16 +40,8 @@ assert "menuView.window != nil" in gate and "applicationState == .active" in gat
 assert "current.presentedViewController == nil" in gate
 assert "!current.isBeingDismissed" in gate and "!current.isMovingFromParent" in gate
 assert "[weak self]" in handler and handler.index("self.canPresentTransferMenu(scope)") < handler.index("operation(self)")
-assert "canPresentTransferMenu(.current)" in picker and "importDiaryButtonTapped()" in picker
 assert "guard !resolved" in confirm_tap and confirm_tap.index("dismiss(animated:") < confirm_tap.index("action.handler?()")
 assert "onDismissWithoutAction" not in entry and "onDismissWithoutAction" not in formats
-assert 'titleKey: "settings.import_export.export"' in index and "#selector(openExportFormats)" in index
-assert 'titleKey: "settings.import.title"' in index and "#selector(openImportPickerFromSearch)" in index
-for format_key in ("settings.backup.title", "settings.markdown_export.title", "settings.json_export.title"):
-    assert f'titleKey: "{format_key}"' not in index
-    assert f'"{format_key}"' in index
-for terminal in ("backupButtonTapped", "exportMarkdownButtonTapped", "exportButtonTapped"):
-    assert f"#selector({terminal})" not in index
 
 # These remain the existing export/verification/import code paths, never the menu.
 assert "BearyAppLockSettings.evaluate" in export

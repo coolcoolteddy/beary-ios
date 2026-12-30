@@ -37,7 +37,10 @@ extension BearyAPI {
     /// 与 bumpAuthEpoch 同队列；nil = 无当前账号）。不走本方法只 bump
     /// epoch 的旧路径一律补上本调用，否则重试前的账号比对永远对不上。
     func setAuthAccountId(_ id: Int?) {
-        authStateQueue.sync { _authAccountId = id }
+        authStateQueue.sync {
+            if _authAccountId != id { BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true) }
+            _authAccountId = id
+        }
     }
 
     /// A-P0-2 去重／缓存键（纯函数，可单测复现）。

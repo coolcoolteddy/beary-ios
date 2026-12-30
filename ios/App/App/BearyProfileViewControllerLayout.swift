@@ -154,15 +154,18 @@ extension BearyProfileViewController {
         reviewTitleHeightConstraint?.isActive = false
         let columnWidth = max(footerWidth - 2 * reviewSectionInset, 0)
         let columnX = (footerWidth - columnWidth) / 2
+        let textWidth = max(0, columnWidth - 52)
         let titleHeight = reviewTitleLabel.systemLayoutSizeFitting(
-            CGSize(width: columnWidth, height: 0),
+            CGSize(width: textWidth, height: 0),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
         retain(reviewTitleLabel)
+        retain(sprout.button)
+        sprout.button.frame = CGRect(x: columnX + columnWidth - 44, y: 8 + max(0, (titleHeight - 44) / 2), width: 44, height: 44)
         reviewTitleTopConstraint = reviewTitleLabel.topAnchor.constraint(equalTo: moduleContentView.topAnchor, constant: 8)
         reviewTitleLeadingConstraint = reviewTitleLabel.leadingAnchor.constraint(equalTo: moduleContentView.leadingAnchor, constant: columnX)
-        reviewTitleWidthConstraint = reviewTitleLabel.widthAnchor.constraint(equalToConstant: columnWidth)
+        reviewTitleWidthConstraint = reviewTitleLabel.widthAnchor.constraint(equalToConstant: textWidth)
         reviewTitleHeightConstraint = reviewTitleLabel.heightAnchor.constraint(equalToConstant: titleHeight)
         NSLayoutConstraint.activate([
             reviewTitleTopConstraint!,
@@ -170,7 +173,7 @@ extension BearyProfileViewController {
             reviewTitleWidthConstraint!,
             reviewTitleHeightConstraint!,
         ])
-        reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: columnWidth, height: titleHeight)
+        reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: textWidth, height: titleHeight)
         totalHeight += BearySpace.sm + titleHeight + BearySpace.xxxl
         if !modulesEmptyStateView.isTargetHidden, !withdrawalOnly || modulesEmptyStateView.superview === moduleContentView {
             // 整页空态：标题下预留区只放空态（坐上三分之一），照片墙与地图行不进页。

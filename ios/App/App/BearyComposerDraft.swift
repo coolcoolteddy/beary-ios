@@ -1001,6 +1001,7 @@ extension BearyComposerViewController {
         let draftIdValue = currentDraftId
         // 归属账号先捕获再清绑定：删记录与删图须删打开时绑定账号的桶（清绑定后 composerOriginAccountId 已是 nil）。
         let clearAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        stopWeatherIntro()
         currentDraftId = nil
         clearedCurrentDraftId = nil
         draftClientReq = nil
@@ -1073,6 +1074,7 @@ extension BearyComposerViewController {
             if self.presentedViewController != nil || self.isDraftBoxPresenting { return }
             // A page sheet need not call viewWillDisappear. No remote
             // edit may land between the exit save and the user's selection.
+            self.stopWeatherIntro()
             self.retireRealtimeEditor()
             let boxID = UUID()
             self.realtimeDraftBox = boxID

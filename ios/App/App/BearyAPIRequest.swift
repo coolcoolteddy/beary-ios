@@ -12,6 +12,21 @@ protocol BearyOKEnvelope: Decodable {
     var message: String? { get }
 }
 
+// This is a callback-delivery latch for one suspended task, not a permission.
+// Rejection cancels outside authority locks and delivers one local cancellation.
+private final class BearyIsolatedStartState {
+    private let lock = NSLock()
+    private var started = false
+    func markStarted() -> Bool {
+        lock.withLock {
+            guard !started else { return false }
+            started = true
+            return true
+        }
+    }
+    var didStart: Bool { lock.withLock { started } }
+}
+
 extension BearyAPI {
 
     // 原始请求：只负责发请求，不做业务映射。
@@ -94,6 +109,7 @@ extension BearyAPI {
         jsonBody: [String: Any]? = nil,
         token: String,
         timeout: TimeInterval? = nil,
+        admitStart: ((() -> Void) -> Bool)? = nil,
         completion: @escaping (Data?, Int, Error?) -> Void
     ) -> URLSessionDataTask? {
         // 开发者模式网络模拟：断网时直调 perform 的请求同样直接失败、不发包——
@@ -123,12 +139,29 @@ extension BearyAPI {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
+        let startState = admitStart.map { _ in BearyIsolatedStartState() }
         let task = Self.isolatedSession.dataTask(with: req) { data, response, error in
+            guard startState?.didStart ?? true else { return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             BearyAppLog.api(method: method, path: path, status: status)
             completion(data, status, error)
         }
-        task.resume()
+        if let admitStart, let startState {
+            _ = admitStart {
+                if startState.markStarted() { task.resume() }
+            }
+            // A submitted task cannot be retroactively unsubmitted even if
+            // its caller later reports a stale permission.
+            guard startState.didStart else {
+                // The task was constructed but never resumed. Never invoke
+                // cancellation or a completion while any authority is locked.
+                task.cancel()
+                completion(nil, 0, URLError(.cancelled))
+                return nil
+            }
+        } else {
+            task.resume()
+        }
         return task
     }
 

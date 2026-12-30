@@ -77,6 +77,9 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var deletedIds: [String] = []
     var replicaRevokedIds: [String] = []
     var supportsReplicaRevoke = true
+    var failDiaryFetch = false
+    var onTrashFetch: (() -> Void)?
+    var onDependentExchange: (() -> Void)?
     var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
 
@@ -88,6 +91,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
+        if failDiaryFetch { completion(.failure(.notFound)); return }
         var sorted = entries.sorted {
             if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             return ($0.id ?? "") > ($1.id ?? "")
@@ -115,6 +119,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         before: String?, beforeId: String?,
         completion: @escaping (Result<TrashPage, APIError>) -> Void
     ) {
+        onTrashFetch?()
         guard let page = BearyLANJSON.decode(TrashPage.self, from: ["items": [[String: Any]](), "has_more": false]) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "test trash page does not decode")))))
             return
@@ -171,6 +176,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
                             commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
                             completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        onDependentExchange?()
         var merged: [BearyBookmarkSyncRecord] = []
         let outcome = commitIfAuthorized {
             self.lock.lock()
@@ -186,11 +192,42 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     // 头像腿已进组合态：替身成功回包（原样回调用方全集），
     // 否则默认失败会把整轮组合态压成失败、永不到已同步。
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
+        onDependentExchange?()
         completion(.success((set: set, avatarData: avatarData)))
     }
 }
 
 // MARK: - Tests
+
+// Both TLS endpoints run in the same process. Install the real peer authority
+// before pairing and retain it until both transports have stopped.
+final class BearyLANLoopbackScope {
+    private let previousResolved = SessionManager.shared.identityResolved
+    private let previousUser = SessionManager.shared.currentUser
+    private let previousEnabled = BearyLANSyncEnabled.isEnabled
+    private let previousSetting = UserDefaults.standard.object(forKey: "beary_lan_sync_enabled")
+
+    init(accountId: Int) {
+        SessionManager.shared.identityResolved = true
+        SessionManager.shared.currentUser = Self.makeTestUser(id: accountId)
+        BearyLANSyncEnabled.setEnabled(true)
+        XCTAssertTrue(BearyTransportCommitIdentity.captureLANPeer(accountId: accountId).isCurrentLANPeer())
+    }
+
+    func restore() {
+        BearyLANSyncEnabled.setEnabled(previousEnabled)
+        UserDefaults.standard.set(previousSetting, forKey: "beary_lan_sync_enabled")
+        SessionManager.shared.currentUser = previousUser
+        SessionManager.shared.identityResolved = previousResolved
+    }
+
+    private static func makeTestUser(id: Int) -> MeUser {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try! decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8))
+        return response.user!
+    }
+}
 
 final class BearyLANSyncTests: XCTestCase {
 
@@ -198,6 +235,8 @@ final class BearyLANSyncTests: XCTestCase {
     private let otherAccountId = 987654322
 
     private var keychainPeerId: String?
+
+    private var loopbackScope: BearyLANLoopbackScope?
 
     override func setUp() {
         super.setUp()
@@ -212,6 +251,8 @@ final class BearyLANSyncTests: XCTestCase {
             _ = BearyLANKeychainPSKStore().remove(accountId: testAccountId, peerDeviceId: keychainPeerId)
             self.keychainPeerId = nil
         }
+        loopbackScope?.restore()
+        loopbackScope = nil
         super.tearDown()
     }
 
@@ -1304,9 +1345,88 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(list?.bookmarks, records)
     }
 
-    func testLoopbackSyncBookmarksRoundTrip() {
+    func testBusyTableDefersOriginalBookmarkFrameExactlyOnce() throws {
+        try exerciseBusyFrame(retire: false, cancel: false)
+    }
+
+    func testRetirementDuringBusyTableCannotRecaptureFrame() throws {
+        try exerciseBusyFrame(retire: true, cancel: false)
+    }
+
+    func testClosedConnectionCannotResumeBusyFrame() throws {
+        try exerciseBusyFrame(retire: false, cancel: true)
+    }
+
+    private func exerciseBusyFrame(retire: Bool, cancel: Bool) throws {
         let harness = makeLoopbackHarness(serverEntries: [])
         defer { harness.teardown() }
+        let connection = try XCTUnwrap(harness.client.liveConnection())
+        var request = BearyLANMessage(id: UUID().uuidString, kind: BearyLANMessage.Kind.request,
+                                      op: BearyLANSync.opSyncBookmarks, payload: ["bookmarks": [[String: Any]]()])
+        request.submission = harness.client.exportSubmission(on: connection, rows: true)
+        let delivered = expectation(description: "only unchanged authority reaches peer")
+        delivered.isInverted = retire || cancel
+        delivered.assertForOverFulfill = true
+        harness.serverPeer.onDependentExchange = { delivered.fulfill() }
+        let done = expectation(description: "exact request settled")
+        done.assertForOverFulfill = true
+        let rev = BearyTombstoneStore.currentPeopleExposureRevision()
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            XCTAssertTrue(BearyTombstoneStore.performIfPeopleExposureCurrent(rev) {
+                held.signal()
+                XCTAssertEqual(release.wait(timeout: .now() + 3), .success)
+            })
+        }
+        guard held.wait(timeout: .now() + 2) == .success else { XCTFail("table not held"); return }
+        connection.request(request) { result in
+            switch result {
+            case .success: XCTAssertFalse(retire || cancel)
+            case .failure: XCTAssertTrue(retire || cancel)
+            }
+            done.fulfill()
+        }
+        if retire { BearyPeoplePublicationFence.shared.retirePreparedRow() }
+        if cancel { connection.close() }
+        release.signal()
+        wait(for: [done], timeout: 5)
+        wait(for: [delivered], timeout: 0.5)
+    }
+
+    func testLoopbackSyncBookmarksRoundTrip() throws {
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        let connection = try XCTUnwrap(harness.client.liveConnection())
+        let stale = harness.client.exportSubmission(on: connection, rows: true)
+        var restricted = BearySyncTestHelpers.makeEntry(id: "restricted", createdAtMs: 1735689600002)
+        restricted.deviceOnly = true
+        let days = BearyEntrySyncStore.groupByDay([
+            BearySyncTestHelpers.makeEntry(id: "client-e1", createdAtMs: 1735689600000),
+            BearySyncTestHelpers.makeEntry(id: "server-e1", createdAtMs: 1735689600001),
+            restricted,
+        ])
+        XCTAssertEqual(days.skippedCount, 0)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: days.grouped))
+        XCTAssertFalse(stale { XCTFail("pre-write ticket submitted") })
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: testAccountId))
+        XCTAssertTrue(proof.permits(.bookmark, "client-e1"))
+        XCTAssertTrue(proof.permits(.bookmark, "server-e1"))
+        for id in ["unknown", "restricted"] {
+            let rejected = expectation(description: "reject bookmark without diary admission")
+            harness.client.syncBookmarks([
+                BearyBookmarkSyncRecord(entryId: id, bookmarkedAt: 1735689601000, deleted: 0),
+            ]) { result in
+                guard case .failure(.cancelled) = result else {
+                    XCTFail("unauthorized bookmark was not rejected at admission")
+                    rejected.fulfill()
+                    return
+                }
+                rejected.fulfill()
+            }
+            wait(for: [rejected], timeout: 30)
+            XCTAssertTrue(harness.serverPeer.bookmarkRecords.isEmpty)
+        }
         harness.serverPeer.bookmarkRecords = [
             BearyBookmarkSyncRecord(entryId: "server-e1", bookmarkedAt: 1735689600000, deleted: 0),
         ]
@@ -1519,6 +1639,7 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
     private func makeLoopbackHarness(serverEntries: [Entry]) -> LoopbackHarness {
+        loopbackScope = BearyLANLoopbackScope(accountId: testAccountId)
         let psk = BearyLANPairingManager.generatePSK()
         let serverManager = makeManager(peerId: "server-peer")
         let clientManager = makeManager(peerId: "client-peer")
@@ -2066,6 +2187,42 @@ final class BearyLANSyncSettingsTests: XCTestCase {
 
 /// No listener, network start, pairing or account state.
 final class BearyLANPartAckTests: XCTestCase {
+    func testRejectedMediaSubmissionSettlesOnceAndCannotCancelReplacement() throws {
+        let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        let connection = BearyLANConnection(nwConnection: socket, isServer: false)
+        var failures = 0
+        let attempt = try XCTUnwrap(connection.registerPartAttempt(uploadId: "fixture", partNumber: 1) { result in
+            guard case .failure(.cancelled) = result else { return XCTFail("unexpected ACK") }
+            failures += 1
+        })
+        let header = BearyLANMediaPartHeader(uploadId: "fixture", partNumber: 1, offset: 0, length: 1, sha256: "fixture")
+        connection.sendMediaPart(header: header, bytes: Data([1]), admission: .init(attempt: { _, _ in false })) { sent in
+            XCTAssertFalse(sent)
+            attempt.reject()
+        }
+        XCTAssertEqual(failures, 1)
+        let replacement = try XCTUnwrap(connection.registerPartAttempt(uploadId: "fixture", partNumber: 1) { _ in
+            XCTFail("stale rejection")
+        })
+        attempt.reject()
+        XCTAssertNil(connection.registerPartAck(uploadId: "fixture", partNumber: 1) { _ in })
+        replacement.discard()
+        XCTAssertEqual(failures, 1)
+    }
+
+    func testAssignmentCompletionRequiresCurrentPersistedCursor() {
+        for stage in 0...3 {
+            var current = stage != 0
+            var results = [Bool]()
+            BearyBookSync.finishAssignmentPush(isCurrent: { current }, persist: {
+                XCTAssertNotEqual(stage, 0)
+                if stage == 2 { current = false }
+                return stage != 1
+            }, completion: { results.append($0) })
+            XCTAssertEqual(results, [stage == 3])
+        }
+    }
+
     func testOldTimeoutCannotRemoveRetryAndCloseSettlesOnlyLiveWaiter() throws {
         let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
         let connection = BearyLANConnection(nwConnection: socket, isServer: false)

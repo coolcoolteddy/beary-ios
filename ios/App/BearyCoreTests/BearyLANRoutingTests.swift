@@ -25,8 +25,15 @@ final class BearyLANRoutingTests: XCTestCase {
 
     private let kickAccountId = 987654330
 
+    private var previousConfirmation: Any?
+    private var previousOverride: BearySyncTransport?
+    private var loopbackScope: BearyLANLoopbackScope?
+
     override func setUp() {
         super.setUp()
+        previousOverride = BearyEntrySync.shared.testTransportOverride
+        previousConfirmation = UserDefaults.standard.object(forKey: "beary.lan.first-sync-confirmed")
+        BearyEntrySync.shared.queue.sync {}
         BearySyncTestHelpers.purgeSyncStores(accountId: kickAccountId)
         BearyEntrySync.shared.testTransportOverride = nil
         UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
@@ -34,10 +41,14 @@ final class BearyLANRoutingTests: XCTestCase {
 
     override func tearDown() {
         BearyEntrySync.shared.testTransportOverride = nil
-        SessionManager.shared.currentUser = nil
-        UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
+        UserDefaults.standard.set(previousConfirmation, forKey: "beary.lan.first-sync-confirmed")
         BearyEntrySync.shared.noteLoggedOut()
+        BearyEntrySync.shared.queue.sync {}
         BearySyncTestHelpers.purgeSyncStores(accountId: kickAccountId)
+        loopbackScope?.restore()
+        loopbackScope = nil
+        BearyEntrySync.shared.testTransportOverride = previousOverride
+        previousOverride = nil
         super.tearDown()
     }
 
@@ -169,7 +180,7 @@ final class BearyLANRoutingTests: XCTestCase {
 
     // MARK: Deterministic publish (real store server)
 
-    func testLANPublishReturnsDeterministicId() {
+    func testLANPublishReturnsDeterministicId() throws {
         let harness = makeStoreHarness()
         defer { harness.teardown() }
         guard harness.server.listeningPort != nil else {
@@ -187,10 +198,89 @@ final class BearyLANRoutingTests: XCTestCase {
         // The peer stored one entry for the duplicated publish, not two.
         let stored = BearyLANIdMap.localLanEntries(accountId: kickAccountId)
         XCTAssertEqual(stored.count, 2)
-        XCTAssertEqual(BearyLANIdMap.clientReq(forLanId: firstId!, accountId: kickAccountId), "req-det-publish-1")
+        XCTAssertEqual(BearyLANIdMap.clientReq(forLanId: try XCTUnwrap(firstId), accountId: kickAccountId), "req-det-publish-1")
     }
 
     // MARK: Full LAN kick (real sync loop, override transport)
+
+    // Fake system clock. Ticking an old expiration is legal even after
+    // endBackgroundTask, to exercise late delivery and recycled system IDs.
+    private final class FallbackClock {
+        var expirations: [() -> Void] = []
+        var ends: [Int] = []
+
+        func begin(_ expire: @escaping () -> Void) -> (() -> Void)? {
+            let generation = expirations.count
+            expirations.append(expire)
+            return { self.ends.append(generation) }
+        }
+    }
+
+    func testFallbackWaitsForTerminalAndIgnoresLateExpiration() throws {
+        let sync = BearyEntrySync()
+        let clock = FallbackClock()
+        let id = kickAccountId
+        let a = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        let b = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        sync.queue.sync {
+            sync.syncingAccountId = id
+            sync.bindManualFallback(a)
+            sync.publishCombinedSyncState(for: id)
+            sync.publishCombinedSyncState(for: id + 1)
+            XCTAssertTrue(sync.manualFallback === a)
+            sync.bindManualFallback(b)
+        }
+        clock.expirations[0]()
+        clock.expirations[0]()
+        XCTAssertEqual(clock.ends, [0])
+        sync.queue.sync {
+            XCTAssertTrue(sync.manualFallback === b)
+            sync.syncingAccountId = nil
+            sync.diaryFailedAccountId = id
+            sync.publishCombinedSyncState(for: id)
+            sync.publishCombinedSyncState(for: id)
+            XCTAssertNil(sync.manualFallback)
+        }
+        let drained = expectation(description: "terminal releases only its own fallback")
+        DispatchQueue.main.async {
+            XCTAssertEqual(clock.ends, [0, 1])
+            clock.expirations[1]()
+            XCTAssertEqual(clock.ends, [0, 1])
+            drained.fulfill()
+        }
+        wait(for: [drained], timeout: 2)
+    }
+
+    func testFallbackExpiryRejectionAndPurge() throws {
+        let sync = BearyEntrySync()
+        let clock = FallbackClock()
+        let id = kickAccountId
+        XCTAssertNil(sync.beginManualFallback(accountId: id) { _ in nil })
+        XCTAssertNil(sync.beginManualFallback(accountId: id) { expire in
+            expire()
+            return { clock.ends.append(-1) }
+        })
+        let expired = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        clock.expirations[0]()
+        sync.queue.sync {
+            sync.bindManualFallback(expired)
+            XCTAssertNil(sync.manualFallback)
+        }
+        let active = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        sync.queue.sync { sync.bindManualFallback(active) }
+        clock.expirations[1]()
+        sync.queue.sync { XCTAssertNil(sync.manualFallback) }
+        let revoked = try XCTUnwrap(sync.beginManualFallback(accountId: id, begin: clock.begin))
+        sync.queue.sync { sync.bindManualFallback(revoked) }
+        sync.bumpPurgeGeneration(forAccountId: id)
+        sync.queue.sync { XCTAssertNil(sync.manualFallback) }
+        let drained = expectation(description: "expiry and purge release once")
+        DispatchQueue.main.async {
+            XCTAssertEqual(clock.ends, [-1, 0, 1, 2])
+            drained.fulfill()
+        }
+        wait(for: [drained], timeout: 2)
+    }
 
     func testFullLANKickWritesSharedCompleteMarkers() {
         let serverEntries = [
@@ -205,7 +295,6 @@ final class BearyLANRoutingTests: XCTestCase {
             // waiting out the 60s kick timeout.
             return
         }
-        SessionManager.shared.currentUser = makeTestUser(id: kickAccountId)
         BearyEntrySync.shared.testTransportOverride = harness.client
 
         let syncedExpectation = expectation(description: "LAN kick reaches .synced")
@@ -225,6 +314,12 @@ final class BearyLANRoutingTests: XCTestCase {
         // Day files landed, both legs complete, and the shared dedup
         // timestamp exists — the same marker a later cloud
         // fetchEntriesSince reads (empty page, stops).
+        BearyEntrySync.shared.queue.sync {
+            let sync = BearyEntrySync.shared
+            XCTAssertEqual(sync.bookmarkSyncedAccountIdThisLaunch, kickAccountId)
+            XCTAssertEqual(sync.profileAssetsSyncedAccountIdThisLaunch, kickAccountId)
+            XCTAssertTrue((sync.extraLegFailed[kickAccountId] ?? []).isEmpty)
+        }
         let stored = BearyEntrySyncStore.loadAllEntries(accountId: kickAccountId)
         XCTAssertEqual(stored?.map { $0.id }, ["e2", "e1"])
         XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: kickAccountId))
@@ -238,11 +333,160 @@ final class BearyLANRoutingTests: XCTestCase {
         statusStore.clear(accountId: kickAccountId, peerDeviceId: "server-peer")
     }
 
+    func testLANWaitDoesNotSpendDependentExecutionBudget() {
+        let account = kickAccountId
+        let sync = BearyEntrySync.shared
+        let peer = BearyLANTestPeerServer(entries: [
+            BearySyncTestHelpers.makeEntry(id: "slow", createdAtMs: 1735689600000)
+        ])
+        // Only the observation clock is virtual. Real row requests, receipts,
+        // watchdog scheduling and the final exchange all use the loopback path.
+        final class Clock: @unchecked Sendable {
+            var now: TimeInterval = 0
+            var deadlines: [String: TimeInterval] = [:]
+        }
+        let clock = Clock()
+        peer.onTrashFetch = {
+            sync.queue.async { clock.now = 360 }
+        }
+        let harness = makeHarness(peerServer: peer)
+        defer { harness.teardown() }
+        guard harness.server.listeningPort != nil else { return }
+        sync.testTransportOverride = harness.client
+        defer { sync.queue.sync { sync.testWatchdogScheduled = nil } }
+        sync.queue.sync {
+            sync.testWatchdogScheduled = { label, delay in
+                if label == "trash" { clock.now = 180 }
+                XCTAssertNil(clock.deadlines[label])
+                clock.deadlines[label] = clock.now + delay
+            }
+        }
+        let done = expectation(description: "slow row schedule permits full execution budget")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncStateDidChange, object: nil, queue: .main
+        ) { _ in
+            if sync.currentSyncState == .synced { done.fulfill() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        sync.kickIfNeeded(userId: account)
+        wait(for: [done], timeout: 60)
+        sync.queue.sync {
+            XCTAssertEqual(clock.deadlines["diary"], 300)
+            XCTAssertEqual(clock.deadlines["trash"], 480)
+            for leg in [BearySyncLeg.bookmark, .profileAssets, .attachments] {
+                XCTAssertEqual(clock.deadlines[leg.rawValue], 660)
+            }
+            XCTAssertTrue(sync.extraLegWatchdogs.isEmpty)
+            XCTAssertNil(sync.pendingLANExports[account])
+        }
+        BearyLANSyncStatusStore().clear(accountId: account, peerDeviceId: "server-peer")
+    }
+
+    func testLANWaitingCancellationAndImmediateCloudWatchdog() {
+        let sync = BearyEntrySync()
+        let account = kickAccountId
+        sync.queue.sync {
+            sync.syncingAccountId = account
+            sync.bookmarkSyncingAccountId = account
+            sync.bookmarkSyncIdentity[account] = BearySyncTaskIdentity(epoch: 1, generation: 10)
+            sync.noteLegStartedOnQueue(.bookmark, accountId: account, runId: 10, roadKind: .lan, waitingForRows: true)
+            sync.pendingLANExports[account] = [(.bookmark, 10, { _ in XCTFail("cancelled export dispatched") })]
+            XCTAssertTrue(sync.extraLegWatchdogs.isEmpty)
+            XCTAssertTrue(sync.extraLegSyncing[account]?.contains(.bookmark) == true)
+            sync.noteLegClearedOnQueue(.bookmark, accountId: account, runId: 10)
+            XCTAssertNil(sync.pendingLANExports[account])
+            XCTAssertNil(sync.bookmarkSyncIdentity[account])
+            sync.syncingAccountId = nil
+            sync.resumeLANExportsIfReady(accountId: account)
+            sync.noteLegStartedOnQueue(.bookmark, accountId: account, runId: 11, roadKind: .iCloud)
+            sync.noteLegFinishedOnQueue(.bookmark, accountId: account, runId: 10, succeeded: true)
+            XCTAssertEqual(sync.extraLegWatchdogs.count, 1)
+            sync.noteLegClearedOnQueue(.bookmark, accountId: account, runId: 11)
+            XCTAssertTrue(sync.extraLegWatchdogs.isEmpty)
+        }
+    }
+
+    func testEmptyTrashMergeRetiresInFlightDiaryReply() throws {
+        let source = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        XCTAssertTrue(BearyTrashSyncStore.mergeTrashPage(accountId: kickAccountId, items: []))
+        XCTAssertFalse(source.submitExport { XCTFail("stale reply submitted") })
+        let fresh = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        XCTAssertTrue(fresh.submitExport {})
+    }
+
+    func testFailedLANPullCannotReleaseExportsUsingPriorCompleteMarker() {
+        let account = kickAccountId
+        let peer = BearyLANTestPeerServer()
+        peer.failDiaryFetch = true
+        peer.onDependentExchange = { XCTFail("failed diary pull released an export") }
+        let harness = makeHarness(peerServer: peer)
+        defer { harness.teardown() }
+        guard harness.server.listeningPort != nil else { return }
+        let sync = BearyEntrySync.shared
+        sync.testTransportOverride = harness.client
+        sync.queue.sync {
+            sync.testWatchdogScheduled = { label, _ in
+                XCTAssertFalse(["bookmark", "profileAssets", "attachments"].contains(label))
+            }
+        }
+        defer { sync.queue.sync { sync.testWatchdogScheduled = nil } }
+        let prior = BearySyncTestHelpers.makeEntry(id: "prior", createdAtMs: 1735689600000)
+        let grouped = BearyEntrySyncStore.groupByDay([prior]).grouped
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: account, grouped: grouped))
+        XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: account))
+        XCTAssertTrue(BearySyncStateStore.save(stateURL: BearyEntrySyncStore.stateFileURL(accountId: account),
+                                              status: "complete", itemCount: 1))
+        let failed = expectation(description: "LAN failure settles without exporting")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncDidComplete, object: nil, queue: .main
+        ) { note in
+            guard note.userInfo?["accountId"] as? Int == account else { return }
+            XCTAssertEqual(note.userInfo?["diaryFailed"] as? Bool, true)
+            failed.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        sync.kickIfNeeded(userId: account, force: true)
+        wait(for: [failed], timeout: 60)
+        sync.queue.sync {
+            XCTAssertEqual(sync.diaryFailedAccountId, account)
+            XCTAssertEqual(sync.trashSyncedAccountIdThisLaunch, account)
+            XCTAssertNil(sync.pendingLANExports[account])
+            XCTAssertNil(sync.bookmarkSyncedAccountIdThisLaunch)
+            XCTAssertNil(sync.profileAssetsSyncedAccountIdThisLaunch)
+        }
+        XCTAssertNil(sync.lastCombinedSyncDate())
+        XCTAssertEqual(BearyEntrySyncStore.loadAllEntries(accountId: account)?.map { $0.id }, ["prior"])
+    }
+
+    private func installGuestSession() -> () -> Void {
+        let session = SessionManager.shared
+        let user = session.currentUser
+        let prior = session.hasPriorSession
+        let cached = session.hasCachedSession
+        let resolved = session.identityResolved
+        let handoff = session.handoffConfirmedAccountId
+        session.currentUser = nil
+        session.hasPriorSession = false
+        session.hasCachedSession = false
+        session.handoffConfirmedAccountId = nil
+        session.identityResolved = true
+        XCTAssertTrue(session.isConfirmedLocalGuest)
+        XCTAssertEqual(session.handoffLocalOwner(), BearyGuestLANIdentity.accountId)
+        return {
+            session.identityResolved = resolved
+            session.handoffConfirmedAccountId = handoff
+            session.hasCachedSession = cached
+            session.hasPriorSession = prior
+            session.currentUser = user
+        }
+    }
+
     /// 游客轮次（accountId -1、无 currentUser）的组合态发布广播必须发得
     /// 出来，局域网页靠它刷新上次同步时间；守卫后的主线程快照仍不被
     /// 游客轮次改动（旧广播口径不变）。
     func testGuestSyncStatePublishBroadcastsBeforeCurrentUserGuard() {
-        SessionManager.shared.currentUser = nil
+        let restoreSession = installGuestSession()
+        defer { restoreSession() }
         let sync = BearyEntrySync.shared
         // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
         // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
@@ -282,7 +526,8 @@ final class BearyLANRoutingTests: XCTestCase {
     /// 完成广播必须发得出来，时间线靠它自动刷新；守卫后的主线程快照
     /// 仍不被游客轮次改动（旧广播口径不变）。
     func testGuestSyncDidCompleteBroadcastsOnLeavingSyncing() {
-        SessionManager.shared.currentUser = nil
+        let restoreSession = installGuestSession()
+        defer { restoreSession() }
         let sync = BearyEntrySync.shared
         // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
         // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
@@ -432,13 +677,6 @@ final class BearyLANRoutingTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeTestUser(id: Int) -> MeUser {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let response = try! decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8))
-        return response.user!
-    }
-
     private func makeManager(peerId: String) -> BearyLANPairingManager {
         return BearyLANPairingManager(
             store: BearyLANTestPSKStore(),
@@ -465,10 +703,22 @@ final class BearyLANRoutingTests: XCTestCase {
     /// Loopback pair whose SERVER serves the given in-memory entries
     /// (full-kick test: the client pulls them through the real sync loop).
     private func makePeerHarness(serverEntries: [Entry]) -> LoopbackHarness {
-        return makeHarness(peerServer: BearyLANTestPeerServer(entries: serverEntries))
+        let peer = BearyLANTestPeerServer(entries: serverEntries)
+        let account = kickAccountId
+        peer.onTrashFetch = {
+            XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: account))
+        }
+        peer.onDependentExchange = {
+            // The peer and client share a process. Neither leg may negotiate
+            // against a row ticket from before this kick's archive/trash writes.
+            XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: account))
+            XCTAssertNotNil(BearyTrashSyncStore.loadAll(accountId: account))
+        }
+        return makeHarness(peerServer: peer)
     }
 
     private func makeHarness(peerServer: BearyLANPeerServing) -> LoopbackHarness {
+        loopbackScope = BearyLANLoopbackScope(accountId: kickAccountId)
         let psk = BearyLANPairingManager.generatePSK()
         let serverManager = makeManager(peerId: "server-peer")
         let clientManager = makeManager(peerId: "client-peer")

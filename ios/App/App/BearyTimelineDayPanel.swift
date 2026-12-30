@@ -500,7 +500,7 @@ extension BearyTimelineViewController {
     func firstPageCoversDay(key: String) -> Bool {
         timelineEntries.contains { entry in
             guard let created = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) else { return false }
-            return dayKey < key
+            return oldestPaperFirst ? dayKey > key : dayKey < key
         }
     }
 

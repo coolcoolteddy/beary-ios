@@ -311,15 +311,83 @@ extension BearyDraftStore {
                                                _ body: (Set<String>) -> Void) {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard let base = BearyPaths.appSupport,
+        guard let base = BearyPaths.restoredStoreRoot,
               let drafts = completeExportDrafts(forAccount: SessionManager.localAccountId),
               let referenced = strictPhysicalReferences(in: base, drafts: drafts, forLogicalAccountId: accountId) else { return }
         body(referenced)
     }
 
+    // Export uses the same strict parser as cleanup. Retain only collision keys
+    // and file revisions, never historical rows or checkpoint bodies.
+    struct PhysicalExportInventory {
+        let base: URL
+        let revisions: [String: BearyEditorPreparedFile.Stamp]
+        let excludedFiles: Set<String>
+        let reserved: Set<String>
+
+        static func stem(_ id: String) -> String {
+            BearyVoiceFileNaming.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased()
+        }
+
+        static func family(_ name: String) -> String {
+            let base = (name.lowercased() as NSString).deletingPathExtension
+            return base.hasSuffix("_poster") ? String(base.dropLast(7)) : base
+        }
+
+        static func revisions(in base: URL) -> [String: BearyEditorPreparedFile.Stamp]? {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
+            var result: [String: BearyEditorPreparedFile.Stamp] = [:]
+            for name in names {
+                let lowered = name.lowercased()
+                guard lowered.hasPrefix("beary_edit_checkpoint_") || lowered.hasPrefix("beary_draft_v") else { continue }
+                guard name.hasPrefix("beary_edit_checkpoint_") || name.hasPrefix("beary_draft_v3_"),
+                      name.hasSuffix(".json"),
+                      let stamp = BearyEditorPreparedFile.stamp(base.appendingPathComponent(name)),
+                      case .present = stamp else { return nil }
+                result[name] = stamp
+            }
+            return result
+        }
+
+        func isCurrent() -> Bool { Self.revisions(in: base) == revisions }
+    }
+
+    static func physicalExportInventory(in base: URL, accountId: Int) -> PhysicalExportInventory? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let before = PhysicalExportInventory.revisions(in: base) else { return nil }
+        var excluded = Set<String>()
+        var reserved = Set<String>()
+        let stem = PhysicalExportInventory.stem
+        func capture(_ ids: [String], _ images: [BearyDraftImageItem], _ voice: BearyDraftVoiceItem?,
+                     _ attachments: [BearyDiaryAttachment]) {
+            reserved.formUnion(ids.map(stem))
+            if let voice { reserved.insert(stem(voice.voiceId)) }
+            for image in images {
+                for name in [image.originalFile, image.liveVideoFile].compactMap({ $0 }) {
+                    excluded.insert(PhysicalExportInventory.family(name))
+                }
+            }
+            for item in attachments { excluded.insert("attachment/" + item.storedName.lowercased()) }
+        }
+        // Only the admitted current bucket is handled by the caller's per-row
+        // projection. Every other physical claimant denies that reference.
+        guard let names = strictPhysicalReferences(in: base, drafts: [], forLogicalAccountId: accountId,
+            historical: { draft in
+                capture([draft.draftId, draft.clientReq], draft.images, draft.voice, draft.attachments ?? [])
+            }, editing: { checkpoint in
+                capture([checkpoint.entryId], checkpoint.images, checkpoint.voice,
+                        (checkpoint.attachments ?? []) + (checkpoint.attachmentOriginals ?? []))
+            }), PhysicalExportInventory.revisions(in: base) == before else { return nil }
+        excluded.formUnion(names.map(PhysicalExportInventory.family))
+        return PhysicalExportInventory(base: base, revisions: before, excludedFiles: excluded, reserved: reserved)
+    }
+
     /// Pure directory-scoped inventory; no migration, cache, or quarantine
     /// writes. Any unreadable/future/recovery evidence keeps bytes untouched.
-    static func strictPhysicalReferences(in base: URL, drafts: [BearyDraft], forLogicalAccountId: Int?) -> Set<String>? {
+    static func strictPhysicalReferences(in base: URL, drafts: [BearyDraft], forLogicalAccountId: Int?,
+                                         historical: ((BearyDraft) -> Void)? = nil,
+                                         editing: ((BearyEditCheckpoint) -> Void)? = nil) -> Set<String>? {
         _ = forLogicalAccountId // Physical inventory intentionally ignores the logical account.
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
         var referenced = Set<String>()
@@ -348,6 +416,7 @@ extension BearyDraftStore {
                 let localName = "beary_edit_checkpoint_-1_\(stem).json"
                 let legacyName = "beary_edit_checkpoint_\(checkpoint.accountId)_\(stem).json"
                 guard name == localName || name == legacyName else { return nil }
+                editing?(checkpoint)
                 referenced.formUnion(checkpoint.images.compactMap(\.localFile))
                 referenced.formUnion(checkpoint.referencedVideoFiles)
             } else if name.hasPrefix("beary_draft_v3_"), name != "beary_draft_v3_-1.json" {
@@ -357,7 +426,7 @@ extension BearyDraftStore {
                       !BearyStoreSchema.isNewerThanSupported(data),
                       let legacy = BearyStoreSchema.decodeArrayStrict(BearyDraft.self,
                         from: data, decoder: JSONDecoder()) else { return nil }
-                for draft in legacy { include(draft) }
+                for draft in legacy { historical?(draft); include(draft) }
             } else if draftFile, name != "beary_draft_v3_-1.json", name != "beary_draft_v3.json" {
                 // v1/v2 and unknown/future layouts require migration or a
                 // parser; never silently interpret them as an empty inventory.

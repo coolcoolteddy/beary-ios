@@ -10,11 +10,12 @@ extension BearySearchViewController {
 
     func setupEdgeSwipeBack() {
         let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipeBack(_:)))
-        pan.edges = .left
+        pan.edges = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
         view.addGestureRecognizer(pan)
     }
 
     @objc func handleEdgeSwipeBack(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
         let width = view.bounds.width
         guard width > 0 else { return }
         switch pan.state {
@@ -29,14 +30,14 @@ extension BearySearchViewController {
             // 位移量在不动的 superview 坐标系里：量在被拖动的 view 自身
             // 坐标系只有手指位移一半（与 BearyEdgeDismiss 同款教训），
             // 阈值实际要拖双倍宽度才够。
-            let tx = max(0, pan.translation(in: view.superview ?? view).x)
-            view.transform = CGAffineTransform(translationX: tx, y: 0)
+            let tx = max(0, direction * pan.translation(in: view.superview ?? view).x)
+            view.transform = CGAffineTransform(translationX: direction * tx, y: 0)
         case .ended:
             guard edgeSwipeActive else { return }
             edgeSwipeActive = false
             let referenceView = view.superview ?? view
-            let tx = max(0, pan.translation(in: referenceView).x)
-            let velocityX = pan.velocity(in: referenceView).x
+            let tx = max(0, direction * pan.translation(in: referenceView).x)
+            let velocityX = direction * pan.velocity(in: referenceView).x
             // 与全屏 modal 同口径（2026-12-13 Li 定根据甩速判断）：慢拖过
             // 约三成、或轻甩够快且已拖出一小段即返回；向左甩回取消。
             let committed = velocityX < -500
@@ -49,7 +50,7 @@ extension BearySearchViewController {
                 let generation = edgeSwipeGeneration
                 if BearyMotion.animated(true) {
                     UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
-                        self.view.transform = CGAffineTransform(translationX: width, y: 0)
+                        self.view.transform = CGAffineTransform(translationX: direction * width, y: 0)
                     }) { [weak self] _ in
                         guard let self, self.edgeSwipeGeneration == generation else { return }
                         self.view.transform = .identity

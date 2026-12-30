@@ -26,6 +26,201 @@ final class BearyScreenshotTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    // Run only on a disposable, empty simulator. The unseeded screenshot route
+    // clears the synthetic session and must never run against a personal install.
+    func testLocalNameRoundTrip() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let sample = "Maple12"
+        func open(_ app: XCUIApplication, expected: String) {
+            let row = app.buttons["settings.localName"]
+            XCTAssertTrue(row.waitForExistence(timeout: 30))
+            for _ in 0..<5 where !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable)
+            XCTAssertFalse(row.label.isEmpty)
+            XCTAssertEqual(row.value as? String ?? "", expected)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(row.frame))
+            row.tap()
+            let field = app.textFields["profile.localName"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.textFields.count, 1)
+            XCTAssertEqual(app.secureTextFields.count, 0)
+            XCTAssertFalse(app.buttons["登录"].exists)
+            XCTAssertFalse(app.buttons["注册"].exists)
+            if !expected.isEmpty { XCTAssertEqual(field.value as? String, expected) }
+            field.tap()
+            field.typeText(expected.isEmpty ? sample : String(repeating: XCUIKeyboardKey.delete.rawValue, count: sample.count))
+            app.buttons["profile.localSave"].tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.value as? String ?? "", expected.isEmpty ? sample : "")
+        }
+        let app = launch(page: "settings", seeded: false)
+        open(app, expected: "")
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, ax3: true)
+        open(reopened, expected: sample)
+        reopened.terminate()
+        let cleared = launch(page: "settings", seeded: false)
+        let row = cleared.buttons["settings.localName"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertEqual(row.value as? String ?? "", "")
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
+    func testIdentityRestoresScrolledRowsAndFooter() throws {
+        try checkIdentityScrollReturn(rotate: false)
+    }
+
+    func testIdentityScrollReturnReducedMotion() throws {
+        try XCTSkipUnless(UIAccessibility.isReduceMotionEnabled, "Use a Reduce Motion simulator")
+        try checkIdentityScrollReturn(rotate: false)
+    }
+
+    func testIdentityScrollReturnAfterIPadRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        try checkIdentityScrollReturn(rotate: true)
+    }
+
+    private func checkIdentityScrollReturn(rotate: Bool) throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let device = XCUIDevice.shared
+        let initialOrientation = device.orientation
+        defer { if rotate { device.orientation = initialOrientation } }
+        if rotate { device.orientation = .portrait }
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let row = app.buttons["settings.localName"]
+        let entry = app.buttons["settings.identity"]
+        let back = app.buttons["settings.identity.back"]
+        let footer = app.buttons["settings.footer.privacy"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        let list = app.scrollViews.firstMatch
+        let initialY = row.frame.midY
+        func scrollStep() {
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        func expectPosition(_ element: XCUIElement, _ y: CGFloat) {
+            let match = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                element.exists && element.isHittable && abs(element.frame.midY - y) < 2
+            }, object: nil)
+            wait(for: [match], timeout: 6)
+        }
+        scrollStep()
+        for _ in 0..<16 where !row.isHittable { scrollStep() }
+        XCTAssertTrue(row.isHittable)
+        let rowY = row.frame.midY
+        XCTAssertLessThan(rowY, initialY - 30)
+        row.tap()
+        let field = app.textFields["profile.localName"]
+        waitForHittable(app, field, name: "identity-nickname")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Disable the simulator hardware keyboard")
+        if rotate {
+            device.orientation = .landscapeLeft
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            waitForHittable(app, back, name: "identity-landscape")
+            device.orientation = .portrait
+            XCTAssertGreaterThan(app.frame.height, app.frame.width)
+        }
+        back.tap()
+        expectPosition(row, rowY)
+        for _ in 0..<18 where !footer.isHittable { list.swipeUp() }
+        XCTAssertTrue(footer.isHittable)
+        list.swipeUp()
+        let bottomY = footer.frame.midY
+        entry.tap()
+        waitForHittable(app, back, name: "identity-bottom")
+        back.tap()
+        expectPosition(footer, bottomY)
+        XCTAssertTrue(app.buttons["settings.footer.terms"].isHittable)
+        XCTAssertFalse(app.buttons["settings.account.logout"].exists)
+        XCTAssertFalse(app.buttons["teddyhn.com/app"].exists)
+        let about = app.buttons["settings.about"]
+        for _ in 0..<10 where !about.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)),
+                       withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(about.isHittable)
+        about.tap()
+        XCTAssertTrue(app.buttons["teddyhn.com/app"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["settings.about.uid"].exists)
+        let licenses = app.buttons["settings.about.licenses"]
+        if !licenses.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        waitForHittable(app, licenses, name: "about-licenses")
+        licenses.tap()
+        XCTAssertTrue(app.buttons["Lottie"].waitForExistence(timeout: 6))
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
+    func testLocalIdentityAdaptiveSheet() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false)
+        let entry = app.buttons["settings.identity"]
+        let last = app.buttons["settings.avatar.19"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        let screen = app.windows.firstMatch.frame
+        try XCTSkipUnless(screen.height >= 800 && screen.width < 500)
+        let top = entry.frame.minY
+        for _ in 0..<2 {
+            entry.tap()
+            waitForHittable(app, last, name: "identity-last")
+            let compact = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                last.frame.maxY > screen.maxY - 90 && last.frame.maxY <= screen.maxY
+                    && app.buttons["settings.identity.back"].frame.minY > top + 80
+            }, object: nil)
+            wait(for: [compact], timeout: 5)
+            app.buttons["settings.identity.back"].tap()
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                entry.exists && abs(entry.frame.minY - top) < 2 && !last.exists
+            }, object: nil)
+            wait(for: [restored], timeout: 5)
+        }
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
+    func testSettingsAvatarDiscardSaveAndReopen() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let entry = app.buttons["settings.identity"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        entry.tap()
+        let first = app.buttons["settings.avatar.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let original = first.isSelected
+        let choice = original ? "settings.avatar.1" : "settings.avatar.0"
+        XCTAssertFalse(app.buttons["profile.localSave"].isEnabled)
+        app.buttons[choice].tap()
+        app.buttons["settings.identity.back"].tap()
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertEqual(first.isSelected, original)
+        app.buttons[choice].tap()
+        app.buttons["profile.localSave"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, language: "en", dark: true)
+        XCTAssertTrue(reopened.buttons["settings.identity"].waitForExistence(timeout: 30))
+        reopened.buttons["settings.identity"].tap()
+        XCTAssertTrue(reopened.buttons[choice].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons[choice].isSelected)
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     // MARK: - 启动与截图
 
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
@@ -187,7 +382,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     func test13Settings() {
         let app = launch(page: "settings", seeded: true)
-        waitFor(app, textContaining(app, "设置"), name: "13-settings", timeout: 60)
+        waitFor(app, app.buttons["settings.identity"], name: "13-settings", timeout: 60)
         capture(app, name: "13-settings")
     }
 
@@ -297,6 +492,54 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(total > 0 && Double(diff) / Double(total) > 0.05,
                       "\(name) 渲染像素过少疑似不可见 diff=\(diff)/\(total) frame=\(element.frame)")
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // 复用离线种子入口。选单按真实按钮操作；由应用在确定的批次边界输入，
+    // 避免依赖 XCUI 等待动画空闲的时长或用 sleep 猜测首字落点。
+    private func exerciseWeatherInput(_ argument: String) throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone ||
+                      UIAccessibility.isReduceMotionEnabled || UIAccessibility.isReduceTransparencyEnabled ||
+                      ProcessInfo.processInfo.isLowPowerModeEnabled, "需要允许天气动画的 iPhone 模拟器")
+        let app = launch(page: "composer", seeded: true, extraArgs: [argument])
+        defer { app.terminate() }
+        let pick = app.buttons["weather.pick"]
+        waitForHittable(app, pick, name: "weather-entry", timeout: 75)
+        let clearTitle = argument == "-WeatherClearTitle"
+        if clearTitle {
+            let title = app.textViews["标题"]
+            waitForHittable(app, title, name: "weather-title")
+            XCTAssertEqual(title.value as? String, "73192")
+            title.tap()
+            let clear = app.buttons["清除标题"]
+            waitForHittable(app, clear, name: "weather-clear")
+            clear.tap()
+            XCTAssertTrue(app.textViews["weather.silent"].waitForExistence(timeout: 5))
+            waitForHittable(app, pick, name: "weather-after-clear")
+        }
+        pick.tap()
+        let wind = app.buttons["风"]
+        waitForHittable(app, wind, name: "weather-wind")
+        wind.tap()
+        let body = app.textViews[clearTitle ? "weather.manual" : "weather.interrupted"]
+        waitForHittable(app, body, name: "weather-result", timeout: 10)
+        body.tap()
+        body.typeText("8")
+        XCTAssertEqual(body.value as? String, "8")
+        body.typeText(XCUIKeyboardKey.delete.rawValue)
+    }
+
+    func testWeatherTitleClearSuppressesLateWeatherButAllowsManualWind() throws {
+        try exerciseWeatherInput("-WeatherClearTitle")
+    }
+
+    func testWeatherFirstCharacterDuringWindStaging() throws {
+        try exerciseWeatherInput("-WeatherMidBatch")
+    }
+
+    func testWeatherFirstCharacterDuringWindPlayback() throws {
+        try exerciseWeatherInput("-WeatherMounted")
+    }
+    #endif
 
     func test17DraftBox() {
         let app = launch(page: "draftbox", seeded: true)
@@ -564,24 +807,21 @@ final class BearyScreenshotTests: XCTestCase {
         waitForHittable(app, entry, name: "editor-restored")
     }
 
-    func test61EditorSettingsSearchDarkAX3() {
+    func test61EditorSettingsDarkAX3() {
         let app = launch(page: "settings", seeded: true, language: "en", dark: true, ax3: true)
-        let search = app.textFields["Search Settings"]
-        waitFor(app, search, name: "editor-search", timeout: 60)
-        if !search.isHittable { app.swipeDown() }
-        waitForHittable(app, search, name: "editor-search")
-        search.tap()
-        search.typeText("indent")
-        let result = app.buttons["First-line indent"]
-        waitForHittable(app, result, name: "editor-result")
+        let result = app.buttons["Editor"]
+        waitFor(app, result, name: "editor-entry", timeout: 60)
+        XCTAssertFalse(app.textFields["Search Settings"].exists)
+        for _ in 0..<18 where !result.isHittable { app.swipeUp() }
+        waitForHittable(app, result, name: "editor-entry")
         result.tap()
-        let done = app.buttons["Done"]
-        waitForHittable(app, done, name: "editor-search-done")
+        let done = app.buttons["Done"].firstMatch
+        waitForHittable(app, done, name: "editor-done")
         let smart = app.switches["Smart calculations"]
-        waitFor(app, smart, name: "editor-search-calc")
+        waitFor(app, smart, name: "editor-calc")
         let scroll = app.scrollViews["settings.editor.scroll"]
         for _ in 0..<4 where !smart.isHittable { scroll.swipeUp() }
-        waitForHittable(app, smart, name: "editor-search-calc")
+        waitForHittable(app, smart, name: "editor-calc")
         XCTAssertTrue(done.isHittable)
         capture(app, name: "61-settings-editor-dark-ax3")
         done.tap()
@@ -617,7 +857,7 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         let done = app.buttons["batch.done"]
         let all = app.buttons["batch.all"]
-        let count = app.staticTexts["batch.count"]
+        let count = app.buttons["batch.count"]
         for _ in 0..<2 {
             row.press(forDuration: 0.65)
             XCTAssertTrue(done.waitForExistence(timeout: 5))
@@ -632,6 +872,141 @@ final class BearyScreenshotTests: XCTestCase {
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
             XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 3), .completed)
         }
+    }
+
+    private func paperFixture(_ n: Int, today: Bool, handlers: Bool = false, reseal: Bool = false) throws -> XCUIApplication {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let args = ["-BearyPile\(n)"] + (today ? ["-BearyPileToday"] : []) + (handlers ? ["-BearyPileAX"] : [])
+            + (reseal ? ["-BearyPileReseal"] : [])
+        let app = launch(page: "timeline", seeded: true, dark: n == 8, ax3: n == 32, extraArgs: args)
+        let row = textContaining(app, "Paper fixture")
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 0.65)
+        let count = app.buttons["batch.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
+        let all = app.buttons["batch.all"]
+        all.tap()
+        // Clear and reselect in source order so the gesture always begins on the first paper.
+        all.tap()
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "0")
+        all.tap()
+        XCTAssertEqual(count.label.filter { $0.isNumber }, String(n))
+        return app
+    }
+
+    private func paperPoint(_ face: XCUIElement, x: CGFloat = 110) -> XCUICoordinate {
+        face.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: 23))
+    }
+
+    func testPaperStackBothPages() throws {
+        for today in [false, true] {
+            for n in [3, 8, 32] {
+                let app = try paperFixture(n, today: today)
+                let count = app.buttons["batch.count"]
+                let open = app.descendants(matching: .any).matching(identifier: "paper.open")
+                let face = open.firstMatch
+                XCTAssertTrue(face.waitForExistence(timeout: 4))
+                XCTAssertEqual(open.count, 1)
+                let before = face.label
+                XCTAssertTrue(before.contains("Paper fixture"))
+                if n == 3 {
+                    let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+                    XCTAssertTrue(covered.isHittable)
+                    let next = covered.label
+                    XCTAssertNotEqual(before, next)
+                    let start = paperPoint(face)
+                    start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -108)))
+                    XCTAssertEqual(face.label, next)
+                    let back = paperPoint(face)
+                    back.press(forDuration: 0.08, thenDragTo: back.withOffset(CGVector(dx: 0, dy: 108)))
+                    XCTAssertEqual(face.label, before)
+                    paperPoint(covered).tap()
+                    XCTAssertEqual(face.label, next)
+                    paperPoint(face, x: 20).tap()
+                    XCTAssertEqual(count.label.filter { $0.isNumber }, "2")
+                    app.buttons["batch.all"].tap()
+                    XCTAssertEqual(count.label.filter { $0.isNumber }, "3")
+                }
+                let focus = face.label
+                count.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["paper.folded"].waitForExistence(timeout: 4))
+                count.tap()
+                XCTAssertTrue(face.waitForExistence(timeout: 4))
+                XCTAssertEqual(open.count, 1)
+                XCTAssertEqual(face.label, focus)
+                app.buttons["batch.done"].tap()
+                XCTAssertFalse(count.exists)
+                app.terminate()
+            }
+        }
+    }
+
+    func testFoldAndAddThirtyThirdPaper() throws {
+        for today in [false, true] {
+            let app = try paperFixture(33, today: today)
+            let count = app.buttons["batch.count"]
+            let face = app.descendants(matching: .any)["paper.open"]
+            let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+            let focus = face.label
+            let removed = String(covered.label.prefix(while: { $0 != "\n" }))
+            XCTAssertTrue(removed.contains("Paper fixture"))
+            paperPoint(covered, x: 20).tap()
+            XCTAssertEqual(count.label.filter { $0.isNumber }, "32")
+            count.tap()
+            let folded = app.descendants(matching: .any)["paper.folded"]
+            XCTAssertTrue(folded.waitForExistence(timeout: 4))
+            let row = textContaining(app, removed)
+            XCTAssertTrue(row.waitForExistence(timeout: 4))
+            row.tap()
+            XCTAssertEqual(count.label.filter { $0.isNumber }, "33")
+            XCTAssertTrue(folded.exists)
+            count.tap()
+            XCTAssertEqual(face.label, focus)
+            XCTAssertEqual(app.tables.containing(.any, identifier: "paper.open").count, 1)
+            app.buttons["batch.done"].tap()
+            app.terminate()
+        }
+    }
+
+    func testSelectedPaperResealsInPlace() throws {
+        for today in [false, true] {
+            let app = try paperFixture(3, today: today, handlers: true, reseal: true)
+            defer { app.terminate() }
+            let face = app.descendants(matching: .any)["paper.open"]
+            XCTAssertTrue(face.label.contains("Paper fixture"))
+            paperPoint(face).tap()
+            XCTAssertEqual(app.buttons["batch.count"].value as? String, "handler.ok")
+            XCTAssertTrue(face.label.contains("Rebound fixture"))
+            XCTAssertFalse(face.label.contains("Paper fixture"))
+            paperPoint(face, x: 20).tap()
+            XCTAssertEqual(app.buttons["batch.count"].label.filter { $0.isNumber }, "2")
+        }
+    }
+
+    func testPaperAccessibilityHandlersAndTagPicker() throws {
+        let app = try paperFixture(3, today: true, handlers: true)
+        defer { app.terminate() }
+        let count = app.buttons["batch.count"]
+        let face = app.descendants(matching: .any)["paper.open"]
+        let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+        if ProcessInfo.processInfo.environment["BEARY_EXPECT_RM"] == "1" {
+            XCTAssertEqual(count.value as? String, "system.rm")
+        }
+        let next = covered.label
+        paperPoint(face).tap()
+        XCTAssertEqual(count.value as? String, "handler.noop")
+        paperPoint(covered).tap()
+        XCTAssertEqual(count.value as? String, "handler.ok")
+        XCTAssertEqual(face.label, next)
+        paperPoint(face, x: 20).tap()
+        XCTAssertEqual(count.value as? String, "handler.ok")
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "2")
+        app.buttons["batch.tag"].tap()
+        XCTAssertTrue(app.buttons["确定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["标签"].exists)
+        // No confirmation or write. The disposable simulator is terminated with the picker open.
     }
 
     func test01Timeline() {

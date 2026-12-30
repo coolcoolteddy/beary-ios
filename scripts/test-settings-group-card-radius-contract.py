@@ -36,7 +36,7 @@ class SettingsGroupedCorners(unittest.TestCase):
         self.assertIn("let card = BearySettingsUI.makeGroupedCardView()", disclosure)
         for contract in ("appendGroupRows(to: bodyStack, rows: rows, repinCoverButtons: true)", "headerButton.accessibilityLabel = title", "headerButton.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor)", "headerButton.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor)"):
             self.assertIn(contract, disclosure)
-        self.assertIn("wrap.layer.cornerRadius = BearyCorners.single", layout)
+        self.assertNotIn("makeSettingsSearchBar()", layout)
 
     def test_same_semantic_manual_cards_and_standalone_exclusions(self):
         storage = source("BearySettingsSubpages2")

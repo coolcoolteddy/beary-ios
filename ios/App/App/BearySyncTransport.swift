@@ -970,11 +970,11 @@ enum BearyBookmarkSyncStore {
 
     /// Sync set (live + tombstones) for the iCloud/LAN roads:
     /// “只留在这台手机” diaries produce no sync content — their bookmarks
-    /// never leave this device. Entries the store cannot find (not synced
-    /// here yet / deleted) are still sent; the peer stores them and the
-    /// favorites list simply does not show them. A corrupt day file
-    /// (loadEntries returns nil) fails closed: nothing is sent this round.
-    /// Call on a sync/LAN queue (loadEntries reads disk synchronously).
+    /// never leave this device, including after the diary moves to trash
+    /// (shared exclusion set: live + trash + purge, see
+    /// BearyEntrySync.syncExcludedEntryIds). Unknown owners remain local until verified. An unreadable archive
+    /// fails closed: nothing is sent this round.
+    /// Call on a sync/LAN queue (the exclusion set reads disk synchronously).
     static func syncRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
         syncRecordsIfReadable(accountId: accountId) ?? []
     }
@@ -987,11 +987,8 @@ enum BearyBookmarkSyncStore {
         }
         guard let all = snapshot else { return nil }
         guard !all.isEmpty else { return [] }
-        let ids = Set(all.map { $0.entryId })
-        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else { return nil }
-        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
-        guard !deviceOnlyIds.isEmpty else { return all }
-        return all.filter { !deviceOnlyIds.contains($0.entryId) }
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else { return nil }
+        return all.filter { proof.permits(.bookmark, $0.entryId) }
     }
 
     private enum MergeCommit {
@@ -1137,8 +1134,9 @@ enum BearyTombstoneStore {
     /// already owns this lock, rather than waiting for storage work on main.
     /// Real writers hold this same lock across primary/backup mutation, so
     /// a short admitted submission cannot race an unannounced table change.
-    static func performIfPeopleExposureCurrent(_ expected: Int, _ submission: () -> Void) -> Bool {
-        guard lock.try() else { return false }
+    static func performIfPeopleExposureCurrent(_ expected: Int, onBusy: () -> Void = {},
+                                               _ submission: () -> Void) -> Bool {
+        guard lock.try() else { onBusy(); return false }
         defer { lock.unlock() }
         guard currentPeopleExposureRevision() == expected else { return false }
         submission()
@@ -1760,7 +1758,7 @@ protocol BearySyncTransport: AnyObject {
     /// directories before completion. The caller applies
     /// the merged set with
     /// BearyDiaryAttachmentStore.applyRemoteAttachments.
-    func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void)
+    func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory, completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void)
 
     // MARK: - Custom templates
 
@@ -1883,7 +1881,7 @@ extension BearySyncTransport {
 
     /// Default no-op for roads that do not sync attachments
     /// (server road): fail loudly instead of dropping the set.
-    func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+    func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory, completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "attachment sync is not supported by this transport"]))))
     }
 
