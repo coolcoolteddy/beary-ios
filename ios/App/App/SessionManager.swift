@@ -45,6 +45,15 @@ final class SessionManager {
     // see a denial even if /me has already recovered in the same login.
     private var mcpRevision = UUID()
     var mcpSessionRevision: UUID { currentUserLock.withLock { mcpRevision } }
+    // Nonwaiting last step of a suspended MCP ACK. A setter may be waiting
+    // on the row fence while holding this lock, so contention must deny.
+    func submitIfCurrentMCPRevision(_ revision: UUID, accountId: Int, _ start: () -> Bool) -> Bool {
+        guard currentUserLock.try() else { return false }
+        defer { currentUserLock.unlock() }
+        guard mcpRevision == revision, _currentUser?.id == accountId,
+              !_authUnknown, !_cloudSessionExpired, _identityResolved else { return false }
+        return start()
+    }
     private var _currentUser: MeUser?
     private(set) var currentUser: MeUser? {
         get {
@@ -199,10 +208,11 @@ final class SessionManager {
     private var meFlights = BearyMeFlightRegistry<MeWaiter>()
     private var meCredentialObservation = BearyMeCredentialObservation(token: nil)
     private var confirmedMeCredential: BearyMeConfirmedCredential? {
-        didSet {
-            // Retire queued MCP work if the original /me proof itself is
-            // withdrawn, even when the visible profile has not changed.
-            if oldValue != confirmedMeCredential {
+        willSet {
+            // Retire the old /me proof before changing it, even when the
+            // visible profile does not change. The original ACK cannot
+            // race a replacement credential whose revision is not retired.
+            if newValue != confirmedMeCredential {
                 currentUserLock.withLock { mcpRevision = UUID() }
             }
         }

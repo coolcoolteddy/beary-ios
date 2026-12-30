@@ -554,6 +554,22 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let original = try Data(contentsOf: url)
         seed(true)
         XCTAssertEqual(try Data(contentsOf: url), original)
+        let checked = expectation(description: "exact current and retired inbox submission")
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let receipt = BearyEntrySyncStore.mcpInboxReceipt(accountId: account, ids: ["mcp-synthetic"]) else {
+                XCTFail("Expected real physical receipt"); checked.fulfill(); return
+            }
+            var starts = 0
+            XCTAssertTrue(receipt.submitIfCurrent { starts += 1; return true })
+            let publication = BearyPeoplePublicationFence.shared.current()
+            // Retirement is not required to change the publication number.
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
+            XCTAssertEqual(BearyPeoplePublicationFence.shared.current(), publication)
+            XCTAssertFalse(receipt.submitIfCurrent { starts += 1; return true })
+            XCTAssertEqual(starts, 1)
+            checked.fulfill()
+        }
+        wait(for: [checked], timeout: 10)
         BearyTombstoneStore.record(.delete, entryId: "mcp-synthetic", accountId: account)
         seed(false)
         XCTAssertEqual(try Data(contentsOf: url), original)

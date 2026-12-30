@@ -236,8 +236,12 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         let proof = try XCTUnwrap(BearyDiaryBookStore.confirmInboxAssignments(accountId: testAccountId,
             requests: requests, ownerIsCurrent: { true }))
         XCTAssertTrue(proof.isCurrent)
+        var starts = 0
+        XCTAssertTrue(proof.submitIfCurrent { starts += 1; return true })
         XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: id, bookId: nil))
         XCTAssertFalse(proof.isCurrent)
+        XCTAssertFalse(proof.submitIfCurrent { starts += 1; return true })
+        XCTAssertEqual(starts, 1)
         XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
         XCTAssertNil(BearyDiaryBookStore.bookId(forEntryId: id, accountId: testAccountId))
         XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: "missing", bookId: "missing", bookName: nil))

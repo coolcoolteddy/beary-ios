@@ -881,13 +881,15 @@ enum BearyDiaryBookStore {
     struct InboxAssignmentProof {
         fileprivate let generation: UInt64?
         fileprivate let clear: UInt64?
-        var isCurrent: Bool {
-            guard let generation, let clear else { return self.generation == nil && self.clear == nil }
-            guard BearyDiaryBookStore.editorCommitLock.try() else { return false }
+        var isCurrent: Bool { submitIfCurrent { true } }
+        func submitIfCurrent(_ start: () -> Bool) -> Bool {
+            if generation == nil && clear == nil { return start() }
+            guard let generation, let clear, BearyDiaryBookStore.editorCommitLock.try() else { return false }
             defer { BearyDiaryBookStore.editorCommitLock.unlock() }
-            return BearyDiaryBookStore.editorClearDepth == 0 &&
-                BearyDiaryBookStore.editorClearGeneration == clear &&
-                BearyDiaryBookStore.inboxReceiptGeneration == generation
+            guard BearyDiaryBookStore.editorClearDepth == 0,
+                  BearyDiaryBookStore.editorClearGeneration == clear,
+                  BearyDiaryBookStore.inboxReceiptGeneration == generation else { return false }
+            return start()
         }
     }
 

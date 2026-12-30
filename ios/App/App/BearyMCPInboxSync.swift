@@ -130,6 +130,35 @@ private final class BearyMCPExecutionGate {
         }
     }
 
+    // Request and explicit credential are already staged. Revalidate them
+    // outside locks, then admit only the actual synchronous task.resume.
+    // All inverted-order authority acquisitions are try-only.
+    func submitInboxAck(preparedToken: String, receipt: BearyEntrySyncStore.MCPInboxReceipt,
+                        bookReceipt: BearyDiaryBookStore.InboxAssignmentProof,
+                        resume: () -> Void) -> Bool {
+        guard validatedToken() == preparedToken, receipt.current(), bookReceipt.isCurrent else { return false }
+        return receipt.submitIfCurrent {
+            bookReceipt.submitIfCurrent {
+                SessionManager.shared.submitIfCurrentMCPRevision(sessionRevision, accountId: accountId) {
+                    guard cancellationLock.try() else { return false }
+                    defer { cancellationLock.unlock() }
+                    guard !cancelled else { return false }
+                    return BearyMCPCommandSync.submitIfDeletionCurrent(accountId: accountId, expected: deletion) {
+                        if source.store == nil {
+                            guard source.permits(at: Date()) else { return false }
+                            resume()
+                            return true
+                        }
+                        return BearyRevenueCat.shared.submitIfCurrentMCPGrant(source) {
+                            resume()
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func validatedToken() -> String? {
         let session = SessionManager.shared
         guard stillAdmitted, storageIsCurrent, owner == .current, BearyMCPCommandSync.hasActiveKey(userId: accountId),
@@ -310,7 +339,12 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: true)
                     return
                 }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: { landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true })) { [weak self] ackResult in
+                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: {
+                    landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true
+                }), submit: { token, resume in
+                    guard let row = landed.receipt, let book = landed.bookReceipt else { return false }
+                    return origin.submitInboxAck(preparedToken: token, receipt: row, bookReceipt: book, resume: resume)
+                }) { [weak self] ackResult in
                     guard let self = self else { return }
                     switch ackResult {
                     case .failure(let error):
@@ -342,7 +376,7 @@ final class BearyMCPInboxSync {
     /// location_name 已在 Entry 里直解随篇落盘、book 按 id／名
     /// 找本机日记本指派（无此本落未分类，不新建本）。
     private func land(_ items: [MCPInboxItem], origin: BearyMCPExecutionGate)
-        -> (ackIds: [String], deadSkipped: Int, receipt: BearyEntrySyncStore.RowSnapshot?, bookReceipt: BearyDiaryBookStore.InboxAssignmentProof?) {
+        -> (ackIds: [String], deadSkipped: Int, receipt: BearyEntrySyncStore.MCPInboxReceipt?, bookReceipt: BearyDiaryBookStore.InboxAssignmentProof?) {
         var ackIds: [String] = []
         var assignmentRequests = [BearyDiaryBookStore.InboxAssignmentRequest]()
         var deadSkipped = 0
@@ -517,7 +551,12 @@ final class BearyMCPInboxSync {
                     self.finish(origin: origin, landedAny: true)
                     return
                 }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: { landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true })) { [weak self] ackResult in
+                BearyAPI.shared.mcpInboxAck(ids: landedIds, authorization: origin.authorization(while: {
+                    landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true
+                }), submit: { token, resume in
+                    guard let row = landed.receipt, let book = landed.bookReceipt else { return false }
+                    return origin.submitInboxAck(preparedToken: token, receipt: row, bookReceipt: book, resume: resume)
+                }) { [weak self] ackResult in
                     guard let self = self else { return }
                     switch ackResult {
                     case .failure(let error):
@@ -915,6 +954,14 @@ final class BearyMCPCommandSync {
 
     fileprivate static func deletionRevision(accountId: Int) -> UUID? {
         receiptLock.withLock { deletions[accountId] }
+    }
+
+    fileprivate static func submitIfDeletionCurrent(accountId: Int, expected: UUID?,
+                                                     _ start: () -> Bool) -> Bool {
+        guard receiptLock.try() else { return false }
+        defer { receiptLock.unlock() }
+        guard deletions[accountId] == expected else { return false }
+        return start()
     }
 
     static func clearExecutedForDeletedAccount(accountId: Int) {

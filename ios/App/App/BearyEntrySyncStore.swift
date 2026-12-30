@@ -749,6 +749,16 @@ final class BearyPeoplePublicationFence {
         }
     }
 
+    // The destructive remote ACK must also match the original retirement
+    // interval. A clear/auth retirement does not necessarily change row bytes.
+    func performIfCurrent(_ expected: Int, retirement expectedRetirement: UInt64,
+                          _ submission: () -> Bool) -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        guard writers == 0, generation == expected, retirement == expectedRetirement else { return false }
+        return submission()
+    }
+
     func begin() {
         let first = lock.withLock {
             generation &+= 1
@@ -3947,7 +3957,26 @@ enum BearyEntrySyncStore {
     /// 落盘口径除外，单日文件读写）。
     // Final page admission: all ACK IDs must still name unique physical
     // current rows; a stale/unknown/trashed row cannot authorize remote loss.
-    static func mcpInboxReceipt(accountId: Int, ids: Set<String>) -> RowSnapshot? {
+    struct MCPInboxReceipt {
+        fileprivate let source: RowSnapshot
+        fileprivate let retirement: UInt64
+        func current() -> Bool {
+            source.current() && BearyPeoplePublicationFence.shared.observesRow(
+                publication: source.publication, checked: retirement)
+        }
+        func submitIfCurrent(_ start: () -> Bool) -> Bool {
+            guard current() else { return false }
+            var submitted = false
+            let admitted = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+                submitted = BearyPeoplePublicationFence.shared.performIfCurrent(source.publication,
+                    retirement: retirement, start)
+            }
+            return admitted && submitted
+        }
+    }
+
+    static func mcpInboxReceipt(accountId: Int, ids: Set<String>) -> MCPInboxReceipt? {
+        let checked = BearyPeoplePublicationFence.shared.beforeRowCheck
         guard !Thread.isMainThread, !ids.isEmpty, let source = RowSnapshot.capture(),
               let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
               blocked.isDisjoint(with: ids),
@@ -3957,7 +3986,8 @@ enum BearyEntrySyncStore {
               let rows = strictReceiptEntries(accountId: accountId, matching: ids),
               rows.count == ids.count, Set(rows.compactMap(\.id)) == ids,
               rows.allSatisfy({ !$0.isPlaceholder && ($0.authorId == nil || $0.authorId == accountId) }), source.current() else { return nil }
-        return source
+        let receipt = MCPInboxReceipt(source: source, retirement: checked)
+        return receipt.current() ? receipt : nil
     }
 
     // One strict MCP day read/installation using the existing publication
