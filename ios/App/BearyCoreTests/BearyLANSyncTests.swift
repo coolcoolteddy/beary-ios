@@ -80,6 +80,17 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var failDiaryFetch = false
     var onTrashFetch: (() -> Void)?
     var onDependentExchange: (() -> Void)?
+    private var purgeRecords: [BearyPurgeSyncRecord] = []
+
+    func serveSyncPurges(_ records: [BearyPurgeSyncRecord],
+                         completion: @escaping (Result<[BearyPurgeSyncRecord], APIError>) -> Void) {
+        lock.lock()
+        purgeRecords = BearyPurgeSyncRecord.merge(local: purgeRecords, remote: records)
+        let merged = purgeRecords
+        lock.unlock()
+        completion(.success(merged))
+    }
+
     var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
 
@@ -202,6 +213,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
 // Both TLS endpoints run in the same process. Install the real peer authority
 // before pairing and retain it until both transports have stopped.
 final class BearyLANLoopbackScope {
+    private let previousProof = SessionManager.shared.cleanupProof
     private let previousResolved = SessionManager.shared.identityResolved
     private let previousUser = SessionManager.shared.currentUser
     private let previousEnabled = BearyLANSyncEnabled.isEnabled
@@ -210,7 +222,11 @@ final class BearyLANLoopbackScope {
     init(accountId: Int) {
         SessionManager.shared.identityResolved = true
         SessionManager.shared.currentUser = Self.makeTestUser(id: accountId)
+        let credential = UUID().uuidString
+        SessionManager.shared.cleanupProof = .init(account: accountId, installed: credential,
+            confirmed: BearyMeConfirmedCredential(accountId: accountId, token: credential))
         BearyLANSyncEnabled.setEnabled(true)
+        XCTAssertNotNil(BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport))
         XCTAssertTrue(BearyTransportCommitIdentity.captureLANPeer(accountId: accountId).isCurrentLANPeer())
     }
 
@@ -219,6 +235,7 @@ final class BearyLANLoopbackScope {
         UserDefaults.standard.set(previousSetting, forKey: "beary_lan_sync_enabled")
         SessionManager.shared.currentUser = previousUser
         SessionManager.shared.identityResolved = previousResolved
+        SessionManager.shared.cleanupProof = previousProof
     }
 
     private static func makeTestUser(id: Int) -> MeUser {
@@ -940,8 +957,8 @@ final class BearyLANSyncTests: XCTestCase {
         guard fence() else { XCTFail("disk queue blocked"); return }
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         let defaults = UserDefaults.standard
-        let previousUser = SessionManager.shared.currentUser
-        let previousEnabled = BearyLANSyncEnabled.isEnabled
+        let scope = BearyLANLoopbackScope(accountId: testAccountId)
+        defer { scope.restore() }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         func user(_ id: Int) throws -> MeUser {
@@ -949,12 +966,6 @@ final class BearyLANSyncTests: XCTestCase {
         }
         let fixtureUser = try user(testAccountId)
         let otherUser = try user(testAccountId + 1)
-        SessionManager.shared.currentUser = fixtureUser
-        BearyLANSyncEnabled.setEnabled(true)
-        defer {
-            SessionManager.shared.currentUser = previousUser
-            BearyLANSyncEnabled.setEnabled(previousEnabled)
-        }
         let ownerKey = "beary.tombstone.pending.-1"
         let attachmentKey = "beary.attachment.tombstones.-1"
         func related(_ key: String) -> Bool {
@@ -1031,6 +1042,14 @@ final class BearyLANSyncTests: XCTestCase {
                 return false
             }
         }
+        let confirmed = SessionManager.shared.cleanupProof
+        SessionManager.shared.cleanupProof = nil
+        let denied = purge(id, label: "account alone cannot authorize deletion", success: false)
+        SessionManager.shared.cleanupProof = confirmed
+        guard denied else { return }
+        XCTAssertEqual(try Data(contentsOf: trashURL), goodTrash)
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertNil(defaults.object(forKey: ownerKey))
         let revoked = BearyTransportLifetime()
         guard purge(id, label: "revoked peer cannot commit queued purge", success: false, gate: { commit in
             revoked.revoke()
@@ -1301,6 +1320,25 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertTrue(harness.serverPeer.deletedIds.isEmpty)
     }
 
+
+    func testLoopbackPurgeFailureStopsFirstPage() {
+        let harness = makeLoopbackHarness(serverEntries: [
+            BearySyncTestHelpers.makeEntry(id: "denied", createdAtMs: 1735689600000)
+        ])
+        defer { harness.teardown() }
+        SessionManager.shared.cleanupProof = nil
+        let stopped = expectation(description: "missing verified owner stops first page")
+        harness.client.fetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil,
+                                    since: nil, sinceId: nil, vis: nil, forceRefresh: false) { result in
+            defer { stopped.fulfill() }
+            guard case .failure(.network(let error)) = result else {
+                XCTFail("expected purge admission failure")
+                return
+            }
+            XCTAssertEqual((error as NSError).code, NSURLErrorCannotWriteToFile)
+        }
+        wait(for: [stopped], timeout: 30)
+    }
 
     func testLoopbackFetchEntriesIntoRealMergePath() {
         let dayMs = 1735660800000

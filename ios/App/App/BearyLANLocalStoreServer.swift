@@ -297,10 +297,20 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 guard let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: [id]) else {
                     return .failure(.network(URLError(.cannotOpenFile)))
                 }
-                guard owners.rows.isEmpty,
-                      let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+                guard owners.rows.isEmpty else { return .failure(.notFound) }
+                // Unreadable evidence or orphan media must remain retryable.
+                guard let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
                       let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId),
-                      BearyTombstonePropagation.protectedReplicas(owners.rows, trash, [id], account: accountId, media: media).isEmpty else { return .failure(.notFound) }
+                      let pending = BearyTombstoneStore.pendingCleanup(accountId) else {
+                    return .failure(.network(URLError(.cannotOpenFile)))
+                }
+                if media.ordinary.contains(id), !media.foreign.contains(id),
+                   !trash.contains(where: { $0.id == id }), !pending.contains(id) {
+                    return .failure(.network(URLError(.cannotOpenFile)))
+                }
+                guard BearyTombstonePropagation.protectedReplicas(owners.rows, trash, [id], account: accountId, media: media).isEmpty else {
+                    return .failure(.notFound)
+                }
                 let owner = commitIfAuthorized {
                     guard authorized() else { return .failure(.network(URLError(.cancelled))) }
                     switch BearyTrashSyncStore.purgePeerItem(accountId: accountId, entryId: id, authorized: authorized) {
