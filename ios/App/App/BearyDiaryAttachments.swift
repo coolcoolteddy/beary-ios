@@ -3,6 +3,28 @@ import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
+// Shared with hostless tests. Only external changes and the attachment writer
+// request layout. Gesture samples never mark the text dirty.
+struct StampReflow {
+    var suspended = false
+    var pending = false
+    var ticket: UUID?
+
+    mutating func enqueue() -> UUID? {
+        pending = true
+        guard !suspended, ticket == nil else { return nil }
+        ticket = UUID()
+        return ticket
+    }
+
+    mutating func take(ready: Bool) -> Bool {
+        guard pending, !suspended, ready else { return false }
+        pending = false
+        ticket = nil
+        return true
+    }
+}
+
 // A valid transparent PDF remains viewable by attachment-only clients.
 // Placement belongs to the existing LWW attachment record, never the source photo.
 struct DiaryStamp: Equatable {

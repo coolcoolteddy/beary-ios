@@ -7,6 +7,33 @@ import CloudKit
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
 // 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
 final class BearyDraftSyncTests: XCTestCase {
+    func testStickerGestureReflow() {
+        var flow = StampReflow()
+        flow.suspended = true
+        for _ in 0..<120 { // simultaneous pan, pinch and rotation
+            XCTAssertFalse(flow.take(ready: true))
+        }
+        flow.suspended = false
+        XCTAssertFalse(flow.take(ready: true)) // plain cancel
+        let stale = flow.enqueue()
+        flow.suspended = true
+        for _ in 0..<3 { // queued text, late image, refreshAttachmentRow
+            flow.pending = true
+            XCTAssertFalse(flow.take(ready: true))
+        }
+        flow.suspended = false
+        XCTAssertFalse(flow.take(ready: false)) // marked text
+        XCTAssertTrue(flow.take(ready: true))
+        XCTAssertNotEqual(flow.ticket, stale)
+        XCTAssertFalse(flow.take(ready: true))
+        flow.suspended = true
+        flow.pending = true // late image followed by cancellation
+        XCTAssertNil(flow.enqueue())
+        flow.suspended = false
+        XCTAssertTrue(flow.take(ready: true))
+        XCTAssertFalse(flow.take(ready: true))
+    }
+
     private let testAccountId = 987654
 
     func testQueuedDraftClearAdmissionRejectsOldSaveAndDeleteButAllowsNewLocalWrite() {

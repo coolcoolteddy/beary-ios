@@ -253,7 +253,7 @@ private enum StampVision {
             ("front",0,0,1,0),("delete",0,0,1,0),("undo",0,0,1,0)]
         accessibilityCustomActions = actions.map { key, dx, dy, factor, rotation in
             UIAccessibilityCustomAction(name: NSLocalizedString("stamp."+key, comment: "")) { [weak self] _ in
-                guard let self, let board = self.board else { return false }
+                guard let self, let board = self.board, board.active == nil else { return false }
                 if key == "undo" { board.editor?.textView.undoManager?.undo(); return true }
                 self.pose.x += dx
                 self.pose.y += dy
@@ -297,7 +297,6 @@ private enum StampVision {
             start = p
             moved = true
             board.place(self)
-            board.schedule()
         }
         if g.state == .cancelled || g.state == .failed {
             if gestureRecognizers?.contains(where: { $0 !== g && ($0.state == .changed || $0.state == .began) }) != true { board.cancel() }
@@ -332,7 +331,7 @@ private final class ShelfGate: @unchecked Sendable {
     private var owner: BearyDiaryLock.MutationIdentity?
     private var lastWidth: CGFloat = 0
     private var lastFont: CGFloat = 0
-    private var queued = false
+    private var flow = StampReflow()
     private var minimum: NSLayoutConstraint?
     private let bin = UIImageView(image: UIImage(systemName: "trash.circle.fill"))
     fileprivate weak var active: StampView?
@@ -377,7 +376,8 @@ private final class ShelfGate: @unchecked Sendable {
     }
     func reset() {
         version = UUID()
-        cancel()
+        release()
+        flow = StampReflow()
         nodes.values.forEach { $0.removeFromSuperview() }
         nodes.removeAll()
         nodeHashes.removeAll()
@@ -398,19 +398,27 @@ private final class ShelfGate: @unchecked Sendable {
         let all = items.filter { $0.diaryStamp != nil }
         guard records != all || source != entry else { layout(); return }
         if source != entry { reset(); source = entry }
+        let prior = active.flatMap { held in records.first { $0.id == held.id } }
         records = all
         version = UUID()
         let token = version, originalAdmission = detailAdmission
         let allowDraft = editor != nil
         let existing = Dictionary(grouping: all, by: \.id)
         for (id,node) in nodes where existing[id]?.first?.contentHash != nodeHashes[id] || existing[id] == nil {
-            if active === node { cancel() }
+            if active === node { release(); flow.suspended = false }
             node.removeFromSuperview()
             nodes[id] = nil
         }
         for item in all {
             guard let pose = item.diaryStamp else { continue }
-            if let node = nodes[item.id] { node.pose = pose; continue }
+            if let node = nodes[item.id] {
+                if active === node, prior != item {
+                    release()
+                    flow.suspended = false
+                }
+                if active !== node { node.pose = pose }
+                continue
+            }
             let ready = prepared[item.id]
             if let ready { add(ready,item,pose); continue }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -459,9 +467,10 @@ private final class ShelfGate: @unchecked Sendable {
         }
     }
     func layout() {
-        guard !nodes.isEmpty, width > 1, let text else { return }
+        guard width > 1, let text, !nodes.isEmpty || flow.pending else { return }
         let font = text.font?.pointSize ?? 17
         if width != lastWidth || font != lastFont { reflow() }
+        else if flow.pending && flow.ticket == nil { flush() }
     }
     fileprivate func place(_ node: StampView) {
         var p = node.pose
@@ -479,15 +488,20 @@ private final class ShelfGate: @unchecked Sendable {
         node.layer.zPosition = node.held ? 1000000001 : CGFloat(p.z+1)
     }
     func schedule() {
-        guard !nodes.isEmpty, !queued else { return }
-        queued = true
+        guard !nodes.isEmpty || flow.pending, let ticket = flow.enqueue() else { return }
         DispatchQueue.main.asyncAfter(deadline: .now()+0.03) { [weak self] in
-            self?.queued = false
-            self?.reflow()
+            guard let self, self.flow.ticket == ticket else { return }
+            self.flow.ticket = nil
+            self.flush()
         }
     }
     private func reflow() {
-        guard let text, width > 1, text.markedTextRange == nil else { return }
+        flow.pending = true
+        flush()
+    }
+    private func flush() {
+        guard active == nil, let text,
+              flow.take(ready: width > 1 && text.markedTextRange == nil) else { return }
         lastWidth = width
         lastFont = text.font?.pointSize ?? 17
         let inset = text.textContainerInset
@@ -548,6 +562,7 @@ private final class ShelfGate: @unchecked Sendable {
     private var scroll = (true,true)
     fileprivate func begin(_ node: StampView) {
         guard let editor else { return }
+        flow.suspended = true
         scroll = (editor.scrollView.isScrollEnabled,editor.textView.isScrollEnabled)
         editor.scrollView.isScrollEnabled = false
         editor.textView.isScrollEnabled = false
@@ -568,6 +583,12 @@ private final class ShelfGate: @unchecked Sendable {
         UISelectionFeedbackGenerator().selectionChanged()
     }
     fileprivate func cancel() {
+        guard active != nil else { return }
+        release()
+        flow.suspended = false
+        flush()
+    }
+    private func release() {
         guard let node = active else { return }
         editor?.scrollView.isScrollEnabled = scroll.0
         editor?.textView.isScrollEnabled = scroll.1
@@ -578,16 +599,21 @@ private final class ShelfGate: @unchecked Sendable {
         if let before = node.before { node.pose = before }
         node.before = nil
         UIView.animate(withDuration: BearyMotion.stickerRelease) { self.place(node); node.alpha = 1 }
-        schedule()
     }
     fileprivate func commit(_ node: StampView, remove: Bool) {
-        defer { cancel() }
-        guard valid, let editor, var item = editor.attachmentItems.first(where: { $0.id == node.id }) else { return }
+        guard valid, let editor, var item = editor.attachmentItems.first(where: { $0.id == node.id }) else {
+            cancel()
+            return
+        }
+        flow.suspended = true
         place(node)
         node.before = nil
         node.pose.z = nextZ
         item.fileName = node.pose.name
+        release()
         change(node.id, to: remove ? nil : item)
+        flow.suspended = false
+        flush()
         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.35)
     }
     private var nextZ: Int { min(1000000000,(records.compactMap { $0.diaryStamp?.z }.max() ?? 0)+1) }
