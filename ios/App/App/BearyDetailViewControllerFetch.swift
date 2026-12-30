@@ -66,6 +66,7 @@ extension BearyDetailViewController {
     /// 恢复时 ⋯ 显隐由 refreshAuthorActions 重算（不由本函数定）。
     func setContentVisible(_ visible: Bool) {
         headerStack.isHidden = !visible
+        if DiaryStamp.enabled, !visible { stampBoard.reset() }
         bodyStack.isHidden = !visible
         // 图片条是 contentColumnView 子视图（撑满屏宽占位制），不在
         // bodyStack 内，占位态须单独藏；恢复时按 renderImages 记的

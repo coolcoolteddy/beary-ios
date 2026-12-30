@@ -195,7 +195,31 @@ enum BearyCloudKitRecord {
     static func bookmarkRecordName(entryId: String) -> String { "bookmark-\(entryId)" }
     static func trashRecordName(entryId: String) -> String { "trash-\(entryId)" }
     static func purgeRecordName(entryId: String) -> String { "purge-\(entryId)" }
-    static func attachmentRecordName(attachmentId: String) -> String { "attach-\(attachmentId)" }
+    // Old mirrorKind dispatches by record name BEFORE decoding the attachment.
+    // Keep library identities outside attach-; ordinary placement PDFs stay v1.
+    static let shelfNamespace = "library-v1-"
+    static func attachmentRecordName(attachmentId: String) -> String {
+        (attachmentId.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) ? shelfNamespace : "attach-") + attachmentId
+    }
+
+    // Only a fully validated owner-bound shelf can be skipped. Malformed
+    // records are not proof of foreign ownership or absence.
+    static func scopedAttachment(_ record: CKRecord, account: Int) throws -> BearyAttachmentSyncRecord? {
+        guard let row = attachment(from: record) else { throw URLError(.cannotDecodeContentData) }
+        if acceptsLibraryRow(row, account: account) { return row }
+        guard record.recordID.recordName == shelfNamespace + row.attachmentId,
+              let item = BearyDiaryAttachmentStore.shelfItem(row),
+              let owner = BearyDiaryAttachmentStore.shelfAccount(item, entry: row.entryId),
+              owner != account else { throw URLError(.cannotDecodeContentData) }
+        return nil
+    }
+
+    static func acceptsLibraryRow(_ row: BearyAttachmentSyncRecord, account: Int) -> Bool {
+        guard row.attachmentId.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix)
+                || row.storedName.hasPrefix("stlib1.") else { return true }
+        guard DiaryStamp.enabled, let item = BearyDiaryAttachmentStore.shelfItem(row) else { return false }
+        return BearyDiaryAttachmentStore.shelfAccount(item, entry: row.entryId) == account
+    }
     static func templateRecordName(templateId: String) -> String { "template-\(templateId)" }
     // One optional avatar-only singleton. Legacy readers ignore this name.
     static let avatarRecordName = "profile-avatar-v1"
@@ -883,12 +907,21 @@ enum BearyCloudKitRecord {
     /// CKRecord -> 回收站条目。类型不对/payload 解不出返回 nil
     /// （调用方整轮失败，绝不把坏记录当空回收站）。
     static func trashItem(from record: CKRecord) -> TrashItem? {
+        trashItem(from: record, verifyingIdentity: false)
+    }
+
+    static func trashItem(from record: CKRecord, verifyingIdentity: Bool) -> TrashItem? {
         guard record.recordType == RecordType.trash,
               let payload = string(record, "payload"),
               let data = payload.data(using: .utf8) else { return nil }
         let decoder = BearyJSON.decoder
         guard var item = try? decoder.decode(TrashItem.self, from: data),
               !item.id.isEmpty else { return nil }
+        if verifyingIdentity {
+            guard record.recordID.recordName == trashRecordName(entryId: item.id),
+                  record["entryId"] as? String == item.id,
+                  item.entrySnapshot == nil || item.entrySnapshot?.id == item.id else { return nil }
+        }
         // 快照 id 与条目 id 对不上即毒记录：摘掉快照按残篇走，
         // 不让对端快照冒充另一篇恢复。旧版 payload 无快照，
         // 解出 nil 照常（恢复走残篇拼装，存量不崩）。
@@ -963,6 +996,9 @@ enum BearyCloudKitRecord {
                        zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
         guard !attachment.attachmentId.isEmpty,
               !attachment.entryId.isEmpty else { return nil }
+        if attachment.attachmentId.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) || attachment.storedName.hasPrefix("stlib1.") {
+            guard BearyDiaryAttachmentStore.isValidSyncRecord(attachment) else { return nil }
+        }
         // 活项字段必须齐全合法：空/坏哈希的 live 记录推上云
         // 会让对端按空哈希判缺字节、覆盖本地 meta。墓碑
         // 允许缺省（身份字段在位即可判删）。
@@ -1037,6 +1073,9 @@ enum BearyCloudKitRecord {
             size: size,
             mimeType: string(record, "mimeType"),
             updatedAt: updatedAt, deleted: deleted))
+        if record.recordID.recordName.hasPrefix(shelfNamespace) || attachmentId.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) {
+            guard record.recordID.recordName == attachmentRecordName(attachmentId: attachmentId) else { return nil }
+        }
         guard BearyDiaryAttachmentStore.isValidSyncRecord(candidate)
         else { return nil }
         return candidate

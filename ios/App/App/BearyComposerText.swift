@@ -172,6 +172,7 @@ extension BearyComposerViewController {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        if DiaryStamp.enabled, textView === self.textView, textView.markedTextRange == nil { stampBoard.schedule() }
         stopWeatherForInput()
         if textView === self.textView {
             self.textView.fusion.changed(font: effectiveBodyFont, composing: writingToolsSessionActive)

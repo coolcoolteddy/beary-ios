@@ -18,6 +18,7 @@ APP = ROOT / "ios/App"
 
 # Diary media pipeline (original bytes are kept): .current is required.
 REQUIRED_CURRENT = {
+    "ios/App/App/BearyStickers.swift": "local sticker subject input",
     "ios/App/App/BearyComposerCrop.swift":
         "diary image/live-photo/video picker, bytes stored as .orig",
     "ios/App/App/BearyComposerMedia.swift":

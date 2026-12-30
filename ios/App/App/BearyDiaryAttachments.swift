@@ -3,6 +3,84 @@ import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
+// Shared with hostless tests. Only external changes and the attachment writer
+// request layout. Gesture samples never mark the text dirty.
+struct StampReflow {
+    var suspended = false
+    var pending = false
+    var ticket: UUID?
+
+    mutating func enqueue() -> UUID? {
+        pending = true
+        guard !suspended, ticket == nil else { return nil }
+        ticket = UUID()
+        return ticket
+    }
+
+    mutating func take(ready: Bool) -> Bool {
+        guard pending, !suspended, ready else { return false }
+        pending = false
+        ticket = nil
+        return true
+    }
+}
+
+// A valid transparent PDF remains viewable by attachment-only clients.
+// Placement belongs to the existing LWW attachment record, never the source photo.
+struct DiaryStamp: Equatable {
+    static let enabled = true
+    enum Partition: Int { case ordinary, locked, vault }
+    static func sources(_ rows: [Entry],account: Int,blocked: Set<String>,partition: Partition) -> [Entry] {
+        let latest: [Entry]
+        if partition == .ordinary {
+            latest = BearyPeopleExposurePolicy.visibleEntries(rows,blockedIds: blocked)
+        } else {
+            let groups = Dictionary(grouping: rows,by: { $0.id ?? "" })
+            latest = groups.compactMap { id, copies -> Entry? in
+                guard !id.isEmpty, !blocked.contains(id),
+                      let row = copies.max(by: { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }),
+                      copies.filter({ ($0.updatedAt ?? 0) == (row.updatedAt ?? 0) }).count == 1,
+                      partition == .vault ? row.isArchived : (row.isFaceLocked && !row.isArchived) else { return nil }
+                return row
+            }
+        }
+        return latest.filter { $0.authorId == account && $0.isMine != false && !$0.isSample && !$0.isPlaceholder }
+            .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+    static let prefix = "BearySticker1_"
+    var x: CGFloat
+    var y: CGFloat
+    var width: CGFloat
+    var angle: CGFloat
+    var z: Int
+    var name: String {
+        let parts = [x,y,width,angle].map { String(Int(($0 * 10000).rounded())) }
+        return Self.prefix + (parts + [String(z)]).joined(separator: "_") + ".pdf"
+    }
+    static func decode(_ name: String) -> Self? {
+        guard name.hasPrefix(prefix), name.hasSuffix(".pdf"), name.utf8.count < 100 else { return nil }
+        let fields = name.dropFirst(prefix.count).dropLast(4).split(separator: "_", omittingEmptySubsequences: false)
+        let a = fields.compactMap { Int($0) }
+        guard fields.count == 5, a.count == 5, (0...10000).contains(a[0]),
+              (0...1000000000).contains(a[1]), (800...8500).contains(a[2]),
+              (-31416...31416).contains(a[3]), (0...1000000000).contains(a[4]) else { return nil }
+        return Self(x: CGFloat(a[0])/10000, y: CGFloat(a[1])/10000,
+                    width: CGFloat(a[2])/10000, angle: CGFloat(a[3])/10000, z: a[4])
+    }
+}
+
+extension BearyDiaryAttachment {
+    func isPoseUpdate(from old: Self) -> Bool {
+        guard old.diaryStamp != nil, diaryStamp != nil, let hash = contentHash, !hash.isEmpty,
+              let time = updatedAt, time > (old.updatedAt ?? 0) else { return false }
+        var baseline = self
+        baseline.fileName = old.fileName
+        baseline.updatedAt = old.updatedAt
+        return baseline == old
+    }
+    var diaryStamp: DiaryStamp? { DiaryStamp.decode(fileName) }
+}
+
 // ===== 日记文件附件（2026-12-08 Li 定做；2026-12-20 严重3 接同步）=====
 // 同步（2026-12-20）：独立 EntryAttachment 记录＋字节内容寻址
 // 媒体腿（iCloud CKAsset／LAN 媒体会话按哈希），附件墓碑永不
@@ -358,6 +436,9 @@ enum BearyDiaryAttachmentStore {
         guard isValidSyncId(record.attachmentId),
               isValidSyncId(record.entryId),
               record.size >= 0 else { return false }
+        if record.attachmentId.hasPrefix(shelfPrefix) || record.storedName.hasPrefix("stlib1.") {
+            return DiaryStamp.enabled && shelfItem(record) != nil
+        }
         // 超 12 图溢出记录走自己的严格形状（描述符/id/哈希
         // 三方对齐才认），不套文档附件的 storedName 白名单；
         // 形状不合的溢出记录整条丢弃，同毒记录口径。
@@ -556,28 +637,62 @@ enum BearyDiaryAttachmentStore {
     /// sourceURL 是 picker 以 asCopy 给的临时拷贝，直接搬运，不读安全域。
     static func saveDraftFile(sourceURL: URL, fileName: String, accountId: Int?, isPlus: Bool = false,
                               clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> BearyDiaryAttachment? {
-        guard isAllowedExtension(fileName), BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+              let prepared = prepareDraftFile(sourceURL: sourceURL,fileName: fileName,isPlus: isPlus) else { return nil }
+        return prepared.publish(accountId: accountId,clearTicket: clearTicket)
+    }
+
+    // One installer for ordinary files and delayed sticker submissions. A prepared
+    // copy is private until the short, non-overwriting rename is admitted.
+    final class PreparedDraftFile {
+        private let staged: URL
+        let item: BearyDiaryAttachment
+        fileprivate init(_ url: URL, _ attachment: BearyDiaryAttachment) {
+            staged = url
+            item = attachment
+        }
+        deinit { try? FileManager.default.removeItem(at: staged) }
+        func publish(accountId: Int?,clearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+                     source: BearyEntrySyncStore.RowSnapshot? = nil,
+                     authorized: () -> Bool = { true }) -> BearyDiaryAttachment? {
+            BearyLocalClearDurableState.withLocalMutation(clearTicket) { () -> BearyDiaryAttachment? in
+                guard let dir = BearyDiaryAttachmentStore.draftDirectory(forAccount: accountId) else { return nil }
+                let dest = dir.appendingPathComponent(item.storedName)
+                func install() -> Bool {
+                    renamex_np(staged.path,dest.path,UInt32(RENAME_EXCL)) == 0
+                }
+                if let source {
+                    guard item.contentHash != nil, BearyPeoplePublicationFence.shared.installRefetch(
+                        source: source,authorized: authorized,install: install) else { return nil }
+                } else {
+                    guard authorized() else { return nil }
+                    do { try FileManager.default.moveItem(at: staged,to: dest) }
+                    catch { return nil }
+                }
+                return item
+            } ?? nil
+        }
+    }
+
+    static func prepareDraftFile(sourceURL: URL,fileName: String,isPlus: Bool = false) -> PreparedDraftFile? {
+        guard isAllowedExtension(fileName) else { return nil }
         let ext = (fileName as NSString).pathExtension.lowercased()
         let storedName = UUID().uuidString + "." + ext
         // A private temporary copy pins the bytes before hashing. Neither this
         // large copy nor hashing holds the clear claim or touches the draft bucket.
         let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: staged) }
+        var handedOff = false
+        defer { if !handedOff { try? FileManager.default.removeItem(at: staged) } }
         do { try FileManager.default.copyItem(at: sourceURL, to: staged) } catch { return nil }
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: staged.path),
               let sizeNumber = attrs[.size] as? NSNumber else { return nil }
         let size = sizeNumber.int64Value
         guard isWithinQuota(size: size, isPlus: isPlus) else { return nil }
         let hash = fileHash(at: staged)
-        return BearyLocalClearDurableState.withLocalMutation(clearTicket) {
-            guard let dir = draftDirectory(forAccount: accountId) else { return nil }
-            let dest = dir.appendingPathComponent(storedName)
-            do { try FileManager.default.moveItem(at: staged, to: dest) }
-            catch { return nil }
-            return BearyDiaryAttachment(id: UUID().uuidString, fileName: fileName,
-                storedName: storedName, size: Int(size), mimeType: mimeType(forFileName: fileName),
-                contentHash: hash, updatedAt: Int64(Date.nowMs))
-        } ?? nil
+        handedOff = true
+        return PreparedDraftFile(staged,BearyDiaryAttachment(id: UUID().uuidString,fileName: fileName,
+            storedName: storedName,size: Int(size),mimeType: mimeType(forFileName: fileName),
+            contentHash: hash,updatedAt: Int64(Date.nowMs)))
     }
 
     /// 草稿附件文件 URL（白名单校验＋目录前缀校验；不合规为 nil）。
@@ -733,7 +848,85 @@ enum BearyDiaryAttachmentStore {
     }
 
     // Caller holds both locks until the primary writer finishes.
+    static func restoreTarget(for item: BearyDiaryAttachment, entryId: String, accountId: Int) -> URL? {
+        if item.id.hasPrefix(shelfPrefix) {
+            return DiaryStamp.enabled ? shelfURL(item, entry: entryId, account: accountId) : nil
+        }
+        return entryFileURL(for: item, entryId: entryId, accountId: accountId)
+    }
+
+    // Called with the attachment writer locks, before adding anything to the journal.
+    static func libraryTarget(_ meta: URL, entry: String, account: Int,
+                              incoming: [BearyDiaryAttachment])
+        -> (BearyEditorPreparedFile.Stamp, [BearyDiaryAttachment])? {
+        guard DiaryStamp.enabled, BearyEditorPreparedFile.safeRestorePath(meta),
+              let prior = BearyEditorPreparedFile.stamp(meta), BearyStoreSchema.mayWrite(to: meta),
+              var rows = readLibraryIndex(meta, entry: entry, account: account),
+              BearyEditorPreparedFile.stamp(meta) == prior else { return nil }
+        for item in incoming {
+            guard shelfAccount(item, entry: entry) == account else { return nil }
+            if let existing = rows.first(where: { $0.id == item.id }) {
+                guard existing == item || (existing.updatedAt ?? 0) < (item.updatedAt ?? 0) else { return nil }
+                rows.removeAll { $0.id == item.id }
+            }
+            rows.append(item)
+        }
+        return (prior, rows)
+    }
+
     static func collectRestoreAttachment(_ plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)],
+                                  entryId: String, accountId: Int, isCurrent: () -> Bool,
+                                  journal: BearyRestoreJournal) -> Bool {
+        let shelf = plans.filter { $0.0.id.hasPrefix(shelfPrefix) }
+        let ordinary = plans.filter { !$0.0.id.hasPrefix(shelfPrefix) }
+        guard !plans.isEmpty, isCurrent() else { return false }
+        for (_, file) in ordinary where file.temporary != nil && file.targetStamp != .absent {
+            guard file.isUnchanged(), preserveBeforeReplacement(file.target, entry: entryId, account: accountId),
+                  file.isUnchanged(), isCurrent() else { return false }
+        }
+        if !shelf.isEmpty {
+            // Global authority failures are never downgraded to an optional skip.
+            guard journal.owner == accountId, journal.ids.contains(entryId),
+                  journal.publicationToken == nil, isCurrent(), permitsShelfWrite(entryId, accountId),
+                  let dir = shelfFolder(entryId, accountId),
+                  let proof = restoreDeletionProofLocked(),
+                  journal.deletionProof == nil || journal.deletionProof == proof else { return false }
+            let meta = dir.appendingPathComponent("meta.json")
+            let target = libraryTarget(meta, entry: entryId, account: accountId,
+                                       incoming: shelf.map { $0.0 })
+            guard isCurrent(), permitsShelfWrite(entryId, accountId),
+                  restoreDeletionProofLocked() == proof else { return false }
+            guard let (prior, rows) = target else {
+                guard journal.kind == .day || journal.kind == .trash else { return false }
+                journal.omittedLibraries.insert(entryId)
+                if ordinary.isEmpty { return isCurrent() }
+                return collectOrdinaryRestore(ordinary, entryId: entryId, accountId: accountId,
+                                              isCurrent: isCurrent, journal: journal)
+            }
+            // Once admitted, a changed source, target or ticket aborts the whole transaction.
+            for (item, file) in shelf {
+                guard isCurrent(), shelfURL(item, entry: entryId, account: accountId) == file.target,
+                      item.contentHash == file.hash, Int(exactly: file.bytes) == item.size,
+                      file.targetStamp == .absent || file.temporary == nil else { return false }
+            }
+            let input = dir.appendingPathComponent(".restore-index-" + UUID().uuidString)
+            journal.retainInput(input)
+            guard let data = BearyStoreSchema.encodeArray(rows, encoder: JSONEncoder()),
+                  decodeMetaItems(data, beside: nil) == rows else { return false }
+            do { try data.writeAtomically(to: input) } catch { return false }
+            guard let index = BearyEditorPreparedFile.prepareRestore(source: input, target: meta,
+                        forceSwap: true, isCurrent: isCurrent), index.targetStamp == prior else { return false }
+            journal.deletionProof = proof
+            for (_, file) in shelf { journal.indexChecks[file.target] = (meta, prior) }
+            journal.media.append(contentsOf: shelf.map { $0.1 })
+            journal.media.append(index)
+        }
+        if ordinary.isEmpty { return !shelf.isEmpty }
+        return collectOrdinaryRestore(ordinary, entryId: entryId, accountId: accountId,
+                                      isCurrent: isCurrent, journal: journal)
+    }
+
+    private static func collectOrdinaryRestore(_ plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)],
                                   entryId: String, accountId: Int, isCurrent: () -> Bool,
                                   journal: BearyRestoreJournal) -> Bool {
         guard isCurrent(), !plans.isEmpty,
@@ -828,9 +1021,12 @@ enum BearyDiaryAttachmentStore {
     /// 解得出才算写成。目录不存在时建。
     @discardableResult
     private static func writeMeta(_ items: [BearyDiaryAttachment], entryId: String, accountId: Int?) -> Bool {
-        guard let dir = entryDirectory(entryId: entryId, accountId: accountId),
-              let metaURL = entryMetaURL(entryId: entryId, accountId: accountId),
-              BearyStoreSchema.mayWrite(to: metaURL),
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return false }
+        return writeManifest(items,in: dir)
+    }
+    private static func writeManifest(_ items: [BearyDiaryAttachment],in dir: URL) -> Bool {
+        let metaURL = dir.appendingPathComponent("meta.json")
+        guard BearyStoreSchema.mayWrite(to: metaURL),
               let data = BearyStoreSchema.encodeArray(items, encoder: JSONEncoder()) else { return false }
         do {
             try FileManager.ensureDirectory(at: dir)
@@ -886,14 +1082,18 @@ enum BearyDiaryAttachmentStore {
             || (!metaExists && !hasBytes)
         let previous = entryAttachments(entryId: entryId, accountId: accountId)
         let keptIds = Set(items.map { $0.id })
+        let lost = previous.filter { old in
+            !items.contains { $0.id == old.id && $0.diaryStamp != nil && $0.storedName == old.storedName && ($0.contentHash == old.contentHash || old.contentHash == nil) }
+        }
+        guard retainedBeforeRemoval(previous,removing: Set(lost.map(\.id)),entry: entryId,account: accountId) else { return }
         for removed in previous
         where metaTrustworthy && !keptIds.contains(removed.id) {
             // 删前播种：旧 meta 无哈希时按字节实算，墓碑
             // 带哈希对端才能按内容删字节，不留孤儿。
-            recordAttachmentTombstone(
+            guard recordAttachmentTombstone(
                 seededItem(removed, entryId: entryId,
                            accountId: accountId),
-                entryId: entryId)
+                entryId: entryId) else { return }
         }
         if items.isEmpty {
             // meta 不可信时 previous 已隔离/自愈/重建：
@@ -933,7 +1133,10 @@ enum BearyDiaryAttachmentStore {
         // 不拿新列直接盖掉坏 meta（原 meta 须先隔离保留）。
         _ = entryAttachments(entryId: entryId, accountId: accountId)
         let seeded = items.map { seededItem($0, entryId: entryId, accountId: accountId) }
-        writeMeta(seeded, entryId: entryId, accountId: accountId)
+        if writeMeta(seeded, entryId: entryId, accountId: accountId),
+           DiaryStamp.enabled, let accountId, seeded.contains(where: { $0.diaryStamp != nil }) {
+            _ = retainStickers(seeded,entry: entryId,account: accountId)
+        }
     }
 
     /// 补齐哈希/时间（旧 meta 迁移播种）：哈希按字节实算，
@@ -994,6 +1197,11 @@ enum BearyDiaryAttachmentStore {
         let currentIds = Set(current.map(\.id))
         let knownNames = Set((current + original).map(\.storedName))
         let onDisk = entryAttachments(entryId: entryId, accountId: accountId)
+        guard retainedBeforeRemoval(onDisk,removing: Set(onDisk.filter { old in
+            (originalIds.contains(old.id) || knownNames.contains(old.storedName)) &&
+            !current.contains { $0.id == old.id && $0.storedName == old.storedName &&
+                $0.contentHash == old.contentHash && $0.diaryStamp != nil }
+        }.map(\.id)),entry: entryId,account: accountId) else { return current + original }
         let preserved = onDisk.filter {
             !originalIds.contains($0.id) && !currentIds.contains($0.id)
                 && !knownNames.contains($0.storedName)
@@ -1019,6 +1227,9 @@ enum BearyDiaryAttachmentStore {
         let expected = (current + preserved).map { seededItem($0, entryId: entryId, accountId: accountId) }
         guard writeMeta(expected, entryId: entryId, accountId: accountId) else {
             return current + original
+        }
+        if DiaryStamp.enabled, let accountId, expected.contains(where: { $0.diaryStamp != nil }) {
+            _ = retainStickers(expected,entry: entryId,account: accountId)
         }
         for item in seededRemoved {
             guard recordAttachmentTombstone(item, entryId: entryId) else { return current + original }
@@ -1240,6 +1451,14 @@ enum BearyDiaryAttachmentStore {
                     continue
                 }
                 let actual = diskById[item.id] ?? item
+                if let prior = old[item.id], prior != item, prior.diaryStamp != nil || item.diaryStamp != nil {
+                    // Only pose and LWW time may change. Preserve the existing writer's
+                    // disk CAS, file stamps, clear guard and commit ordering.
+                    guard item.isPoseUpdate(from: prior), actual == prior,
+                          verifiesBytes(prior, at: target) else { return nil }
+                    expected.append(item)
+                    continue
+                }
                 if item.contentHash == nil, let filled = actual.contentHash {
                     guard observe(target), BearyEditorPreparedFile.hashFile(target, isCurrent: isCurrent) == filled.lowercased() else { return nil }
                 }
@@ -1286,6 +1505,11 @@ enum BearyDiaryAttachmentStore {
         guard let dir = entryDirectory(entryId: plan.entryId, accountId: plan.accountId),
               let metaURL = entryMetaURL(entryId: plan.entryId, accountId: plan.accountId),
               BearyStoreSchema.mayWrite(to: metaURL) else { return false }
+        if plan.removed.contains(where: { $0.diaryStamp != nil }) {
+            let account = plan.accountId
+            guard let existing = completeExportAttachments(entryId: plan.entryId,accountId: account),
+                  retainedBeforeRemoval(existing,removing: Set(plan.removed.map(\.id)),entry: plan.entryId,account: account) else { return false }
+        }
         for file in plan.files {
             guard file.install(),
                   let item = plan.expected.first(where: { $0.storedName == file.target.lastPathComponent }),
@@ -1309,6 +1533,9 @@ enum BearyDiaryAttachmentStore {
             tombstoneLock.unlock()
         }
         guard manifestWritten else { return false }
+        if DiaryStamp.enabled, let account = plan.accountId, plan.expected.contains(where: { $0.diaryStamp != nil }) {
+            _ = retainStickers(plan.expected,entry: plan.entryId,account: account)
+        }
         for item in plan.removed {
             plan.effects.record(item, added: false, from: plan.effectSnapshot)
         }
@@ -1325,21 +1552,61 @@ enum BearyDiaryAttachmentStore {
         return true
     }
 
-    /// 删某篇日记的全部附件（回收站彻底删除，明确删除语义：
-    /// 整目录含隔离文件一并删，与损坏止血不冲突）。（回收站彻底删除时用；整目录删掉）。
-    /// 删前逐项记附件墓碑，同步传播后对端同样删字节。
-    static func deleteEntryAttachments(entryId: String, accountId: Int?) {
+    #if DEBUG
+    // Test fixture cleanup only. Production purges require a verified ledger.
+    @discardableResult
+    static func deleteEntryAttachments(entryId: String, accountId: Int?) -> Bool {
+        deleteEntryAttachmentsForVerifiedPurge(entryId: entryId, accountId: accountId) { true }
+    }
+    #endif
+
+    // Enumerate only canonical account roots, never infer ownership by hash.
+    struct PurgeMedia {
+        let ordinary: Set<String>
+        let shelf: Set<String>
+        let foreign: Set<String>
+        var residual: Set<String> { ordinary.union(shelf) }
+        func unproven(known: Set<String>) -> Set<String> {
+            ordinary.subtracting(known).union(foreign)
+        }
+    }
+
+    static func purgeMedia(account: Int) -> PurgeMedia? {
         metaLock.lock()
         defer { metaLock.unlock() }
-        for item in entryAttachments(entryId: entryId, accountId: accountId) {
-            // 删目录前播种哈希（旧 meta 无哈希时实算）。
-            recordAttachmentTombstone(
-                seededItem(item, entryId: entryId,
-                           accountId: accountId),
-                entryId: entryId)
+        guard let root = entryRootDirectory(forAccount: account,createDirectory: false),
+              let names = directoryMembers(root) else { return nil }
+        let ordinary = Set(names.filter { isValidSyncId($0) })
+        var mine = Set<String>(), foreign = Set<String>()
+        for name in names where name.hasPrefix(".sticker-library-") {
+            guard let owner = shelfOwner(name),
+                  let rows = directoryMembers(root.appendingPathComponent(name)) else { return nil }
+            if owner == account { mine.formUnion(rows) } else { foreign.formUnion(rows) }
         }
-        guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return }
-        try? FileManager.default.removeItem(at: dir)
+        return PurgeMedia(ordinary: ordinary, shelf: mine, foreign: foreign)
+    }
+
+    private static func directoryMembers(_ dir: URL) -> [String]? {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: dir.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+            return try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileNoSuchFileError,NSFileReadNoSuchFileError].contains(error.code) { return [] }
+        catch { return nil }
+    }
+
+    private static func shelfOwner(_ name: String) -> Int? {
+        let prefix = ".sticker-library-"
+        guard name.hasPrefix(prefix), let id = Int(name.dropFirst(prefix.count)),
+              name == prefix + String(id) else { return nil }
+        return id
+    }
+
+    // A shared diary tombstone is never authority over another owner's shelf.
+    private static func purgeTerminalShelves(_ entry: String,_ account: Int?,_ allowed: () -> Bool) -> Bool {
+        guard allowed(), let account else { return false }
+        return purgeShelf(entry, account, allowed) && allowed()
     }
 
     /// LAN peer purge is acknowledged only once attachment tombstones are
@@ -1362,7 +1629,7 @@ enum BearyDiaryAttachmentStore {
         } catch let error as NSError
             where error.domain == NSCocoaErrorDomain
                 && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
-            return items.isEmpty && mayRemove()
+            return items.isEmpty && mayRemove() && purgeTerminalShelves(entryId,accountId,mayRemove)
         } catch { return false }
         let metaName = "meta.json"
         let backupName = metaName + ".lastgood"
@@ -1415,7 +1682,7 @@ enum BearyDiaryAttachmentStore {
             }
             let merged = BearyAttachmentSyncRecord.merge(local: existing, remote: additions)
                 .filter { $0.deleted != 0 }
-            guard saveAttachmentTombstonesLocked(merged), defaults.synchronize(),
+            guard mayRemove(), saveAttachmentTombstonesLocked(merged, authorized: mayRemove), defaults.synchronize(),
                   completeExportTombstonesLocked() == merged,
                   let backup = defaults.data(forKey: backupKey),
                   BearyStoreSchema.decodeArrayForCompleteExport(
@@ -1430,7 +1697,7 @@ enum BearyDiaryAttachmentStore {
             for (name, hash) in verifiedHashes {
                 let file = dir.appendingPathComponent(name)
                 guard mayRemove(), fileHash(at: file) == hash else { return false }
-                guard file.path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
+                guard mayRemove(), file.path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
             }
             guard mayRemove(),
                   let remaining = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
@@ -1443,13 +1710,13 @@ enum BearyDiaryAttachmentStore {
                       BearyStoreSchema.decodeArrayForCompleteExport(
                         BearyDiaryAttachment.self, from: data, decoder: JSONDecoder()) == items
                 else { return false }
-                guard file.path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
+                guard mayRemove(), file.path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
             }
             guard mayRemove() else { return false }
             let result = dir.path.withCString { Darwin.rmdir($0) }
             guard result == 0 || errno == ENOENT else { return false }
             bumpSyncCacheGeneration()
-            return true
+            return purgeTerminalShelves(entryId,accountId,mayRemove)
         } catch { return false }
     }
 
@@ -1461,11 +1728,13 @@ enum BearyDiaryAttachmentStore {
         defer { metaLock.unlock() }
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return false }
         do {
-            if FileManager.default.fileExists(atPath: dir.path) {
+            guard directoryMembers(dir) != nil, purgeShelf(entryId,accountId,{ true }) else { return false }
+            var info = stat()
+            if lstat(dir.path,&info) == 0 {
                 try FileManager.default.removeItem(at: dir)
+                bumpSyncCacheGeneration()
             }
-            bumpSyncCacheGeneration()
-            return true
+            return lstat(dir.path,&info) != 0 && errno == ENOENT
         } catch {
             return false
         }
@@ -1565,7 +1834,7 @@ enum BearyDiaryAttachmentStore {
 
     @discardableResult
     private static func saveAttachmentTombstonesLocked(
-        _ records: [BearyAttachmentSyncRecord]) -> Bool {
+        _ records: [BearyAttachmentSyncRecord], authorized: () -> Bool = { true }) -> Bool {
         guard !BearyPaths.restoreAdmission.blocked else { return false }
         // D23：高版本墓碑表只读不写（含清空删除）。
         guard BearyStoreSchema.mayWrite(
@@ -1589,6 +1858,7 @@ enum BearyDiaryAttachmentStore {
               let data = BearyStoreSchema.encodeArray(records, encoder: JSONEncoder()) else {
             return false
         }
+        guard authorized() else { return false }
         UserDefaults.standard.set(data, forKey: tombstoneKey)
         BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: tombstoneKey)
         bumpSyncCacheGeneration()
@@ -1651,7 +1921,15 @@ enum BearyDiaryAttachmentStore {
             guard gate.beginAttachmentRead(matching: revision) != nil else { return nil }
             defer { gate.endAttachmentRead() }
             var receipt: (URL, BearyEditorPreparedFile.Stamp)?
-            if !isOverflowRecord(record) {
+            if record.attachmentId.hasPrefix(shelfPrefix) {
+                guard let folder = shelfFolder(record.entryId, account) else { return nil }
+                let meta = folder.appendingPathComponent("meta.json")
+                guard let before = BearyEditorPreparedFile.stamp(meta), before != .absent,
+                      let rows = shelfItems(record.entryId, account),
+                      rows.contains(where: { shelfWire($0, record.entryId) == record }),
+                      BearyEditorPreparedFile.stamp(meta) == before else { return nil }
+                receipt = (meta, before)
+            } else if !isOverflowRecord(record) {
                 guard let dir = entryDirectory(entryId: record.entryId, accountId: account, createRootDirectory: false)
                 else { return nil }
                 let meta = dir.appendingPathComponent("meta.json")
@@ -1797,6 +2075,11 @@ enum BearyDiaryAttachmentStore {
         guard Set(records.map { $0.attachmentId }).count == records.count,
               current(), let overflow = localOverflowRecords(accountId: accountId, excludedEntryIds: excluded, strict: strict),
               File.stamp(root) == stamp, current() else { return nil }
+        if DiaryStamp.enabled, let accountId {
+            guard let library = shelfRecords(accountId, excluded: excluded, includes: includes, current: current),
+                  current(), File.stamp(root) == stamp else { return nil }
+            records += library
+        }
         records += deleted.filter { isValidSyncRecord($0) && !excluded.contains($0.entryId) && includes($0.entryId) }
         records += overflow.filter { includes($0.entryId) }
         return BearyAttachmentSyncRecord.merge(local: records, remote: [])
@@ -1831,6 +2114,12 @@ enum BearyDiaryAttachmentStore {
         func admitted(_ id: String) -> Bool {
             inventory?.proof.permits(.attachment, id) ?? true
         }
+        guard let barriers = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId ?? -1) else { return nil }
+        let excludedEntryIds = excludedEntryIds.union(barriers.filter { $0.value == .purge }.keys)
+        for record in remote where record.attachmentId.hasPrefix(shelfPrefix) && !excludedEntryIds.contains(record.entryId) {
+            guard DiaryStamp.enabled, let accountId, let item = shelfItem(record),
+                  shelfAccount(item,entry: record.entryId) == accountId else { return nil }
+        }
         let remote = remote.filter { admitted($0.entryId) }.map { BearyClockClamp.attachment($0) }
         let generation = syncCacheLock.withLock { syncCacheGeneration }
         func currentGeneration() -> Bool {
@@ -1844,6 +2133,7 @@ enum BearyDiaryAttachmentStore {
         metaLock.lock()
         defer { metaLock.unlock() }
         guard currentGeneration() else { return nil }
+        // D24：入库前钳未来时间戳（合并算法不动）。
         var merged = BearyAttachmentSyncRecord.merge(
             local: local, remote: remote.filter {
                 isValidSyncRecord($0)
@@ -1899,6 +2189,10 @@ enum BearyDiaryAttachmentStore {
         merged = merged.map {
             correctingSize($0, accountId: accountId)
         }
+        // Remote tombstones (including old clients) must not escape to the
+        // tombstone table before all affected placement receipts succeed.
+        let ordinary = merged.filter { !isOverflowRecord($0) && !$0.attachmentId.hasPrefix(shelfPrefix) }
+        guard preflightRemoteRemovals(ordinary,accountId: accountId) else { return nil }
         // 墓碑表全量覆盖时保留排除篇的本地墓碑：它们不
         // 外发但永不清理，删了取消排除后远端附件会复活。
         // 读保留集＋合并＋写回同一把锁，与并发记墓碑不
@@ -1918,9 +2212,14 @@ enum BearyDiaryAttachmentStore {
                 local: keptExcluded,
                 remote: merged.filter { $0.deleted != 0 }))
         tombstoneLock.unlock()
+        guard ok else { return nil }
         // 溢出记录只带字节、不进附件 meta（详情页附件列表
         // 不该出现日记图片）；墓碑已在上面并入墓碑表。
-        let metaMerged = merged.filter { !isOverflowRecord($0) }
+        let members = merged.filter { $0.attachmentId.hasPrefix(shelfPrefix) }
+        for (entry,records) in Dictionary(grouping: members,by: { $0.entryId }) {
+            guard let accountId, mergeShelf(records,entry: entry,account: accountId) else { return nil }
+        }
+        let metaMerged = ordinary
         let byEntry = Dictionary(grouping: metaMerged, by: { $0.entryId })
         for (entryId, entryRecords) in byEntry {
             let live = entryRecords.filter { $0.deleted == 0 }
@@ -1934,13 +2233,6 @@ enum BearyDiaryAttachmentStore {
                 guard let original = completeExportAttachments(entryId: entryId, accountId: accountId)
                 else { return nil }
                 current = original
-            }
-            for record in entryRecords where record.deleted != 0 {
-                if let item = current.first(where: { $0.id == record.attachmentId }),
-                   let url = entryFileURL(
-                    for: item, entryId: entryId, accountId: accountId) {
-                    try? FileManager.default.removeItem(at: url)
-                }
             }
             var items = live.map {
                 BearyDiaryAttachment(
@@ -1970,6 +2262,15 @@ enum BearyDiaryAttachmentStore {
             if !unchanged, !writeMetaDirect(
                 items, entryId: entryId, accountId: accountId) {
                 ok = false
+                continue
+            }
+            for record in entryRecords where record.deleted != 0 {
+                if let item = current.first(where: { $0.id == record.attachmentId }),
+                   !items.contains(where: { $0.storedName == item.storedName }),
+                   let url = entryFileURL(
+                    for: item, entryId: entryId, accountId: accountId) {
+                    try? FileManager.default.removeItem(at: url)
+                }
             }
         }
         return ok ? merged : nil
@@ -2019,6 +2320,12 @@ enum BearyDiaryAttachmentStore {
         // 溢出字节住媒体缓存（内容寻址，显示按图 key 读），
         // 不住附件目录。
         let url: URL?
+        if record.attachmentId.hasPrefix(shelfPrefix) {
+            guard DiaryStamp.enabled, let accountId, let item = shelfItem(record),
+                  let url = shelfURL(item,entry: record.entryId,account: accountId),
+                  fileHash(at: url) == record.contentHash else { return nil }
+            return url
+        }
         if isOverflowRecord(record) {
             url = BearyCloudKitSync.localMediaFileURL(
                 forKey: record.contentHash)
@@ -2076,8 +2383,13 @@ enum BearyDiaryAttachmentStore {
         accountId: Int?) -> Bool {
         metaLock.lock()
         defer { metaLock.unlock() }
+        guard let barriers = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId ?? -1),
+              barriers[record.entryId] != .purge else { return false }
         guard BearyCrypto.sha256Hex(data) == record.contentHash else {
             return false
+        }
+        if record.attachmentId.hasPrefix(shelfPrefix) {
+            return DiaryStamp.enabled && installShelf(data,record,accountId)
         }
         if isOverflowRecord(record) {
             // 溢出字节装入媒体缓存（哈希即文件名，装入验哈希）。
@@ -2096,7 +2408,8 @@ enum BearyDiaryAttachmentStore {
         guard let dir = entryDirectory(
                 entryId: record.entryId, accountId: accountId),
               let url = entryFileURL(
-                for: item, entryId: record.entryId, accountId: accountId)
+                for: item, entryId: record.entryId, accountId: accountId),
+              preserveBeforeReplacement(url,entry: record.entryId,account: accountId)
         else { return false }
         do {
             try FileManager.ensureDirectory(at: dir)
@@ -2121,7 +2434,15 @@ enum BearyDiaryAttachmentStore {
         accountId: Int?) -> Bool {
         metaLock.lock()
         defer { metaLock.unlock() }
+        guard let barriers = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId ?? -1),
+              barriers[record.entryId] != .purge else { return false }
         guard fileHash(at: source) == record.contentHash else { return false }
+        if record.attachmentId.hasPrefix(shelfPrefix) {
+            guard DiaryStamp.enabled, shelfItem(record) != nil,
+                  let size = try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  Int64(size) == record.size, let bytes = try? Data(contentsOf: source) else { return false }
+            return installShelf(bytes,record,accountId)
+        }
         if isOverflowRecord(record) {
             return BearyCloudKitSync.installMediaFile(
                 from: source, expectedHash: record.contentHash)
@@ -2133,7 +2454,8 @@ enum BearyDiaryAttachmentStore {
         guard let dir = entryDirectory(
                 entryId: record.entryId, accountId: accountId),
               let url = entryFileURL(
-                for: item, entryId: record.entryId, accountId: accountId)
+                for: item, entryId: record.entryId, accountId: accountId),
+              preserveBeforeReplacement(url,entry: record.entryId,account: accountId)
         else { return false }
         do {
             try FileManager.ensureDirectory(at: dir)
@@ -2150,6 +2472,11 @@ enum BearyDiaryAttachmentStore {
     /// 本机字节（推对端用；哈希对不上不推）。
     static func attachmentData(
         _ record: BearyAttachmentSyncRecord, accountId: Int?) -> Data? {
+        if record.attachmentId.hasPrefix(shelfPrefix) {
+            guard let url = presentByteURL(record,accountId: accountId), let bytes = try? Data(contentsOf: url),
+                  BearyCrypto.sha256Hex(bytes) == record.contentHash else { return nil }
+            return bytes
+        }
         if isOverflowRecord(record) {
             guard let data = BearyCloudKitSync.localMediaData(
                     forKey: record.contentHash),
@@ -2252,6 +2579,320 @@ enum BearyDiaryAttachmentStore {
     }
 }
 
+// Library copies are distinct attachments, scoped to a source for exclusion,
+// authorization and purge. The unsupported storedName is deliberately NOT a
+// normal UUID.pdf. Old decoders cannot turn it into a second diary placement.
+extension BearyDiaryAttachmentStore {
+    // Under metaLock, never re-create a purged owner from a delayed byte
+    // callback, a historical manifest, or a backup restore.
+    private static func permitsShelfWrite(_ entry: String, _ account: Int) -> Bool {
+        guard let records = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: account) else { return false }
+        return records[entry] != .purge && !BearyLocalClearDurableState.hasUnresolved
+    }
+
+    private static func mergeShelf(_ records: [BearyAttachmentSyncRecord],entry: String,account: Int) -> Bool {
+        guard permitsShelfWrite(entry,account), let dir = shelfFolder(entry,account), let old = shelfItems(entry,account) else { return false }
+        let union = BearyAttachmentSyncRecord.merge(local: old.map { shelfWire($0,entry) },remote: records)
+        let items = union.compactMap { shelfItem($0) }
+        guard items.count == union.count, items.allSatisfy({ shelfAccount($0,entry: entry) == account }) else { return false }
+        return old == items || writeManifest(items,in: dir)
+    }
+    static func restoreShelf(_ item: BearyDiaryAttachment,from source: URL,entry: String,account: Int) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard DiaryStamp.enabled, shelfAccount(item,entry: entry) == account else { return false }
+        let record = BearyClockClamp.attachment(shelfWire(item,entry))
+        return installAttachmentFile(from: source,record: record,accountId: account)
+            && mergeShelf([record],entry: entry,account: account)
+    }
+    private static func purgeShelf(_ entry: String,_ account: Int?,_ allowed: () -> Bool) -> Bool {
+        guard let account else { return !DiaryStamp.enabled }
+        guard let dir = shelfFolder(entry,account) else { return false }
+        do {
+            let parent = try FileManager.default.attributesOfItem(atPath: dir.deletingLastPathComponent().path)
+            guard parent[.type] as? FileAttributeType == .typeDirectory else { return false }
+            let attrs = try FileManager.default.attributesOfItem(atPath: dir.path)
+            guard attrs[.type] as? FileAttributeType == .typeDirectory else { return false }
+            #if DEBUG
+            if Thread.current.threadDictionary["BearyPurgeFailurePath"] as? String == dir.path { return false }
+            #endif
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            // Primary wins normal reads. A previous last-good generation is
+            // independent evidence of ownership, never a veto on erasure.
+            // Also accept a hash-verified orphan from a crash before meta.
+            for name in names {
+                let url = dir.appendingPathComponent(name)
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular else { return false }
+                if name.hasSuffix(".pdf") {
+                    let digest = String(name.dropLast(4))
+                    guard isContentHash(digest), fileHash(at: url) == digest else { return false }
+                } else {
+                    guard ["meta.json","meta.json.lastgood"].contains(name),
+                          let items = BearyStoreSchema.decodeArrayForCompleteExport(
+                            BearyDiaryAttachment.self,from: try Data(contentsOf: url),decoder: JSONDecoder()),
+                          items.allSatisfy({ shelfAccount($0,entry: entry) == account }) else { return false }
+                }
+            }
+            for name in names.filter({ $0.hasSuffix(".pdf") }) + names.filter({ !$0.hasSuffix(".pdf") }).sorted(by: >) {
+                guard allowed() else { return false }
+                guard dir.appendingPathComponent(name).path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
+            }
+            guard allowed(), dir.path.withCString({ Darwin.rmdir($0) }) == 0 else { return false }
+            bumpSyncCacheGeneration()
+            return true
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileNoSuchFileError,NSFileReadNoSuchFileError].contains(error.code) {
+            // Distinguish actual absence from permission or I/O failure.
+            var info = stat()
+            return lstat(dir.path,&info) != 0 && errno == ENOENT
+        } catch { return false }
+    }
+    static let shelfPrefix = "stlib1-"
+    static let shelfFormat = "beary.attachment.shelf/1"
+    static func transportRows(_ records: [BearyAttachmentSyncRecord],format: String?) -> [BearyAttachmentSyncRecord] {
+        if format == shelfFormat { return records }
+        return records.filter { !$0.attachmentId.hasPrefix(shelfPrefix) && !$0.storedName.hasPrefix("stlib1.") }
+    }
+    static func shelfID(_ entry: String,_ account: Int,_ hash: String) -> String {
+        shelfPrefix + BearyCrypto.sha256Hex(Data("\(account):\(entry):\(hash)".utf8))
+    }
+    static func shelfRoot(_ account: Int) -> URL? {
+        entryRootDirectory(forAccount: account,createDirectory: false)?
+            .appendingPathComponent(".sticker-library-\(account)",isDirectory: true)
+    }
+    private static func shelfFolder(_ entry: String,_ account: Int) -> URL? {
+        guard isValidSyncId(entry) else { return nil }
+        return shelfRoot(account)?.appendingPathComponent(entry,isDirectory: true)
+    }
+    static func shelfAccount(_ item: BearyDiaryAttachment,entry: String) -> Int? {
+        let parts = item.storedName.split(separator: ".",omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "stlib1", let account = Int(parts[1]),
+              String(account) == parts[1], ["0","1"].contains(String(parts[2])), parts[3] == "pdf",
+              item.diaryStamp != nil, let hash = item.contentHash, isContentHash(hash), hash == hash.lowercased(),
+              item.id == shelfID(entry,account,hash), item.size > 0, item.size < 8_000_000,
+              item.updatedAt != nil else { return nil }
+        return account
+    }
+    static func shelfItem(_ r: BearyAttachmentSyncRecord) -> BearyDiaryAttachment? {
+        guard r.deleted == 0, r.size > 0, r.size < 8_000_000, isValidSyncId(r.entryId) else { return nil }
+        let item = BearyDiaryAttachment(id: r.attachmentId,fileName: r.fileName,storedName: r.storedName,
+            size: Int(r.size),mimeType: r.mimeType,contentHash: r.contentHash,updatedAt: r.updatedAt)
+        return shelfAccount(item,entry: r.entryId) == nil ? nil : item
+    }
+    static func shelfURL(_ item: BearyDiaryAttachment,entry: String,account: Int) -> URL? {
+        guard shelfAccount(item,entry: entry) == account, let hash = item.contentHash else { return nil }
+        return shelfFolder(entry,account)?.appendingPathComponent(hash + ".pdf")
+    }
+    static func shelfItems(_ entry: String,_ account: Int) -> [BearyDiaryAttachment]? {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard let dir = shelfFolder(entry,account) else { return nil }
+        let url = dir.appendingPathComponent("meta.json")
+        return readLibraryIndex(url, entry: entry, account: account)
+    }
+
+    private static func readLibraryIndex(_ url: URL, entry: String, account: Int) -> [BearyDiaryAttachment]? {
+        do {
+            let data = try Data(contentsOf: url)
+            guard let items = BearyStoreSchema.decodeArrayForCompleteExport(
+                BearyDiaryAttachment.self,from: data,decoder: JSONDecoder()),
+                Set(items.map(\.id)).count == items.count,
+                items.allSatisfy({ shelfAccount($0,entry: entry) == account }) else { return nil }
+            return items
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileNoSuchFileError,NSFileReadNoSuchFileError].contains(error.code) {
+            return FileManager.default.fileExists(atPath: BearyAuxStoreGuard.lastGoodURL(for: url).path) ? nil : []
+        }
+        catch { return nil }
+    }
+    private static func shelfWire(_ item: BearyDiaryAttachment,_ entry: String) -> BearyAttachmentSyncRecord {
+        BearyAttachmentSyncRecord(attachmentId: item.id,entryId: entry,contentHash: item.contentHash ?? "",
+            fileName: item.fileName,storedName: item.storedName,size: Int64(item.size),mimeType: item.mimeType,
+            updatedAt: item.updatedAt ?? 0,deleted: 0)
+    }
+    private static func shelfRecords(_ account: Int, excluded: Set<String>, includes: (String) -> Bool,
+                                     current: () -> Bool) -> [BearyAttachmentSyncRecord]? {
+        guard let root = shelfRoot(account), BearyEditorPreparedFile.safeRestorePath(root),
+              let prior = BearyEditorPreparedFile.stamp(root) else { return nil }
+        if prior == .absent { return [] }
+        guard let rows = BearyEntrySyncStore.loadReadableEntries(accountId: account) else { return nil }
+        let groups = Dictionary(grouping: rows, by: { $0.id ?? "" })
+        var records = [BearyAttachmentSyncRecord]()
+        for (entry, versions) in groups where !excluded.contains(entry) && isValidSyncId(entry) && includes(entry) {
+            guard versions.allSatisfy({ $0.authorId == account && $0.isMine != false && !$0.isSample && !$0.isPlaceholder }) else { continue }
+            guard current(), let dir = shelfFolder(entry, account) else { return nil }
+            let meta = dir.appendingPathComponent("meta.json")
+            guard BearyEditorPreparedFile.safeRestorePath(meta), let before = BearyEditorPreparedFile.stamp(meta),
+                  let items = shelfItems(entry, account), BearyEditorPreparedFile.stamp(meta) == before else { return nil }
+            records += items.map { shelfWire($0, entry) }
+        }
+        return current() && BearyEditorPreparedFile.stamp(root) == prior ? records : nil
+    }
+    private static func installShelf(_ bytes: Data,_ record: BearyAttachmentSyncRecord,_ account: Int?) -> Bool {
+        guard let account, permitsShelfWrite(record.entryId,account), let item = shelfItem(record), item.size == bytes.count,
+              BearyCrypto.sha256Hex(bytes) == record.contentHash,
+              let url = shelfURL(item,entry: record.entryId,account: account) else { return false }
+        do {
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            #if DEBUG
+            if Thread.current.threadDictionary["BearyShelfFullPath"] as? String == url.path {
+                throw POSIXError(.ENOSPC)
+            }
+            #endif
+            try bytes.write(to: url,options: [.atomic,.completeFileProtection])
+            return fileHash(at: url) == record.contentHash
+        } catch { return false }
+    }
+
+    // Replaying after an interrupted copy never clears an existing removal.
+    // Only the verified diary manifest can seed new membership.
+    // Caller holds metaLock through the destructive operation. Read back
+    // the authoritative membership AND the actual bytes before any tombstone.
+    static func restoreAttachmentTombstone(_ item: BearyDiaryAttachment,entry: String,account: Int?) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard let current = completeExportAttachments(entryId: entry,accountId: account),
+              retainedBeforeRemoval(current,removing: [item.id],entry: entry,account: account) else { return false }
+        return recordAttachmentTombstone(item,entryId: entry)
+    }
+
+    static func preflightRemoteRemovals(_ ordinary: [BearyAttachmentSyncRecord],accountId: Int?) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        for (entry,changes) in Dictionary(grouping: ordinary,by: { $0.entryId }) {
+            let current = entryAttachments(entryId: entry,accountId: accountId)
+            let replaced = current.filter { old in
+                changes.contains { $0.attachmentId == old.id &&
+                    ($0.deleted != 0 || $0.contentHash != old.contentHash || $0.storedName != old.storedName ||
+                     DiaryStamp.decode($0.fileName) == nil) }
+            }
+            guard retainedBeforeRemoval(current,removing: Set(replaced.map(\.id)),entry: entry,account: accountId)
+            else { return false }
+        }
+        return true
+    }
+
+    private static func retainedBeforeRemoval(_ previous: [BearyDiaryAttachment],removing ids: Set<String>,
+                                              entry: String,account: Int?) -> Bool {
+        let affected = previous.filter { ids.contains($0.id) && $0.diaryStamp != nil }
+        guard !affected.isEmpty else { return true }
+        guard let account, let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              let dir = shelfFolder(entry,account) else { return false }
+        return BearyLocalClearDurableState.withLocalMutation(ticket) {
+            guard retainStickers(previous,entry: entry,account: account,only: ids),
+                  let rows = shelfItems(entry,account) else { return false }
+            func flush(_ url: URL,folder: Bool = false) -> Bool {
+                let fd = Darwin.open(url.path,O_NOFOLLOW | (folder ? (O_RDONLY | O_DIRECTORY) : O_RDWR))
+                guard fd >= 0 else { return false }
+                defer { Darwin.close(fd) }
+                var info = stat()
+                guard fstat(fd,&info) == 0, folder || (info.st_nlink == 1 && (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)) else { return false }
+                return Darwin.fsync(fd) == 0
+            }
+            for old in affected {
+                let seeded = seededItem(old,entryId: entry,accountId: account)
+                guard let hash = seeded.contentHash,
+                      let copy = rows.first(where: { $0.id == shelfID(entry,account,hash) }),
+                      let url = shelfURL(copy,entry: entry,account: account),
+                      copy.size == old.size, fileHash(at: url) == hash, flush(url) else { return false }
+            }
+            return flush(dir.appendingPathComponent("meta.json")) && flush(dir,folder: true)
+                && flush(dir.deletingLastPathComponent(),folder: true)
+                && flush(dir.deletingLastPathComponent().deletingLastPathComponent(),folder: true)
+                && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+        } ?? false
+    }
+
+    // Byte delivery may precede remote metadata. Never replace a placement
+    // before its original is safely retained, including a legacy overwrite.
+    static func installRestoredAttachment(_ staged: URL,to target: URL,entry: String,account: Int?) throws {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard preserveBeforeReplacement(target,entry: entry,account: account) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try FileManager.replaceItemOrMove(at: staged,to: target)
+    }
+
+    private static func preserveBeforeReplacement(_ url: URL,entry: String,account: Int?) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        guard let rows = completeExportAttachments(entryId: entry,accountId: account) else { return false }
+        let ids = Set(rows.filter { $0.storedName == url.lastPathComponent }.map(\.id))
+        return retainedBeforeRemoval(rows,removing: ids,entry: entry,account: account)
+    }
+
+    static func retainStickers(_ items: [BearyDiaryAttachment],entry: String,account: Int,
+                               only: Set<String>? = nil,live: () -> Bool = { true }) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard live(), permitsShelfWrite(entry,account), let dir = shelfFolder(entry,account), var current = shelfItems(entry,account),
+              let actual = completeExportAttachments(entryId: entry,accountId: account),
+              actual == items else { return false }
+        let before = current
+        for raw in items where raw.diaryStamp != nil && only?.contains(raw.id) != false {
+            let original = seededItem(raw,entryId: entry,accountId: account)
+            guard live(), let hash = original.contentHash, isContentHash(hash) else { return false }
+            let id = shelfID(entry,account,hash)
+            var copy = original
+            copy.id = id
+            copy.storedName = "stlib1.\(account).0.pdf"
+            copy.updatedAt = original.updatedAt ?? 0
+            let previous = current.first { $0.id == id }
+            if let previous {
+                copy = previous
+            } else {
+                guard live(), let url = entryFileURL(for: original,entryId: entry,accountId: account) else { return false }
+                // One-way import of the previous local-only removal marker.
+                let result = Darwin.getxattr(url.path,"com.beary.sticker.unlisted",nil,0,0,XATTR_NOFOLLOW)
+                if result >= 0 { copy.storedName = "stlib1.\(account).1.pdf" }
+                else if errno != ENOATTR { return false }
+            }
+            guard let dest = shelfURL(copy,entry: entry,account: account) else { return false }
+            if fileHash(at: dest) != hash {
+                guard live(), let url = entryFileURL(for: original,entryId: entry,accountId: account),
+                      let handle = try? FileHandle(forReadingFrom: url) else { return false }
+                defer { try? handle.close() }
+                guard live(), let bytes = try? handle.read(upToCount: copy.size+1), live(),
+                      installShelf(bytes,shelfWire(copy,entry),account) else { return false }
+            }
+            if previous == nil { current.append(copy) }
+        }
+        return before == current || (live() && writeManifest(current,in: dir))
+    }
+    static func setShelfHidden(_ hidden: Bool,item: BearyDiaryAttachment,entry: String,account: Int,
+                               ticket: BearyLocalClearDurableState.LocalMutationTicket,source: BearyEntrySyncStore.RowSnapshot,
+                               authorized: () -> Bool) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        return BearyLocalClearDurableState.withLocalMutation(ticket) {
+            guard authorized(), permitsShelfWrite(entry,account), let dir = shelfFolder(entry,account), var rows = shelfItems(entry,account),
+                  let index = rows.firstIndex(of: item), let stamp = item.updatedAt, stamp < Int64.max,
+                  let url = shelfURL(item,entry: entry,account: account),
+                  fileHash(at: url) == item.contentHash else { return false }
+            rows[index].updatedAt = max(stamp+1,Int64(Date.nowMs))
+            rows[index].storedName = "stlib1.\(account).\(hidden ? 1 : 0).pdf"
+            return BearyPeoplePublicationFence.shared.installRefetch(source: source,authorized: authorized) { writeManifest(rows,in: dir) }
+        } ?? false
+    }
+
+    static func removeDisplayedAttachment(_ item: BearyDiaryAttachment,entryId: String,accountId: Int?) {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard var rows = completeExportAttachments(entryId: entryId,accountId: accountId),
+              let index = rows.firstIndex(of: item),
+              rows.filter({ $0.storedName == item.storedName || $0.id == item.id }).count == 1 else { return }
+        rows.remove(at: index)
+        saveEntryAttachments(rows,entryId: entryId,accountId: accountId)
+        guard completeExportAttachments(entryId: entryId,accountId: accountId) == rows,
+              let url = entryFileURL(for: item,entryId: entryId,accountId: accountId) else { return }
+        try? FileManager.default.removeItem(at: url)
+
+    }
+}
+
 // A restore has one publication point. Earlier swaps keep both inodes until
 // the final primary is visible. Replay never installs a primary or creates data.
 final class BearyRestoreJournal {
@@ -2279,6 +2920,7 @@ final class BearyRestoreJournal {
     let epoch: Int
     let kind: Kind
     let ids: [String]
+    var omittedLibraries = Set<String>()
     var media: [File] = []
     var deletionProof: String?
     var retryTrash: String?

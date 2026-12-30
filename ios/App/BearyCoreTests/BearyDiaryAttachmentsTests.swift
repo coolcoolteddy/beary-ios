@@ -219,10 +219,44 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         return (dir, item)
     }
 
+    // Verified purge intentionally preserves quarantined files. Teardown
+    // owns only the UUID fixture it created, never the shared store root.
+    func testQuarantinedFixtureBlocksFirstInstallUntilRemoved() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let damaged = "damaged-" + UUID().uuidString
+        let (dir, old) = try makeEntryDirWithFile(entryId: damaged)
+        defer { if FileManager.default.fileExists(atPath: dir.path) { try? FileManager.default.removeItem(at: dir) } }
+        Store.saveEntryAttachments([old], entryId: damaged, accountId: -1)
+        let meta = try XCTUnwrap(Store.entryMetaURL(entryId: damaged, accountId: -1))
+        try Data([0]).write(to: meta)
+        _ = Store.entryAttachments(entryId: damaged, accountId: -1)
+        XCTAssertFalse(Store.deleteEntryAttachments(entryId: damaged, accountId: -1))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(old.storedName).path))
+
+        let entry = "incoming-" + UUID().uuidString
+        let (target, item) = try makeEntryDirWithFile(entryId: entry)
+        defer { try? FileManager.default.removeItem(at: target) }
+        let hash = try XCTUnwrap(Store.fileHash(at: target.appendingPathComponent(item.storedName)))
+        var row = BearyAttachmentSyncRecord(attachmentId: item.id, entryId: entry,
+            contentHash: hash, fileName: item.fileName, storedName: item.storedName,
+            size: 999, mimeType: item.mimeType, updatedAt: 100, deleted: 0)
+        func apply() -> [BearyAttachmentSyncRecord]? {
+            Store.applyRemoteAttachments([row], accountId: -1, excludedEntryIds: [])
+        }
+        XCTAssertNil(apply())
+        try FileManager.default.removeItem(at: dir)
+        row.contentHash = String(repeating: "0", count: 64)
+        XCTAssertNil(apply())
+        row.contentHash = hash
+        let result = try XCTUnwrap(apply())
+        XCTAssertEqual(result.first { $0.attachmentId == item.id }?.size, Int64(item.size))
+        XCTAssertEqual(Store.entryAttachments(entryId: entry, accountId: -1).first?.size, item.size)
+    }
+
     func testCorruptMetaDoubleBadRebuildsFromDirectoryKeepingBytes() throws {
         let entryId = "corrupt-meta-" + UUID().uuidString
-        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
         let (dir, item) = try makeEntryDirWithFile(entryId: entryId)
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
         BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
         let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
         // meta 与 last-good 双坏：按目录现存文件重建，不删字节。
@@ -241,8 +275,8 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
 
     func testCorruptMetaHealsFromLastGoodKeepingDisplayName() throws {
         let entryId = "heal-meta-" + UUID().uuidString
-        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
-        let (_, item) = try makeEntryDirWithFile(entryId: entryId)
+        let (dir, item) = try makeEntryDirWithFile(entryId: entryId)
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
         BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
         let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
         try Data("{broken".utf8).write(to: metaURL)
@@ -256,8 +290,8 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
 
     func testEmptySaveWithCorruptMetaDoesNotDeleteDirectoryBytes() throws {
         let entryId = "empty-save-" + UUID().uuidString
-        defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }
         let (dir, item) = try makeEntryDirWithFile(entryId: entryId)
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
         BearyDiaryAttachmentStore.saveEntryAttachments([item], entryId: entryId, accountId: -1)
         let metaURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
         try Data("{broken".utf8).write(to: metaURL)
