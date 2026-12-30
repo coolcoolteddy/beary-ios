@@ -564,6 +564,16 @@ struct SearchResult: Decodable {
 
 
 struct MeUser: Decodable {
+    /// Settings presents this beside a masked email. Never supply the missing local part.
+    var settingsDisplayName: String? {
+        let address = email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, !name.dropFirst().contains("@"),
+              name.lowercased() != address?.components(separatedBy: "@").first?.lowercased()
+        else { return nil }
+        return name
+    }
+
     var id: Int?
     var email: String?
     var displayName: String?

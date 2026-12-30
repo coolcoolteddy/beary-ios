@@ -505,61 +505,7 @@ final class BearyI18nCatalogTests: XCTestCase {
     }
 }
 
-// ===== 设置搜索索引防漂移（2026-12-24 专家审计问题 1）=====
-// 索引是手写清单、真实行在各设置文件里，两边曾双向漂移：幻影
-// 「同步日志」搜得到、首行缩进/智能算法/系统搜索/JSON 真实行
-// 搜不到、游客能搜进被藏的登录专属行。测试 target 无宿主 App、
-// 引不了设置 VC，故照本文件既有口径读仓库源码对账：
-//  - 索引每条 titleKey 必须在 App 源码里有真实行引用
-//    （NSLocalizedString("key")，索引自身的 titleKey: 不算）；
-//  - 设置各文件里 title: NSLocalizedString("key") 的行标题必须
-//    在索引里，或在下面显式豁免名单里（组名/副标题/弹层动作/
-//    空态等不是可搜设置行）；新加设置行不补索引即红；
-//  - 登录专属行必须标 availability，游客过滤不许被删。
-// 豁免名单过期（不再是行标题或已进索引）同样红，防名单烂掉。
-
-final class BearySettingsSearchIndexTests: XCTestCase {
-
-    /// 不是可搜设置行的 title: 字面量（组名、副标题、弹层/确认
-    /// 动作、空态、选项行）；新行若确属此类，加到这里并写明类别。
-    private static let rowTitleExemptions: Set<String> = [
-        // 组名/页名（索引 groupKey 已覆盖，不单独成条）
-        "settings.data_sync_group",
-        "settings.personalize.title", "settings.general_group",
-        "settings.help_feedback.title", "settings.privacy.peek_group",
-        "settings.privacy.collect_group", "drawer.settings",
-        // 副标题（随主行一起搜，关键词已带）
-        "settings.backup.subtitle", "settings.markdown_export.subtitle",
-        "settings.json_export.subtitle", "settings.import.subtitle",
-        "settings.upload_quality.original_subtitle",
-        "settings.upload_quality.compressed_subtitle",
-        // 选项/动作/空态（点主行进去才出现，不是设置行本身）
-        "settings.upload_quality.original", "settings.upload_quality.compressed",
-        "settings.image_layout.row", "settings.image_layout.grid",
-        "settings.image_layout.carousel", "settings.restore_defaults.action",
-        "settings.devices.empty", "settings.devices.logout_action",
-        "settings.devices.logout_others", "settings.repair.confirm_action",
-        "settings.security.passkey_add", "settings.security.passkey_delete",
-        "settings.security.passkey_delete_confirm_title",
-        "settings.privacy.location_permission_title",
-        "settings.privacy.open_system_settings",
-        "local_notifications.permission_off_title",
-        "common.cancel", "common.clear", "common.load_failed",
-        // PDF 范围说明仅为弹层副标题，行扫描也会匹配 subtitle:。
-        "pdf.r62.ordinary",
-        // 导入/导出二级选择：四个格式已收口到同一个可搜索导出入口；
-        // 本组弹层动作由下方 testTransferMenuSearchRoutes 单独对账。
-        "settings.backup.title", "settings.markdown_export.title",
-        "pdf.r62.title", "settings.json_export.title", "settings.import.confirm", "topbar.back",
-    ]
-
-    /// 游客藏行、索引须标 availability 的登录专属行。
-    private static let loginOnlyTitleKeys: Set<String> = [
-        "settings.security.mcp_title", "settings.privacy.transcript_title",
-        "settings.devices.title", "settings.security.passkey_title",
-        "editprofile.title", "settings.account.delete_account",
-    ]
-
+final class BearySettingsStructureTests: XCTestCase {
     private func appDir() -> URL {
         URL(fileURLWithPath: #file)
             .deletingLastPathComponent() // BearyI18nCatalogTests.swift
@@ -653,105 +599,36 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         return result
     }
 
-    func testTransferMenuSearchRoutes() throws {
-        let layout = try source("BearySettingsViewControllerLayout.swift")
-        let lines = layout.components(separatedBy: "\n")
-        let exportRows = lines.filter { $0.contains("titleKey: \"settings.import_export.export\"") }
-        XCTAssertEqual(exportRows.count, 1, "保留唯一统一导出搜索入口")
-        let exportRow = try XCTUnwrap(exportRows.first)
-        XCTAssertTrue(exportRow.contains("action: #selector(openExportFormats)"),
-                      "搜索格式应打开选择器，不直接导出")
+    func testSettingsNameNeverCompletesMaskedAddress() throws {
+        var user = try JSONDecoder().decode(MeUser.self, from: Data("{}".utf8))
+        user.email = "  Maple12@example.invalid  "
+        for unsafe in [nil, "", "   ", "mAPLe12", " Maple12 ", "Maple12@example.invalid", "other@example.invalid"] as [String?] {
+            user.displayName = unsafe
+            XCTAssertNil(user.settingsDisplayName)
+        }
+        user.displayName = "  Maple  "
+        XCTAssertEqual(user.settingsDisplayName, "Maple")
+        user.email = nil
+        user.displayName = "other@example.invalid"
+        XCTAssertNil(user.settingsDisplayName)
+    }
 
-        let formatKeys = ["settings.backup.title", "settings.markdown_export.title",
-                          "pdf.r62.title", "settings.json_export.title"]
-        XCTAssertTrue(layout.contains(#"title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary""#))
-        XCTAssertFalse(exportRow.contains("pdf.r62.ordinary"))
-        let keywordList = try XCTUnwrap(captures(#"keywordKeys: \[([^\]]*)\]"#, in: exportRow).first)
-        let aliases = Set(try captures(#""([^"]+)""#, in: keywordList))
-        for key in formatKeys {
-            XCTAssertTrue(aliases.contains(key), "统一导出入口漏格式搜索别名：\(key)")
-        }
-        let indexKeys = Set(try captures(#"titleKey: "([^"]+)""#, in: layout))
-        for key in formatKeys + ["settings.import.confirm", "topbar.back"] {
-            XCTAssertFalse(indexKeys.contains(key), "弹层选项不应变成独立搜索入口：\(key)")
-        }
-        let importRows = lines.filter { $0.contains("titleKey: \"settings.import.title\"") }
-        XCTAssertEqual(importRows.count, 1)
-        XCTAssertTrue(try XCTUnwrap(importRows.first).contains("action: #selector(openImportPickerFromSearch)"))
-        for selector in ["backupButtonTapped", "exportMarkdownButtonTapped", "exportButtonTapped"] {
-            XCTAssertFalse(lines.contains { $0.contains("titleKey:") && $0.contains("#selector(\(selector))") },
-                           "设置搜索不能直接执行导出：\(selector)")
-        }
+    func testSettingsGroupsAndTransferRoutes() throws {
+        let layout = try source("BearySettingsViewControllerLayout.swift")
+        XCTAssertFalse(layout.contains("settingsSearch"))
+        XCTAssertEqual(try captures(#"contentStack\.addArrangedSubview\((\w+Wrap)\)"#, in: layout),
+                       ["plusWrap", "storageDataWrap", "personalizeWrap", "accountSecurityWrap",
+                        "dataFeedbackWrap", "generalNotifyWrap", "versionFooterWrap"])
+        let formatKeys = ["settings.backup.title", "settings.markdown_export.title", "pdf.r62.title", "settings.json_export.title"]
         let menu = try XCTUnwrap(layout.range(of: "private func showImportExportChoices("))
         let formats = try XCTUnwrap(layout.range(of: "private func showExportFormats("))
         let end = try XCTUnwrap(layout.range(of: "@objc func openStorageSettingsPage()"))
+        XCTAssertTrue(layout.contains(#"title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary""#))
         let actionPattern = #"BearyConfirmSheet.Action\(title: NSLocalizedString\("([^"]+)""#
         XCTAssertEqual(try captures(actionPattern, in: String(layout[menu.lowerBound..<formats.lowerBound])),
                        ["settings.import.confirm", "settings.import_export.export"])
         XCTAssertEqual(try captures(actionPattern, in: String(layout[formats.lowerBound..<end.lowerBound])),
                        formatKeys + ["topbar.back"])
-    }
-
-    func testSearchIndexMatchesRealSettingsRows() throws {
-        let layout = try source("BearySettingsViewControllerLayout.swift")
-        let indexKeys = try captures(#"titleKey: "([^"]+)""#, in: layout)
-        XCTAssertGreaterThan(indexKeys.count, 50, "索引条目太少，解析可能失效")
-        XCTAssertEqual(Set(indexKeys).count, indexKeys.count, "索引有重复 titleKey")
-        let indexSet = Set(indexKeys)
-        XCTAssertFalse(indexSet.contains("settings.sync_prefs.log_title"),
-                       "幻影「同步日志」不许回索引")
-
-        // 索引 → 真实行：每条 titleKey 须有真实行引用。
-        let files = try FileManager.default.contentsOfDirectory(
-            at: appDir(), includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" }
-        XCTAssertGreaterThan(files.count, 100, "扫到的 Swift 文件太少，路径可能失效")
-        var allSource = ""
-        for file in files {
-            allSource += (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        }
-        for key in indexSet {
-            XCTAssertTrue(allSource.contains("NSLocalizedString(\"\(key)\""),
-                          "索引条目无真实行引用（幻影条目）：\(key)")
-        }
-
-        // 真实行 → 索引：设置各文件的行标题须在索引或豁免名单。
-        let rowFiles = [
-            "BearySettingsViewControllerLayout.swift",
-            "BearySettingsViewControllerGeneral.swift",
-            "BearySettingsViewControllerFeedback.swift",
-            "BearySettingsViewControllerAccount.swift",
-            "BearySettingsSubpages.swift",
-            "BearySettingsSubpages2.swift",
-            "BearySyncSettingsViewController.swift",
-        ]
-        var rowKeys = Set<String>()
-        for name in rowFiles {
-            rowKeys.formUnion(try captures(
-                #"title:\s*NSLocalizedString\("([^"]+)""#, in: source(name)))
-        }
-        XCTAssertGreaterThan(rowKeys.count, 50, "行标题太少，解析可能失效")
-        let unindexed = rowKeys.subtracting(indexSet)
-            .subtracting(Self.rowTitleExemptions).sorted()
-        XCTAssertTrue(unindexed.isEmpty,
-                      "真实设置行未进搜索索引（补索引或写明豁免）：\(unindexed)")
-        let staleExemptions = Self.rowTitleExemptions
-            .intersection(indexSet).union(
-                Self.rowTitleExemptions.subtracting(rowKeys)).sorted()
-        XCTAssertTrue(staleExemptions.isEmpty,
-                      "豁免名单过期（已进索引或已不是行标题）：\(staleExemptions)")
-
-        // 登录专属行须标 availability，且游客过滤还在。
-        for key in Self.loginOnlyTitleKeys {
-            XCTAssertTrue(indexSet.contains(key), "登录专属行不在索引：\(key)")
-            let line = layout.components(separatedBy: "\n")
-                .first { $0.contains("titleKey: \"\(key)\"") } ?? ""
-            XCTAssertTrue(line.hasSuffix(", availability: .account),") && !line.contains("#selector(openMCPSettingsPage, availability:"),
-                          "登录专属行未标 availability：\(key)")
-        }
-        XCTAssertFalse(layout.range(of: #"#selector\([^)]*,\s*availability:"#, options: .regularExpression) != nil, "availability belongs to the index entry, not a selector")
-        XCTAssertTrue(layout.contains("case .account: return SessionManager.shared.currentUser?.id != nil"),
-                      "游客过滤被删，登录专属行会漏给游客搜")
     }
 
     /// 专家 F16-3：五个 AppShortcut 语音短语的抽取键在 catalog

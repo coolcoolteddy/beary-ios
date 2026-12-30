@@ -115,8 +115,7 @@ final class BearySettingsViewController: UIViewController {
     /// 在 641…820pt 区间必需的 600 上限先胜出，顶栏 600pt、正文列 view − 40，
     /// 两者左缘错开；现顶栏改为与正文列同一等值约束，600 上限只在 ≥821pt 时由计算入口给出。
     var topBarColumnWidth: NSLayoutConstraint?
-    /// 115 设置页空白守卫（根因未证实，见下）：view 帧复位只做一次，避免布局环。
-    var settingsFrameResetDone = false
+    var onLocalProfileSaved: (() -> Void)?
     /// 115 设置页空白守卫：进场诊断日志每出现一次只记一次。
     var settingsLayoutLogged = false
 
@@ -129,28 +128,11 @@ final class BearySettingsViewController: UIViewController {
     // 点按不动仍走 touchUpInside。
     let scrollView = BearyCancellableScrollView()
     let contentStack = UIStackView()
-    /// 设置搜索（2026-12-22 Li 点头新功能）：顶部搜索框＋结果栈，
-    /// 输入实时匹配设置项，点结果直达子页或滚动到开关/危险行所在组。
-    let settingsSearchField = UITextField()
-    let settingsSearchResultsStack = UIStackView()
-    var settingsSearchMatchedTitleKeys: [String] = []
-    var settingsSearchAccountId: Int?
-    var settingsSearchAuthEpoch: Int?
-    var settingsSearchAvailableTitleKeys: [String] = []
-    /// 最近改动一行（D9 增量）：搜索框下只显设置同步记账里最近
-    /// 改的一项，点按直达；从未改过整行不显（见 Layout 刷新）。
-    let settingsSearchRecentStack = UIStackView()
-    var settingsSearchRecentTitleKey: String?
-    weak var settingsSearchRecentButton: UIButton?
+    let identityHeader = BearySettingsIdentityHeader()
     /// 恢复默认就地刷新原行开关（D9 增量，build 时赋值）。
     var soundToggle: UISwitch?
     var hapticsToggle: UISwitch?
     var festivalFallToggle: UISwitch?
-    /// 搜索默认藏起（2026-12-22 Li 定）：初始偏移把搜索框推到
-    /// 视口上方，下拉才露出；hiddenOffset 为 Plus 卡贴顶时的偏移，
-    /// 松手吸附用。只在首次布局应用一次，子页返回不重置。
-    var settingsSearchHiddenOffset: CGFloat = 0
-    var settingsSearchInitialOffsetApplied = false
     let loadingView = BearyRefreshIconView()
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；
     // 标题“加载失败”＋紧凑描边“重试”钮，动作仍是 loadAll；“请”字随旧文案并入动作）。
@@ -168,7 +150,7 @@ final class BearySettingsViewController: UIViewController {
     /// storageDataWrap = [数据与同步]、accountSecurityWrap =
     /// [账号与隐私]、dataFeedbackWrap = [帮助与反馈] 恒可见，
     /// 游客只换账号行内容为登录引导，不整组消失跳变；
-    /// accountActionWrap = [退出登录] 仅登录态显。
+    /// [退出登录] 仅登录态显。
     let generalNotifyWrap = UIStackView()
     let personalizeWrap = UIStackView()
     let storageDataWrap = UIStackView()
@@ -177,11 +159,8 @@ final class BearySettingsViewController: UIViewController {
     /// 反馈与建议组（2026-10-28 反馈 v3）：只剩「反馈与改进」一行；与通用 /
     /// 存储与数据组同款恒可见，不随登录态切换（游客进不了设置页，见任务说明）。
     let dataFeedbackWrap = UIStackView()
-    /// 2026-11-19 七组版：账号卡（单账号行并进账号操作卡，合成一张
-    /// 「账号」卡；2026-12-07 多账号切换去掉）——上面是当前账号行
-    /// （本栈），下面退出登录＋账号更多折叠；仍登录态相关，未登录 /
-    /// 加载失败时整卡隐藏；注销行常显（含管理员账号，服务端 403 为最终判定）。
-    let accountActionWrap = UIView()
+    weak var logoutWrapper: UIView?
+    weak var logoutSeparator: UIView?
     /// 账号卡内当前账号行栈（refreshAccountCard 重建本栈的单行；
     /// 行内边距口径与 makeGroupCard 同款）。
     weak var profileGroupTitle: UILabel?
@@ -192,8 +171,7 @@ final class BearySettingsViewController: UIViewController {
     weak var shareBearyRowWrapper: UIView?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
-    /// UID 页底行（2026-12-17 Li 定：UID 挪设置页底部，只读）。
-    let uidFooterLabel = UILabel()
+    weak var aboutUIDButton: UIButton?
 
 
     // Plus 分组
@@ -226,10 +204,6 @@ final class BearySettingsViewController: UIViewController {
     /// 审计 E2 第 23 项：注销请求期的忙碌图标（既有刷新图标，灰 tint 贴合注销灰字）。
     let deleteSpinner = BearyRefreshIconView()
 
-    // 退出登录独立居中常规钮（BearyButton 工厂 secondaryOutline
-    // 常规款，不另起样式）；注销账户复用 deleteRowButton，弱化
-    // 灰字置账号与隐私卡末行（行为一字不动）。
-    let logoutStandaloneButton = BearyButton(style: .secondaryOutline(.regular))
     /// 导入与导出行覆盖钮：导出流程拿它当忙碌锁＋分享面板锚点。
     var importExportRowButton: UIButton?
     let deleteRowButton = UIButton(type: .custom)
@@ -282,14 +256,11 @@ final class BearySettingsViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        settingsFrameResetDone = false
         settingsLayoutLogged = false
         refreshAccountCard()
         refreshGeneralRowDetails()
         refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
-        refreshSettingsSearchAvailability()
-        refreshSettingsSearchRecent()
         // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再按
         // TTL 拉 detail 补到期日——详情刚拉过且与统一门一致时不
         // 重发，刚买完（门已 Plus、详情还没到期日）照常 force。
@@ -297,6 +268,11 @@ final class BearySettingsViewController: UIViewController {
             if let detail = currentPlusDetail { fillPlusDetail(detail: detail) }
             loadPlusDetailIfStale()
         }
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        if isModalInPresentation { identityHeader.requestBack() } else { closeButtonTapped() }
+        return true
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -307,8 +283,7 @@ final class BearySettingsViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateColumnWidth()
-        applySettingsLayoutGuard()
-        applySettingsSearchHiddenOffset()
+        identityHeader.updateProfileHeight()
     }
 
     /// 视觉批：设置页渐进披露的一组折叠（规范 §3：点按展开，展开动效走
