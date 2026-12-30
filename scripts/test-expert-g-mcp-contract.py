@@ -23,7 +23,7 @@ class SendBoundary(unittest.TestCase):
         post = section(MCP, 'private func post(command:', '// MARK: - executed')
         # 通用复核在真正发送（mcpCommandResult）之前，且收藏/快照
         # 已有 proof 不重复走通用路；降级与不存在不可区分。
-        self.assertIn('resultEntriesStillVisible(result, accountId: userId)', post)
+        self.assertIn('resultEntriesStillVisible(result, rows: rows, accountId: userId)', post)
         self.assertLess(post.index('resultEntriesStillVisible'),
                         post.index('mcpCommandResult'))
         self.assertIn('!BearyMCPCommandExecutor.isFavoriteUpdate(type: command.type', post)
@@ -34,11 +34,22 @@ class SendBoundary(unittest.TestCase):
     def test_result_ids_cover_entry_entries_and_comments(self):
         check = section(MCP, 'static func resultEntriesStillVisible',
                         'private static func favoriteEntry')
-        for token in ('result["entry"]', 'result["entries"]',
-                      'result["comment"]', 'result["comments"]',
-                      'visibleEntries(accountId: accountId)',
-                      'ids.allSatisfy'):
+        for token in ('result["entry"]', 'result["comment"]', 'rows.first', 'rows.contains',
+                      'matchesReceipt', 'strictMCPComments', 'Set(result.keys)'):
             self.assertIn(token, check)
+        self.assertNotIn('BearyDiaryBookStore.localEntries', MCP)
+        reader = section(MCP, 'static func reader(', 'static func execute(commandId:')
+        for kind in ('search', 'get', 'list_tags', 'list_books', 'stats', 'list_comments'):
+            self.assertIn('case "' + kind + '"', reader)
+        store = (Path(__file__).resolve().parents[1] / 'ios/App/App/BearyEntrySyncStore.swift').read_text(encoding='utf8')
+        proof = section(store, 'struct MCPResultProof', 'struct RowSnapshot')
+        for token in ('strictOrdinaryExportOwners', 'strictPeopleTrashIds', 'strictPeopleBlockedIds',
+                      'BearyMCPEntryVisibility.visibleEntries', 'source.submitExport', 'retirement: retirement'):
+            self.assertIn(token, proof)
+        post = section(MCP, 'private func post(command:', '// MARK: - executed')
+        for token in ('if let readProof', 'fresh.entries()', 'sanitizedForStorage(build(rows))',
+                      'origin.submitResult', 'submit: submission'):
+            self.assertIn(token, post)
 
     def test_executed_replay_shares_post_boundary(self):
         execute = section(MCP, 'private func execute(_ commands:',
