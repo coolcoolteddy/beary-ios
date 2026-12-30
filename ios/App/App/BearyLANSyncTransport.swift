@@ -266,13 +266,15 @@ extension BearyLANSync {
     /// offer，字节走媒体会话按哈希推/拉（大附件分块，
     /// 不进 JSON 帧），commit 合并 meta。整轮在附件腿
     /// 在途期间组合态停同步中，同步条即进度。
-    func syncAttachments(_ local: [BearyAttachmentSyncRecord],
+    func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory,
                          completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        guard inventory.account == accountId, inventory.current else { completion(.failure(.cancelled)); return }
+        let original = inventory.records
         guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
-        let ticket = exportSubmission(on: connection, rows: true)
-        if !local.isEmpty {
+        let ticket = exportSubmission(on: connection, rows: true).binding(inventory)
+        if !original.isEmpty {
             guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
-                  local.allSatisfy({ proof.permits(.attachment, $0.entryId) }), proof.current
+                  original.allSatisfy({ proof.permits(.attachment, $0.entryId) }), proof.current
             else { completion(.failure(.cancelled)); return }
         }
         // 发送前现算排除集：kick 快照后改只留本机的篇
@@ -282,7 +284,7 @@ extension BearyLANSync {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
             return
         }
-        let local = local.filter { !excluded.contains($0.entryId) }
+        let local = original.filter { !excluded.contains($0.entryId) }
         guard let dicts = BearyLANJSON.array(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments local records do not encode")))))
             return
@@ -294,6 +296,13 @@ extension BearyLANSync {
                     $0, accountId: accountId) != nil
             }
             .map { $0.contentHash })).sorted()
+        let gate = BearyPaths.restoreAdmission
+        guard gate.beginAttachmentRead(matching: inventory.revision) != nil else {
+            completion(.failure(.cancelled))
+            return
+        }
+        defer { gate.endAttachmentRead() }
+        guard inventory.current else { completion(.failure(.cancelled)); return }
         sendRequest(op: Self.opSyncAttachments, submission: ticket, payload: [
             "attachments": dicts, "phase": "negotiate",
             "presentHashes": present,
@@ -321,7 +330,7 @@ extension BearyLANSync {
                     completion(.failure(.network(NSError(domain: "BearyLANSync", code: 6, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
                     return
                 }
-                self.pushAttachmentBytes(ticket: ticket,
+                self.pushAttachmentBytes(ticket: ticket, inventory: inventory,
                     records: want.compactMap { byHash[$0] }
                         .filter { !excludedNow.contains($0.entryId) },
                     index: 0
@@ -331,7 +340,7 @@ extension BearyLANSync {
                         completion(.failure(error))
                     case .success:
                         self.pullAttachmentBytes(ticket: ticket, hashes: offer, index: 0) {
-                            self.commitAttachments(ticket: ticket,
+                            self.commitAttachments(ticket: ticket, inventory: inventory,
                                 local: local, dicts: dicts,
                                 completion: completion)
                         }
@@ -342,7 +351,7 @@ extension BearyLANSync {
     }
 
     private func commitAttachments(
-        ticket: BearyLANMessage.Submission,
+        ticket: BearyLANMessage.Submission, inventory: BearyDiaryAttachmentStore.TransportInventory,
         local: [BearyAttachmentSyncRecord], dicts: [[String: Any]],
         completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void
     ) {
@@ -363,6 +372,13 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments local records do not encode")))))
             return
         }
+        let gate = BearyPaths.restoreAdmission
+        guard gate.beginAttachmentRead(matching: inventory.revision) != nil else {
+            completion(.failure(.cancelled))
+            return
+        }
+        defer { gate.endAttachmentRead() }
+        guard inventory.current else { completion(.failure(.cancelled)); return }
         sendRequest(op: Self.opSyncAttachments, submission: ticket, payload: [
             "attachments": dicts, "phase": "commit",
         ]) { [weak self] result in
@@ -371,6 +387,13 @@ extension BearyLANSync {
             case .failure(let error):
                 completion(.failure(error))
             case .success(let reply):
+                let gate = BearyPaths.restoreAdmission
+                guard gate.beginAttachmentRead(matching: inventory.revision) != nil else {
+                    completion(.failure(.cancelled))
+                    return
+                }
+                defer { gate.endAttachmentRead() }
+                guard inventory.current else { completion(.failure(.cancelled)); return }
                 guard let list = reply.decodePayload(
                     BearyAttachmentSyncList.self) else {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncAttachments commit reply does not decode")))))
@@ -398,13 +421,14 @@ extension BearyLANSync {
                     completion(.failure(.network(NSError(domain: "BearyLANSync", code: 7, userInfo: [NSLocalizedDescriptionKey: "attachment bytes still missing after commit"]))))
                     return
                 }
+                guard inventory.current else { completion(.failure(.cancelled)); return }
                 completion(.success(list.attachments))
             }
         }
     }
 
     /// 逐份推附件字节：媒体会话分块读文件，大附件不进内存。
-    private func pushAttachmentBytes(ticket: BearyLANMessage.Submission,
+    private func pushAttachmentBytes(ticket: BearyLANMessage.Submission, inventory: BearyDiaryAttachmentStore.TransportInventory,
         records: [BearyAttachmentSyncRecord], index: Int,
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
@@ -417,30 +441,30 @@ extension BearyLANSync {
         guard peer.isCurrentLANPeer() else { completion(.failure(.cancelled)); return }
         guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
               proof.permits(.attachment, record.entryId) else { completion(.failure(.cancelled)); return }
-        guard let fileURL = BearyDiaryAttachmentStore.attachmentFileURL(
-                record, accountId: accountId),
-              let handle = try? FileHandle(forReadingFrom: fileURL)
-        else {
-            pushAttachmentBytes(ticket: ticket, records: records, index: index + 1,
-                                completion: completion)
+        guard let stage = inventory.stage(record, authorized: { peer.isCurrentLANPeer() }),
+              let url = stage.temporary, let handle = try? FileHandle(forReadingFrom: url),
+              stage.isUnchanged(), inventory.current, peer.isCurrentLANPeer() else {
+            completion(.failure(.cancelled))
             return
         }
-        runMediaSession(submission: ticket,
+        runMediaSession(submission: ticket.binding(inventory, file: stage),
             totalSize: Int(record.size),
             mimeType: record.mimeType ?? "application/octet-stream",
             width: 0, height: 0,
             fingerprint: record.contentHash, previewData: nil,
             readChunk: { offset, length in
                 do {
-                    guard peer.isCurrentLANPeer(), proof.current else { return nil }
+                    guard peer.isCurrentLANPeer(), proof.current, inventory.current, stage.isUnchanged() else { return nil }
                     try handle.seek(toOffset: UInt64(offset))
-                    return try handle.read(upToCount: length)
+                    let bytes = try handle.read(upToCount: length)
+                    guard inventory.current, peer.isCurrentLANPeer(), proof.current, stage.isUnchanged() else { return nil }
+                    return bytes
                 } catch {
                     return nil
                 }
             },
             resume: BearyMediaResumeState(), progress: nil,
-            onResumeState: nil, isCancelled: { false }
+            onResumeState: nil, isCancelled: { !inventory.current || !peer.isCurrentLANPeer() }
         ) { [weak self] result in
             try? handle.close()
             guard let self else { return }
@@ -448,11 +472,11 @@ extension BearyLANSync {
             case .failure(let error):
                 completion(.failure(error))
             case .success(let uploaded):
-                guard uploaded.key == record.contentHash else {
+                guard inventory.current, peer.isCurrentLANPeer(), stage.isUnchanged(), uploaded.key == record.contentHash else {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN attachment media key mismatch")))))
                     return
                 }
-                self.pushAttachmentBytes(ticket: ticket,
+                self.pushAttachmentBytes(ticket: ticket, inventory: inventory,
                     records: records, index: index + 1,
                     completion: completion)
             }
@@ -1021,6 +1045,19 @@ extension BearyLANSync {
             case .success(let uploaded):
                 completion(.success(BearyMediaUploadSuccess(key: uploaded.key, posterKey: uploaded.previewKey)))
             }
+        }
+    }
+}
+
+extension BearyLANMessage.Submission {
+    func binding(_ inventory: BearyDiaryAttachmentStore.TransportInventory,
+                 file: BearyEditorPreparedFile? = nil) -> Self {
+        Self { send, busy in
+            let gate = BearyPaths.restoreAdmission
+            guard gate.beginAttachmentRead(matching: inventory.revision) != nil else { return false }
+            defer { gate.endAttachmentRead() }
+            guard inventory.current, file?.isUnchanged() != false else { return false }
+            return self.attempt(send, busy)
         }
     }
 }

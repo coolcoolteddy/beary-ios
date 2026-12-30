@@ -173,10 +173,13 @@ extension BearyEntrySync {
                                  succeeded: nil)
             return
         }
-        let local = BearyDiaryAttachmentStore.syncRecords(
-            accountId: accountId, excludedEntryIds: proof.excluded).filter { proof.permits(.attachment, $0.entryId) }
+        guard let inventory = BearyDiaryAttachmentStore.transportInventory(accountId: accountId, proof: proof),
+              inventory.current else {
+            abandonAttachmentLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
+            return
+        }
         let purgeGenerationAtKick = self.purgeGeneration(forAccountId: accountId)
-        transport.syncAttachments(local) { [weak self] result in
+        transport.syncAttachments(inventory) { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
@@ -189,7 +192,10 @@ extension BearyEntrySync {
                     return
                 }
                 self.queue.async {
-                    guard self.attachmentSyncingAccountId == accountId,
+                    let gate = BearyPaths.restoreAdmission
+                    let reader = gate.beginAttachmentRead(matching: inventory.revision)
+                    defer { if reader != nil { gate.endAttachmentRead() } }
+                    guard reader != nil, inventory.current, self.attachmentSyncingAccountId == accountId,
                           self.attachmentSyncIdentity[accountId] == identity,
                           self.identityMatches(identity, kind: transportKind, transport: transport)
                     else {
@@ -228,7 +234,7 @@ extension BearyEntrySync {
                               BearyDiaryAttachmentStore
                                 .applyRemoteAttachments(
                                     remote, accountId: accountId,
-                                    excludedEntryIds: excludedNow)
+                                    excludedEntryIds: excludedNow, inventory: inventory)
                                 != nil else {
                             BearyLog.debug(
                                 tag: "BearyEntrySync",

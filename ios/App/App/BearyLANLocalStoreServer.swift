@@ -493,8 +493,15 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             return
         }
         let excluded = proof.excluded
-        let local = BearyDiaryAttachmentStore.syncRecords(
-            accountId: accountId, excludedEntryIds: excluded)
+        let admission = BearyPaths.restoreAdmission
+        guard let inventory = BearyDiaryAttachmentStore.transportInventory(accountId: accountId, proof: proof),
+              admission.beginAttachmentRead(matching: inventory.revision) != nil else {
+            completion(.failure(.cancelled))
+            return
+        }
+        defer { admission.endAttachmentRead() }
+        guard inventory.current else { completion(.failure(.cancelled)); return }
+        let local = inventory.records
         // D24：预合并与落盘同口径先钳未来时间戳。
         let records = records.map { BearyClockClamp.attachment($0) }
         var merged = BearyAttachmentSyncRecord.merge(
@@ -509,7 +516,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             guard let applied = BearyDiaryAttachmentStore
                 .applyRemoteAttachments(
                     records, accountId: accountId,
-                    excludedEntryIds: excluded) else {
+                    excludedEntryIds: excluded, inventory: inventory) else {
                 completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
                 return
             }
@@ -544,7 +551,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         guard let applied = BearyDiaryAttachmentStore
             .applyRemoteAttachments(
                 records, accountId: accountId,
-                excludedEntryIds: excluded) else {
+                excludedEntryIds: excluded, inventory: inventory) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
             return
         }

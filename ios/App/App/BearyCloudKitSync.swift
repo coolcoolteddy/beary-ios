@@ -1,6 +1,7 @@
 import CloudKit
 import CryptoKit
 import Foundation
+import ObjectiveC
 
 // ===== Beary iCloud 同步引擎 P1：日记腿 =====
 //
@@ -1695,6 +1696,33 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var deferredCommentOwners = Set<String>()
     var hasDeferredProfileComments: Bool { stateLock.withLock { !deferredCommentOwners.isEmpty } }
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
+
+    // Pending and SDK-provided records have different lifetimes. Keep each
+    // delivered asset alive until that engine's send cycle actually finishes.
+    private final class AttachmentPermit {
+        let inventory: BearyDiaryAttachmentStore.TransportInventory
+        let row: BearyAttachmentSyncRecord
+        let staged: BearyEditorPreparedFile?
+        init(_ inventory: BearyDiaryAttachmentStore.TransportInventory,
+             _ row: BearyAttachmentSyncRecord, _ staged: BearyEditorPreparedFile?) {
+            self.inventory = inventory
+            self.row = row
+            self.staged = staged
+        }
+        func accepts(_ record: CKRecord) -> Bool {
+            guard inventory.current, BearyCloudKitRecord.attachment(from: record) == row,
+                  inventory.proof.permits(.attachment, row.entryId) else { return false }
+            if row.deleted != 0 { return record["asset"] == nil }
+            guard let staged, let path = staged.temporary,
+                  (record["asset"] as? CKAsset)?.fileURL == path else { return false }
+            return staged.hash == row.contentHash && staged.isUnchanged()
+        }
+    }
+    private static let attachmentKey = NSObject()
+    private static var attachmentContext: UnsafeRawPointer {
+        UnsafeRawPointer(Unmanaged.passUnretained(attachmentKey).toOpaque())
+    }
+    private var sentAttachmentRecords: [UUID: [CKRecord]] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
     // Protected by stateLock alongside pendingSaves and pendingDeletes.
     private var diaryBuilds = BearyCloudBatchBoundary.DiaryBuilds<CKRecord.ID>()
@@ -4249,12 +4277,15 @@ extension BearyCloudKitSync {
     /// 后推本地胜出项（字节挂 asset，旧密文同媒体腿），
     /// 再拉回合并集。墓碑不挂 asset。整轮在附件腿在途
     /// 期间组合态停同步中，大附件只同步条显进度。
-    func syncAttachments(_ local: [BearyAttachmentSyncRecord],
+    func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory,
                          completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
         Task {
             do {
+                guard inventory.account == accountId, inventory.current else { throw URLError(.cancelled) }
+                let local = inventory.records
                 try await ensureEngine()
                 try await pullLatest()
+                guard inventory.current else { throw URLError(.cancelled) }
                 let remote = stateLock.withLock { Array(attachmentMirror.values) }
                     .compactMap { BearyCloudKitRecord.attachment(from: $0) }
                 // 拉完现算排除集：kick 后改只留本机的篇不装
@@ -4279,6 +4310,12 @@ extension BearyCloudKitSync {
                 let missing = BearyDiaryAttachmentStore.missingByteRecords(
                     merged, accountId: accountId)
                 for record in missing {
+                    let gate = BearyPaths.restoreAdmission
+                    guard gate.beginAttachmentRead(matching: inventory.revision) != nil else {
+                        throw URLError(.cancelled)
+                    }
+                    defer { gate.endAttachmentRead() }
+                    guard inventory.current else { throw URLError(.cancelled) }
                     guard let ckRecord = stateLock.withLock(
                             { attachmentMirror[record.attachmentId] })
                     else { continue }
@@ -4333,11 +4370,9 @@ extension BearyCloudKitSync {
                     // 同 updatedAt/同哈希/未删）：远端更新或墓碑
                     // 时绝不借 needsAsset 把本地旧字段写回复活，
                     // 回填也只补 asset、不改任何字段（见下）。
-                    let needsAsset = record.deleted == 0
+                    let needsAsset = record.deleted == 0 && local.contains(record)
                         && remoteRecord == record
                         && (existing?["asset"] as? CKAsset) == nil
-                        && BearyDiaryAttachmentStore.attachmentFileURL(
-                            record, accountId: accountId) != nil
                     // 墓碑仍挂旧 asset（存量坏记录）也要入队
                     // 清掉，墓碑不挂字节。
                     let needsAssetClear = record.deleted != 0
@@ -4366,21 +4401,21 @@ extension BearyCloudKitSync {
                     if record.deleted != 0 {
                         ckRecord["asset"] = nil
                     }
-                    if record.deleted == 0,
-                       let fileURL = BearyDiaryAttachmentStore
-                        .attachmentFileURL(record, accountId: accountId) {
-                        // 本机有字节却挂不上（旧密文解密失败）：
-                        // 整轮失败不入队，绝不推无字节的
-                        // metadata 冒充成功（旧 asset 残留还会
-                        // 让 needsAsset 以后不再补传）。
-                        guard let uploadURL = assetUploadURL(
-                            plaintextAt: fileURL,
-                            logicalPath: "icloud/\(ckRecord.recordID.recordName)/asset")
-                        else { throw URLError(.cannotWriteToFile) }
+                    let staged: BearyEditorPreparedFile?
+                    if record.deleted == 0 {
+                        guard let copy = inventory.stage(record, authorized: { self.isLifecycleActive }),
+                              let uploadURL = copy.temporary else { throw URLError(.cannotWriteToFile) }
+                        staged = copy
                         ckRecord["asset"] = CKAsset(fileURL: uploadURL)
+                    } else {
+                        staged = nil
                     }
+                    let permit = AttachmentPermit(inventory, record, staged)
+                    guard permit.accepts(ckRecord) else { throw URLError(.cancelled) }
+                    objc_setAssociatedObject(ckRecord, Self.attachmentContext, permit, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
                     toSave.append(ckRecord)
                 }
+                guard inventory.current else { throw URLError(.cancelled) }
                 for ckRecord in toSave { enqueueSave(ckRecord) }
                 // 发送前最后现算排除集：组包/加密飞行期改
                 // 只留本机的篇摘掉待发，字节与记录都不出；
@@ -4412,6 +4447,7 @@ extension BearyCloudKitSync {
                 // 发送前新排除的篇同样删云端附件记录（飞行期转
                 // 只留本机），与上面摘待发同批发送。
                 enqueueDeleteAttachments(entryIds: excludedBeforeSend)
+                guard inventory.current else { throw URLError(.cancelled) }
                 try await sendPending()
                 try await pullLatest()
                 let finalRemote = stateLock.withLock {
@@ -4428,7 +4464,14 @@ extension BearyCloudKitSync {
                 // 复算缺字节，仍缺即整腿失败，下轮 kick 重试。
                 let stillMissing = BearyDiaryAttachmentStore
                     .missingByteRecords(finalMerged, accountId: accountId)
-                guard stillMissing.isEmpty else {
+                guard inventory.current, stillMissing.isEmpty,
+                      toSave.allSatisfy({ outgoing in
+                          guard let row = BearyCloudKitRecord.attachment(from: outgoing) else { return false }
+                          return finalRemote.contains(row) && stateLock.withLock {
+                              pendingSaves[outgoing.recordID] == nil &&
+                              (row.deleted != 0 || attachmentMirror[row.attachmentId]?["asset"] as? CKAsset != nil)
+                          }
+                      }) else {
                     throw URLError(.cannotWriteToFile)
                 }
                 completion(.success(finalMerged))
@@ -6108,6 +6151,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 guard engine === syncEngine, var active = draftSendCycle,
                       active.engineID == ObjectIdentifier(syncEngine) else { return }
                 if active.finish(engine: syncEngine) {
+                    sentAttachmentRecords.removeValue(forKey: active.token)
                     // Release only this engine/cycle's unfinished leases, never
                     // the pending records. Overlapping unidentified cycles
                     // do not settle; explicit sync can retry.
@@ -6374,7 +6418,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             return proof?.permits(.assignment, row.entryId) == true
         case Kind.attachment:
             guard let row = BearyCloudKitRecord.attachment(from: record) else { return false }
-            return proof?.permits(.attachment, row.entryId) == true
+            guard proof?.permits(.attachment, row.entryId) == true,
+                  let permit = objc_getAssociatedObject(record, Self.attachmentContext) as? AttachmentPermit
+            else { return false }
+            return permit.inventory.account == accountId && permit.accepts(record)
         case Kind.profileAssets:
             if record.recordID.recordName == BearyCloudKitRecord.avatarRecordName {
                 guard proof?.current == true, let avatar = BearyCloudKitRecord.avatarOnly(from: record),
@@ -6486,6 +6533,23 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }) else { return nil }
         }
         guard !inScope.isEmpty else { return nil }
+        let attachments = stateLock.withLock {
+            inScope.compactMap { change -> CKRecord? in
+                guard case .saveRecord(let id) = change, let row = pendingSaves[id],
+                      row.recordType == BearyCloudKitRecord.RecordType.attachment else { return nil }
+                return row
+            }
+        }
+        @Sendable func attachmentCurrent() -> Bool {
+            guard !attachments.isEmpty else { return true }
+            guard let cycle, owner.current(self), admission?.current == true,
+                  attachments.allSatisfy({ self.admitsQueuedSave($0, proof: admission) }) else { return false }
+            return self.stateLock.withLock {
+                self.engine === syncEngine &&
+                    self.draftSendCycle?.permits(engine: syncEngine, token: cycle) == true &&
+                    attachments.allSatisfy { self.pendingSaves[$0.recordID] === $0 }
+            }
+        }
         let containsAvatar = inScope.contains { change in
             guard case .saveRecord(let id) = change else { return false }
             return id.recordName == BearyCloudKitRecord.avatarRecordName
@@ -6548,11 +6612,13 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                     }
                     guard let record = self.stateLock.withLock({ self.pendingSaves[recordID] }),
                           self.admitsQueuedSave(record, proof: admission) else { return nil }
+                    if record.recordType == BearyCloudKitRecord.RecordType.attachment,
+                       !attachments.contains(where: { $0 === record }) { return nil }
                     return record
                 }
             },
             validateAfterBuild: {
-                avatarCurrent() && (!dependentSaves || (owner.current(self) && admission?.current == true))
+                attachmentCurrent() && avatarCurrent() && (!dependentSaves || (owner.current(self) && admission?.current == true))
                     && (!hasDiary || (owner.current(self) && source?.current() == true))
                     && self.revalidateBatchDeletionProof(deletionIDs, batch: batch, syncEngine: syncEngine)
                     && self.revalidateDraftRepairBatch(draftSaveIDs, syncEngine: syncEngine,
@@ -6560,13 +6626,27 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             })
         // The helper itself can suspend after validation. Recheck the
         // original engine, owner, source and pending intent at handoff.
-        guard let result, !Task.isCancelled,
-              avatarCurrent(), !dependentSaves || (owner.current(self) && admission?.current == true),
+        let gate = BearyPaths.restoreAdmission
+        let reader = attachments.isEmpty ? nil : gate.beginAttachmentRead()
+        defer { if reader != nil { gate.endAttachmentRead() } }
+        guard let result, !Task.isCancelled, attachments.isEmpty || reader != nil,
+              attachmentCurrent(), avatarCurrent(), !dependentSaves || (owner.current(self) && admission?.current == true),
               !hasDiary || acceptsDiaryHandoff(batch, syncEngine: syncEngine, cycle: cycle,
                                                 owner: owner, source: source,
                                                 saves: diarySaves, deletes: diaryDeletes) else {
             releaseRejectedDraftBatch(syncEngine: syncEngine, cycle: cycle, batch: batch)
             return nil
+        }
+        if !attachments.isEmpty {
+            guard let cycle, attachmentCurrent(), stateLock.withLock({
+                guard engine === syncEngine, draftSendCycle?.permits(engine: syncEngine, token: cycle) == true,
+                      attachments.allSatisfy({ pendingSaves[$0.recordID] === $0 }) else { return false }
+                sentAttachmentRecords[cycle, default: []].append(contentsOf: attachments)
+                return true
+            }) else {
+                releaseRejectedDraftBatch(syncEngine: syncEngine, cycle: cycle, batch: batch)
+                return nil
+            }
         }
         handedOff = hasDiary
         return result
