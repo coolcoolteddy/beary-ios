@@ -50,6 +50,7 @@ extension BearyProfileViewController {
         mapSource.edited(entry)
         presentedPhotosVC?.applyEditedEntry(entry)
         guard isViewLoaded, inCorpus else { return }
+        heatmapView.invalidateMoodTraceForCorpusMutation()
         renderModules()
     }
 
@@ -74,6 +75,7 @@ extension BearyProfileViewController {
         guard isViewLoaded else {
             return ProfileDeleteRemoval(modulesIndex: modulesIndex, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
         }
+        if modulesIndex != nil { heatmapView.invalidateMoodTraceForCorpusMutation() }
         renderModules()
         return ProfileDeleteRemoval(modulesIndex: modulesIndex, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
     }

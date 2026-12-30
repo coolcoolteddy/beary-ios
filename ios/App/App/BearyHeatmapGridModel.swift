@@ -33,6 +33,13 @@ struct BearyHeatmapPreparedModel: Equatable {
     var monthGrid: [[BearyHeatmapDayCell]]
     /// 全年档逐日格。
     var yearGrid: [[BearyHeatmapDayCell]]
+
+    /// Only the currently displayed, nonfuture writing cells can respond.
+    func hasTraceableMood(inYear: Bool) -> Bool {
+        (inYear ? yearGrid : monthGrid).contains { month in
+            month.contains { $0.count > 0 && !$0.future && $0.emote != nil }
+        }
+    }
 }
 
 /// A per-view work ticket, not a presentation or privacy authority.

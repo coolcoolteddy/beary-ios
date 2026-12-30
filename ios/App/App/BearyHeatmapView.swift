@@ -45,6 +45,24 @@ private final class BearyHeatmapDayAccessibilityElement: UIAccessibilityElement 
     }
 }
 
+#if DEBUG
+private final class BearyHeatmapProbeTitleLabel: UILabel {
+    var readback: (() -> String?)?
+    override var accessibilityValue: String? {
+        get { readback?() ?? super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+    override var accessibilityLabel: String? {
+        get {
+            let title = super.accessibilityLabel ?? text ?? ""
+            guard let payload = readback?() else { return title }
+            return title + "\n[HeatmapTrace]" + payload
+        }
+        set { super.accessibilityLabel = newValue }
+    }
+}
+#endif
+
 final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     /// 旧周窗口常量保留：年度回顾小热力等仍引用周口径。
@@ -63,7 +81,38 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private var configuredTimeZone = TimeZone.current
     /// V2 书页内的小热力图独立于全屏几何。
     private var isPaperEmbedded = false
-    var reviewRead: BearyProfilePhotoSource?
+    // The durable opening ticket cannot see optimistic in-memory edits yet.
+    // Every actual opening also owns this source-local, monotonic authority.
+    fileprivate private(set) var moodPresentationRevision: UInt64 = 0
+    private weak var activeFullscreen: BearyHeatmapFullscreenViewController?
+    fileprivate var fullscreenMoodReadIsCurrent: (() -> Bool)?
+    private(set) var reviewRead: BearyProfilePhotoSource?
+    private weak var reviewReadOrigin: BearyProfilePhotoSource?
+
+    // Same retained source may retain its original current ticket. A new source
+    // never grants an old displayed model a new read authority.
+    func bindReviewRead(_ source: BearyProfilePhotoSource?) {
+        if let source, reviewReadOrigin === source, source.isCurrent,
+           reviewRead?.isCurrent == true { return }
+        clearMoodTrail()
+        reviewReadOrigin = source
+        reviewRead = source?.ticketOnly
+    }
+    // An optimistic edit/delete can change the local projection BEFORE its
+    // durable row stamp changes. Retire the transient mood read immediately;
+    // the next actual render submits a new model, not a new stamp on the old.
+    func invalidateMoodTraceForCorpusMutation() {
+        guard isPaperEmbedded else { return }
+        retireMoodPresentation()
+        clearMoodTrail()
+        reviewReadOrigin = nil
+        reviewRead = nil
+        pendingRead = nil
+        configureGeneration += 1
+        modelWork.cancel()
+        admission.retire()
+    }
+
     private var pendingRead: BearyProfilePhotoSource?
     fileprivate private(set) var modelRead: BearyProfilePhotoSource?
 
@@ -89,6 +138,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         modelWork.cancel()
         admission.retire()
         pendingRead = nil
+        reviewReadOrigin = nil
         reviewRead = nil
         modelRead = nil
         concealExpiredModel()
@@ -102,6 +152,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func concealExpiredModel() {
+        retireMoodPresentation()
         clearMoodTrail()
         canvas.isHidden = true
         summaryLabel.isHidden = true
@@ -156,7 +207,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     private let calendarMark = BearyReviewPaper.glyph("icon_calendar")
     private let titleLabel: UILabel = {
+        #if DEBUG
+        let label: UILabel = BearyScreenshotSeed.isHeatmapTraceProbe ? BearyHeatmapProbeTitleLabel() : UILabel()
+        #else
         let label = UILabel()
+        #endif
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = BearyDynamicType.sectionTitleFont()
         label.adjustsFontForContentSizeCategory = true
@@ -214,12 +269,112 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 心情划过走长按拖动：静止按住才进划过态，立即拖动仍归页面滚动。
     /// 原 UIPan 与滚动 simultaneous 在长按后慢拖时被滚动取消，真机从不出现。
     private lazy var moodLongPress = UILongPressGestureRecognizer(target: self, action: #selector(traceMood(_:)))
-    private weak var moodLockedScrollView: UIScrollView?
+    private weak var moodLockedPan: UIPanGestureRecognizer?
     private var moodGeometry: Geometry?
     private var previousMoodPoint: CGPoint?
     private var activeMoodDay: String?
     private var moodTrail: [(key: String, view: UIImageView)] = []
     private var moodCanvasSize: CGSize = .zero
+    #if DEBUG
+    // Read actual mounted UIImageViews and recognizer/scroll events, not a
+    // synthetic recognition success flag. No diagnostics in production.
+    var onHeatmapTraceProbeAction: (() -> Bool)?
+    private var traceProbeBegan = 0
+    private var traceProbeChanged = 0
+    private var traceProbeEnded = 0
+    private var traceProbeImages = Set<String>()
+    private var traceProbeAcceptedDuringTouch = 0
+    private var traceProbeActionRan = false
+    private var traceProbeActionSucceeded = false
+    private var traceProbeInitialOffset: CGFloat = 0
+    private var traceProbeMaxOffsetDelta: CGFloat = 0
+    private var traceProbeFullscreenRetirement: [String: Any]?
+
+    fileprivate func heatmapProbeMountedImages() -> Int {
+        moodTrail.filter { $0.view.superview === canvas && $0.view.image != nil }.count
+    }
+
+    fileprivate func heatmapProbeOwnsPan() -> Bool { moodLockedPan != nil }
+
+    fileprivate func noteProbeFullscreenRetirement(beforeImages: Int, afterImages: Int, wasPanLocked: Bool,
+                                                   panRestored: Bool, axHidden: Bool, tableHidden: Bool,
+                                                   durableStillCurrent: Bool) {
+        guard heatmapTraceProbeEnabled else { return }
+        traceProbeFullscreenRetirement = [
+            "beforeImages": beforeImages, "afterImages": afterImages,
+            "wasPanLocked": wasPanLocked, "panRestored": panRestored,
+            "axHidden": axHidden, "tableHidden": tableHidden,
+            "durableStillCurrent": durableStillCurrent
+        ]
+    }
+
+    private var heatmapTraceProbeEnabled: Bool {
+        BearyScreenshotSeed.isHeatmapTraceProbe
+            && SessionManager.shared.currentUser?.id == BearyScreenshotSeed.seedUserId
+    }
+
+    private func installHeatmapTraceProbe() {
+        guard let label = titleLabel as? BearyHeatmapProbeTitleLabel else { return }
+        label.accessibilityIdentifier = isFullscreen ? "beary.heatmapTrace.fullscreen" : "beary.heatmapTrace.embedded"
+        scopeControl.accessibilityIdentifier = isFullscreen ? "beary.heatmapTrace.scope.fullscreen" : "beary.heatmapTrace.scope.embedded"
+        label.readback = { [weak self] in self?.heatmapTraceProbeReadback() }
+    }
+
+    private func heatmapTraceProbeReadback() -> String? {
+        guard Thread.isMainThread, heatmapTraceProbeEnabled, let window,
+              let scroll = ancestorScrollView() else { return nil }
+        var cells: [[String: Any]] = []
+        if hasCurrentMoodRead(), !canvas.isHidden {
+            let geo = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
+            for (index, month) in monthsList.enumerated() {
+                for day in 1...daysInMonth(month) {
+                    guard let key = writingDayKey(month, day: day), dayEmoteKeys[key] != nil else { continue }
+                    let point = canvas.convert(center(monthIndex: index, day: day, geo: geo), to: window)
+                    let hit = window.hitTest(point, with: nil)
+                    cells.append(["key": key, "x": Double(point.x), "y": Double(point.y),
+                                  "hit": hit === canvas || hit?.isDescendant(of: canvas) == true])
+                }
+            }
+        }
+        let frame = canvas.convert(canvas.bounds, to: window)
+        let mounted = moodTrail.filter { $0.view.superview === canvas && $0.view.image != nil }.count
+        var values: [String: Any] = [
+            "ready": preparedModel != nil && hasCurrentMoodRead() && !canvas.isHidden,
+            "cells": cells, "x": Double(frame.minX), "y": Double(frame.minY),
+            "width": Double(frame.width), "height": Double(frame.height),
+            "offsetY": Double(scroll.contentOffset.y),
+            "maxOffsetY": Double(max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)),
+            "minOffsetY": Double(-scroll.adjustedContentInset.top), "scrollEnabled": scroll.isScrollEnabled,
+            "panEnabled": scroll.panGestureRecognizer.isEnabled,
+            "began": traceProbeBegan, "changed": traceProbeChanged, "ended": traceProbeEnded,
+            "images": Array(traceProbeImages).sorted(), "mounted": mounted,
+            "acceptedDuringTouch": traceProbeAcceptedDuringTouch,
+            "actionRan": traceProbeActionRan, "actionSucceeded": traceProbeActionSucceeded,
+            "maxOffsetDelta": Double(traceProbeMaxOffsetDelta),
+            "reduceMotion": UIAccessibility.isReduceMotionEnabled
+        ]
+        if let traceProbeFullscreenRetirement { values["fullscreenRetirement"] = traceProbeFullscreenRetirement }
+        guard let data = try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func noteProbeMountedImage(key: String, image: UIImageView) {
+        guard heatmapTraceProbeEnabled, image.superview === canvas, image.image != nil else { return }
+        traceProbeImages.insert(key)
+        guard !traceProbeActionRan, onHeatmapTraceProbeAction != nil else { return }
+        traceProbeActionRan = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, self.heatmapTraceProbeEnabled, self.moodGeometry != nil else { return }
+            self.traceProbeActionSucceeded = self.onHeatmapTraceProbeAction?() == true
+        }
+    }
+
+    private func noteProbeScrollDuringTouch() {
+        guard heatmapTraceProbeEnabled, let scroll = ancestorScrollView() else { return }
+        traceProbeMaxOffsetDelta = max(traceProbeMaxOffsetDelta,
+                                       abs(scroll.contentOffset.y - traceProbeInitialOffset))
+    }
+    #endif
     /// 显示月份（首篇月 → 当前月，至多近 12 个月）；空数组＝零篇涟漪态。
     private var monthsList: [MonthRef] = []
     private var allMonthsList: [MonthRef] = []
@@ -340,6 +495,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         moodLongPress.cancelsTouchesInView = false
         moodLongPress.delegate = self
         canvas.addGestureRecognizer(moodLongPress)
+        tap.require(toFail: moodLongPress)
+        cardTap.require(toFail: moodLongPress)
         canvas.isAccessibilityElement = true
         canvas.accessibilityTraits = .button
         canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
@@ -390,6 +547,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 全屏副本是新实例，不受影响。
     func setEmbeddedInCard() {
         isPaperEmbedded = true
+        #if DEBUG
+        installHeatmapTraceProbe()
+        #endif
         calendarMark.image = BearyReviewPaper.TitleGlyph.heat.image
         for name in BearyProfilePhotoSource.invalidations {
             NotificationCenter.default.addObserver(self, selector: #selector(hideExpiredRead), name: name, object: nil)
@@ -551,6 +711,16 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                                     nonempty: !model.allMonths.isEmpty) else {
                 retirePaperHeatmap()
                 onPreparedModelApplied?()
+                return
+            }
+            // A refresh of the identical admitted model is not a new gesture.
+            // Do not run bitmap invalidation (which also retires the trail) or
+            // re-layout the same visible grid while the finger is tracing it.
+            if modelRead === pendingRead,
+               preserveActiveMoodTrace(model, timeZone: timeZone) {
+                #if DEBUG
+                if heatmapTraceProbeEnabled, moodGeometry != nil { traceProbeAcceptedDuringTouch += 1 }
+                #endif
                 return
             }
             modelRead = pendingRead
@@ -1032,12 +1202,66 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
-    /// 已开滚的立即拖动不抢：滚动 pan 已离开 possible 时长按认输，
-    /// 页面滚动不被划过态劫持；静止按住时滚动未启动，长按正常 began。
+    /// 已开滚的立即拖动不抢；静止按住时允许滚动 pan 已失败的状态。
+    /// 仅长按真正开始后锁定最近的滚动 pan。
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === moodLongPress,
-              let scroll = ancestorScrollView() else { return true }
-        return scroll.panGestureRecognizer.state == .possible
+        guard gestureRecognizer === moodLongPress else { return true }
+        return traceMoodMayBegin()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Only the native ancestor pan may coexist, so a stationary hold is
+        // not disqualified just because its scroll recognizer failed.
+        guard let pan = ancestorScrollView()?.panGestureRecognizer else { return false }
+        return (gestureRecognizer === moodLongPress && otherGestureRecognizer === pan)
+            || (gestureRecognizer === pan && otherGestureRecognizer === moodLongPress)
+    }
+
+    private func hasCurrentMoodRead() -> Bool {
+        if isFullscreen, let fullscreenMoodReadIsCurrent { return fullscreenMoodReadIsCurrent() }
+        return !isPaperEmbedded || (reviewRead === modelRead && modelRead?.isCurrent == true)
+    }
+
+    private func traceMoodMayBegin() -> Bool {
+        guard hasCurrentMoodRead(), !isHidden, !canvas.isHidden,
+              canvas.bounds.width > 0, canvas.bounds.height > 0,
+              preparedModel?.hasTraceableMood(inYear: scope == .year) == true
+        else { return false }
+        if let scroll = ancestorScrollView() {
+            // Never hijack an already moving scroller. Do not use isTracking:
+            // a stationary finger belongs to the hold recognizer.
+            let pan = scroll.panGestureRecognizer
+            if scroll.isDragging || scroll.isDecelerating || pan.state == .began || pan.state == .changed { return false }
+        }
+        return true
+    }
+
+    private func preserveActiveMoodTrace(_ model: BearyHeatmapPreparedModel, timeZone: TimeZone) -> Bool {
+        // This runs only after current-generation admission and exact original
+        // model/pending ticket identity. Changed geometry or data still retire.
+        (moodGeometry != nil || !moodTrail.isEmpty)
+            && !pendingEntranceAfterModel && !isHidden && !canvas.isHidden
+            && isUserInteractionEnabled && !accessibilityElementsHidden
+            && moodCanvasSize == canvas.bounds.size
+            && configuredTimeZone == timeZone && monthFormatter.locale == Self.appLocale()
+            && preparedModel == model
+    }
+
+    private func lockMoodScroll() {
+        guard let scroll = ancestorScrollView(), scroll.isScrollEnabled,
+              scroll.panGestureRecognizer.isEnabled else { return }
+        // Disable only this pan after the long press wins; do not toggle the
+        // entire scroll view or revive an already-disabled scroller.
+        let pan = scroll.panGestureRecognizer
+        moodLockedPan = pan
+        pan.isEnabled = false
+    }
+
+    private func unlockMoodScroll() {
+        let pan = moodLockedPan
+        moodLockedPan = nil
+        pan?.isEnabled = true
     }
 
     private func ancestorScrollView() -> UIScrollView? {
@@ -1050,17 +1274,33 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func traceMood(_ press: UILongPressGestureRecognizer) {
+        guard hasCurrentMoodRead() else { clearMoodTrail(); return }
         let point = press.location(in: canvas)
         switch press.state {
         case .began:
-            guard !monthsList.isEmpty, !dayEmoteKeys.isEmpty else { return }
+            guard traceMoodMayBegin() else { return }
             // began 即锁滚动：划过期间画布不动，采样坐标与几何一致；
             // ended/cancelled/failed 与离窗统一在 clearMoodTrail 解锁。
-            moodLockedScrollView = ancestorScrollView()
-            moodLockedScrollView?.isScrollEnabled = false
-            moodGeometry = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
+            let geo = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
+            guard geo.pitchX > 0, geo.rowPitch > 0 else { return }
+            moodCanvasSize = canvas.bounds.size
+            moodGeometry = geo
             previousMoodPoint = point
+            lockMoodScroll()
+            #if DEBUG
+            if heatmapTraceProbeEnabled {
+                traceProbeBegan += 1
+                traceProbeInitialOffset = ancestorScrollView()?.contentOffset.y ?? 0
+                traceProbeMaxOffsetDelta = 0
+            }
+            #endif
         case .changed, .ended:
+            #if DEBUG
+            if heatmapTraceProbeEnabled, moodGeometry != nil {
+                if press.state == .changed { traceProbeChanged += 1 }
+                noteProbeScrollDuringTouch()
+            }
+            #endif
             break
         default:
             clearMoodTrail()
@@ -1077,11 +1317,13 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
         previousMoodPoint = canvas.bounds.contains(point) ? point : nil
         if press.state == .ended {
+            #if DEBUG
+            if heatmapTraceProbeEnabled { traceProbeEnded += 1 }
+            #endif
             leaveMood()
             moodGeometry = nil
             previousMoodPoint = nil
-            moodLockedScrollView?.isScrollEnabled = true
-            moodLockedScrollView = nil
+            unlockMoodScroll()
         }
     }
 
@@ -1115,6 +1357,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         canvas.addSubview(icon)
         moodTrail.append((key, icon))
         activeMoodDay = key
+        #if DEBUG
+        noteProbeMountedImage(key: key, image: icon)
+        #endif
     }
 
     private func leaveMood() {
@@ -1137,9 +1382,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         if window == nil { clearMoodTrail() }
     }
 
+    fileprivate func clearMoodTrailForPresentationRetirement() { clearMoodTrail() }
+
     private func clearMoodTrail() {
-        moodLockedScrollView?.isScrollEnabled = true
-        moodLockedScrollView = nil
+        unlockMoodScroll()
         activeMoodDay = nil
         previousMoodPoint = nil
         moodGeometry = nil
@@ -1148,6 +1394,23 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     private var presentingFullscreen = false
+
+    fileprivate func isCurrentMoodPresentation(_ revision: UInt64) -> Bool {
+        moodPresentationRevision == revision
+    }
+
+    fileprivate func releaseFullscreen(_ controller: BearyHeatmapFullscreenViewController) {
+        if activeFullscreen === controller { activeFullscreen = nil }
+    }
+
+    private func retireMoodPresentation() {
+        moodPresentationRevision &+= 1
+        // Keep the weak registration until actual dismissal, so a second tap
+        // cannot present over a retiring controller. Retirement is synchronous
+        // and idempotent even when both source and durable observers fire.
+        activeFullscreen?.retireFromSource()
+    }
+
     @objc private func cardTapped() {
         guard !isFullscreen, !monthsList.isEmpty else { return }
         presentFullscreen()
@@ -1155,7 +1418,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     @discardableResult
     private func presentFullscreen() -> Bool {
-        guard !presentingFullscreen, !isPaperEmbedded || modelRead?.isCurrent == true else { return false }
+        guard !presentingFullscreen, hasCurrentMoodRead(), activeFullscreen == nil else { return false }
         presentingFullscreen = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.presentingFullscreen = false
@@ -1163,7 +1426,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         var responder: UIResponder? = self
         while let next = responder?.next {
             if let vc = next as? UIViewController {
+                moodPresentationRevision &+= 1
                 let full = BearyHeatmapFullscreenViewController(source: self)
+                activeFullscreen = full
                 full.modalPresentationStyle = isPaperEmbedded ? .overFullScreen : .fullScreen
                 vc.present(full, animated: false)
                 return true
@@ -1177,6 +1442,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     func makeFullscreenCopy(onSelect: @escaping (String) -> Void) -> BearyHeatmapView {
         let copy = BearyHeatmapView()
         copy.isFullscreen = true
+        #if DEBUG
+        copy.installHeatmapTraceProbe()
+        copy.onHeatmapTraceProbeAction = onHeatmapTraceProbeAction
+        #endif
         copy.titleLabel.font = BearyDynamicType.titleBoldFont()
         copy.titleLabel.accessibilityTraits = .header
         copy.layer.cornerRadius = 0
@@ -1411,24 +1680,61 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
     private var ending = false
     private var laidOutWidth: CGFloat = 0
     private var started = false
-    private var canRead: Bool { read?.current ?? (source?.modelRead == nil && source != nil) }
+    private let openingRevision: UInt64
+    private var sourceRetired = false
+    private var sourceDismissalRequested = false
+    private var canRead: Bool {
+        guard !sourceRetired, let source, source.isCurrentMoodPresentation(openingRevision) else { return false }
+        return read?.current ?? (source.modelRead == nil)
+    }
 
     init(source: BearyHeatmapView) {
         self.source = source
+        openingRevision = source.moodPresentationRevision
         super.init(nibName: nil, bundle: nil)
         if let ticket = source.modelRead {
             read = BearyReviewPresentation(self, source: ticket)
-            read?.onRetire = { [weak self] in
-                self?.header.layer.removeAllAnimations()
-                self?.table.layer.removeAllAnimations()
-                self?.table.isHidden = true
-                self?.table.accessibilityElementsHidden = true
-                self?.table.tableHeaderView = nil
-                self?.heatmap?.removeFromSuperview()
-                self?.heatmap = nil
-                self?.table.reloadData()
-            }
+            read?.onRetire = { [weak self] in self?.withdrawPresentation() }
         }
+    }
+
+    // Separate synchronous revocation from UIKit dismissal; a transition may
+    // still be in progress, but its sensitive descendants must already be gone.
+    fileprivate func retireFromSource() {
+        withdrawPresentation()
+        if !sourceDismissalRequested, !isBeingPresented, !isBeingDismissed, presentingViewController != nil {
+            sourceDismissalRequested = true
+            dismiss(animated: false)
+        }
+    }
+
+    private func withdrawPresentation() {
+        guard !sourceRetired else { return }
+        sourceRetired = true
+        let copy = heatmap
+        #if DEBUG
+        let beforeImages = copy?.heatmapProbeMountedImages() ?? 0
+        let wasPanLocked = copy?.heatmapProbeOwnsPan() == true
+        let durableStillCurrent = read?.current == true
+        #endif
+        header.layer.removeAllAnimations()
+        table.layer.removeAllAnimations()
+        table.isHidden = true
+        table.isUserInteractionEnabled = false
+        table.accessibilityElementsHidden = true
+        viewIfLoaded?.accessibilityElementsHidden = true
+        copy?.clearMoodTrailForPresentationRetirement()
+        #if DEBUG
+        source?.noteProbeFullscreenRetirement(beforeImages: beforeImages,
+            afterImages: copy?.heatmapProbeMountedImages() ?? 0, wasPanLocked: wasPanLocked,
+            panRestored: table.panGestureRecognizer.isEnabled,
+            axHidden: table.accessibilityElementsHidden,
+            tableHidden: table.isHidden, durableStillCurrent: durableStillCurrent)
+        #endif
+        table.tableHeaderView = nil
+        copy?.removeFromSuperview()
+        heatmap = nil
+        table.reloadData()
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -1436,8 +1742,11 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyReviewPaper.page
-        guard canRead, let source else { read?.check(); return }
+        guard canRead, let source else { withdrawPresentation(); return }
         let heatmap = source.makeFullscreenCopy { [weak self] key in self?.finish(day: key) }
+        // Check the actual presentation proof at every touch, even before its
+        // invalidation observer has synchronously removed the copy.
+        heatmap.fullscreenMoodReadIsCurrent = { [weak self] in self?.canRead == true }
         self.heatmap = heatmap
         let relay = heatmap.onScopeChange
         heatmap.onScopeChange = { [weak self] scope in
@@ -1548,6 +1857,10 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // A transient retirement may precede attachment; retry dismissal
+        // now without asking the still-current durable ticket to revoke it.
+        guard !sourceRetired, source?.isCurrentMoodPresentation(openingRevision) == true
+        else { retireFromSource(); return }
         read?.check()
         guard !started, canRead else { return }
         started = true
@@ -1566,22 +1879,30 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
         }
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil { source?.releaseFullscreen(self) }
+    }
+
     override func accessibilityPerformEscape() -> Bool { closeTapped(); return true }
     @objc private func closeTapped() { finish(day: nil) }
 
     private func finish(day: String?) {
         guard !ending else { return }
+        guard canRead else { retireFromSource(); return }
         ending = true
         let source = self.source
         let read = self.read
+        let revision = openingRevision
         let complete: () -> Void = { [weak self] in
-            guard let self, !self.isBeingDismissed, read?.current != false else { return }
+            guard let self, !self.isBeingDismissed else { return }
+            guard self.canRead else { self.retireFromSource(); return }
             self.dismiss(animated: false) {
-                guard let day, let source, read?.current != false, source.modelRead?.isCurrent != false else { return }
+                guard let day, let source, source.isCurrentMoodPresentation(revision),
+                      read?.current != false, source.modelRead?.isCurrent != false else { return }
                 source.onSelectDay?(day)
             }
         }
-        guard canRead else { read?.check(); return }
         guard day == nil, let source, !source.isHidden, source.window != nil, source.window === view.window,
               let transform = BearyReviewHeatAdmission.reverse(
                 from: header.convert(header.bounds, to: view), to: source.convert(source.bounds, to: view),

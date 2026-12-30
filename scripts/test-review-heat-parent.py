@@ -43,8 +43,11 @@ def routes(chrome, apply, modules, heat):
             "pendingRead.isCurrent", "admission.mayShow(", "reviewRead === pendingRead", "!model.allMonths.isEmpty",
             "modelRead = pendingRead", "guard modelRead?.isCurrent", "accessibilityElementsHidden = false",
             "isUserInteractionEnabled = true", "isHidden = false")
-    ordered(method(read("ProfileViewControllerStats"), "renderHeatmap"), "reviewRead = photoSource?.ticketOnly",
+    ordered(method(read("ProfileViewControllerStats"), "renderHeatmap"), "heatmapView.bindReviewRead(photoSource)",
             "heatmapView.configure(entries: visible)")
+    ordered(method(heat, "bindReviewRead"), "reviewReadOrigin === source", "source.isCurrent",
+            "reviewRead?.isCurrent == true", "clearMoodTrail()", "reviewReadOrigin = source",
+            "reviewRead = source?.ticketOnly")
     assert "requested = nil" in admission and "requested == generation && current && nonempty" in admission
     assert "resultGeneration == currentGeneration" in method(read("HeatmapGridModel"), "accepts")
     body = method(modules, "renderModules")

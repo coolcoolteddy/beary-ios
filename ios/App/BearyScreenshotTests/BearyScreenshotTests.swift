@@ -608,6 +608,278 @@ final class BearyScreenshotTests: XCTestCase {
     /// Native UI probe: a real response picker must own its gestures.
     /// A scrollable, DEBUG-only synthetic timeline proves the outside pan
     /// would actually move the list when the sheet is gone.
+    // Real XCUITest: enter Review via the actual bottom tab, not a preview or
+    // private test view. The app's DEBUG probe reads actual mounted images,
+    // current geometry and the real UIScrollView recognizer/offset.
+    private struct HeatmapTraceReadback: Decodable {
+        struct Cell: Decodable {
+            let key: String
+            let x: Double
+            let y: Double
+            let hit: Bool
+        }
+        let ready: Bool
+        let cells: [Cell]
+        let x: Double
+        let y: Double
+        let width: Double
+        let height: Double
+        let offsetY: Double
+        let minOffsetY: Double
+        let maxOffsetY: Double
+        let scrollEnabled: Bool
+        let panEnabled: Bool
+        let began: Int
+        let changed: Int
+        let ended: Int
+        let images: [String]
+        let mounted: Int
+        let acceptedDuringTouch: Int
+        let actionRan: Bool
+        let actionSucceeded: Bool
+        let maxOffsetDelta: Double
+        let reduceMotion: Bool
+        struct FullscreenRetirement: Decodable {
+            let beforeImages: Int
+            let afterImages: Int
+            let wasPanLocked: Bool
+            let panRestored: Bool
+            let axHidden: Bool
+            let tableHidden: Bool
+            let durableStillCurrent: Bool
+        }
+        let fullscreenRetirement: FullscreenRetirement?
+    }
+
+    private func heatmapTraceReadback(_ element: XCUIElement) throws -> HeatmapTraceReadback {
+        let value = element.value as? String
+        let fallback = element.label.components(separatedBy: "[HeatmapTrace]").dropFirst().first
+        let payload = try XCTUnwrap(value?.hasPrefix("{") == true ? value : fallback)
+        return try JSONDecoder().decode(HeatmapTraceReadback.self, from: Data(payload.utf8))
+    }
+
+    private func heatmapTraceCoordinate(_ app: XCUIApplication, x: Double, y: Double) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: CGFloat(x) - app.frame.minX, dy: CGFloat(y) - app.frame.minY))
+    }
+
+    private func launchHeatmapTrace(mode: String? = nil) -> (XCUIApplication, XCUIElement) {
+        var arguments = ["-BearyHeatmapTraceProbe"]
+        if let mode { arguments.append(mode) }
+        let app = launch(page: "timeline", seeded: true, extraArgs: arguments)
+        let review = app.buttons["回顾"]
+        waitForHittable(app, review, name: "heatmap-review-tab", timeout: 60)
+        review.tap()
+        let title = app.descendants(matching: .any)["beary.heatmapTrace.embedded"]
+        waitFor(app, title, name: "heatmap-actual-review", timeout: 90)
+        return (app, title)
+    }
+
+    private func waitForHeatmapTrace(_ app: XCUIApplication, title: XCUIElement,
+                                     eligible: Int) throws -> HeatmapTraceReadback {
+        let deadline = Date().addingTimeInterval(30)
+        var last: HeatmapTraceReadback?
+        while Date() < deadline {
+            if title.exists, let actual = try? heatmapTraceReadback(title), actual.ready {
+                last = actual
+                let center = CGPoint(x: CGFloat(actual.x + actual.width / 2),
+                                     y: CGFloat(actual.y + actual.height / 2))
+                if actual.cells.filter(\.hit).count >= eligible && app.frame.contains(center) { return actual }
+                if center.y < app.frame.minY { app.swipeDown() } else { app.swipeUp() }
+            }
+            sleep(1)
+        }
+        diagnose(app, name: "heatmap-trace-not-ready")
+        XCTFail("Real grid with hit-tested eligible dates never appeared")
+        return try XCTUnwrap(last)
+    }
+
+    private func assertHeatmapOrdinaryDrag(_ app: XCUIApplication, title: XCUIElement,
+                                            before: HeatmapTraceReadback) throws {
+        // Start on the real canvas, not a separate gesture proxy.
+        let start = try XCTUnwrap(before.cells.first(where: \.hit))
+        let canScrollDown = before.maxOffsetY - before.offsetY > 80
+        XCTAssertTrue(canScrollDown || before.offsetY - before.minOffsetY > 80,
+                      "Fixture must have real vertical scroll travel")
+        let endY = start.y + (canScrollDown ? -65 : 65)
+        XCTAssertTrue(app.frame.contains(CGPoint(x: CGFloat(start.x), y: CGFloat(endY))))
+        heatmapTraceCoordinate(app, x: start.x, y: start.y).press(
+            forDuration: 0.05, thenDragTo: heatmapTraceCoordinate(app, x: start.x, y: endY),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
+        sleep(1)
+        let after = try heatmapTraceReadback(title)
+        XCTAssertGreaterThan(abs(after.offsetY - before.offsetY), 8, "Ordinary drag must move actual scroll")
+        XCTAssertEqual(after.began, before.began, "Ordinary drag must not begin mood trace")
+        XCTAssertTrue(after.scrollEnabled && after.panEnabled)
+    }
+
+    func testReviewHeatmapRealHoldDragAndSameReadRefresh() throws {
+        // On the first day of a civil month only one current-month writing
+        // date can exist. Never fabricate a future day to force this test.
+        try XCTSkipIf(Calendar.current.component(.day, from: Date()) < 2, "Requires two real current-month dates")
+        let (app, title) = launchHeatmapTrace(mode: "-BearyHeatmapTraceRefresh")
+        let initial = try waitForHeatmapTrace(app, title: title, eligible: 2)
+        XCTAssertEqual(initial.cells.count, 2, "Locked and archived synthetic mood rows must not be eligible")
+        XCTAssertTrue(initial.scrollEnabled && initial.panEnabled)
+        let targets = initial.cells.filter(\.hit)
+        let start = try XCTUnwrap(targets.first)
+        let end = targets[1]
+        capture(app, name: "heatmap-before-real-hold")
+        heatmapTraceCoordinate(app, x: start.x, y: start.y).press(
+            forDuration: 1.4, thenDragTo: heatmapTraceCoordinate(app, x: end.x, y: end.y),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
+        sleep(1)
+        let actual = try heatmapTraceReadback(title)
+        XCTAssertEqual(actual.began, 1)
+        XCTAssertGreaterThan(actual.changed, 0)
+        XCTAssertEqual(actual.ended, 1)
+        XCTAssertEqual(Set(actual.images), Set([start.key, end.key]), "Actual images must have mounted on both writing dates")
+        XCTAssertTrue(actual.actionRan && actual.actionSucceeded)
+        XCTAssertGreaterThan(actual.acceptedDuringTouch, 0, "Identical real model must actually be admitted during hold")
+        XCTAssertLessThanOrEqual(actual.maxOffsetDelta, 3)
+        XCTAssertEqual(actual.offsetY, initial.offsetY, accuracy: 3)
+        XCTAssertTrue(actual.scrollEnabled && actual.panEnabled)
+        XCTAssertEqual(actual.mounted, 0, "Residual images should fade/retire after release")
+        try assertHeatmapOrdinaryDrag(app, title: title, before: actual)
+
+        // Re-find the real grid after the ordinary drag and exercise short tap.
+        let ready = try waitForHeatmapTrace(app, title: title, eligible: 1)
+        let tap = try XCTUnwrap(ready.cells.first(where: \.hit))
+        heatmapTraceCoordinate(app, x: tap.x, y: tap.y).tap()
+        let full = app.descendants(matching: .any)["beary.heatmapTrace.fullscreen"]
+        waitFor(app, full, name: "heatmap-short-tap-real-fullscreen", timeout: 15)
+        XCTAssertTrue(full.exists)
+    }
+
+    func testReviewHeatmapActualRevocationDuringHold() throws {
+        try XCTSkipIf(Calendar.current.component(.day, from: Date()) < 2, "Requires two current-month dates")
+        let (app, title) = launchHeatmapTrace(mode: "-BearyHeatmapTraceRevoke")
+        let initial = try waitForHeatmapTrace(app, title: title, eligible: 2)
+        let targets = initial.cells.filter(\.hit)
+        let start = try XCTUnwrap(targets.first)
+        let end = targets[1]
+        heatmapTraceCoordinate(app, x: start.x, y: start.y).press(
+            forDuration: 1.4, thenDragTo: heatmapTraceCoordinate(app, x: end.x, y: end.y),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
+        let actual = try waitForHeatmapTrace(app, title: title, eligible: 1)
+        XCTAssertTrue(actual.actionRan && actual.actionSucceeded, "Real lock edit and primary-store write must succeed")
+        XCTAssertTrue(actual.images.contains(start.key), "Positive control: real first image existed before revocation")
+        XCTAssertFalse(actual.images.contains(end.key), "A revoked gesture must not expose another image")
+        XCTAssertFalse(actual.cells.contains(where: { $0.key == start.key }), "Real locked day must no longer be eligible")
+        XCTAssertEqual(actual.mounted, 0)
+        XCTAssertTrue(actual.scrollEnabled && actual.panEnabled)
+    }
+
+    func testReviewHeatmapFullscreenActualRevocationDuringHold() throws {
+        try XCTSkipIf(Calendar.current.component(.day, from: Date()) < 2, "Requires two current-month dates")
+        let (app, title) = launchHeatmapTrace(mode: "-BearyHeatmapTraceRevoke")
+        let initial = try waitForHeatmapTrace(app, title: title, eligible: 2)
+        let tap = try XCTUnwrap(initial.cells.first(where: \.hit))
+        heatmapTraceCoordinate(app, x: tap.x, y: tap.y).tap()
+        let full = app.descendants(matching: .any)["beary.heatmapTrace.fullscreen"]
+        waitFor(app, full, name: "heatmap-fullscreen-revoke", timeout: 15)
+        let mounted = try waitForHeatmapTrace(app, title: full, eligible: 2)
+        let cells = mounted.cells.filter(\.hit)
+        let start = cells[0], end = cells[1]
+        // Actual nonnil UIImageView insertion schedules the real store lock.
+        // The opening presentation must then withdraw, including while held.
+        heatmapTraceCoordinate(app, x: start.x, y: start.y).press(
+            forDuration: 1.4, thenDragTo: heatmapTraceCoordinate(app, x: end.x, y: end.y),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: full)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
+        let review = try waitForHeatmapTrace(app, title: title, eligible: 1)
+        XCTAssertFalse(review.cells.contains(where: { $0.key == start.key }))
+        XCTAssertEqual(review.mounted, 0)
+        XCTAssertTrue(review.scrollEnabled && review.panEnabled)
+    }
+
+    func testReviewHeatmapFullscreenOptimisticRetirementBeforeDurableWrite() throws {
+        try XCTSkipIf(Calendar.current.component(.day, from: Date()) < 2, "Requires two current-month dates")
+        let (app, title) = launchHeatmapTrace(mode: "-BearyHeatmapTraceOptimisticOnly")
+        let initial = try waitForHeatmapTrace(app, title: title, eligible: 2)
+        let tap = try XCTUnwrap(initial.cells.first(where: \.hit))
+        heatmapTraceCoordinate(app, x: tap.x, y: tap.y).tap()
+        let full = app.descendants(matching: .any)["beary.heatmapTrace.fullscreen"]
+        waitFor(app, full, name: "heatmap-fullscreen-optimistic", timeout: 15)
+        let mounted = try waitForHeatmapTrace(app, title: full, eligible: 2)
+        let cells = mounted.cells.filter(\.hit)
+        let start = cells[0], end = cells[1]
+        // First actual mounted image schedules real optimistic applyEditedEntry.
+        // The test intentionally does not publish any durable row change.
+        heatmapTraceCoordinate(app, x: start.x, y: start.y).press(
+            forDuration: 1.4, thenDragTo: heatmapTraceCoordinate(app, x: end.x, y: end.y),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: full)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
+        let actual = try waitForHeatmapTrace(app, title: title, eligible: 1)
+        let retirement = try XCTUnwrap(actual.fullscreenRetirement)
+        XCTAssertTrue(retirement.durableStillCurrent, "Optimistic boundary must be observed before real durable invalidation")
+        XCTAssertGreaterThan(retirement.beforeImages, 0, "A real image must have been mounted")
+        XCTAssertTrue(retirement.wasPanLocked, "Actual fullscreen pan was owned by the press")
+        XCTAssertEqual(retirement.afterImages, 0)
+        XCTAssertTrue(retirement.panRestored && retirement.axHidden && retirement.tableHidden)
+        XCTAssertFalse(actual.cells.contains(where: { $0.key == start.key }))
+        XCTAssertTrue(actual.scrollEnabled && actual.panEnabled)
+        // The old opening stays dead even before any disk publication. The
+        // newly admitted model alone can open a fresh fullscreen read.
+        let remaining = try XCTUnwrap(actual.cells.first(where: \.hit))
+        heatmapTraceCoordinate(app, x: remaining.x, y: remaining.y).tap()
+        waitFor(app, full, name: "heatmap-new-admitted-fullscreen", timeout: 15)
+        let reopened = try waitForHeatmapTrace(app, title: full, eligible: 1)
+        XCTAssertFalse(reopened.cells.contains(where: { $0.key == start.key }))
+        XCTAssertTrue(reopened.images.isEmpty)
+    }
+
+    func testReviewHeatmapEmptyScopeDoesNotEnterTrace() throws {
+        let (app, title) = launchHeatmapTrace(mode: "-BearyHeatmapTraceEmpty")
+        let initial = try waitForHeatmapTrace(app, title: title, eligible: 0)
+        XCTAssertTrue(initial.cells.isEmpty, "Older month has mood but current month has none")
+        // Hit actual grid interior using mounted dimensions; a long held
+        // drag must scroll/no images rather than locking the whole ancestor.
+        let x = initial.x + initial.width * 0.5
+        let y = initial.y + initial.height * 0.5
+        XCTAssertTrue(app.frame.contains(CGPoint(x: CGFloat(x), y: CGFloat(y))))
+        let delta: Double = initial.maxOffsetY - initial.offsetY > 80 ? -65 : 65
+        XCTAssertTrue(app.frame.contains(CGPoint(x: CGFloat(x), y: CGFloat(y + delta))))
+        heatmapTraceCoordinate(app, x: x, y: y).press(
+            forDuration: 0.8, thenDragTo: heatmapTraceCoordinate(app, x: x, y: y + delta),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
+        sleep(1)
+        let actual = try heatmapTraceReadback(title)
+        XCTAssertEqual(actual.began, 0)
+        XCTAssertTrue(actual.images.isEmpty)
+        XCTAssertTrue(actual.scrollEnabled && actual.panEnabled)
+        XCTAssertGreaterThan(abs(actual.offsetY - initial.offsetY), 8)
+
+        // Prove the negative control really contains an eligible older mood
+        // by toggling the actual native scope control, not by trusting seed.
+        let year = app.segmentedControls["beary.heatmapTrace.scope.embedded"].buttons.element(boundBy: 1)
+        for _ in 0..<3 {
+            if year.exists && year.isHittable { break }
+            app.swipeDown()
+        }
+        waitForHittable(app, year, name: "heatmap-year-positive-control")
+        year.tap()
+        let yearly = try waitForHeatmapTrace(app, title: title, eligible: 1)
+        XCTAssertEqual(yearly.cells.count, 1, "Only the actual older month mood should be reachable in year scope")
+    }
+
+    func testReviewHeatmapRealReduceMotion() throws {
+        try XCTSkipIf(Calendar.current.component(.day, from: Date()) < 2, "Requires two current-month dates")
+        let (app, title) = launchHeatmapTrace()
+        let initial = try waitForHeatmapTrace(app, title: title, eligible: 2)
+        try XCTSkipUnless(initial.reduceMotion, "Run this test in a separate simulator with actual system Reduce Motion enabled")
+        let cells = initial.cells.filter(\.hit)
+        let start = cells[0], end = cells[1]
+        heatmapTraceCoordinate(app, x: start.x, y: start.y).press(
+            forDuration: 0.7, thenDragTo: heatmapTraceCoordinate(app, x: end.x, y: end.y))
+        let actual = try heatmapTraceReadback(title)
+        XCTAssertEqual(Set(actual.images), Set([start.key, end.key]))
+        XCTAssertEqual(actual.mounted, 0, "System Reduce Motion must not retain animated residual images")
+        XCTAssertTrue(actual.scrollEnabled && actual.panEnabled)
+    }
+
     func testResponseSheetOwnsScrollAndDismissesOutside() throws {
         let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearySheetModalityProbe"])
         // A UITableView/UICollectionView is a container, not a tappable
