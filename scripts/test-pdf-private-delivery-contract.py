@@ -115,23 +115,25 @@ class SourceContract(unittest.TestCase):
         self.assertIn("coordinator.probeFinished(controller)", activity)
         for required in ("gate.probeID == probeID", "guard let completed", "guard completed",
                          "destination == .copyToPasteboard", "revision != pending.before",
-                         "board.data(forPasteboardType: UTType.pdf.identifier)",
+                         "let providers = board.itemProviders",
                          "SHA256.hash(data: bytes) == digest", "PDFDocument(data: bytes)",
                          'text.contains("PDFNATIVEFIRST"), text.contains("PDFNATIVESECOND")'):
             self.assertIn(required, view)
 
 
-    def test_system_copy_provider_is_bound_to_one_changed_item(self):
+    def test_system_copy_checks_all_items_at_one_revision(self):
         view = read("PDFStudio")
         probe = view.split("func probeReadCopy()", 1)[1].split("#endif", 1)[0]
-        for term in ("board.numberOfItems == 1", "board.itemProviders", "providers.count == 1",
-                     "provider.hasItemConformingToTypeIdentifier(pdf)", "types.contains(raw)",
+        for term in ("let count = board.numberOfItems", "count > 0, count == providers.count",
+                     "for (index, types) in groups.enumerated()", "for type in Set(types)",
+                     "guard !candidates.isEmpty", "for (index, type) in candidates",
+                     "guard self.verifyCopy(bytes", "bytes.count == expectedSize",
                      "provider.loadDataRepresentation(forTypeIdentifier: type)",
                      "probeID == operation, probeRetired, check(), valid()",
                      "UIPasteboard.general.changeCount == revision", "let digest = pending.digest"):
             self.assertIn(term, probe)
         self.assertNotIn("Data(contentsOf:", probe)
-        self.assertIn("provider.loadFileRepresentation(forTypeIdentifier: pdf)", probe)
+        self.assertIn("provider.loadFileRepresentation(forTypeIdentifier: type)", probe)
         for term in ("PDFGate.readProviderFile(url, expectedSize: expectedSize)", "url.isFileURL",
                      "Darwin.lstat(path, &entry)", "O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC",
                      "entry.st_size == Int64(expectedSize)", "info.st_dev == entry.st_dev",
@@ -140,7 +142,7 @@ class SourceContract(unittest.TestCase):
             self.assertIn(term, probe)
         self.assertEqual(probe.count("mode_t(S_IFREG)"), 2)
         self.assertEqual(probe.count("Darwin.fstat(fd, &info)"), 2)
-        for term in ("board.url", "board.string", "delivery.take()", "result.bytes"):
+        for term in ("providers.first", "board.data(", "board.url", "board.string", "delivery.take()", "result.bytes"):
             self.assertNotIn(term, probe)
         self.assertEqual(probe.count('probeStage = "delivered"'), 1)
 
@@ -167,6 +169,35 @@ class SyntheticOrdering(unittest.TestCase):
                 self.assertEqual(current is lease and active is lease and valid, event == "current")
                 prior_denial = event == "dismantle"
                 self.assertEqual(current is lease and prior_denial, event == "dismantle")
+
+    def test_copy_metadata_duplicates_conflicts_and_stale_reads(self):
+        expected = b"synthetic-pdf"
+        other = b"synthetic-zzz"
+        def verified(groups, operation=1, revision=5):
+            found = False
+            for group in groups:
+                if not group:
+                    return False
+                for kind, payload in group.items():
+                    if kind == "plain-text":
+                        continue
+                    if kind not in ("pdf", "data") or payload is None:
+                        return False
+                    if operation != 1 or revision != 5 or len(payload) != len(expected):
+                        return False
+                    if sha256(payload).digest() != sha256(expected).digest():
+                        return False
+                    found = True
+            return found
+        meta = {"plain-text": None}
+        pdf = {"pdf": expected}
+        self.assertTrue(verified([meta, pdf, {"data": expected, "pdf": expected}]))
+        for groups in ([], [meta], [{}], [pdf, {"file-url": None}], [pdf, {"pdf": None}],
+                       [pdf, {"pdf": other}], [{"data": other}, pdf], [{"pdf": expected, "data": other}],
+                       [pdf, {"data": expected[:-1]}]):
+            self.assertFalse(verified(groups))
+        self.assertFalse(verified([pdf], operation=2))
+        self.assertFalse(verified([pdf], revision=6))
 
     def test_old_and_wrong_sheet(self):
         for event in ("cancel", "dismiss", "finish", "new sheet", "owner ABA", "lock ABA",

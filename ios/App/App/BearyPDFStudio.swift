@@ -158,10 +158,12 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor var probeRetired = false
     @MainActor var probeID = UUID()
     @MainActor var probeStage = ""
+    @MainActor var probeShape = ""
     @MainActor var probePending: (before: Int, digest: SHA256.Digest, size: Int)?
 
     @MainActor func invalidateProbe() {
         probeID = UUID()
+        probeShape = ""
         probePending = nil
         probeRetired = false
         probeStage = ""
@@ -176,58 +178,61 @@ private final class PDFGate: @unchecked Sendable {
         let operation = probeID
         let digest = pending.digest
         let expectedSize = pending.size
-        guard board.numberOfItems == 1 else { probeStage = "ambiguous-copy"; return }
-        if let bytes = board.data(forPasteboardType: UTType.pdf.identifier) {
-            verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
-            return
-        }
-        // Inspect only the newly copied simulator item. A generic NSData
-        // representation is evidence only after byte and document checks.
+        let count = board.numberOfItems
         let providers = board.itemProviders
-        guard providers.count == 1, let provider = providers.first else {
-            probeStage = "ambiguous-provider"
-            return
-        }
+        let groups = providers.map { $0.registeredTypeIdentifiers }
+        // Never include payloads, names, paths or free-form strings in AX.
+        let kinds = groups.prefix(8).map { group in
+            group.prefix(8).map { type in
+                type.count <= 96 && type.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-".contains($0)) })
+                    ? type : "unknown"
+            }.joined(separator: ",")
+        }.joined(separator: ";")
+        probeShape = " items=\(count) providers=\(providers.count) types=\(kinds)"
+        guard board.changeCount == revision else { probeStage = "copy-replaced"; return }
+        guard count > 0, count == providers.count else { probeStage = "item-count-mismatch"; return }
         let pdf = UTType.pdf.identifier
         let raw = UTType.data.identifier
-        let types = provider.registeredTypeIdentifiers
-        let type: String
-        if provider.hasItemConformingToTypeIdentifier(pdf) {
-            type = pdf
-            probeStage = "loading-pdf"
-        } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            // Never open a path or resolve a URL supplied by the pasteboard.
-            probeStage = "url-without-pdf"
-            return
-        } else if types.contains(raw) {
-            type = raw
-            probeStage = "loading-data"
-        } else {
-            probeStage = "unsupported-copy-type"
-            return
-        }
-        guard board.changeCount == revision else { probeStage = "copy-replaced"; return }
-        if type == pdf {
-            // Only the provider's temporary typed copy is valid inside this
-            // callback. Never dereference public.file-url pasteboard payloads.
-            provider.loadFileRepresentation(forTypeIdentifier: pdf) { [weak self] url, error in
-                let bytes: Data?
-                if error == nil, let url {
-                    bytes = PDFGate.readProviderFile(url, expectedSize: expectedSize)
-                } else {
-                    bytes = nil
-                }
-                Task { @MainActor [weak self] in
-                    self?.verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
+        let metadata = [UTType.plainText.identifier, UTType.utf8PlainText.identifier,
+                        "public.utf16-plain-text", "com.apple.linkpresentation.metadata"]
+        var candidates: [(Int, String)] = []
+        for (index, types) in groups.enumerated() {
+            guard !types.isEmpty else { probeStage = "untyped-item"; return }
+            for type in Set(types) {
+                if type == pdf || type == raw || UTType(type)?.conforms(to: .pdf) == true {
+                    candidates.append((index, type))
+                } else if !metadata.contains(type) {
+                    probeStage = "unsupported-copy-type"
+                    return
                 }
             }
-            return
         }
-        provider.loadDataRepresentation(forTypeIdentifier: type) { [weak self] data, error in
-            let bytes = error == nil ? data : nil
-            Task { @MainActor [weak self] in
-                self?.verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
+        guard !candidates.isEmpty else { probeStage = "no-pdf-candidate"; return }
+        probeStage = "checking-copy"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for (index, type) in candidates {
+                guard self.probeID == operation, self.probeRetired, self.check(), self.valid() else { return }
+                guard board.changeCount == revision else { self.probeStage = "copy-replaced"; return }
+                let provider = providers[index]
+                self.probeStage = type == raw ? "loading-data" : "loading-pdf"
+                let bytes: Data? = await withCheckedContinuation { continuation in
+                    if type == raw {
+                        provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
+                            continuation.resume(returning: error == nil ? data : nil)
+                        }
+                    } else {
+                        provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+                            guard error == nil, let url else { continuation.resume(returning: nil); return }
+                            continuation.resume(returning: PDFGate.readProviderFile(url, expectedSize: expectedSize))
+                        }
+                    }
+                }
+                guard self.verifyCopy(bytes, operation: operation, revision: revision,
+                                      digest: digest, expectedSize: expectedSize) else { return }
             }
+            guard board.changeCount == revision else { self.probeStage = "copy-replaced"; return }
+            self.probeStage = "delivered"
         }
     }
 
@@ -261,21 +266,21 @@ private final class PDFGate: @unchecked Sendable {
     }
 
     @MainActor private func verifyCopy(_ bytes: Data?, operation: UUID, revision: Int,
-                                       digest: SHA256.Digest) {
-        guard probeID == operation, probeRetired, check(), valid() else { return }
-        guard UIPasteboard.general.changeCount == revision else { probeStage = "copy-replaced"; return }
-        guard let bytes else { probeStage = "provider-read-failed"; return }
-        guard SHA256.hash(data: bytes) == digest else {
+                                       digest: SHA256.Digest, expectedSize: Int) -> Bool {
+        guard probeID == operation, probeRetired, check(), valid() else { return false }
+        guard UIPasteboard.general.changeCount == revision else { probeStage = "copy-replaced"; return false }
+        guard let bytes else { probeStage = "provider-read-failed"; return false }
+        guard bytes.count == expectedSize, SHA256.hash(data: bytes) == digest else {
             probeStage = "digest-mismatch"
-            return
+            return false
         }
         guard let document = PDFDocument(data: bytes), document.pageCount > 2,
               let text = document.string,
               text.contains("PDFNATIVEFIRST"), text.contains("PDFNATIVESECOND") else {
             probeStage = "pdfkit-failed"
-            return
+            return false
         }
-        probeStage = "delivered"
+        return true
     }
     #endif
 
@@ -335,6 +340,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
         #if DEBUG && targetEnvironment(simulator)
         if BearyScreenshotSeed.isPDFNativeProbe {
             gate.probeID = probeID
+            gate.probeShape = ""
             gate.probePending = nil
             gate.probeRetired = false
             gate.probeStage = "opened"
@@ -925,7 +931,7 @@ private struct Studio62: View {
             #if DEBUG && targetEnvironment(simulator)
             if BearyScreenshotSeed.isPDFNativeProbe {
                 gate.probeReadCopy()
-                nativeShareProof = (gate.probeRetired ? "retired|" : "") + gate.probeStage
+                nativeShareProof = (gate.probeRetired ? "retired|" : "") + gate.probeStage + gate.probeShape
             }
             #endif
         }

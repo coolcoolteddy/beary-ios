@@ -543,6 +543,9 @@ final class BearyScreenshotTests: XCTestCase {
             return
         }
         proof("|delivered", "pdf-native-selected-destination")
+        if let value = page.value as? String, let shape = value.range(of: " items=") {
+            print("[PDFNative] verified Copy" + String(value[shape.lowerBound...]))
+        }
     }
 
     func test13Settings() {
