@@ -677,6 +677,14 @@ final class BearyPeoplePublicationFence {
     }
 
     var rowOwnerGeneration: UInt64 { lock.withLock { ownerGeneration } }
+    fileprivate func submitExport(_ expected: Int, retirement checked: UInt64, _ send: () -> Void) -> Bool {
+        lock.withLock {
+            guard writers == 0, generation == expected, retirement == checked else { return false }
+            send()
+            return true
+        }
+    }
+
     fileprivate var beforeRowCheck: UInt64 { lock.withLock { retirement } }
 
     // Read-only observation at the same fence. This cannot authorize a later
@@ -2619,11 +2627,17 @@ enum BearyEntrySyncStore {
                         tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
         }
 
+        static var exportRetirement: UInt64 { BearyPeoplePublicationFence.shared.beforeRowCheck }
+
         func submitExport(_ send: () -> Void) -> Bool {
+            submitExport(send, retirement: Self.exportRetirement, onBusy: {})
+        }
+
+        func submitExport(_ send: () -> Void, retirement: UInt64, onBusy: () -> Void) -> Bool {
             guard current() else { return false }
             var sent = false
-            let admitted = BearyTombstoneStore.performIfPeopleExposureCurrent(tombstones) {
-                sent = BearyPeoplePublicationFence.shared.performIfCurrent(publication, send)
+            let admitted = BearyTombstoneStore.performIfPeopleExposureCurrent(tombstones, onBusy: onBusy) {
+                sent = BearyPeoplePublicationFence.shared.submitExport(publication, retirement: retirement, send)
             }
             return admitted && sent
         }
