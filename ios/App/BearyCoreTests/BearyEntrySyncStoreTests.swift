@@ -4121,7 +4121,7 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var file: URL { root.appendingPathComponent("2025-01-01.json") }
     private let fence = BearyPeoplePublicationFence()
-    private let hash = String(repeating: "a", count: 64)
+    private let expectedDigest = String(repeating: "a", count: 64)
     private var original: Entry {
         var row = BearySyncTestHelpers.makeEntry(id: "fixture", createdAtMs: 1735689600000, content: "before")
         row.tzName = "UTC"
@@ -4152,7 +4152,7 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
             tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
         let started = DispatchSemaphore(value: 0)
         let resume = DispatchSemaphore(value: 0)
-        let requested = replacements ?? ["legacy": hash]
+        let requested = replacements ?? ["legacy": expectedDigest]
         var output: [String: String]?
         let converter = DispatchWorkItem {
             started.signal()
@@ -4285,14 +4285,14 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
         var generation = 1
         XCTAssertNil(try race({ generation += 1 }, authorized: { generation == 1 }))
         XCTAssertNil(try race({}, replacements: ["legacy": "not-a-hash"]))
-        XCTAssertNil(try race({}, replacements: ["other": hash]))
+        XCTAssertNil(try race({}, replacements: ["other": expectedDigest]))
     }
 
     func testUnchangedPrimaryMigratesOnlyMediaAndPreservesOpaqueFields() throws {
         let row = try XCTUnwrap(race({}))
-        XCTAssertEqual(row.images, [hash])
-        XCTAssertEqual(row.liveVideos, [hash: "motion"])
-        XCTAssertEqual(row.imgDims, [hash: [3, 4]])
+        XCTAssertEqual(row.images, [expectedDigest])
+        XCTAssertEqual(row.liveVideos, [expectedDigest: "motion"])
+        XCTAssertEqual(row.imgDims, [expectedDigest: [3, 4]])
         XCTAssertEqual(row.localOrigin, true)
         XCTAssertEqual(row.content, "before")
         XCTAssertGreaterThan(row.updatedAt ?? 0, original.updatedAt ?? 0)
