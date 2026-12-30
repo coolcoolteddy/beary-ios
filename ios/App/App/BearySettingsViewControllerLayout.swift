@@ -146,7 +146,7 @@ extension BearySettingsViewController {
         scrollView.contentInsetAdjustmentBehavior = .never
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
-        contentStack.spacing = BearySpace.xxl
+        contentStack.spacing = BearySpace.lg
         contentStack.alignment = .fill
         view.addSubview(topBar)
         view.addSubview(scrollView)
@@ -256,7 +256,6 @@ extension BearySettingsViewController {
         contentStack.addArrangedSubview(accountSecurityWrap)
         contentStack.addArrangedSubview(dataFeedbackWrap)
         contentStack.addArrangedSubview(generalNotifyWrap)
-        contentStack.addArrangedSubview(accountActionWrap)
         contentStack.addArrangedSubview(versionFooterWrap)
         // 2026-10-29 第 10 项：版本只留页底脚注一处（通用组版本行已删，
         // 见 buildGeneralSection；同值同格式，避免同一页出现两个版本号）。
@@ -482,16 +481,23 @@ extension BearySettingsViewController {
         // 注销作本卡末行灰字（2026-12-23 设置整合：「备份与导出」
         // 重复行删、「账号更多」折叠取消）；行本体在
         // buildAccountActionSection 建好后塞进容器，游客整行藏。
+        let logout = NSLocalizedString("settings.logout_confirm_title", comment: "")
+        let logoutContent = makeRow(title: logout, iconName: "icon_logout")
+        let logoutButton = BearySettingsUI.makeCoverButton(accessibilityLabel: logout, target: self, action: #selector(logoutButtonTapped))
+        logoutButton.accessibilityIdentifier = "settings.account.logout"
         deleteAccountRowContainer.translatesAutoresizingMaskIntoConstraints = false
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString(profileGroupKey, comment: ""), rows: [
             accountRowsContainer,
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
             mcpRow,
+            makeSettingsTappableRow(content: logoutContent, button: logoutButton),
             deleteAccountRowContainer,
         ], captureTitle: { [weak self] in self?.profileGroupTitle = $0 })
-        mcpRowWrapper = group.wrappers[group.wrappers.count - 2]
-        mcpRowSeparator = group.separators[group.separators.count - 2]
+        mcpRowWrapper = group.wrappers[group.wrappers.count - 3]
+        mcpRowSeparator = group.separators[group.separators.count - 3]
+        logoutWrapper = group.wrappers[group.wrappers.count - 2]
+        logoutSeparator = group.separators[group.separators.count - 2]
         deleteAccountRowWrapper = group.wrappers.last
         deleteAccountRowSeparator = group.separators.last
         accountSecurityWrap.addArrangedSubview(group.card)
@@ -501,13 +507,6 @@ extension BearySettingsViewController {
     @objc func openMCPSettingsPage() {
         guard SessionManager.shared.currentUser?.id != nil else { return }
         let vc = BearyMCPSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
-    }
-
-    @objc func acknowledgementsRowTapped() {
-        let vc = BearyAcknowledgementsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)

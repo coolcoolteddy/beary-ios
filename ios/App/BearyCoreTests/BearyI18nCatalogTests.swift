@@ -618,7 +618,7 @@ final class BearySettingsStructureTests: XCTestCase {
         XCTAssertFalse(layout.contains("settingsSearch"))
         XCTAssertEqual(try captures(#"contentStack\.addArrangedSubview\((\w+Wrap)\)"#, in: layout),
                        ["plusWrap", "storageDataWrap", "personalizeWrap", "accountSecurityWrap",
-                        "dataFeedbackWrap", "generalNotifyWrap", "accountActionWrap", "versionFooterWrap"])
+                        "dataFeedbackWrap", "generalNotifyWrap", "versionFooterWrap"])
         let formatKeys = ["settings.backup.title", "settings.markdown_export.title", "settings.json_export.title"]
         let menu = try XCTUnwrap(layout.range(of: "private func showImportExportChoices("))
         let formats = try XCTUnwrap(layout.range(of: "private func showExportFormats("))

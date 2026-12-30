@@ -94,7 +94,7 @@ final class BearyScreenshotTests: XCTestCase {
         let row = app.buttons["settings.localName"]
         let entry = app.buttons["settings.identity"]
         let back = app.buttons["settings.identity.back"]
-        let footer = app.buttons["teddyhn.com/app"]
+        let footer = app.buttons["settings.footer.privacy"]
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         let list = app.scrollViews.firstMatch
         let initialY = row.frame.midY
@@ -136,6 +136,24 @@ final class BearyScreenshotTests: XCTestCase {
         waitForHittable(app, back, name: "identity-bottom")
         back.tap()
         expectPosition(footer, bottomY)
+        XCTAssertTrue(app.buttons["settings.footer.terms"].isHittable)
+        XCTAssertFalse(app.buttons["settings.account.logout"].exists)
+        XCTAssertFalse(app.buttons["teddyhn.com/app"].exists)
+        let about = app.buttons["settings.about"]
+        for _ in 0..<10 where !about.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)),
+                       withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(about.isHittable)
+        about.tap()
+        XCTAssertTrue(app.buttons["teddyhn.com/app"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["settings.about.uid"].exists)
+        let licenses = app.buttons["settings.about.licenses"]
+        if !licenses.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        waitForHittable(app, licenses, name: "about-licenses")
+        licenses.tap()
+        XCTAssertTrue(app.buttons["Lottie"].waitForExistence(timeout: 6))
         #else
         throw XCTSkip("Requires an empty simulator")
         #endif

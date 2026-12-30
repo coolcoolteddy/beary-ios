@@ -150,7 +150,7 @@ final class BearySettingsViewController: UIViewController {
     /// storageDataWrap = [数据与同步]、accountSecurityWrap =
     /// [账号与隐私]、dataFeedbackWrap = [帮助与反馈] 恒可见，
     /// 游客只换账号行内容为登录引导，不整组消失跳变；
-    /// accountActionWrap = [退出登录] 仅登录态显。
+    /// [退出登录] 仅登录态显。
     let generalNotifyWrap = UIStackView()
     let personalizeWrap = UIStackView()
     let storageDataWrap = UIStackView()
@@ -159,11 +159,8 @@ final class BearySettingsViewController: UIViewController {
     /// 反馈与建议组（2026-10-28 反馈 v3）：只剩「反馈与改进」一行；与通用 /
     /// 存储与数据组同款恒可见，不随登录态切换（游客进不了设置页，见任务说明）。
     let dataFeedbackWrap = UIStackView()
-    /// 2026-11-19 七组版：账号卡（单账号行并进账号操作卡，合成一张
-    /// 「账号」卡；2026-12-07 多账号切换去掉）——上面是当前账号行
-    /// （本栈），下面退出登录＋账号更多折叠；仍登录态相关，未登录 /
-    /// 加载失败时整卡隐藏；注销行常显（含管理员账号，服务端 403 为最终判定）。
-    let accountActionWrap = UIView()
+    weak var logoutWrapper: UIView?
+    weak var logoutSeparator: UIView?
     /// 账号卡内当前账号行栈（refreshAccountCard 重建本栈的单行；
     /// 行内边距口径与 makeGroupCard 同款）。
     weak var profileGroupTitle: UILabel?
@@ -174,8 +171,7 @@ final class BearySettingsViewController: UIViewController {
     weak var shareBearyRowWrapper: UIView?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
-    /// UID 页底行（2026-12-17 Li 定：UID 挪设置页底部，只读）。
-    let uidFooterLabel = UILabel()
+    weak var aboutUIDButton: UIButton?
 
 
     // Plus 分组
@@ -208,10 +204,6 @@ final class BearySettingsViewController: UIViewController {
     /// 审计 E2 第 23 项：注销请求期的忙碌图标（既有刷新图标，灰 tint 贴合注销灰字）。
     let deleteSpinner = BearyRefreshIconView()
 
-    // 退出登录独立居中常规钮（BearyButton 工厂 secondaryOutline
-    // 常规款，不另起样式）；注销账户复用 deleteRowButton，弱化
-    // 灰字置账号与隐私卡末行（行为一字不动）。
-    let logoutStandaloneButton = BearyButton(style: .secondaryOutline(.regular))
     /// 导入与导出行覆盖钮：导出流程拿它当忙碌锁＋分享面板锚点。
     var importExportRowButton: UIButton?
     let deleteRowButton = UIButton(type: .custom)

@@ -13,7 +13,7 @@ assert "settingssearch" not in settings.lower()
 assert ".pageSheet" in chrome and "[.large()]" in chrome and "vc.view.frame =" not in chrome
 assert re.findall(r"contentStack\.addArrangedSubview\((\w+Wrap)\)", layout) == [
     "plusWrap", "storageDataWrap", "personalizeWrap", "accountSecurityWrap",
-    "dataFeedbackWrap", "generalNotifyWrap", "accountActionWrap", "versionFooterWrap"]
+    "dataFeedbackWrap", "generalNotifyWrap", "versionFooterWrap"]
 for route in ["openEditorSettingsPage", "openStorageSettingsPage", "openSyncSettingsPage",
               "openPrivacySettingsPage", "openSecuritySettingsPage", "openMCPSettingsPage",
               "openImportExportPage", "editLocalProfile", "editProfileTapped"]:
