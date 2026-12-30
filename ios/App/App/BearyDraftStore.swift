@@ -1,6 +1,15 @@
 import UIKit
 import ImageIO
 
+// Widget and Share compile BearyPaths without the app broadcast layer.
+extension BearyPaths {
+    static func requestRestoreRetry() {
+        DispatchQueue.main.async {
+            if restoreAdmission.blocked { BearyBroadcast.post(name: retryRestore, object: nil) }
+        }
+    }
+}
+
 /// The existing durable unresolved-clear marker, shared by UI and store
 /// admission. It is not an authorization to re-enumerate/delete local data.
 enum BearyLocalClearDurableState {

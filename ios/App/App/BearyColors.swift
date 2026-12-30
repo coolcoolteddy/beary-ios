@@ -459,11 +459,6 @@ enum BearyPaths {
     static let restoreAdmission = BearyRestoreAdmission(url: restoreIntent)
     static var restoredStoreRoot: URL? { restoreAdmission.resolve(appSupport) }
     static let retryRestore = Notification.Name("beary.retryInterruptedRestore")
-    static func requestRestoreRetry() {
-        DispatchQueue.main.async {
-            if restoreAdmission.blocked { BearyBroadcast.post(name: retryRestore, object: nil) }
-        }
-    }
 
     /// Application Support：本地库、草稿、附件等用户数据根目录。
     static var appSupport: URL? {
