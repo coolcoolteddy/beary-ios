@@ -66,6 +66,7 @@ enum BearyBackup {
         /// 包内记的缺失＋恢复时落盘失败的媒体数，明说不静默。
         var missingMedia: Int = 0
         var deferredAttachmentDeletes = 0
+        var incompleteStickerLibrary = false
         var failed: Int = 0
         /// 恢复中途账号已切、后续段未再写入（已写入部分是幂等
         /// 合并、计数如实，界面须明说已取消不冒充完整恢复）。
@@ -505,9 +506,13 @@ enum BearyBackup {
             for item in trash where seenIds.insert(item.id).inserted {
                 entryIds.append(item.id)
             }
+            let libraryOwners = Set((entries + trash.compactMap { $0.entrySnapshot }).compactMap { row in
+                row.authorId == accountId && row.isMine != false && BearyDiaryBookStore.ordinaryExportAllows(row)
+                    ? row.id : nil
+            })
             for entryId in entryIds {
                 guard scope.current(), let items = lookup(entryId, accountId) else { return false }
-                guard scope.current(), let members = shelfLookup(entryId, accountId) else { return false }
+                guard scope.current(), let members = (libraryOwners.contains(entryId) ? shelfLookup(entryId, accountId) : []) else { return false }
                 for item in members {
                     guard scope.current() else { return false }
                     guard let hash = item.contentHash, BearyOrdinaryExportScope.canonical(hash),
@@ -517,8 +522,9 @@ enum BearyBackup {
                         missingMedia += 1
                         continue
                     }
-                    let path = nextPath(prefix: "attachments")
-                    payload.attachments.append(AttachmentRef(entryId: entryId, item: item, path: path))
+                    let path = nextPath(prefix: "sticker-library")
+                    if payload.stickerLibrary == nil { payload.stickerLibrary = .init() }
+                    payload.stickerLibrary?.refs?.append(AttachmentRef(entryId: entryId, item: item, path: path))
                     stagedFiles.append((name: path, source: frozen))
                 }
                 for item in items {
@@ -1673,19 +1679,34 @@ enum BearyBackup {
             if let id = entry.id, !id.isEmpty { existingById[id] = entry }
         }
         var installedIds = Set<String>()
-        let byEntry = Dictionary(grouping: payload.attachments, by: { $0.entryId })
-        let byItem = Dictionary(grouping: payload.attachments, by: { $0.item.id })
+        // Also quarantine the reserved namespace from pre-release mixed backups.
+        func reserved(_ ref: AttachmentRef) -> Bool {
+            ref.item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix)
+                || ref.item.storedName.hasPrefix("stlib1.") || ref.path.hasPrefix("sticker-library/")
+        }
+        let ordinary = payload.attachments.filter { !reserved($0) }
+        let legacy = payload.attachments.filter(reserved)
+        let extra = payload.stickerLibrary?.refs ?? []
+        let shelfRefs = legacy + extra
+        let ordinaryPaths = Set(ordinary.map { $0.path })
+        let shelfPaths = Dictionary(grouping: shelfRefs, by: { $0.path })
+        let shelfItems = Dictionary(grouping: shelfRefs, by: { $0.item.id })
+        let shelfGroups = Dictionary(grouping: shelfRefs, by: { $0.entryId })
+        let invalidIndex = payload.stickerLibrary != nil && payload.stickerLibrary?.refs == nil
+        report.incompleteStickerLibrary = invalidIndex || !shelfRefs.isEmpty
+        let byEntry = Dictionary(grouping: ordinary, by: { $0.entryId })
+        let byItem = Dictionary(grouping: ordinary, by: { $0.item.id })
         let diaryCounts = Dictionary(grouping: payload.diaries.compactMap { $0.id }, by: { $0 })
         let records = Dictionary(grouping: package.manifest.files, by: { $0.path })
         func matchesManifest(_ path: String, _ plan: BearyEditorPreparedFile) -> Bool {
             guard let listed = records[path], listed.count == 1, let item = listed.first else { return false }
             return plan.bytes == item.bytes && plan.hash == item.sha256.lowercased()
         }
-        func prepareAttachments(_ refs: [AttachmentRef], current: () -> Bool)
+        func prepareAttachments(_ refs: [AttachmentRef], library: Bool = false, current: () -> Bool)
             -> [(BearyDiaryAttachment, BearyEditorPreparedFile)]? {
             var plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)] = []
             for ref in refs {
-                guard current(), byItem[ref.item.id]?.count == 1,
+                guard current(), (library ? shelfItems : byItem)[ref.item.id]?.count == 1,
                       let source = package.filesOnDisk[ref.path],
                       let dest = BearyDiaryAttachmentStore.restoreTarget(
                         for: ref.item, entryId: ref.entryId, accountId: accountId),
@@ -1698,6 +1719,29 @@ enum BearyBackup {
         }
         let admitted = {
             shouldContinue() && BearyLocalClearDurableState.acceptsLocalMutation(draftTicket)
+        }
+        // Admit the entire optional group before attaching it to the original
+        // day/trash journal. No second publication or trash-only retry for live rows.
+        var preparedShelf = Set<String>()
+        let legacyPaths = Set(legacy.map { $0.path })
+        let trashOccurrences = Dictionary(grouping: payload.trash, by: { $0.id })
+        func libraryPlans(_ id: String, row: Entry?) -> [(BearyDiaryAttachment, BearyEditorPreparedFile)] {
+            guard DiaryStamp.enabled, !invalidIndex, let refs = shelfGroups[id],
+                  let row, row.id == id, row.authorId == accountId, row.isMine != false,
+                  BearyDiaryBookStore.ordinaryExportAllows(row),
+                  (diaryCounts[id]?.count ?? 0) + (trashOccurrences[id]?.count ?? 0) == 1,
+                  refs.allSatisfy({ ref in
+                      shelfPaths[ref.path]?.count == 1 && !ordinaryPaths.contains(ref.path)
+                          && (ref.path.hasPrefix("sticker-library/") ||
+                              (legacyPaths.contains(ref.path) && ref.path.hasPrefix("attachments/")))
+                          && ref.permitsLibraryRestore(account: accountId, enabled: DiaryStamp.enabled)
+                  }), let plans = prepareAttachments(refs, library: true, current: admitted),
+                  plans.allSatisfy({ item, file in
+                      item.contentHash == file.hash && Int(exactly: file.bytes) == item.size
+                          && (file.targetStamp == .absent || file.temporary == nil)
+                  }) else { return [] }
+            preparedShelf.insert(id)
+            return plans
         }
         var restoredEntryIds = Set<String>()
         for var entry in payload.diaries {
@@ -1739,11 +1783,12 @@ enum BearyBackup {
             }
             let refs = byEntry[id] ?? []
             guard diaryCounts[id]?.count == 1,
-                  let plans = prepareAttachments(refs, current: admitted) else {
+                  let ordinaryPlans = prepareAttachments(refs, current: admitted) else {
                 report.failed += 1
                 report.missingMedia += refs.count
                 continue
             }
+            let plans = ordinaryPlans + libraryPlans(id, row: entry)
             var mapped = remapEntry(entry)
             var keptVoiceOwner = false
             var missingVoice = false
@@ -1992,6 +2037,8 @@ enum BearyBackup {
                 }
                 continue
             }
+            let optionalPlans = item.isContentVisible && !item.isDeviceOnly
+                ? libraryPlans(item.id, row: item.entrySnapshot) : []
             if let refs = byEntry[item.id] {
                 guard diaryCounts[item.id] == nil, let plans = prepareAttachments(refs, current: admitted),
                       plans.allSatisfy({ $0.0.contentHash == nil || $0.0.contentHash == $0.1.hash }) else {
@@ -1999,12 +2046,14 @@ enum BearyBackup {
                     report.missingMedia += refs.count
                     continue
                 }
-                trashPlans[item.id] = plans
+                trashPlans[item.id] = plans + optionalPlans
+            } else if !optionalPlans.isEmpty {
+                trashPlans[item.id] = optionalPlans
             }
             trashById[item.id] = item
             restoredTrashIds.insert(item.id)
             switch decision {
-            case .notApplicable where byEntry[item.id] == nil: break
+            case .notApplicable where trashPlans[item.id] == nil: break
             default: scopedTrashWrites.insert(item.id)
             }
             report.trash += 1
@@ -2160,7 +2209,7 @@ enum BearyBackup {
                 installedIds.formUnion(refs.map { $0.item.id })
                 report.attachments += refs.count
             }
-            report.missingMedia += payload.attachments.filter {
+            report.missingMedia += ordinary.filter {
                 !winners.contains($0.entryId) && restoredTrashIds.contains($0.entryId)
             }.count
         }
@@ -2168,6 +2217,8 @@ enum BearyBackup {
         // The wire record has no original owner/clear receipt. A successful
         // diary write does not authorize deleting independently edited files.
         // Never route imported history through the live deletion clock.
+        let installedShelf = preparedShelf.intersection(restoredEntryIds.union(restoredTrashIds))
+        report.incompleteStickerLibrary = invalidIndex || installedShelf.count != shelfGroups.count
         report.deferredAttachmentDeletes = payload.deferredAttachmentDeletes(installed: installedIds)
 
         // 转录 sidecar（R3 15-02）：只给本次实际写入的篇／
