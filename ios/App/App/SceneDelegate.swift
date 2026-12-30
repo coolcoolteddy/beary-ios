@@ -508,7 +508,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 只是短暂打断（通知中心/控制中心/来电横幅）时补存也是幂等重写，
         // 无副作用；随后真进后台时 sceneDidEnterBackground 再补一次（无
         // 待保存内容时即同步返回，不重复写）。
-        flushComposerDraftForBackground()
+        flushComposerDraftForBackground(scene)
         // R2 G-20：同理把小组件待刷快照立即跑掉，防删后回桌面残影。
         BearyWidgetSnapshotWriter.flushPendingRefresh()
     }
@@ -573,15 +573,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         }
         // R14 P1-7：进后台再补存一次（resignActive 已补过时无待保存内容，
         // 即同步返回；若 resignActive 被打断没跑到，此处兜底）。
-        flushComposerDraftForBackground()
+        flushComposerDraftForBackground(scene)
     }
-
-    /// R14 P1-7：退后台补存草稿的后台任务。写盘在 BearyDraftStore.ioQueue
-    /// 上进行，切后台后无后台任务会被挂起；任务只保这一笔补存，过期
-    /// handler 与完成回调都收尾（计数归零才 end，resignActive 与
-    /// didEnterBackground 两次补存重叠时不提前收）。
-    private var composerDraftFlushTask: UIBackgroundTaskIdentifier = .invalid
-    private var composerDraftFlushOutstanding = 0
 
     /// R14 P1-7：沿 presented 链找正在写的编辑器（编辑器从 chrome 或详情
     /// nav 上 present；其上若有 alert/sheet 也能找到，链上逐个比对）。
@@ -594,31 +587,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         return nil
     }
 
-    /// R14 P1-7：退后台补存入口。无编辑器在栈上时直接返回；有未保存内容
-    /// 时持一个后台任务等补存完成回调，过期则由 handler 收尾。
-    private func flushComposerDraftForBackground() {
-        guard let composer = findPresentedComposer() else { return }
-        composerDraftFlushOutstanding += 1
-        if composerDraftFlushTask == .invalid {
-            composerDraftFlushTask = UIApplication.shared.beginBackgroundTask { [weak self] in
-                self?.endComposerDraftFlushTask()
-            }
-        }
-        composer.flushPendingDraftSaveForBackground { [weak self] in
-            DispatchQueue.main.async { [weak self] in self?.noteComposerDraftFlushFinished() }
-        }
-    }
-
-    private func noteComposerDraftFlushFinished() {
-        composerDraftFlushOutstanding = max(0, composerDraftFlushOutstanding - 1)
-        if composerDraftFlushOutstanding == 0 { endComposerDraftFlushTask() }
-    }
-
-    private func endComposerDraftFlushTask() {
-        guard composerDraftFlushTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(composerDraftFlushTask)
-        composerDraftFlushTask = .invalid
-        composerDraftFlushOutstanding = 0
+    // 两个场景事件和应用通知共用编辑器本次写入的后台任务。
+    // 不在 SceneDelegate 持有跨文档/跨轮次的计数或句柄。
+    private func flushComposerDraftForBackground(_ scene: UIScene) {
+        guard observedScene === scene, window?.windowScene === scene else { return }
+        findPresentedComposer()?.flushPendingDraftSaveForBackground()
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {

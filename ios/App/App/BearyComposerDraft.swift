@@ -254,34 +254,92 @@ extension BearyComposerViewController {
     // P2：isEditDirty() 为死代码（无调用点），直接删除，不接入其比较口径。
 
 
+    struct DraftScope: Equatable {
+        let document: Int
+        let editing: Bool
+        let entry: String?
+        let origin: Int?
+        let account: Int?
+        let owner: BearyBookmarkProjection.Owner
+    }
+
+    private var draftScope: DraftScope {
+        DraftScope(document: draftDocumentIdentity.generation, editing: isEditMode,
+                   entry: editingEntry?.id, origin: composerOriginAccountId,
+                   account: BearyDraftStore.currentAccountId, owner: BearyBookmarkStore.currentOwner())
+    }
+
+    struct DraftRevision: Equatable {
+        let scope: DraftScope
+        let draftId: String?
+        let request: String?
+        let version: Int
+        let change: UInt64
+    }
+
+    private var draftRevision: DraftRevision {
+        DraftRevision(scope: draftScope, draftId: currentDraftId, request: draftClientReq,
+                      version: editorEditVersion, change: draftChangeSerial)
+    }
+
+    // 主队列一次性调度。到达上限的工作项一旦排好，后续输入不能再撤掉它。
+    // 单调时钟只约束主线程可运行时拍快照的时间，不约束后台暂停或落盘耗时。
+    final class DraftSaveTimer {
+        let scope: DraftScope
+        private let limit: DispatchTime
+        private var deadline: DispatchTime?
+        private var pending: DispatchWorkItem?
+
+        init(scope: DraftScope, now: DispatchTime) {
+            self.scope = scope
+            limit = now + .seconds(5)
+        }
+
+        func invalidate() {
+            pending?.cancel()
+            pending = nil
+            deadline = nil
+        }
+
+        func arm(now: DispatchTime, action: @escaping () -> Void) {
+            if deadline == limit { return }
+            let target = min(limit, now + .milliseconds(400))
+            invalidate()
+            deadline = target
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, self.deadline == target else { return }
+                self.pending = nil
+                self.deadline = nil
+                action()
+            }
+            pending = item
+            DispatchQueue.main.asyncAfter(deadline: target, execute: item)
+        }
+    }
+
     func scheduleDraftSave() {
         if !editDocumentClearIsCurrent { retireClearedEditDocument(); return }
-        // 自动保存安静化（2026-12-22 Li 定）：输入期不显“保存中”，
-        // 写盘慢过 400ms 才显形（见 saveDraftNow），快存全程不闪。
-        // 5 秒上限：首次变脏起算，连打重置 400ms 防抖但不重置 5 秒，
-        // 崩溃最多丢最后 5 秒。编辑检查点同口径。
+        guard !isDraftExitSaving, !initialHandoffRejected, !hasMarkedText else { return }
         draftStatusHideWorkItem?.cancel()
         draftStatusHideWorkItem = nil
-        if draftFirstDirtyAt == nil { draftFirstDirtyAt = Date() }
-        let elapsed = Date().timeIntervalSince(draftFirstDirtyAt ?? Date())
-        let delay = min(0.4, max(0.05, 5 - elapsed))
-        if isEditMode {
+        draftChangeSerial &+= 1
+        let now = DispatchTime.now()
+        let scope = draftScope
+        if draftTimer?.scope != scope {
             draftTimer?.invalidate()
-            draftTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-                guard let self = self else { return }
-                self.draftTimer = nil
-                self.draftFirstDirtyAt = nil
-                self.saveEditCheckpointNow()
-            }
-            return
+            draftTimer = DraftSaveTimer(scope: scope, now: now)
         }
-        if isDraftExitSaving { return }
-        draftTimer?.invalidate()
-        draftTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            guard let self = self else { return }
+        guard let timer = draftTimer else { return }
+        timer.arm(now: now) { [weak self, weak timer] in
+            guard let self, let timer, self.draftTimer === timer else { return }
+            // 组字期间保留原期限，等下一次已提交变更或显式补存，不轮询。
+            guard !self.hasMarkedText, self.draftScope == timer.scope else { return }
             self.draftTimer = nil
-            self.draftFirstDirtyAt = nil
-            self.saveDraftNow()
+            if isEditMode {
+                self.saveEditCheckpointNow()
+            } else {
+                self.saveDraftNow()
+            }
         }
     }
 
@@ -299,95 +357,82 @@ extension BearyComposerViewController {
         flushDraftBeforeBackground()
     }
 
-    /// 审计四轮 07：失活/入后台时立即冲刷一次未落盘的草稿——防抖 timer 只有
-    /// 400ms，进程若在窗口内被终止，最后输入会丢。防抖本身不动，只在这里把
-    /// 待触发的 timer 取消、直接调 saveDraftNow（已有串行队列＋原子写＋失败回传，
-    /// 不重做保存链路）。后台执行时间不足时用后台任务兜底：保存完成（或系统
-    /// 到期）即结束任务；版本未变说明冲刷后无新输入，不重复写盘。
+    // 一次入队对应一个独立对象。串行写队列的完成闭包持有它，即使编辑器
+    // 已释放，任务仍能由该笔完成或到期准确收尾。旧对象永远读不到新句柄。
+    @MainActor final class DraftFlight {
+        let revision: DraftRevision
+        let deletionId: String?
+        private let onExpiry: (DraftFlight) -> Void
+        private var task: UIBackgroundTaskIdentifier = .invalid
+        private var request = 0
+        private(set) var expired = false
+        private(set) var finished = false
+        private(set) var succeeded = false
+        var failurePresented = false
+        var requestedBackground: Bool { request != 0 }
+
+        init(_ revision: DraftRevision, deletionId: String?, onExpiry: @escaping (DraftFlight) -> Void) {
+            self.revision = revision
+            self.deletionId = deletionId
+            self.onExpiry = onExpiry
+        }
+
+        func protect() {
+            guard !finished, !expired, task == .invalid else { return }
+            request &+= 1
+            let attempt = request
+            let name = revision.scope.editing ? "beary_edit_checkpoint_flush" : "draft-flush"
+            let id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+                guard let self, self.request == attempt, !self.finished, !self.expired else { return }
+                self.expired = true
+                self.endTask()
+                self.onExpiry(self)
+            }
+            task = id
+            if expired || finished { endTask() }
+        }
+
+        private func endTask() {
+            let id = task
+            task = .invalid
+            if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+        }
+
+        @discardableResult
+        func finish(_ ok: Bool) -> Bool {
+            guard !finished else { return false }
+            finished = true
+            succeeded = ok && !expired
+            endTask()
+            return true
+        }
+    }
+
+    private func acceptsDraftFlight(_ flight: DraftFlight) -> Bool {
+        draftFlight === flight && !flight.expired && !initialHandoffRejected &&
+            !publishedCurrentDraft && editDocumentClearIsCurrent && flight.revision == draftRevision
+    }
+
     @objc func flushDraftBeforeBackground() {
         cancelImageReorderPreview()
-        // 组字尚未形成可提交的版本，保留上次落盘和待触发的防抖。
-        guard !hasMarkedText else { return }
-        // 审计四轮增量 09：编辑模式不写草稿，但冲刷检查点（防最后 400ms
-        // 窗口内切后台/被杀丢修改；与新建态同款后台任务兜底）。
-        if isEditMode {
-            flushEditCheckpointBeforeBackground()
-            return
-        }
-        guard editorEditVersion != lastBackgroundFlushVersion, !backgroundFlushInFlight else { return }
-        // 只记“最后成功持久化的版本”：保存前不推进标记，成功后才记下本次
-        // 冲刷的版本；失败时标记不动，下次切后台再冲刷同一版本。
-        let flushedVersion = editorEditVersion
-        backgroundFlushInFlight = true
-        draftTimer?.invalidate()
-        draftTimer = nil
-        if backgroundDraftTask == .invalid {
-            backgroundDraftTask = UIApplication.shared.beginBackgroundTask(withName: "draft-flush") { [weak self] in
-                guard let self = self else { return }
-                self.backgroundFlushInFlight = false
-                if self.backgroundDraftTask != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.backgroundDraftTask)
-                    self.backgroundDraftTask = .invalid
-                }
-            }
-        }
-        saveDraftNow { [weak self] result in
-            guard let self = self else { return }
-            self.backgroundFlushInFlight = false
-            if result.succeeded {
-                self.lastBackgroundFlushVersion = flushedVersion
-            }
-            // 失败时标记不动（下次切后台重试）；失败红字已由 saveDraftNow
-            // 经 draftStatusLevel 置 0 显示，回前台即见，无需另弹提示。
-            if self.backgroundDraftTask != .invalid {
-                UIApplication.shared.endBackgroundTask(self.backgroundDraftTask)
-                self.backgroundDraftTask = .invalid
-            }
-        }
-    }
-
-    /// 编辑检查点入后台冲刷：取消防抖 timer、直接写一次检查点；版本未变
-    /// 说明冲刷后无新输入，不重复写盘（与新建态 flush 同款守卫）。
-    func flushEditCheckpointBeforeBackground() {
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
-        guard editorEditVersion != lastBackgroundFlushVersion, !backgroundFlushInFlight else { return }
-        let flushedVersion = editorEditVersion
-        backgroundFlushInFlight = true
-        draftTimer?.invalidate()
-        draftTimer = nil
-        if backgroundDraftTask == .invalid {
-            backgroundDraftTask = UIApplication.shared.beginBackgroundTask(withName: "beary_edit_checkpoint_flush") { [weak self] in
-                guard let self = self else { return }
-                self.backgroundFlushInFlight = false
-                if self.backgroundDraftTask != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.backgroundDraftTask)
-                    self.backgroundDraftTask = .invalid
-                }
-            }
+        guard !initialHandoffRejected, !publishedCurrentDraft else { return }
+        // 即使正在组字/退出，也可以保护已经入队的已提交快照。
+        if let flight = draftFlight, flight.revision.scope == draftScope { flight.protect() }
+        guard !hasMarkedText, !isDraftExitSaving else { return }
+        if let timer = draftTimer, timer.scope != draftScope { return }
+        if let flight = draftFlight {
+            if acceptsDraftFlight(flight), !flight.finished || flight.succeeded { return }
+            if draftTimer == nil, flight.revision.scope != draftScope { return }
         }
-        saveEditCheckpointNow { [weak self] succeeded in
-            guard let self = self else { return }
-            self.backgroundFlushInFlight = false
-            if succeeded {
-                self.lastBackgroundFlushVersion = flushedVersion
-            } else {
-                // 失败时标记不动（下次切后台重试）；编辑模式没有状态行可置红，
-                // 记下来回前台时 toast 提示（见 presentBackgroundFlushFailureIfNeeded）。
-                if self.editDocumentClearIsCurrent { self.backgroundFlushFailed = true }
-            }
-            if self.backgroundDraftTask != .invalid {
-                UIApplication.shared.endBackgroundTask(self.backgroundDraftTask)
-                self.backgroundDraftTask = .invalid
-            }
-        }
+        saveDraftNow(background: true)
     }
 
-    /// 后台冲刷失败的回前台提示：保存回调在后台触发时 toast 用户看不到，
-    /// 只在编辑模式记下来（新建态失败已有失败红字状态行，不重复提示），
-    /// 回前台时弹一次；继续编辑会经防抖重存检查点，提示只作告知。
     @objc func presentBackgroundFlushFailureIfNeeded() {
-        guard backgroundFlushFailed else { return }
-        backgroundFlushFailed = false
+        guard let flight = draftFlight, acceptsDraftFlight(flight), flight.revision.scope.editing,
+              flight.requestedBackground, flight.finished, !flight.succeeded,
+              !flight.failurePresented else { return }
+        flight.failurePresented = true
         showToast(message: NSLocalizedString("composer.edit_save_failed", comment: ""))
     }
 
@@ -480,53 +525,33 @@ extension BearyComposerViewController {
         }
     }
 
-    /// R14 P1-7：记一笔草稿写盘在途（入队时调）；回包时调 endDraftSaveFlight，
-    /// 计数归零即放行排队等候的退后台补存回调。计数只在主线程读写。
-    func beginDraftSaveFlight() {
-        draftSaveInFlightCount += 1
+    func beginDraftSaveFlight(background: Bool, deletionId: String? = nil) -> DraftFlight {
+        draftTimer?.invalidate()
+        draftTimer = nil
+        let flight = DraftFlight(draftRevision, deletionId: deletionId) { [weak self] expired in
+            guard let self, self.draftFlight === expired, self.editDocumentClearIsCurrent,
+                  !self.publishedCurrentDraft, !self.initialHandoffRejected,
+                  self.draftRevision == expired.revision, self.draftSavingShown,
+                  !self.isDraftExitSaving else { return }
+            self.draftSavingShown = false
+            self.draftStatusLevel = nil
+            self.updateDraftStatusLabel()
+        }
+        draftFlight = flight
+        if background { flight.protect() }
+        return flight
     }
 
-    func endDraftSaveFlight() {
-        draftSaveInFlightCount = max(0, draftSaveInFlightCount - 1)
-        guard draftSaveInFlightCount == 0 else { return }
-        let waiting = draftSaveDrainCompletions
-        draftSaveDrainCompletions = []
-        waiting.forEach { $0() }
-    }
-
-    /// R14 P1-7：退后台前立即提交待保存版本（SceneDelegate 的
-    /// sceneWillResignActive / sceneDidEnterBackground 调）。
-    /// 只丢最后 400ms 防抖窗口内、计时器还没触发的那一段：计时器待触发
-    /// 时当场失效并立即拍快照落盘（快照在 saveDraftNow 调用时主线程同步建，
-    /// 已落字全在里面）；计时器已空、但写盘仍在途时不重复写，只等在途那笔
-    /// 回包；无待保存内容时同步回调用。完成回调一律主线程。
-    /// 注意：计时器发火后 draftTimer 已置 nil（见 scheduleDraftSave），
-    /// 故 draftTimer != nil 即等价于“有待保存输入”；编辑模式不走草稿流，
-    /// 直接回调用。调用方（SceneDelegate）持后台任务等完成回调，过期
-    /// handler 兜底；编辑器已释放时回包不触发、由过期 handler 收尾。
-    func flushPendingDraftSaveForBackground(completion: @escaping () -> Void) {
-        guard !isEditMode else {
-            completion()
-            return
-        }
-        if draftTimer != nil, !hasMarkedText {
-            draftTimer?.invalidate()
-            draftTimer = nil
-            saveDraftNow { _ in completion() }
-            return
-        }
-        if draftSaveInFlightCount > 0 {
-            draftSaveDrainCompletions.append(completion)
-            return
-        }
-        completion()
+    func flushPendingDraftSaveForBackground() {
+        guard draftTimer != nil || draftFlight != nil else { return }
+        flushDraftBeforeBackground()
     }
 
     /// 立即落盘（主线程只拍快照，整库读/写走 BearyDraftStore.ioQueue；写盘本身已是原子替换）。
     /// completion 在主线程回调（存完才开草稿箱 / 保留后才关编辑器等顺序敏感路径用），
     /// 回调带 DraftSaveResult：关闭路径须按 succeeded 决定是否走 onCancelled，
     /// 失败时不关闭、留页提示重试（P0：此前无条件关闭，失败红字随页面消失）。
-    func saveDraftNow(completion: ((DraftSaveResult) -> Void)? = nil) {
+    func saveDraftNow(background: Bool = false, completion: ((DraftSaveResult) -> Void)? = nil) {
         guard !initialHandoffRejected else {
             completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
             return
@@ -540,7 +565,7 @@ extension BearyComposerViewController {
         // 此处不再假装成功——回传检查点的真实成败，关闭/保留路径按它决定
         // 是否留页重试（新建态同款口径）；写盘按入队账号分桶（见 saveEditCheckpointNow）。
         if isEditMode {
-            saveEditCheckpointNow { succeeded in
+            saveEditCheckpointNow(background: background) { succeeded in
                 completion?(DraftSaveResult(succeeded: succeeded, hadPreviousSavedVersion: false))
             }
             return
@@ -575,6 +600,13 @@ extension BearyComposerViewController {
         }
         // clientReq 与 draftId 都是本篇草稿创建时生成一次，之后全程复用（含发布重试），
         // 成功拿到 entry id 前绝不换——服务端靠 clientReq 做发布幂等，本地靠 draftId 分篇。
+        // 空稿首次删除会先解绑当前 ID。仅同一文档、账号及版本的重试可复用原目标。
+        let retryDeletionId: String?
+        if let previous = draftFlight, previous.revision == draftRevision, !previous.succeeded {
+            retryDeletionId = previous.deletionId
+        } else {
+            retryDeletionId = nil
+        }
         if draftClientReq == nil {
             draftClientReq = BearyDraftStore.newClientReq()
         }
@@ -611,7 +643,7 @@ extension BearyComposerViewController {
             }
         }
         if !hasRealContent {
-            let deletingId = draftIdValue
+            let deletingId = retryDeletionId ?? draftIdValue
             currentDraftId = nil
             clearedCurrentDraftId = nil
             draftClientReq = nil
@@ -623,25 +655,26 @@ extension BearyComposerViewController {
             // 状态只在仍是空篇时清：删盘期间用户已开始写新篇（currentDraftId 已换）
             // 时不碰新篇的状态行，pill 宽度刷新无妨（审计第 25 项：纯图标固定 44，无计数）；删篇失败时置红，与写盘失败同口径。
             // R14 P1-7：在途计数（回包时 endDraftSaveFlight，退后台补存据此等）。
-            self.beginDraftSaveFlight()
+            let flight = beginDraftSaveFlight(background: background, deletionId: deletingId)
             let deletingAccount = composerOriginAccountId ?? BearyDraftStore.currentAccountId
             let deletingGeneration = draftDocumentIdentity.generation
             let ticket = editDocumentClearTicket
             BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount, ticket: ticket) { [weak self] deleted in
+                guard flight.finish(deleted) else { return }
                 if deleted {
                     _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
                         BearyDraftSongStore.set(nil, draftId: deletingId)
                     }
                 }
                 guard let self = self else { return }
-                if self.draftDocumentIdentity.matches(deletingGeneration), self.currentDraftId == nil {
+                if self.acceptsDraftFlight(flight),
+                   self.draftDocumentIdentity.matches(deletingGeneration), self.currentDraftId == nil {
                     self.draftStatusLevel = deleted ? nil : 0
                     self.updateDraftStatusLabel()
+                    self.refreshDraftPillWidth()
                 }
-                self.refreshDraftPillWidth()
                 // 删篇失败时旧文件原样保留（见 deleteAsyncReporting 注释），
                 // 故失败即按“旧版还在”计，关闭文案不夸大成整篇已丢。
-                self.endDraftSaveFlight()
                 completion?(DraftSaveResult(succeeded: deleted, hadPreviousSavedVersion: !deleted))
             }
             return
@@ -765,11 +798,11 @@ extension BearyComposerViewController {
         // 完成回调须同时校验版本，旧保存不把新内容提前标成“已保存”。
         let saveBaselineVersion = editorEditVersion
         // R14 P1-7：在途计数（回包时 endDraftSaveFlight，退后台补存据此等）。
-        beginDraftSaveFlight()
+        let flight = beginDraftSaveFlight(background: background)
         draftSavingShown = false
         draftSavingShowWorkItem?.cancel()
         let showWork = DispatchWorkItem { [weak self] in
-            guard let self, self.draftDocumentIdentity.matches(saveDocumentGeneration) else { return }
+            guard let self, self.acceptsDraftFlight(flight), !flight.finished else { return }
             self.showDraftSavingUI()
         }
         draftSavingShowWorkItem = showWork
@@ -804,24 +837,19 @@ extension BearyComposerViewController {
                 return BearyDraftSongStore.set(songSnapshot, draftId: draftIdValue)
             } ?? false
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard flight.finish(savedCurrentDraft), let self else { return }
                 guard self.editDocumentClearIsCurrent else {
-                    self.endDraftSaveFlight()
-                    self.retireClearedEditDocument()
+                    if self.draftFlight === flight { self.retireClearedEditDocument() }
                     completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
                     return
                 }
-                // 状态只在三项全对时写：仍是本篇、仍是入队时的账号、入队后
-                // 无新输入（版本未变）。任一失配都说明这份回包已过期——
-                // 新一轮保存已入队/在途，或排队期间已切号；旧回包不碰状态行，
-                // “保存中…”留给新一轮的回包去覆盖成“已保存”。
-                // pill 宽度刷新与 completion 照常：pill 与内容无关，本次落盘
-                // 本身的成败关闭路径仍须知道。
+                // 显式关闭仍收到真实写入结果，后台回包只影响自己的任务。
                 if self.draftSavingShowWorkItem === showWork {
                     self.draftSavingShowWorkItem?.cancel()
                     self.draftSavingShowWorkItem = nil
                 }
-                if self.draftDocumentIdentity.matches(saveDocumentGeneration),
+                if self.acceptsDraftFlight(flight),
+                   self.draftDocumentIdentity.matches(saveDocumentGeneration),
                    self.currentDraftId == draftIdValue,
                    BearyDraftStore.currentAccountId == saveAccountId,
                    self.editorEditVersion == saveBaselineVersion {
@@ -835,7 +863,7 @@ extension BearyComposerViewController {
                         self.updateDraftStatusLabel(animated: true)
                         if !self.isDraftExitSaving {
                             let hideWork = DispatchWorkItem { [weak self] in
-                                guard let self, self.draftDocumentIdentity.matches(saveDocumentGeneration) else { return }
+                                guard let self, self.acceptsDraftFlight(flight) else { return }
                                 self.draftStatusLevel = nil
                                 self.updateDraftStatusLabel()
                             }
@@ -847,11 +875,10 @@ extension BearyComposerViewController {
                         self.updateDraftStatusLabel()
                     }
                     self.draftSavingShown = false
+                    self.refreshDraftPillWidth()
                 }
-                self.refreshDraftPillWidth()
                 // 原子写：失败时旧文件原样保留，故失败后回读仍命中本篇
                 // 即等价于写盘前已有旧版；成功时该位恒真、无意义，关闭文案只在失败时读它。
-                self.endDraftSaveFlight()
                 completion?(DraftSaveResult(succeeded: savedCurrentDraft, hadPreviousSavedVersion: foundCurrentDraft))
             }
         }
@@ -960,6 +987,9 @@ extension BearyComposerViewController {
     /// 退场不再等删图；无记录时同样走后台队列。
     func clearDraftAndFiles(notifyOnDeleteFailure: Bool = true) {
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
+        draftTimer?.invalidate()
+        draftTimer = nil
+        draftFlight = nil
         let ticket = editDocumentClearTicket
         // 本地文件名先快照：删库是异步的，回调时 imageItems 可能已被重置。
         let localNames = imageItems.compactMap { $0.localFile }
@@ -1203,7 +1233,7 @@ extension BearyComposerViewController {
         editorEditVersion += 1
         draftTimer?.invalidate()
         draftTimer = nil
-        draftFirstDirtyAt = nil
+        draftFlight = nil
         draftSavingShowWorkItem?.cancel()
         draftSavingShowWorkItem = nil
         draftStatusHideWorkItem?.cancel()

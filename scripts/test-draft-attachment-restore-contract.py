@@ -66,7 +66,7 @@ class DraftAttachmentRestore(unittest.TestCase):
         ordered(body("ComposerMedia", "func addAttachmentFile("), "let clearTicket = editDocumentClearTicket",
                 "saveDraftFile(", "clearTicket: clearTicket", "guard editDocumentClearIsCurrent",
                 "attachmentItems.append(item)", "scheduleDraftSave()")
-        ordered(body("ComposerDraft", "func scheduleDraftSave()"), "if isEditMode", "Timer.scheduledTimer",
+        ordered(body("ComposerDraft", "func scheduleDraftSave()"), "timer.arm(now: now)", "if isEditMode",
                 "self.saveEditCheckpointNow()")
         ordered(source("ComposerPublish"), "attachments: attachmentItems", "attachmentOriginals: originalAttachments",
                 "let checkpoint = buildEditCheckpoint", "let ticket = editDocumentClearTicket",
