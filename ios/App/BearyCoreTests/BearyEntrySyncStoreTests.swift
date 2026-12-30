@@ -1830,7 +1830,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         func remove() -> Bool { Store.deleteConflictSnapshot(accountId: localBucketId, snapshot: row) }
         XCTAssertTrue(remove())
         var other = row
-        other.title = "different"
+        other.title = UUID().uuidString
         let valid = try XCTUnwrap(BearyStoreSchema.encodeArray([row, other], encoder: BearyJSON.encoder))
         let invalid = [
             Data("{".utf8),
