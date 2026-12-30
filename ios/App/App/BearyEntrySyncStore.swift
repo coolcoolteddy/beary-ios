@@ -924,6 +924,24 @@ enum BearySyncStateStore {
 /// 文件 <YYYY-MM-DD>.json（Entry 数组）。入参 accountId 只作调用方身份，
 /// 不再决定落盘位置；存量账号桶由 migrateLegacyBucketsToSingleBucket 并入。
 enum BearyEntrySyncStore {
+    struct PaperPinReceipt: Equatable {
+        let owner: BearyBookmarkProjection.Owner
+        let id: String
+        let pinned: Bool
+        let version: UUID
+
+        func matchesVisibleCell(id boundID: String?, pinned state: Bool?, visible: Bool, motion: Bool) -> Bool {
+            visible && motion && boundID == id && state == pinned
+        }
+
+        func accepts(owner current: BearyBookmarkProjection.Owner, version latest: UUID?,
+                     entry: Entry, authorized: Bool) -> Bool {
+            authorized && owner == current && version == latest && entry.id == id &&
+                entry.isPinned == pinned && !entry.isFaceLocked && !entry.isArchived &&
+                !entry.isDeviceOnly && entry.isContentExposable
+        }
+    }
+
     static let directoryPrefix = "beary_entry_sync"
 
     /// 游客/本地桶账号号，与 SessionManager.localAccountId 同值（本文件

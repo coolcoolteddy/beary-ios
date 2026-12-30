@@ -150,7 +150,7 @@ class BearyTimelineViewController: UIViewController {
     /// 期间模型被分页／刷新改过则重算，不拿旧快照盖新模型。
     var paperPinsCurrent: (() -> Bool)?
     var paperPinScan: BlockOperation?
-    var onPaperPinCommitted: (() -> Void)?
+    var onPaperPinCommitted: ((BearyEntrySyncStore.PaperPinReceipt) -> Void)?
     var paperPinEpoch = 0
     var timelineEntriesVersion = 0
     var timelineEntries: [Entry] = [] {

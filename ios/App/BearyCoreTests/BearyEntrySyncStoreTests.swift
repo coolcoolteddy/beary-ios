@@ -4631,6 +4631,31 @@ extension BearyArchiveRowInstallTests {
 #endif
 
 final class BearyPaperPinProjectionTests: XCTestCase {
+    func testCommittedPinRequiresCurrentOwnerIntentRowAndAuthority() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = #"{"id":"old","created_at":1704067200000,"pinned":1}"#
+        var row = try decoder.decode(Entry.self, from: Data(json.utf8))
+        let owner = BearyBookmarkProjection.Owner(accountId: 7, sessionGeneration: 2, authEpoch: 3)
+        let next = BearyBookmarkProjection.Owner(accountId: 7, sessionGeneration: 3, authEpoch: 4)
+        let pin = BearyEntrySyncStore.PaperPinReceipt(owner: owner, id: "old", pinned: true, version: UUID())
+        let undo = BearyEntrySyncStore.PaperPinReceipt(owner: owner, id: "old", pinned: false, version: UUID())
+        XCTAssertTrue(pin.accepts(owner: owner, version: pin.version, entry: row, authorized: true))
+        XCTAssertFalse(pin.accepts(owner: owner, version: pin.version, entry: row, authorized: false))
+        XCTAssertFalse(pin.accepts(owner: next, version: pin.version, entry: row, authorized: true))
+        XCTAssertFalse(pin.accepts(owner: owner, version: nil, entry: row, authorized: true))
+        XCTAssertFalse(pin.accepts(owner: owner, version: undo.version, entry: row, authorized: true))
+        XCTAssertTrue(pin.matchesVisibleCell(id: "old", pinned: true, visible: true, motion: true))
+        XCTAssertFalse(pin.matchesVisibleCell(id: "recycled", pinned: true, visible: true, motion: true))
+        XCTAssertFalse(pin.matchesVisibleCell(id: "old", pinned: true, visible: false, motion: true))
+        XCTAssertFalse(pin.matchesVisibleCell(id: "old", pinned: true, visible: true, motion: false))
+        row.pinned = 0
+        XCTAssertFalse(pin.accepts(owner: owner, version: pin.version, entry: row, authorized: true))
+        XCTAssertTrue(undo.accepts(owner: owner, version: undo.version, entry: row, authorized: true))
+        row.faceLocked = 1
+        XCTAssertFalse(undo.accepts(owner: owner, version: undo.version, entry: row, authorized: true))
+    }
+
     func testUnloadedPinAndStrictIdentity() {
         let json = #"[{"id":"old","created_at":1704067200000,"tz_name":"UTC","pinned":1,"face_locked":1}]"#
         var ids = Set<String>()

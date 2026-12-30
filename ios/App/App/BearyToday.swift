@@ -84,7 +84,10 @@ final class BearyToday: UITableViewController {
 
     private lazy var arrival = PaperArrival(tableView)
     var sharedDate: TimelineInkNumber { paper.date }
-    @objc private func stopArrival() { arrival.stop() }
+    @objc private func stopArrival() {
+        arrival.stop()
+        for case let cell as BearyTimelineCell in tableView.visibleCells { cell.stopPaperPin() }
+    }
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         arrival.begin(cell)
     }
@@ -139,7 +142,15 @@ final class BearyToday: UITableViewController {
         if name == UIApplication.willResignActiveNotification { foreground = false }
         if name == UIApplication.didBecomeActiveNotification { foreground = true }
         if name == UIApplication.didBecomeActiveNotification, valid?() == true { return }
-        withdraw()
+        let ordinary = (name == .bearyLocalEntriesDidChange || name == .bearyPeoplePrivacySourcesDidChange)
+            && foreground && lastOwner == BearyBookmarkStore.currentOwner()
+            && !BearyAppLockManager.shared.isLocked
+            && lastDay == BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar)
+        if ordinary && valid?() == true {
+            readEpoch += 1
+        } else {
+            withdraw(keepingShell: ordinary && (name == .bearyLocalEntriesDidChange || pinScope?() == true))
+        }
         guard foreground, !pending else { return }
         pending = true
         DispatchQueue.main.async { [weak self] in
@@ -150,7 +161,48 @@ final class BearyToday: UITableViewController {
 
     private weak var paperMenu: UIViewController?
 
-    private func withdraw() {
+    private var pinIntent: BearyEntrySyncStore.PaperPinReceipt?
+    private var pinReady: BearyEntrySyncStore.PaperPinReceipt?
+    private var pinScope: (() -> Bool)?
+    private var shells: [CGFloat] = []
+    private var readEpoch = 0
+
+    private func clearPin() {
+        pinIntent = nil
+        pinReady = nil
+        pinScope = nil
+    }
+
+    func acceptPin(_ receipt: BearyEntrySyncStore.PaperPinReceipt) {
+        guard selected, foreground, pinIntent == receipt, pinScope?() == true else { return }
+        pinReady = receipt
+        refreshAfterWriting()
+    }
+
+    private func settlePin(complete: Bool) {
+        guard let receipt = pinReady else { return }
+        defer { clearPin() }
+        tableView.layoutIfNeeded()
+        guard complete, selected, foreground, pinScope?() == true,
+              let index = rows.firstIndex(where: { $0.id == receipt.id }),
+              receipt.accepts(owner: BearyBookmarkStore.currentOwner(), version: pinIntent?.version,
+                              entry: rows[index], authorized: valid?() == true) else { return }
+        let path = IndexPath(row: index, section: 0)
+        guard let cell = tableView.cellForRow(at: path) as? BearyTimelineCell,
+              tableView.indexPathsForVisibleRows?.contains(path) == true,
+              tableView.indexPath(for: cell) == path else { return }
+        cell.playCommittedPin(receipt)
+    }
+
+    private func withdraw(keepingShell: Bool = false) {
+        readEpoch += 1
+        if !keepingShell {
+            clearPin()
+            shells.removeAll()
+        } else if !rows.isEmpty {
+            // Only geometry survives an expired row proof. Never snapshot pixels.
+            shells = rows.indices.map { tableView.rectForRow(at: IndexPath(row: $0, section: 0)).height }
+        }
         if let paperMenu, presentedViewController === paperMenu { paperMenu.dismiss(animated: false) }
         paperMenu = nil
         stopArrival()
@@ -168,7 +220,7 @@ final class BearyToday: UITableViewController {
         rows.removeAll()
         tableView.visibleCells.forEach { $0.isHidden = true; $0.accessibilityElementsHidden = true }
         tableView.reloadData()
-        paper.showEntries(nil)
+        if !keepingShell { paper.showEntries(nil) }
     }
 
     private func refresh() {
@@ -185,13 +237,17 @@ final class BearyToday: UITableViewController {
         lockMenu = lockMenu.bound(to: owner)
         lastOwner = owner
         lastDay = day
-        paper.showEntries(nil)
+        if rows.isEmpty && shells.isEmpty { paper.showEntries(nil) }
         paper.update(now)
         fit()
         guard let day, let ticket = BearyLocalClearDurableState.captureLocalMutation(),
-              let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
-        generation += 1
-        let run = generation
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else {
+            if !shells.isEmpty && pinReady != nil { withdraw() }
+            return
+        }
+        readEpoch += 1
+        let epoch = readEpoch
+        let run = generation + 1
         let account = BearyBookmarkStore.accountId
         let current: () -> Bool = { [weak self] in
             guard let self else { return false }
@@ -201,7 +257,13 @@ final class BearyToday: UITableViewController {
                 BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar) == day
         }
         queue.async { [weak self] in
-            guard let source = BearyTagStats.strictProjection(accountId: account, proof: proof) else { return }
+            guard let source = BearyTagStats.strictProjection(accountId: account, proof: proof) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.readEpoch == epoch, proof.current() else { return }
+                    self.withdraw()
+                }
+                return
+            }
             let entries = source.entries.filter { entry in
                 guard entry.isContentExposable, !entry.isDeviceOnly, entry.id?.isEmpty == false, let stamp = entry.createdAt else { return false }
                 return BearyBeijingDay.dayKey(ofMs: stamp, tzName: entry.tzName) == day
@@ -210,7 +272,17 @@ final class BearyToday: UITableViewController {
                 return (lhs.createdAt ?? 0) < (rhs.createdAt ?? 0)
             }
             DispatchQueue.main.async {
-                guard let self, current() else { return }
+                guard let self, self.readEpoch == epoch else { return }
+                self.generation = run
+                guard current(), !BearyAppLockManager.shared.isLocked else { self.withdraw(); return }
+                if !self.rows.isEmpty {
+                    self.offset = self.tableView.contentOffset.y
+                    if let path = self.tableView.indexPathsForVisibleRows?.sorted().first,
+                       self.rows.indices.contains(path.row), let id = self.rows[path.row].id {
+                        self.anchor = (id, self.tableView.rectForRow(at: path).minY - self.tableView.contentOffset.y)
+                    }
+                }
+                self.shells.removeAll()
                 self.valid = current
                 self.rows = entries
                 self.paper.showEntries(entries.isEmpty ? (source.complete ? false : nil) : true)
@@ -227,13 +299,26 @@ final class BearyToday: UITableViewController {
                     self.tableView.contentOffset.y = max(-self.tableView.adjustedContentInset.top, min(bottom, target))
                     self.offset = nil
                 }
+                self.settlePin(complete: source.complete)
             }
         }
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { shells.isEmpty ? rows.count : shells.count }
+
+    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        shells.indices.contains(indexPath.row) ? shells[indexPath.row] : UITableView.automaticDimension
+    }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if shells.indices.contains(indexPath.row) {
+            let shell = UITableViewCell()
+            shell.backgroundColor = .clear
+            shell.isUserInteractionEnabled = false
+            shell.accessibilityElementsHidden = true
+            BearyPaperFace.install(in: shell.contentView, id: nil)
+            return shell
+        }
         guard let valid, valid(), rows.indices.contains(indexPath.row),
               let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier,
                                                       for: indexPath) as? BearyTimelineCell else { return UITableViewCell() }
@@ -286,7 +371,20 @@ final class BearyToday: UITableViewController {
             self.refreshAfterWriting()
         })
         var groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
-            onPinToggle: { [weak diary] in if current() { diary?.handlePinToggle(entry: entry) } },
+            onPinToggle: { [weak self, weak diary] in
+                guard let self, let diary, !diary.pinBusy, current(), let id = entry.id, let owner = self.lastOwner,
+                      let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+                let day = self.lastDay
+                let receipt = BearyEntrySyncStore.PaperPinReceipt(owner: owner, id: id,
+                    pinned: !entry.isPinned, version: UUID())
+                self.pinIntent = receipt
+                self.pinReady = nil
+                self.pinScope = { [weak self] in
+                    self?.lastDay == day && BearyBookmarkStore.currentOwner() == owner &&
+                        BearyLocalClearDurableState.acceptsLocalMutation(ticket) && !BearyAppLockManager.shared.isLocked
+                }
+                diary.handlePinToggle(entry: entry, receipt: receipt)
+            },
             onEdit: { [weak diary] in if current() { diary?.onEditEntry?(entry) } },
             showSnapshot: true,
             onSnapshot: { [weak self, weak diary] in

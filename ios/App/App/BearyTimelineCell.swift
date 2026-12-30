@@ -1805,13 +1805,23 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，
     /// 进时间线/滚动不播；绕偏角 -8°→+2°→偏角，0.3s 停；减动效静态。
-    func playPinTwist(entryId: String) {
-        guard currentEntry?.id == entryId, currentEntry?.isPinned == true,
+    func playCommittedPin(_ receipt: BearyEntrySyncStore.PaperPinReceipt) {
+        guard receipt.matchesVisibleCell(id: currentEntry?.id, pinned: currentEntry?.isPinned,
+            visible: window != nil && !isHidden && !isLockFoamActive, motion: BearyMotion.animated(true)) else { return }
+        playPinTwist(entryId: receipt.id, pinned: receipt.pinned)
+    }
+
+    func stopPaperPin() { paperMarks?.stopMotion() }
+
+    func playPinTwist(entryId: String, pinned: Bool = true) {
+        guard currentEntry?.id == entryId, currentEntry?.isPinned == pinned,
+              !isHidden, !isLockFoamActive,
               BearyMotion.animated(true), window != nil else { return }
         if let paperMarks {
-            if !isLockFoamActive { paperMarks.land() }
+            paperMarks.land(pinned: pinned)
             return
         }
+        guard pinned else { return }
         let tilt = pinTiltDegrees * .pi / 180
         let anim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         anim.values = [tilt, tilt - 8 * .pi / 180, tilt + 2 * .pi / 180, tilt]
@@ -2568,6 +2578,7 @@ final class PaperMarks {
         edges[1].constant = edges[0].constant
         edges[2].constant = today ? -13 : -33
         bookmark.bind(entryId: id, projection: projection)
+        boundPinned = entry.isPinned
         pin.isHidden = !entry.isPinned
         shadow.isHidden = pin.isHidden
         pin.isAccessibilityElement = entry.isPinned
@@ -2579,7 +2590,20 @@ final class PaperMarks {
         bookmark.refresh(projection)
     }
 
+    private var boundPinned = false
+    private var motionID = 0
+
+    func stopMotion() {
+        motionID += 1
+        for image in [pin, shadow] {
+            image.layer.removeAnimation(forKey: "paperLand")
+            image.isHidden = !boundPinned
+        }
+    }
+
     func reset() {
+        motionID += 1
+        boundPinned = false
         owner = nil
         bookmark.clearBinding()
         for image in [pin, shadow] {
@@ -2590,17 +2614,35 @@ final class PaperMarks {
         pin.accessibilityLabel = nil
     }
 
-    func land() {
-        guard !pin.isHidden else { return }
+    func land(pinned: Bool) {
+        guard owner == BearyBookmarkStore.currentOwner(), boundPinned == pinned else { return }
+        stopMotion()
+        let token = motionID
+        CATransaction.begin()
+        if !pinned {
+            CATransaction.setCompletionBlock { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.motionID == token else { return }
+                    self.stopMotion()
+                }
+            }
+        }
         for image in [pin, shadow] {
             let move = CABasicAnimation(keyPath: "transform")
             let offset = image === pin ? CGPoint(x: 5, y: -8) : CGPoint(x: 4, y: 1)
-            move.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(offset.x, offset.y, 0))
-            move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+            image.isHidden = false
+            let lifted = CATransform3DMakeTranslation(offset.x, offset.y, 0)
+            move.fromValue = NSValue(caTransform3D: pinned ? lifted : CATransform3DIdentity)
+            move.toValue = NSValue(caTransform3D: pinned ? CATransform3DIdentity : lifted)
+            if !pinned {
+                move.fillMode = .forwards
+                move.isRemovedOnCompletion = false
+            }
             move.duration = 0.2
             move.timingFunction = CAMediaTimingFunction(name: .easeOut)
             image.layer.add(move, forKey: "paperLand")
         }
+        CATransaction.commit()
     }
 }
 

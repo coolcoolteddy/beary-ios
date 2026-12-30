@@ -998,7 +998,7 @@ extension BearyChromeViewController {
         // 游客备份卡直达同步页（不用登录 Beary 账号即可开 iCloud）。
         vc.onOpenSyncSettings = { [weak self] in self?.presentSyncSettings() }
         addPageVC(vc, page: .timeline)
-        vc.onPaperPinCommitted = { [weak self] in self?.todayVC?.refreshAfterWriting() }
+        vc.onPaperPinCommitted = { [weak self] receipt in self?.todayVC?.acceptPin(receipt) }
         searchPull = BearySearchPull(host: self, table: vc.tableView)
         timelineVC = vc
         vc.applyHeaderTopInset(visible: true)

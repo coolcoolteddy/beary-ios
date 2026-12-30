@@ -60,6 +60,17 @@ for guard in ("bindingGeneration == binding", "cellForRow(at: indexPath) === cel
     assert guard in t,guard
 for page in ("SearchViewControllerRows","ArchivedViewController","FavoritesViewController","ComposerQuote","DiaryCardCell","QuoteCardView"):
     assert "BearyPaperFace." in source("Beary"+page),page
-assert "self.onPaperPinCommitted?()" in source("BearyTimelinePin")
+for key in ["self.onPaperPinCommitted?(receipt)", "authorized: saved && proof?.current() == true",
+            "receipt: local || offline ? receipt : nil", "receipt.owner.accountId == pinAccount"]:
+    assert key in source("BearyTimelinePin"), key
+assert "todayVC?.acceptPin(receipt)" in source("BearyChromePages")
+for key in ["pinIntent == receipt", "pinScope?() == true", "self.readEpoch == epoch",
+            "defer { clearPin() }", "self.settlePin(complete: source.complete)",
+            "tableView.indexPath(for: cell) == path", "version: pinIntent?.version",
+            "cell.playCommittedPin(receipt)", "shell.accessibilityElementsHidden = true"]:
+    assert key in source("BearyToday"), key
+for key in ["receipt.matchesVisibleCell", "playPinTwist(entryId: receipt.id, pinned: receipt.pinned)", "currentEntry?.isPinned == pinned", "BearyMotion.animated(true), window != nil",
+            "self.motionID == token", "paperMarks.land(pinned: pinned)", "boundPinned == pinned"]:
+    assert key in source("BearyTimelineCell"), key
 assert "vc.onPaperPinCommitted =" in source("BearyChromePages")
 print("Today paper action bindings, reuse guards and secondary surfaces present")
