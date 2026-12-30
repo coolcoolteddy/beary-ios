@@ -38,13 +38,30 @@ class SharedExclusionSet(unittest.TestCase):
         body = section(BOOKMARK, 'static func syncExcludedEntryIds',
                        'func runAttachmentLeg')
         # 活篇＋回收站＋purge 集三源都在，任一读不出回 nil。
-        self.assertIn('BearyTombstoneStore.ids(.purge', body)
-        self.assertIn('loadReadableEntries', body)
-        self.assertIn('BearyTrashSyncStore', body)
-        self.assertIn('loadAll(accountId: accountId) else { return nil }', body)
-        self.assertIn('hasUnreadableLocalArchive', body)
-        self.assertIn('where !entry.isSyncable', body)
-        self.assertIn('where !item.isSyncable', body)
+        store = section(read('BearyEntrySyncStore.swift'), 'static func strictSyncOwners', 'private static func strictReceiptEntries')
+        for token in ('loadStrictLocalCompletionMarker', 'allowMissing: false', 'rows.count == marker.entryCount',
+                      'Set(rows.compactMap { $0.id }).count == rows.count'):
+            self.assertIn(token, store)
+        for evidence in ('strictBackupVoiceTombstones', '$0.value == .purge',
+                         'strictSyncOwners',
+                         'completeExportItems',
+                         '!entry.isSyncable', '!item.isSyncable', 'owners.subtracting(deny)',
+                         'case nil: return false', 'RowSnapshot.capture()', 'proof.current'):
+            self.assertIn(evidence, body)
+        self.assertNotIn('loadReadableEntries', body)
+
+    def test_retry_and_media_boundaries(self):
+        ck = read('BearyCloudKitSync.swift')
+        batch = section(ck, 'private func admitsQueuedSave', 'enum BearyCloudBatchBoundary')
+        for kind in ('bookmark', 'comment', 'assignment', 'attachment'):
+            self.assertIn('permits(.' + kind, batch)
+        self.assertIn('default: return false', batch)
+        self.assertGreaterEqual(batch.count('admission?.current == true'), 2)
+        self.assertIn('peer.isCurrentLANPeer(), proof.current else { return nil }', read('BearyLANSyncIncoming.swift'))
+        self.assertIn('liveCommentImageHashes.contains(hash)', read('BearyLANSyncIncoming.swift'))
+        self.assertIn('permits(.assignment, entryId)', BOOK)
+        self.assertIn('permits(.bookmark, $0.entryId)', TRANSPORT)
+        self.assertIn('permits(.comment, $0.entryId)', PROFILE)
 
     def test_old_attachment_only_name_gone(self):
         for text in (BOOKMARK, PROFILE, TRANSPORT, BOOK):
@@ -53,7 +70,7 @@ class SharedExclusionSet(unittest.TestCase):
     def test_comment_leg_uses_shared_set_fail_closed(self):
         body = section(PROFILE, 'static func syncSet(accountId: Int)',
                        'static func filteringComments')
-        self.assertIn('BearyEntrySync.syncExcludedEntryIds(accountId: accountId)', body)
+        self.assertIn('BearyEntrySync.diaryAdmission(accountId: accountId)', body)
         self.assertIn('result.comments = []', body)
         self.assertNotIn('deviceOnlyIds', body)
         self.assertNotIn('loadEntries(accountId: accountId, byIds:', body)
@@ -61,18 +78,18 @@ class SharedExclusionSet(unittest.TestCase):
     def test_bookmark_leg_uses_shared_set_fail_closed(self):
         body = section(TRANSPORT, 'static func syncRecordsIfReadable',
                        'private enum MergeCommit')
-        self.assertIn('BearyEntrySync.syncExcludedEntryIds(accountId: accountId) else { return nil }', body)
+        self.assertIn('BearyEntrySync.diaryAdmission(accountId: accountId) else { return nil }', body)
         self.assertNotIn('deviceOnlyIds', body)
         self.assertNotIn('loadEntries(accountId: accountId, byIds:', body)
 
     def test_book_snapshot_and_push_use_shared_set_fail_closed(self):
         snapshot = section(BOOK, 'func localSnapshot(accountId: Int)',
                            'func serveExchange')
-        self.assertIn('BearyEntrySync.syncExcludedEntryIds(', snapshot)
+        self.assertIn('BearyEntrySync.diaryAdmission(', snapshot)
         self.assertIn('else { return nil }', snapshot)
         push = section(BOOK, 'private func pushAssignments',
                        'private func pushAssignmentList')
-        self.assertIn('BearyEntrySync.syncExcludedEntryIds(', push)
+        self.assertIn('BearyEntrySync.diaryAdmission(', push)
         self.assertIn('completion(false)', push)
         self.assertNotIn('deviceOnlyIds', BOOK)
         self.assertNotIn('localEntries(accountId: accountId)', snapshot)
@@ -94,7 +111,10 @@ class MCPPersistentKeysCleared(unittest.TestCase):
 
     def test_key_builders_use_registry_prefixes(self):
         self.assertIn('BearyMCPPersistentKeys.inboxDeadLettersPrefix', MCP)
-        self.assertIn('BearyMCPPersistentKeys.inboxLandFailuresPrefix', MCP)
+        # #4678 retired the writer. Keep old values in both cleanup paths.
+        self.assertIn('inboxDeadLettersPrefix, inboxLandFailuresPrefix', MCP)
+        self.assertIn('BearyMCPCommandSync.submitIfDeletionCurrent', MCP)
+        self.assertNotIn('func landFailureKey(', MCP)
         self.assertIn('BearyMCPPersistentKeys.executedPrefix', MCP)
 
     def test_account_deletion_clears_all_registered(self):

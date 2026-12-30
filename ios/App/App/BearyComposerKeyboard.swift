@@ -194,9 +194,11 @@ extension BearyComposerViewController {
 
     func applyKeyboard(_ notification: Notification, showing: Bool) {
         var height: CGFloat = 0
+        if !showing { weatherKeyboardScreenFrame = nil }
         if showing {
             if let userInfo = notification.userInfo {
                 if let frameValue = userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
+                    weatherKeyboardScreenFrame = frameValue.cgRectValue
                     let frame = view.convert(frameValue.cgRectValue, from: nil)
                     // iPad 浮动键盘：键盘框底未贴到视图底边时，底部并未被遮挡，
                     // 旧口径 view 底减键盘顶会把键盘下方的空隙也算成遮挡，工具栏

@@ -6157,6 +6157,32 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         }
     }
 
+    // Called outside stateLock. Re-evaluate queued saves on automatic retries too.
+    // A new record type needs an explicit ownership classification.
+    private func admitsQueuedSave(_ record: CKRecord, proof: BearyEntrySync.DiaryAdmission?) -> Bool {
+        typealias Kind = BearyCloudKitRecord.RecordType
+        switch record.recordType {
+        case Kind.bookmark:
+            guard let row = BearyCloudKitRecord.bookmark(from: record) else { return false }
+            return proof?.permits(.bookmark, row.entryId) == true
+        case Kind.assignment:
+            guard let row = BearyCloudKitRecord.assignmentRecord(from: record) else { return false }
+            return proof?.permits(.assignment, row.entryId) == true
+        case Kind.attachment:
+            guard let row = BearyCloudKitRecord.attachment(from: record) else { return false }
+            return proof?.permits(.attachment, row.entryId) == true
+        case Kind.profileAssets:
+            guard let set = BearyCloudKitRecord.profileAssets(from: record) else { return false }
+            return set.comments.allSatisfy { proof?.permits(.comment, $0.entryId) == true }
+        case Kind.trash:
+            guard let row = BearyCloudKitRecord.trashItem(from: record) else { return false }
+            return row.isSyncable && proof?.permitsTrash(row.id) == true
+        case Kind.entry, Kind.draft, Kind.book, Kind.setting, Kind.purge, Kind.template:
+            return true // existing diary, draft and causal deletion owners below
+        default: return false
+        }
+    }
+
     func nextRecordZoneChangeBatch(
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
@@ -6192,8 +6218,13 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
         var privateProofs: [String: Bool] = [:]
         var blocked: [CKSyncEngine.PendingRecordZoneChange] = []
+        let admission = BearyEntrySync.diaryAdmission(accountId: accountId)
         let inScope = pending.filter { change in
             guard context.options.scope.contains(change) else { return false }
+            if case .saveRecord(let id) = change {
+                guard let record = stateLock.withLock({ pendingSaves[id] }) else { return false }
+                return admitsQueuedSave(record, proof: admission)
+            }
             guard case .deleteRecord(let recordID) = change else { return true }
             guard maySubmitExistingDelete(recordID, purged: purged, privateProofs: &privateProofs) else {
                 blocked.append(change)
@@ -6219,6 +6250,11 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }) else { return nil }
         }
         guard !inScope.isEmpty else { return nil }
+        let dependentSaves = inScope.contains { change in
+            guard case .saveRecord(let id) = change,
+                  let record = stateLock.withLock({ pendingSaves[id] }) else { return false }
+            return !admitsQueuedSave(record, proof: nil)
+        }
         let deletionIDs = Set(inScope.compactMap { change -> CKRecord.ID? in
             guard case .deleteRecord(let recordID) = change else { return nil }
             return recordID
@@ -6259,11 +6295,14 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                             return self.pendingSaves[recordID]
                         }
                     }
-                    return self.stateLock.withLock { self.pendingSaves[recordID] }
+                    guard let record = self.stateLock.withLock({ self.pendingSaves[recordID] }),
+                          self.admitsQueuedSave(record, proof: admission) else { return nil }
+                    return record
                 }
             },
             validateAfterBuild: {
-                (!hasDiary || (owner.current(self) && source?.current() == true))
+                (!dependentSaves || (owner.current(self) && admission?.current == true))
+                    && (!hasDiary || (owner.current(self) && source?.current() == true))
                     && self.revalidateBatchDeletionProof(deletionIDs, batch: batch, syncEngine: syncEngine)
                     && self.revalidateDraftRepairBatch(draftSaveIDs, syncEngine: syncEngine,
                                                        cycle: cycle, batch: batch)
@@ -6271,6 +6310,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // The helper itself can suspend after validation. Recheck the
         // original engine, owner, source and pending intent at handoff.
         guard let result, !Task.isCancelled,
+              !dependentSaves || (owner.current(self) && admission?.current == true),
               !hasDiary || acceptsDiaryHandoff(batch, syncEngine: syncEngine, cycle: cycle,
                                                 owner: owner, source: source,
                                                 saves: diarySaves, deletes: diaryDeletes) else {

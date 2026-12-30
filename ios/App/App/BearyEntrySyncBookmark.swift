@@ -95,53 +95,62 @@ extension BearyEntrySync {
     /// （标记会变）。任一桶读不出回 nil：隐私过滤失败关闭，
     /// 调用方整腿/整请求放弃（评论腿只停评论、头像照走），
     /// 绝不以空排除集放行外发或入站。
-    /// 排除集缓存（第 2 组增量化）：一轮同步现算 4–5 次、每次
-    /// 全库解码。缓存键＝归档修订号＋purge 集：改只留本机/移入
-    /// 回收站/恢复都写日文件推进修订号，彻底删除推进 purge 集，
-    /// 任一变化即失效重算，飞行期改标记仍被下一算点挡住。
-    private static let excludedCacheLock = NSLock()
-    private static var excludedCache: (accountId: Int, revision: Int,
-                                       purgeIds: Set<String>,
-                                       excluded: Set<String>)?
-
+    /// Remote arrival can precede its diary. A negative set is only
+    /// suitable for inbound filtering and existing replica cleanup.
     static func syncExcludedEntryIds(accountId: Int) -> Set<String>? {
+        diaryAdmission(accountId: accountId)?.excluded
+    }
+
+    struct DiaryAdmission {
+        enum Dependency { case bookmark, comment, assignment, attachment }
+        private let trashOwners: Set<String>
+        func permitsTrash(_ id: String) -> Bool { trashOwners.contains(id) && current }
+        private let allowed: Set<String>
+        let excluded: Set<String>
+        private let source: BearyEntrySyncStore.RowSnapshot
+        var current: Bool { source.current() }
+
+        func permits(_ dependency: Dependency?, _ id: String) -> Bool {
+            switch dependency {
+            case .bookmark?, .comment?, .assignment?, .attachment?:
+                return allowed.contains(id) && current
+            case nil: return false
+            }
+        }
+
+        fileprivate init(source: BearyEntrySyncStore.RowSnapshot,
+                         entries: [Entry], trash: [TrashItem], purged: Set<String>) {
+            self.source = source
+            var deny = purged
+            var owners = Set<String>()
+            for entry in entries {
+                guard let id = entry.id, !id.isEmpty else { continue }
+                if !entry.isSyncable || entry.isSample { deny.insert(id) }
+                else { owners.insert(id) }
+            }
+            for item in trash {
+                if !item.isSyncable || item.entrySnapshot?.isDeviceOnly == true || item.isSample { deny.insert(item.id) }
+                else if !item.id.isEmpty { owners.insert(item.id) }
+            }
+            trashOwners = Set(trash.map { $0.id }).subtracting(deny)
+            excluded = deny
+            allowed = owners.subtracting(deny)
+        }
+    }
+
+    static func diaryAdmission(accountId: Int) -> DiaryAdmission? {
         let interval = BearyPerf.begin(BearyPerf.Name.syncAttachmentExcluded)
         defer { BearyPerf.end(interval) }
-        // 日文件损坏/缺篇时可读子集会漏掉只留本机篇、附件
-        // fail-open 外发（2026-12-20 严重1）：存档不完整
-        // 直接回 nil 整腿停外发，不拿子集算排除集（缓存命中
-        // 前也先过此门，存档转损坏时不拿旧缓存放行）。
-        guard !BearyEntrySyncStore.hasUnreadableLocalArchive(
-                accountId: accountId) else { return nil }
-        let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
-        let purgeIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
-        excludedCacheLock.lock()
-        if let cache = excludedCache, cache.accountId == accountId,
-           cache.revision == revision, cache.purgeIds == purgeIds {
-            let cached = cache.excluded
-            excludedCacheLock.unlock()
-            return cached
-        }
-        excludedCacheLock.unlock()
-        guard let entries = BearyEntrySyncStore
-                .loadReadableEntries(accountId: accountId),
-              BearyEntrySyncStore.loadCompletion(accountId: accountId)
-                .map({ entries.count >= $0.entryCount }) ?? false,
-              let trash = BearyTrashSyncStore
-                .loadAll(accountId: accountId) else { return nil }
-        var excluded = purgeIds
-        for entry in entries
-        where !entry.isSyncable {
-            if let id = entry.id { excluded.insert(id) }
-        }
-        for item in trash
-        where !item.isSyncable {
-            excluded.insert(item.id)
-        }
-        excludedCacheLock.lock()
-        excludedCache = (accountId, revision, purgeIds, excluded)
-        excludedCacheLock.unlock()
-        return excluded
+        guard let source = BearyEntrySyncStore.RowSnapshot.capture() else { return nil }
+        guard let entries = BearyEntrySyncStore.strictSyncOwners(accountId: accountId),
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+              trash.allSatisfy({ !$0.id.isEmpty && ($0.entrySnapshot == nil || $0.entrySnapshot?.id == $0.id) }),
+              Set(trash.map { $0.id }).count == trash.count,
+              let table = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId)
+        else { return nil }
+        let proof = DiaryAdmission(source: source, entries: entries, trash: trash,
+                                   purged: Set(table.filter { $0.value == .purge }.keys))
+        return proof.current ? proof : nil
     }
 
     /// 附件腿：本地全集（活项＋墓碑）交 transport 交换，
@@ -155,7 +164,7 @@ extension BearyEntrySync {
                                  runId: identity.generation, succeeded: nil)
             return
         }
-        guard let excluded = Self.syncExcludedEntryIds(
+        guard let proof = Self.diaryAdmission(
             accountId: accountId) else {
             // 排除集算不出：失败关闭，本轮不外发，下次
             // kick 重试（不记失败，同没跑口径）。
@@ -165,7 +174,7 @@ extension BearyEntrySync {
             return
         }
         let local = BearyDiaryAttachmentStore.syncRecords(
-            accountId: accountId, excludedEntryIds: excluded)
+            accountId: accountId, excludedEntryIds: proof.excluded).filter { proof.permits(.attachment, $0.entryId) }
         let purgeGenerationAtKick = self.purgeGeneration(forAccountId: accountId)
         transport.syncAttachments(local) { [weak self] result in
             guard let self = self else { return }

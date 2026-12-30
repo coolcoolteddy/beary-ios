@@ -414,6 +414,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             return
         }
         retireRealtimeEditor()
+        stopWeatherIntro()
         closeAfterKeyboardScheduled = true
         view.endEditing(true)
         let delay = min(max(lastKeyboardAnimationDuration, 0.1), 0.5)
@@ -437,6 +438,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         willSet {
             if newValue?.id != editingEntry?.id || newValue?.isContentVisible != editingEntry?.isContentVisible
                 || newValue?.isDeviceOnly != editingEntry?.isDeviceOnly {
+                stopWeatherIntro()
                 realtimeContextChanged()
             }
         }
@@ -637,13 +639,22 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var selectedWeather: String? {
         didSet {
             editorEditVersion += 1
-            guard selectedWeather != oldValue else { return }
+            guard !applyingPickedWeather, selectedWeather != oldValue else { return }
             // 初次显示前可以等布局，离开后迟到的回填只更新元数据。
-            weatherIntro.request(selectedWeather, offscreen: composerDidAppear && !weatherIntroVisible)
-            playWeatherIntroIfReady()
+            requestWeatherIntro()
         }
     }
     private let weatherIntro = BearyComposerWeatherIntro()
+    private let weatherLoader = BearyComposerWeatherIntro.Loader()
+    private var weatherPickerTicket: UUID?
+    // 选单退场、等键盘、解码和播放必须属于同一份文档及会话。
+    private var weatherIntroContext: (scope: MetadataScope, hadDraft: Bool)?
+    // 键盘布局只看贴底高度，天气还需避开悬浮键盘。仅保存屏幕坐标，不干预布局。
+    var weatherKeyboardScreenFrame: CGRect? {
+        didSet { checkWeatherViewport() }
+    }
+    private var applyingPickedWeather = false
+    private var weatherIntroDelay: Task<Void, Never>?
     private var weatherIntroVisible = false
     private var weatherIntroObservers: [NSObjectProtocol] = []
     /// 天气气温（摄氏度整数）：自动填后才有值；无天气类型时为空。
@@ -916,6 +927,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var publishedCurrentDraft = false {
         didSet {
             if publishedCurrentDraft {
+                stopWeatherIntro()
                 retireRealtimeEditor()
                 invalidateHandoffDonation(clearProof: true)
             }
@@ -977,7 +989,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 存量：编辑已是只留本机的篇、恢复旧草稿（BearyDraft.deviceOnly）
     /// 时仍为 true，照片/视频/原图不预上传服务端，发布只存本地。
     var composerDeviceOnly: Bool = false {
-        willSet { if newValue != composerDeviceOnly { realtimeContextChanged() } }
+        willSet {
+            if newValue != composerDeviceOnly {
+                stopWeatherIntro()
+                realtimeContextChanged()
+            }
+        }
         didSet {
             if composerDeviceOnly && !oldValue { invalidateHandoffDonation(clearProof: true) }
         }
@@ -1406,7 +1423,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// currentKeyboardHeight 是通知目标。只有本次成功完成的高度才能用于落定去重。
     var keyboardTransitionTicket: UInt64 = 0
     var keyboardPageSuspended = false
-    var keyboardAnimationInFlight = false
+    var keyboardAnimationInFlight = false {
+        didSet {
+            // 首次聚焦仍可等待键盘落定。已挂上的图层不跟随键盘移动。
+            if keyboardAnimationInFlight, weatherIntro.scene != nil { stopWeatherIntro() }
+        }
+    }
     var lastAppliedKeyboardHeight: CGFloat = -1
     var pendingFocusScrollAfterKeyboard = false
     // 2026-11-01：标题聚焦快照/守卫/代次已随标题滚动链整段删除
@@ -1465,7 +1487,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var draftPillWidthConstraint: NSLayoutConstraint?
     let toolbarSeparator = BearyDividerView.make()
     var toolbarOrder = [String]()
-    var toolbarEditor: BearyToolbarOrganizer?
+    var toolbarEditor: BearyToolbarOrganizer? {
+        didSet { if toolbarEditor != nil { stopWeatherIntro() } }
+    }
     weak var toolbarDismissTap: UITapGestureRecognizer?
     let toolbarHold = UILongPressGestureRecognizer()
     let toolbarTools = UIStackView()
@@ -1745,7 +1769,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 initialHandoffRejected = true
             }
         } else {
+            #if DEBUG && targetEnvironment(simulator)
+            // 离线输入测试只用合成空稿，跳过磁盘恢复和由其启动的自动定位。
+            if !installWeatherInputProbeIfRequested() { restoreDraft() }
+            #else
             restoreDraft()
+            #endif
         }
         updateCountLabel()
         updatePublishState()
@@ -1762,7 +1791,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 审计四轮 07：失活/入后台时冲刷未落盘的草稿——防抖只有 400ms 窗口，
         // 进程若在窗口内被终止，最后输入会丢。deinit 已统一 removeObserver。
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.willResignActiveNotification, object: nil)
+        for name in [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification,
+                     UIScene.didDisconnectNotification, UIWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(weatherWindowResigned(_:)), name: name, object: nil)
+        }
         let weatherStops = [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                            UIApplication.significantTimeChangeNotification, NSNotification.Name.NSCalendarDayChanged,
                             UIAccessibility.reduceTransparencyStatusDidChangeNotification,
                             UIAccessibility.reduceMotionStatusDidChangeNotification] + BearyPowerState.changeNotificationNames
         weatherIntroObservers = weatherStops.map { name in
@@ -1856,9 +1890,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let scene = weatherIntro.scene,
-           scene.frame != weatherIntroFrame || !weatherPaperIsEmpty || textView.window == nil {
-            stopWeatherIntro()
+        if weatherIntro.scene != nil {
+            if let scope = weatherIntroContext?.scope, weatherAllowed(in: scope) {
+                checkWeatherViewport()
+            } else {
+                stopWeatherIntro()
+            }
         }
         if weatherIntro.pending != nil { playWeatherIntroIfReady() }
         // 草稿 pill 宽度兜底（2026-10-29，同上）：每次布局后按当前标题重算一次宽度
@@ -2002,6 +2039,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // Save may assign both id and clientReq, or synchronously begin an
     // exit/switch. Only the final context may start on the next main turn.
     private func realtimeContextChanged() {
+        // 首次保存会分配 id/clientReq，纯自动天气的空篇甚至会当场清回 nil。
+        // 这不是换篇。已有草稿的身份变化则立即作废，即使之后又切回同一个 id。
+        if let context = weatherIntroContext, context.hadDraft || !acceptsMetadata(context.scope) {
+            stopWeatherIntro()
+        }
         retireRealtimeEditor()
         let presentation = realtimePresentation
         DispatchQueue.main.async { [weak self] in
@@ -2040,6 +2082,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     @objc private func refreshRealtimeEligibility() {
+        // 即使从未启动实时编辑，账号代次变化也会撤销天气。
+        if let scope = weatherIntroContext?.scope, !acceptsMetadata(scope) { stopWeatherIntro() }
         if let session = realtimeSession, !acceptsRealtime(session) { retireRealtimeEditor() }
         startRealtimeEditorIfEligible()
     }
@@ -2144,6 +2188,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     func setHandoffPaneParked(_ parked: Bool) {
         handoffVisible = !parked
         if parked {
+            stopWeatherIntro()
             invalidateKeyboardTransition()
             retireRealtimeEditor()
             invalidateHandoffDonation(clearProof: false)
@@ -2300,8 +2345,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         installSongPreviewProbeIfRequested()
         #endif
         weatherIntroVisible = true
-        playWeatherIntroIfReady()
         handoffVisible = true
+        playWeatherIntroIfReady()
         refreshHandoffDonation()
         maybePresentEditCheckpointPrompt()
         startRealtimeEditorIfEligible()
@@ -2335,8 +2380,74 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return frame
     }
 
+    @objc private func weatherWindowResigned(_ note: Notification) {
+        guard let window = viewIfLoaded?.window else { return }
+        if let scene = note.object as? UIScene, scene === window.windowScene { stopWeatherIntro() }
+        if let resigned = note.object as? UIWindow, resigned === window { stopWeatherIntro() }
+    }
+
+    // 非全屏 sheet 不一定触发 viewWillDisappear。天气选单的新票据在点选时才产生。
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool,
+                          completion: (() -> Void)? = nil) {
+        stopWeatherIntro()
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        stopWeatherIntro()
+        super.viewWillTransition(to: size, with: coordinator)
+    }
+
+    func stopWeatherForInput() {
+        weatherIntro.recordInput(in: draftDocumentIdentity.generation)
+        stopWeatherIntro()
+    }
+
     func stopWeatherIntro() {
+        guard weatherIntroContext != nil || weatherIntroDelay != nil || weatherIntro.pending != nil ||
+              weatherIntro.scene != nil || weatherPickerTicket != nil else { return }
+        weatherPickerTicket = nil
+        weatherIntroContext = nil
+        weatherIntroDelay?.cancel()
+        weatherIntroDelay = nil
         weatherIntro.cancel()
+    }
+
+    // 元数据照常立即更新，只有动效等待系统选单真正关闭。
+    func applyPickedWeather(_ key: String?, scope: MetadataScope) -> (() -> Void)? {
+        stopWeatherIntro()
+        let ticket = UUID()
+        weatherPickerTicket = ticket
+        weatherIntroContext = (scope, currentDraftId != nil || draftClientReq != nil)
+        applyingPickedWeather = true
+        selectedWeather = key
+        applyingPickedWeather = false
+        guard key != nil, weatherPaperIsEmpty, acceptsMetadata(scope) else {
+            stopWeatherIntro()
+            return nil
+        }
+        return { [weak self] in
+            guard let self, self.weatherPickerTicket == ticket else { return }
+            self.weatherPickerTicket = nil
+            guard self.selectedWeather == key, self.weatherAllowed(in: scope) else {
+                self.stopWeatherIntro()
+                return
+            }
+            self.weatherIntro.request(key, offscreen: false)
+            self.playWeatherIntroIfReady(afterPicker: true)
+        }
+    }
+
+    private func requestWeatherIntro() {
+        stopWeatherIntro()
+        guard weatherIntro.allowsAutomaticPlayback(in: draftDocumentIdentity.generation),
+              let key = selectedWeather, BearyText.isValidWeatherKey(key),
+              !composerDidAppear || weatherIntroVisible else { return }
+        let scope = currentMetadataScope()
+        guard acceptsMetadata(scope), scope.diaryDay == scope.today else { return }
+        weatherIntroContext = (scope, currentDraftId != nil || draftClientReq != nil)
+        weatherIntro.request(key, offscreen: false)
+        playWeatherIntroIfReady()
     }
 
     private var weatherPaperIsEmpty: Bool {
@@ -2344,28 +2455,201 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             textView.markedTextRange == nil && headlineField.markedTextRange == nil
     }
 
-    private func playWeatherIntroIfReady() {
-        guard let key = weatherIntro.pending, weatherIntroVisible, textView.window != nil,
-              weatherIntroFrame.width > 1, weatherIntroFrame.height > 1 else { return }
-        guard key == selectedWeather, BearyText.isValidWeatherKey(key) else {
+    private func weatherAllowed(in scope: MetadataScope) -> Bool {
+        guard weatherIntroContext?.scope == scope, weatherIntroVisible, handoffVisible, toolbarEditor == nil,
+              !keyboardPageSuspended, !closeAfterKeyboardScheduled, !publishedCurrentDraft,
+              !editDocumentRetiredByClear, !initialHandoffRejected, !isMovingFromParent, realtimeDraftBox == nil,
+              let window = textView.window, window.isKeyWindow,
+              window.windowScene?.activationState == .foregroundActive,
+              UIApplication.shared.applicationState == .active,
+              weatherPaperIsEmpty, !writingToolsSessionActive,
+              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isReduceTransparencyEnabled,
+              !BearyPowerState.isConstrained, textView.effectiveUserInterfaceLayoutDirection != .rightToLeft,
+              scope.diaryDay == scope.today, acceptsMetadata(scope) else { return false }
+        var controller: UIViewController? = self
+        while let current = controller {
+            if current.presentedViewController != nil || current.isBeingDismissed { return false }
+            controller = current.parent
+        }
+        var ancestor: UIView? = textView
+        while let node = ancestor {
+            if node.isHidden || node.alpha <= 0 { return false }
+            ancestor = node.superview
+        }
+        return true
+    }
+
+    private func playWeatherIntroIfReady(afterPicker: Bool = false) {
+        guard weatherIntroDelay == nil, let key = weatherIntro.pending, weatherIntroVisible,
+              textView.window != nil, weatherIntroFrame.width > 1, weatherIntroFrame.height > 1 else { return }
+        guard let scope = weatherIntroContext?.scope, selectedWeather == key, BearyText.isValidWeatherKey(key),
+              weatherAllowed(in: scope) else {
             stopWeatherIntro()
             return
         }
-        // 占位句可能换行。用未折行的实测宽度保守预留，避免在提示文字背后作画。
-        let hintWidth = placeholderLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
-                                                             height: CGFloat.greatestFiniteMagnitude)).width
-        weatherIntro.play(in: contentStack.layer, below: textView.layer, frame: weatherIntroFrame,
-                          hintWidth: max(hintWidth, placeholderLabel.frame.maxX),
+
+        let loader = weatherLoader
+        let delay: UInt64 = afterPicker ? 40 : 100
+        weatherIntroDelay = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: delay * 1_000_000)
+                // 只在键盘过渡期间短暂等待，不改键盘原有的布局或完成回调。
+                for _ in 0..<10 {
+                    guard self?.keyboardAnimationInFlight == true else { break }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+            } catch { return }
+            guard !Task.isCancelled else { return }
+            guard self?.weatherIntro.pending == key, self?.selectedWeather == key,
+                  self?.weatherAllowed(in: scope) == true, self?.weatherFitsViewport == true else {
+                self?.stopWeatherIntro()
+                return
+            }
+            let prepared = await loader.prepare(key)
+            guard !Task.isCancelled else { return }
+            var stagedWind: CALayer?
+            if let prepared, prepared.key == "wind" {
+                guard self?.weatherIntro.pending == key, self?.selectedWeather == key,
+                      self?.weatherAllowed(in: scope) == true, self?.weatherFitsViewport == true else {
+                    self?.stopWeatherIntro()
+                    return
+                }
+                do {
+                    #if DEBUG && targetEnvironment(simulator)
+                    stagedWind = try await BearyComposerWeatherIntro.stageWind(prepared, afterBatch: self?.weatherBatchProbe)
+                    #else
+                    stagedWind = try await BearyComposerWeatherIntro.stageWind(prepared)
+                    #endif
+                } catch { return }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.weatherIntroDelay = nil
+            guard let prepared, self.weatherIntro.pending == key, self.selectedWeather == key,
+                  self.weatherAllowed(in: scope), self.weatherFitsViewport else {
+                self.stopWeatherIntro()
+                return
+            }
+            self.beginWeatherIntro(prepared, stagedWind: stagedWind)
+            #if DEBUG && targetEnvironment(simulator)
+            if let stagedWind { self.weatherMountProbe?(stagedWind) }
+            #endif
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // 只在离线种子编辑器运行。用现有控件的测试标识报告结果，不增加无障碍元素。
+    private var weatherBatchProbe: ((CALayer, CFTimeInterval) -> Void)?
+    private var weatherMountProbe: ((CALayer) -> Void)?
+
+    private func installWeatherInputProbeIfRequested() -> Bool {
+        guard BearyScreenshotSeed.isSeedEnabled, BearyScreenshotSeed.requestedPage == .composer,
+              SessionManager.shared.currentUser?.id == BearyScreenshotSeed.seedUserId,
+              let mode = ProcessInfo.processInfo.arguments.first(where: {
+                  ["-WeatherClearTitle", "-WeatherMidBatch", "-WeatherMounted"].contains($0)
+              }), weatherPaperIsEmpty, weatherIntro.allowsAutomaticPlayback(in: draftDocumentIdentity.generation)
+        else { return false }
+        if mode == "-WeatherClearTitle" {
+            setHeadlineText("73192")
+            headlineClearHitButton.addAction(UIAction { [weak self] _ in
+                // 等同一按钮的原有清除动作完成后，模拟地点天气回填，不发起定位或请求。
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.weatherPaperIsEmpty, self.weatherIntroContext == nil,
+                          self.weatherPickerTicket == nil else { return }
+                    self.selectedWeather = self.selectedWeather == "rain" ? "snow" : "rain"
+                    guard self.selectedWeather != nil,
+                          !self.weatherIntro.allowsAutomaticPlayback(in: self.draftDocumentIdentity.generation),
+                          self.weatherIntro.pending == nil, self.weatherIntroDelay == nil,
+                          self.weatherIntro.scene == nil else { return }
+                    self.textView.accessibilityIdentifier = "weather.silent"
+                }
+            }, for: .touchUpInside)
+        }
+        if mode == "-WeatherMidBatch" {
+            weatherBatchProbe = { [weak self] paper, _ in
+                guard let self, paper.sublayers?.count == 11, paper.superlayer == nil,
+                      let work = self.weatherIntroDelay else { return }
+                self.textView.insertText("7")
+                guard work.isCancelled else { return }
+                Task { @MainActor [weak self] in
+                    await work.value
+                    guard paper.superlayer == nil, paper.sublayers?.count == 11 else { return }
+                    self?.verifyWeatherInputProbe()
+                }
+            }
+        } else {
+            weatherMountProbe = { [weak self] paper in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let scene = self.weatherIntro.scene, paper.superlayer === scene,
+                          scene.superlayer === self.contentStack.layer, paper.sublayers?.count == 43 else { return }
+                    if mode == "-WeatherClearTitle" {
+                        self.textView.accessibilityIdentifier = "weather.manual"
+                    } else {
+                        self.textView.insertText("7")
+                        guard scene.superlayer == nil else { return }
+                        self.verifyWeatherInputProbe()
+                    }
+                }
+            }
+        }
+        // 回填本身不能被当成编辑，否则清除用例会误通过。
+        if weatherIntro.allowsAutomaticPlayback(in: draftDocumentIdentity.generation) {
+            weatherChipButton.accessibilityIdentifier = "weather.pick"
+        }
+        return true
+    }
+
+    private func verifyWeatherInputProbe() {
+        guard selectedWeather == "wind", textView.text == "7", textView.selectedRange == NSRange(location: 1, length: 0),
+              weatherIntroContext == nil, weatherPickerTicket == nil,
+              weatherIntro.scene == nil, weatherIntro.pending == nil, weatherIntroDelay == nil,
+              !weatherIntro.allowsAutomaticPlayback(in: draftDocumentIdentity.generation) else { return }
+        textView.deleteBackward()
+        guard weatherPaperIsEmpty else { return }
+        selectedWeather = "snow"
+        guard weatherIntro.pending == nil, weatherIntroDelay == nil, weatherIntro.scene == nil else { return }
+        textView.accessibilityIdentifier = "weather.interrupted"
+    }
+    #endif
+
+    private var weatherFitsViewport: Bool {
+        let hint = placeholderLabel.frame
+        let frame = weatherIntroFrame
+        guard !keyboardAnimationInFlight, !hint.isEmpty,
+              let paper = BearyComposerWeatherIntro.paperFrame(in: frame, hintWidth: hint.maxX,
+                                                               hintBottom: hint.maxY) else { return false }
+        if let scene = weatherIntro.scene,
+           scene.frame != frame || scene.sublayers?.first?.frame != paper || scene.superlayer !== contentStack.layer {
+            return false
+        }
+        let rect = paper.offsetBy(dx: frame.minX, dy: frame.minY)
+        guard let window = textView.window, !scrollView.isDragging, !scrollView.isDecelerating,
+              scrollView.bounds.contains(contentStack.convert(rect, to: scrollView)) else { return false }
+        let visibleRect = contentStack.convert(rect, to: window)
+        if let keyboard = weatherKeyboardScreenFrame,
+           window.screen.coordinateSpace.convert(keyboard, to: window).intersects(visibleRect) { return false }
+        return window.bounds.contains(visibleRect)
+    }
+
+    // 滚动回调仅在动画存在时做几何检查，不读取账号或重排文本。
+    func checkWeatherViewport() {
+        if weatherIntro.scene != nil, !weatherFitsViewport { stopWeatherIntro() }
+    }
+
+    private func beginWeatherIntro(_ prepared: BearyComposerWeatherIntro.Prepared, stagedWind: CALayer?) {
+        let hint = placeholderLabel.frame
+        let frame = weatherIntroFrame
+        weatherIntro.play(prepared, stagedWind: stagedWind, in: contentStack.layer, below: textView.layer, frame: frame,
+                          hintWidth: hint.maxX, hintBottom: hint.maxY,
                           empty: weatherPaperIsEmpty, today: currentDiaryDateKey() == diaryTodayKey(),
-                          active: UIApplication.shared.applicationState == .active &&
-                              textView.window?.windowScene?.activationState == .foregroundActive,
-                          reduceMotion: UIAccessibility.isReduceMotionEnabled || UIAccessibility.isReduceTransparencyEnabled,
+                          active: weatherIntroVisible, reduceMotion: UIAccessibility.isReduceMotionEnabled ||
+                              UIAccessibility.isReduceTransparencyEnabled,
                           constrained: BearyPowerState.isConstrained,
                           rightToLeft: textView.effectiveUserInterfaceLayoutDirection == .rightToLeft,
                           dark: traitCollection.userInterfaceStyle == .dark)
     }
 
     deinit {
+        weatherIntroDelay?.cancel()
         realtimeSession?.stop()
         videoPreviewStatusObservation?.invalidate()
         videoPreviewPlayer?.player?.pause()

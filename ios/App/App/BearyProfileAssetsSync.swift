@@ -1877,12 +1877,11 @@ enum BearyProfileAssetsStore {
         guard var result = setStrict(accountId: accountId) else { return .empty }
         result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
-        guard let excludedIds = BearyEntrySync.syncExcludedEntryIds(accountId: accountId) else {
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else {
             result.comments = []
             return result
         }
-        guard !excludedIds.isEmpty else { return result }
-        result.comments.removeAll { excludedIds.contains($0.entryId) }
+        result.comments.removeAll { !proof.permits(.comment, $0.entryId) }
         return result
     }
 

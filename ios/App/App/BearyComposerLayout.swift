@@ -515,6 +515,8 @@ extension BearyComposerViewController {
     }
 
     @objc func clearHeadline() {
+        // 清除按钮直接赋值，不会走标题的 textViewDidChange。回填标题仍不算输入。
+        stopWeatherForInput()
         headlineField.attributedText = NSAttributedString()
         headlineField.typingAttributes = [.font: headlineFont, .foregroundColor: BearyColors.ink]
         headlineDidChange()

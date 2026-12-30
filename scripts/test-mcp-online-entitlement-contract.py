@@ -118,7 +118,10 @@ class Contract(unittest.TestCase):
                             ('case .success(let list):','self.land(entries.map')]:
             self.assertIn('guard origin.canRun()',inbox.split(branch,1)[1].split(code,1)[0])
         self.assertIn('self.drainInbox(origin: origin, landedAny: true)',inbox)
-        self.assertEqual(inbox.count('authorization: origin.authorization()'),4)
+        self.assertEqual(inbox.count('authorization: origin.authorization()'),2)
+        self.assertEqual(inbox.count('authorization: origin.authorization(while:'),2)
+        self.assertEqual(inbox.count('return origin.submitInboxAck(preparedToken: token, receipt: row, bookReceipt: book, resume: resume)'),2)
+        self.assertEqual(inbox.count('landed.receipt?.current() == true && landed.bookReceipt?.isCurrent == true'),2)
         proceed=inbox.split('let proceed:',1)[1].split('guard !landedIds.isEmpty',1)[0]
         self.assertLess(proceed.index('guard origin.canRun()'),proceed.index('Self.setServerListRetired'))
         self.assertNotIn('SessionManager.shared.currentUser',inbox)
@@ -179,7 +182,7 @@ class Contract(unittest.TestCase):
         self.assertIn('mcpPost("/beary/api/mcp-inbox/ack"',API)
         self.assertIn('mcpPost("/beary/api/mcp-commands/result"',API)
         for name,path in [('func mcpCommandsClaim(', '"/beary/api/mcp-commands", method: "GET", token: token'),
-                          ('private func mcpPost(', 'path, method: "POST", jsonBody: body, token: token')]:
+                          ('private func mcpPost(', 'path, method: "POST", jsonBody: body, token: token, admitStart: admitStart')]:
             fn=API.split(name,1)[1].split('\n    }',1)[0]
             call='performIsolated('+path+')'
             self.assertLess(fn.index('guard let token = authorization.token()'),fn.index(call))
@@ -197,9 +200,36 @@ class Contract(unittest.TestCase):
         self.assertIn('config.httpCookieStorage = nil',transport)
         self.assertIn('config.httpShouldSetCookies = false',transport)
 
+    def test_inbox_ack_resume_is_inside_existing_fences(self):
+        gate=MCP.split('func submitInboxAck(',1)[1].split('private func validatedToken()',1)[0]
+        self.ordered(gate,'validatedToken() == preparedToken','receipt.submitIfCurrent',
+                     'bookReceipt.submitIfCurrent','submitIfCurrentMCPRevision',
+                     'cancellationLock.try()','submitIfDeletionCurrent',
+                     'source.permits(at: Date())','resume()',
+                     'submitIfCurrentMCPGrant(source)','resume()')
+        locked=gate.split('return receipt.submitIfCurrent',1)[1]
+        for forbidden in ['validatedToken()', 'storageIsCurrent', 'UserDefaults', 'main.sync', 'Data(contentsOf:']:
+            self.assertNotIn(forbidden,locked)
+        proof=ENTRY.split('struct MCPInboxReceipt',1)[1].split('static func mcpInboxReceipt',1)[0]
+        self.ordered(proof,'guard current()','performIfPeopleExposureCurrent(source.tombstones)',
+                     'performIfCurrent(source.publication,','retirement: retirement, start)')
+        row=ENTRY.split('func performIfCurrent(_ expected: Int, retirement',1)[1].split('func begin()',1)[0]
+        self.ordered(row,'lock.try()','writers == 0, generation == expected, retirement == expectedRetirement','return submission()')
+        book=BOOKS.split('struct InboxAssignmentProof',1)[1].split('static func confirmInboxAssignments',1)[0]
+        self.ordered(book,'editorCommitLock.try()','editorClearGeneration == clear','inboxReceiptGeneration == generation','return start()')
+        isolated=REQUEST.split('func performIsolated(',1)[1].split('func requestWithToken',1)[0]
+        self.ordered(isolated,'req.setValue("teddy_session=', 'Self.isolatedSession.dataTask(with: req)',
+                     'guard startState?.didStart ?? true','_ = admitStart {',
+                     'if startState.markStarted() { task.resume() }','guard startState.didStart else {',
+                     'task.cancel()','completion(nil, 0, URLError(.cancelled))')
+        ack=API.split('func mcpInboxAck(',1)[1].split('\n    }',1)[0]
+        self.assertIn('guard let submit else { completion(.failure(.cancelled)); return }',ack)
+        self.assertIn('submit: submit',ack)
+
     def test_transient_loss_cannot_revive_original_work(self):
         credential=SESSION.split('private var confirmedMeCredential:',1)[1].split('private var restoredLocalProfileBinding:',1)[0]
-        self.assertIn('if oldValue != confirmedMeCredential',credential)
+        self.assertIn('willSet {',credential)
+        self.assertIn('if newValue != confirmedMeCredential',credential)
         self.assertIn('currentUserLock.withLock { mcpRevision = UUID() }',credential)
         for flag,denied in [('authUnknown','newValue'),('identityResolved','!newValue'),('cloudSessionExpired','newValue')]:
             prop=SESSION.split('private(set) var '+flag+': Bool {',1)[1].split('\n    }',1)[0]
@@ -272,15 +302,24 @@ class Contract(unittest.TestCase):
         self.assertLess(clear.index('BearyLocalClearDurableState.markUnresolved()'),
                         clear.index('BearyLocalClearDurableState.drainAdmittedLocalMutations()'))
         self.assertIn('drainAdmittedLocalMutations()\n            let failures = clearSingleBucketLocalData()',clear)
-        for token in ['BearyBookmarkSyncStore.clearLocalBookmarkTables()', 'key.hasPrefix("beary.mcp.executed.")']:
+        for token in ['BearyBookmarkSyncStore.clearLocalBookmarkTables()', 'BearyMCPPersistentKeys.allPrefixes.contains(where: { key.hasPrefix($0) })']:
             self.assertIn(token,clear)
 
     def test_finite_original_leases_end_before_network(self):
         self.assertEqual(MCP.count('BearyLocalClearDurableState.withLocalMutation('),4)
+        # Inbox now takes the existing diary writer queue before claiming
+        # the same original clear ticket; no network inside either scope.
+        land=MCP.split('private func land(',1)[1].split('// MARK: - ',1)[0]
+        self.assertIn('let complete = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: origin.accountId)',land)
+        marker='BearyLocalClearDurableState.withLocalMutation(origin.localTicket) {'
+        lease,outside=land.split(marker,1)[1].split('\n                } ?? false',1)
+        steps=['guard origin.canRun()', 'BearyCommitCompletion.run(primary:',
+               'seedLocalCopyIfAbsent(', 'origin.canRun() && BearyDiaryBookStore.completeInboxAssignment(']
+        self.assertEqual([lease.index(t) for t in steps],sorted(lease.index(t) for t in steps))
+        for token in ['.post(', 'BearyAPI.shared.', 'await ', '.async', 'main.sync', '.wait(']:
+            self.assertNotIn(token,lease)
+        self.assertTrue(outside.lstrip().startswith('}\n            guard origin.canRun() else { break }\n            if complete == true {'))
         for prefix,src,steps,after in [
-            ('let complete = ','origin',['guard origin.canRun()', 'BearyCommitCompletion.run(primary:',
-             'seedLocalCopyIfAbsent(', 'origin.canRun() && BearyDiaryBookStore.completeInboxAssignment('],
-             'guard origin.canRun() else { break }\n            if complete == true {'),
             ('let retired = ','origin',['guard origin.canRun()','Self.setServerListRetired('],
              'guard retired == true, origin.canRun() else {'),
             ('_ = ','favoriteScope.origin',['guard let result = BearyMCPCommandExecutor.execute(',
@@ -414,7 +453,7 @@ class Contract(unittest.TestCase):
         self.ordered(save,'withLocalMutation(readTicket)','guard BearyStoreSchema.mayWrite(',
                      'let data = BearyStoreSchema.encodeObject(set, encoder: JSONEncoder()) else { return false }',
                      'guard mayCommit(), BearyLocalClearDurableState.acceptsLocalMutation(readTicket)',
-                     'guard mayCommit() else { return false }\n            defaults.set(data, forKey: storeKey)',
+                     'guard mayCommit() else { return false }\n            cardWriteGeneration &+= 1\n            defaults.set(data, forKey: storeKey)',
                      'BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)')
 
     def test_comment_readback_exact_rows_and_retry(self):
@@ -449,7 +488,7 @@ class Contract(unittest.TestCase):
             'saveVerifiedConflictSnapshot(', 'didWrite: {','backedUp = true','scope.didWrite?()','mayCommit: {',
             'entry: updated,\n                    primaryVerifiedRows: { _ in scope.didWrite?() }')
         self.ordered(ENTRY,'guard saveDayToDirectory(dayKey: dayKey, entries: resolved,',
-            'willWrite: primaryWriteAttempt) != nil else { return false }\n        primaryVerifiedRows?(resolved)',
+            'willWrite: primaryWriteAttempt) != nil else { return false }\n        }\n        primaryVerifiedRows?(resolved)',
             'static func writeVerifiedDayFile(', 'try write(intended, url)',
             'guard let actual = primaryDayBytes(at: url), actual == intended,',
             'BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: actual,','return DayWriteReceipt(',

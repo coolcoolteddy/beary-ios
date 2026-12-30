@@ -972,9 +972,7 @@ enum BearyBookmarkSyncStore {
     /// “只留在这台手机” diaries produce no sync content — their bookmarks
     /// never leave this device, including after the diary moves to trash
     /// (shared exclusion set: live + trash + purge, see
-    /// BearyEntrySync.syncExcludedEntryIds). Entries the store cannot find
-    /// (not synced here yet) are still sent; the peer stores them and the
-    /// favorites list simply does not show them. An unreadable archive
+    /// BearyEntrySync.syncExcludedEntryIds). Unknown owners remain local until verified. An unreadable archive
     /// fails closed: nothing is sent this round.
     /// Call on a sync/LAN queue (the exclusion set reads disk synchronously).
     static func syncRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
@@ -989,9 +987,8 @@ enum BearyBookmarkSyncStore {
         }
         guard let all = snapshot else { return nil }
         guard !all.isEmpty else { return [] }
-        guard let excludedIds = BearyEntrySync.syncExcludedEntryIds(accountId: accountId) else { return nil }
-        guard !excludedIds.isEmpty else { return all }
-        return all.filter { !excludedIds.contains($0.entryId) }
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else { return nil }
+        return all.filter { proof.permits(.bookmark, $0.entryId) }
     }
 
     private enum MergeCommit {

@@ -487,11 +487,12 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     func serveSyncAttachments(_ records: [BearyAttachmentSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyAttachmentSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         // 排除集现算（negotiate/commit 各算一次，飞行期
         // 改只留本机在 commit 前生效）；算不出失败关闭。
-        guard let excluded = BearyEntrySync
-            .syncExcludedEntryIds(accountId: accountId) else {
+        guard let proof = BearyEntrySync
+            .diaryAdmission(accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 4, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
             return
         }
+        let excluded = proof.excluded
         let local = BearyDiaryAttachmentStore.syncRecords(
             accountId: accountId, excludedEntryIds: excluded)
         // D24：预合并与落盘同口径先钳未来时间戳。
@@ -512,7 +513,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
                 return
             }
-            merged = applied
+            merged = applied.filter { proof.permits(.attachment, $0.entryId) }
             let present = Set(presentHashes)
             let live = merged.filter { $0.deleted == 0 }
             let missingHere = Set(BearyDiaryAttachmentStore
@@ -547,7 +548,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
             return
         }
-        completion(.success((merged: applied, wantHashes: [],
+        completion(.success((merged: applied.filter { proof.permits(.attachment, $0.entryId) }, wantHashes: [],
                              offerHashes: [])))
     }
 

@@ -278,7 +278,9 @@ extension BearyLANSync {
                 // 本机集走外发过滤（只留本机篇评论不进预览与清单）。
                 let present = Set(payload["presentEmojiHashes"] as? [String] ?? [])
                 let localSet = BearyProfileAssetsStore.syncSet(accountId: accountId)
-                let merged = BearyProfileAssetsSet.merge(local: localSet, remote: set)
+                var merged = BearyProfileAssetsSet.merge(local: localSet, remote: set)
+                let proof = BearyEntrySync.diaryAdmission(accountId: accountId)
+                merged.comments.removeAll { proof?.permits(.comment, $0.entryId) != true }
                 guard let dict = BearyLANJSON.dictionary(from: merged) else {
                     reply(to: message, payload: nil, errorCode: "failed", on: connection)
                     return
@@ -514,8 +516,9 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            guard let excluded = BearyEntrySync
-                .syncExcludedEntryIds(accountId: accountId)
+            let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+            guard peer.isCurrentLANPeer(), let proof = BearyEntrySync
+                .diaryAdmission(accountId: accountId)
             else {
                 reply(to: message, payload: nil,
                       errorCode: "failed", on: connection)
@@ -523,8 +526,8 @@ extension BearyLANSync {
             }
             let record = BearyPerf.measure(BearyPerf.Name.syncLanFetchAttachmentLookup) {
                 BearyDiaryAttachmentStore.syncRecords(
-                    accountId: accountId, excludedEntryIds: excluded)
-                    .first { $0.deleted == 0 && $0.contentHash == hash }
+                    accountId: accountId, excludedEntryIds: proof.excluded)
+                    .first { proof.permits(.attachment, $0.entryId) && $0.deleted == 0 && $0.contentHash == hash }
             }
             guard let record,
                   let fileURL = BearyDiaryAttachmentStore
@@ -541,6 +544,7 @@ extension BearyLANSync {
                 fingerprint: hash, previewData: nil,
                 readChunk: { offset, length in
                     do {
+                        guard peer.isCurrentLANPeer(), proof.current else { return nil }
                         try handle.seek(toOffset: UInt64(offset))
                         return try handle.read(upToCount: length)
                     } catch {
@@ -566,6 +570,7 @@ extension BearyLANSync {
             // 只回本机持久目录／媒体缓存里有的哈希字节，哈希即校验。
             guard let hash = payload["hash"] as? String,
                   BearyCloudKitSync.isContentHash(hash),
+                  BearyProfileAssetsStore.syncSet(accountId: accountId).liveCommentImageHashes.contains(hash),
                   let data = BearyProfileAssetsStore.assetData(forHash: hash),
                   data.count <= 8 * 1024 * 1024 else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)

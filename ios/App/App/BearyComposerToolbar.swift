@@ -1179,6 +1179,7 @@ extension BearyComposerViewController {
     }
 
     func invalidateMetadataRequests() {
+        stopWeatherIntro()
         songMetaButton.stopPreview()
         metadataPickerGeneration &+= 1
         invalidateWeatherRequests()
@@ -1342,15 +1343,16 @@ extension BearyComposerViewController {
         let pickerGeneration = metadataPickerGeneration
         let sheet = BearyWeatherPickerSheetViewController(selectedKey: selectedWeather.map { BearyText.weatherStaticKey(for: $0) }) { [weak self] key in
             guard let self = self, self.metadataPickerGeneration == pickerGeneration,
-                  self.acceptsMetadata(scope) else { return }
+                  self.acceptsMetadata(scope) else { return nil }
             self.metadataPickerGeneration &+= 1
             self.invalidateWeatherRequests()
             self.weatherUserDecided = true
-            self.selectedWeather = key
+            let afterDismissal = self.applyPickedWeather(key, scope: scope)
             self.weatherIsAutoFilled = false
             self.automaticWeatherCoordinates = nil
             self.selectedTemperature = nil
             self.metadataDidChange(animated: true)
+            return afterDismissal
         }
         BearySystemSheet.present(sheet, from: self)
     }
@@ -2222,13 +2224,13 @@ extension BearyComposerViewController {
 /// 图标整组轻动态（填色描边同变换）：幅度克制，减动效静态，离屏即停。
 final class BearyWeatherPickerSheetViewController: UIViewController, BearySystemSheetSizing {
     private let selectedKey: String?
-    private let onPick: (String?) -> Void
+    private let onPick: (String?) -> (() -> Void)?
     private let order = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind", "night"]
     private var iconViews: [(key: String, view: UIImageView)] = []
     private var lottieOverlays: [String: BearyEmoteView] = [:]
     private let titleLabel = UILabel()
 
-    init(selectedKey: String?, onPick: @escaping (String?) -> Void) {
+    init(selectedKey: String?, onPick: @escaping (String?) -> (() -> Void)?) {
         self.selectedKey = selectedKey
         self.onPick = onPick
         super.init(nibName: nil, bundle: nil)
@@ -2403,25 +2405,23 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
 
     /// 关闭门控：正常走系统 sheet 动画；减动效时短淡出再无动画关闭，
     /// 不滑动、也不硬切。
-    private func dismissPicker() {
+    private func dismissPicker(_ completion: (() -> Void)?) {
         guard UIAccessibility.isReduceMotionEnabled else {
-            dismiss(animated: BearyMotion.animated(true))
+            dismiss(animated: BearyMotion.animated(true), completion: completion)
             return
         }
         UIView.animate(withDuration: BearyMotion.micro, delay: 0,
                        options: [BearyMotion.easeIn, .beginFromCurrentState],
                        animations: { self.view.alpha = 0 },
-                       completion: { _ in self.dismiss(animated: false) })
+                       completion: { _ in self.dismiss(animated: false, completion: completion) })
     }
 
     @objc private func cellTapped(_ sender: UIButton) {
-        onPick(order[sender.tag])
-        dismissPicker()
+        dismissPicker(onPick(order[sender.tag]))
     }
 
     @objc private func clearTapped() {
-        onPick(nil)
-        dismissPicker()
+        dismissPicker(onPick(nil))
     }
 
     override func viewDidLayoutSubviews() {

@@ -264,6 +264,11 @@ extension BearyLANSync {
     /// 在途期间组合态停同步中，同步条即进度。
     func syncAttachments(_ local: [BearyAttachmentSyncRecord],
                          completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        if !local.isEmpty {
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+                  local.allSatisfy({ proof.permits(.attachment, $0.entryId) }), proof.current
+            else { completion(.failure(.cancelled)); return }
+        }
         // 发送前现算排除集：kick 快照后改只留本机的篇
         // 不进 negotiate；算不出失败关闭整腿。
         guard let excluded = BearyEntrySync
@@ -334,6 +339,11 @@ extension BearyLANSync {
         local: [BearyAttachmentSyncRecord], dicts: [[String: Any]],
         completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void
     ) {
+        if !local.isEmpty {
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+                  local.allSatisfy({ proof.permits(.attachment, $0.entryId) }), proof.current
+            else { completion(.failure(.cancelled)); return }
+        }
         // commit 前最后现算排除集：字节飞行期改只留本机
         // 的篇不进 commit 集；算不出失败关闭不提交。
         guard let excluded = BearyEntrySync
@@ -396,6 +406,10 @@ extension BearyLANSync {
             return
         }
         let record = records[index]
+        let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        guard peer.isCurrentLANPeer() else { completion(.failure(.cancelled)); return }
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+              proof.permits(.attachment, record.entryId) else { completion(.failure(.cancelled)); return }
         guard let fileURL = BearyDiaryAttachmentStore.attachmentFileURL(
                 record, accountId: accountId),
               let handle = try? FileHandle(forReadingFrom: fileURL)
@@ -411,6 +425,7 @@ extension BearyLANSync {
             fingerprint: record.contentHash, previewData: nil,
             readChunk: { offset, length in
                 do {
+                    guard peer.isCurrentLANPeer(), proof.current else { return nil }
                     try handle.seek(toOffset: UInt64(offset))
                     return try handle.read(upToCount: length)
                 } catch {
@@ -459,6 +474,11 @@ extension BearyLANSync {
     }
 
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        if !local.isEmpty {
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+                  local.allSatisfy({ proof.permits(.bookmark, $0.entryId) }), proof.current
+            else { completion(.failure(.cancelled)); return }
+        }
         guard let dicts = BearyLANJSON.array(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBookmarks local records do not encode")))))
             return
@@ -672,6 +692,11 @@ extension BearyLANSync {
     }
 
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        if !local.assignments.isEmpty {
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+                  local.assignments.allSatisfy({ proof.permits(.assignment, $0.entryId) }), proof.current
+            else { completion(.failure(.cancelled)); return }
+        }
         guard let dict = BearyLANJSON.dictionary(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBooks local set does not encode")))))
             return
@@ -693,6 +718,11 @@ extension BearyLANSync {
     }
 
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        if !local.comments.isEmpty {
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+                  local.comments.allSatisfy({ proof.permits(.comment, $0.entryId) }), proof.current
+            else { completion(.failure(.cancelled)); return }
+        }
         guard let dict = BearyLANJSON.dictionary(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))
             return
@@ -754,6 +784,11 @@ extension BearyLANSync {
         local: BearyProfileAssetsSet, dict: [String: Any],
         completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void
     ) {
+        if !local.comments.isEmpty {
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+                  local.comments.allSatisfy({ proof.permits(.comment, $0.entryId) }), proof.current
+            else { completion(.failure(.cancelled)); return }
+        }
         var payload: [String: Any] = ["profileAssets": dict, "phase": "commit"]
         if let hash = local.avatar.hash,
            let data = BearyProfileAssetsStore.assetData(forHash: hash) {
@@ -793,6 +828,11 @@ extension BearyLANSync {
             return
         }
         let hash = hashes[index]
+        let peer = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        guard peer.isCurrentLANPeer() else { completion(.failure(.cancelled)); return }
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
+              BearyProfileAssetsStore.syncSet(accountId: accountId).liveCommentImageHashes.contains(hash)
+        else { completion(.failure(.cancelled)); return }
         guard let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
             pushProfileAssetBytes(hashes: hashes, index: index + 1, completion: completion)
             return
@@ -805,6 +845,7 @@ extension BearyLANSync {
             fingerprint: nil, previewData: nil,
             profileAssetHash: hash,
             readChunk: { offset, length in
+                guard peer.isCurrentLANPeer(), proof.current else { return nil }
                 guard offset >= 0, length > 0, offset < data.count else { return nil }
                 let end = min(offset + length, data.count)
                 return data.subdata(in: offset..<end)
