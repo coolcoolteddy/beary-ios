@@ -465,6 +465,7 @@ private struct Studio62: View {
 
     private let titles = [Copy62.poster,Copy62.collage,Copy62.margin,Copy62.reading]
     private let captions = [Copy62.poster_hint,Copy62.collage_hint,Copy62.margin_hint,Copy62.reading_hint]
+    private let layoutRowInset: CGFloat = 13
     private let paper = Color(uiColor: BearyColors.sheetBackground)
     private let card = Color(uiColor: BearyColors.sheetCard)
     private let ink = Color(uiColor: BearyColors.ink)
@@ -556,7 +557,7 @@ private struct Studio62: View {
                     command = Viewer62.Command(index: index, toggleZoom: true)
                 }
             arrow(true)
-        }.padding(.horizontal,12)
+        }.padding(.horizontal,BearySpace.md)
     }
     private var preview: some View {
         VStack(spacing:BearySpace.xs) {
@@ -569,24 +570,24 @@ private struct Studio62: View {
                                 ForEach(0..<document.pageCount,id:\.self) { n in
                                     Button { go(n) } label: {
                                         Thumb62(bytes:result.bytes,number:n)
-                                            .padding(2).frame(minWidth:44,minHeight:54)
+                                            .padding(BearySpace.xs / 2).frame(minWidth:44,minHeight:54)
                                             .overlay(RoundedRectangle(cornerRadius:4).stroke( // beary-lint: allow 4pt thumbnail selection outline at miniature PDF page scale
                                                 n == index ? Color(uiColor:BearyColors.orange) : .clear,lineWidth:1.5))
                                     }.id(n).accessibilityLabel(Text(String(format:Copy62.page,n+1,count)))
                                         .accessibilityAddTraits(n == index ? .isSelected : [])
                                 }
-                            }.padding(2)
+                            }.padding(BearySpace.xs / 2)
                         }.id(ObjectIdentifier(document)).frame(width:52).accessibilityLabel(Text(Copy62.pages))
                             .onChange(of:index) { _,n in reader.scrollTo(n,anchor:.center) }
                     }
                     Viewer62(document:document,command:command,index:$index,magnified:$zoom)
                         .overlay(alignment:.bottomTrailing) {
                             if zoom {
-                                Button(Copy62.reset) { go(index) }.padding(.horizontal,12)
+                                Button(Copy62.reset) { go(index) }.padding(.horizontal,BearySpace.md)
                                     .frame(minHeight:44).background(paper,in:Capsule())
                             }
                         }
-                }.padding(.horizontal,10).padding(.bottom,8)
+                }.padding(.horizontal,BearySpace.compactInset).padding(.bottom,BearySpace.sm)
             } else if let failure {
                 VStack {
                     Text(failure)
@@ -614,7 +615,7 @@ private struct Studio62: View {
                         .background(value.wrappedValue == n ? paper : .clear,in:RoundedRectangle(cornerRadius:BearyCorners.single))
                 }.accessibilityAddTraits(value.wrappedValue == n ? .isSelected : [])
             }
-        }.padding(4)
+        }.padding(BearySpace.xs)
     }
     private func integer(_ flag:Binding<Bool>) -> Binding<Int> {
         Binding(get:{ flag.wrappedValue ? 1 : 0 },set:{ flag.wrappedValue = $0 == 1 })
@@ -635,9 +636,9 @@ private struct Studio62: View {
                             Image("icon_check").renderingMode(.template).resizable()
                                 .frame(width:15,height:15).accessibilityHidden(true)
                         }
-                    }.padding(.horizontal,13).padding(.vertical,8).frame(minHeight:61).contentShape(Rectangle())
+                    }.padding(.horizontal,layoutRowInset).padding(.vertical,BearySpace.sm).frame(minHeight:61).contentShape(Rectangle())
                 }.accessibilityAddTraits(options.layout == layout ? .isSelected : [])
-                if n<3 { Divider().padding(.leading,53) }
+                if n<3 { Divider().padding(.leading,layoutRowInset + 29 + 11) }
             }
         }
     }
@@ -676,13 +677,13 @@ private struct Studio62: View {
                             Toggle(Copy62.metadata,isOn:$options.metadata).frame(minHeight:48)
                             Divider()
                             Toggle(Copy62.numbers,isOn:$options.numbers).frame(minHeight:48)
-                        }.padding(.horizontal,14).background(card,in:RoundedRectangle(cornerRadius:BearyCorners.groupedCard))
-                    }.padding(.top,12)
+                        }.padding(.horizontal,BearySpace.cardInset).background(card,in:RoundedRectangle(cornerRadius:BearyCorners.groupedCard))
+                    }.padding(.top,BearySpace.md)
                 } label: {
                     Text(Copy62.advanced).frame(minHeight:44)
-                }.padding(.horizontal,4).font(.subheadline)
+                }.padding(.horizontal,BearySpace.xs).font(.subheadline)
                 Text(Copy62.notice).font(.caption).foregroundStyle(gray)
-            }.padding(.vertical,6)
+            }.padding(.vertical,BearySpace.tightGap)
         }.scrollIndicators(.hidden)
     }
     var body: some View {
@@ -713,8 +714,8 @@ private struct Studio62: View {
                             options == requested && document != nil && source.current()
                         }
                     }.buttonStyle(.borderedProminent).disabled(document == nil || result?.options != options)
-                        .padding(.bottom,8)
-                }.padding(.horizontal,16).background(paper,in:UnevenRoundedRectangle(topLeadingRadius:28,topTrailingRadius:28))
+                        .padding(.bottom,BearySpace.sm)
+                }.padding(.horizontal,BearySpace.lg).background(paper,in:UnevenRoundedRectangle(topLeadingRadius:28,topTrailingRadius:28))
             }
         }
         .foregroundStyle(ink).tint(ink).buttonStyle(.plain)
