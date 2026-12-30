@@ -1134,8 +1134,9 @@ enum BearyTombstoneStore {
     /// already owns this lock, rather than waiting for storage work on main.
     /// Real writers hold this same lock across primary/backup mutation, so
     /// a short admitted submission cannot race an unannounced table change.
-    static func performIfPeopleExposureCurrent(_ expected: Int, _ submission: () -> Void) -> Bool {
-        guard lock.try() else { return false }
+    static func performIfPeopleExposureCurrent(_ expected: Int, onBusy: () -> Void = {},
+                                               _ submission: () -> Void) -> Bool {
+        guard lock.try() else { onBusy(); return false }
         defer { lock.unlock() }
         guard currentPeopleExposureRevision() == expected else { return false }
         submission()
