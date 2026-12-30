@@ -16,6 +16,60 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     private let lifeName = NSLocalizedString("books.default.life", comment: "")
     private let workName = NSLocalizedString("books.default.work", comment: "")
 
+    func testMCPInboxBatchRejectsMissingAssignmentAndLateDeletionBeforeAck() {
+        typealias Rows = BearyEntrySyncStore
+        typealias Books = BearyDiaryBookStore
+        let account = testAccountId
+        func resetRows() {
+            BearySyncTestHelpers.purgeSyncStores(accountId: account)
+            BearyTombstoneStore.clearAll(accountId: account)
+        }
+        resetRows()
+        defer { resetRows() }
+        let done = expectation(description: "physical inbox batch submission")
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { done.fulfill() }
+            let ids = ["batch-kept", "batch-deleted"]
+            var state = Books.State()
+            state.books = [BearyDiaryBook(id: "book", name: "fixture", coverTheme: "sky", createdAt: 1)]
+            XCTAssertTrue(Books.saveState(accountId: account, state: state))
+            func proof(_ keys: [String]) -> Books.InboxAssignmentProof? {
+                Books.confirmInboxAssignments(accountId: account, requests: keys.map {
+                    .init(entryId: $0, bookId: "book", bookName: nil)
+                }, ownerIsCurrent: { true })
+            }
+            for id in ids {
+                var row = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
+                row.tzName = "UTC"
+                row.authorId = account
+                XCTAssertTrue(Rows.seedLocalCopyIfAbsent(accountId: account, entry: row, requirePrimaryReceipt: true))
+            }
+            XCTAssertTrue(Books.completeInboxAssignment(accountId: account, entryId: ids[0], bookId: "book", bookName: nil))
+            XCTAssertNil(proof(ids))
+            XCTAssertTrue(Books.completeInboxAssignment(accountId: account, entryId: ids[1], bookId: "book", bookName: nil))
+            guard let batch = Rows.mcpInboxReceipt(accountId: account, ids: Set(ids)),
+                  let books = proof(ids) else { return XCTFail("Expected complete physical batch") }
+            XCTAssertTrue(batch.current())
+            XCTAssertTrue(books.isCurrent)
+            var starts = [[String]]()
+            // Same receipt nesting as submitInboxAck. No credential or transport.
+            BearyTombstoneStore.record(.delete, entryId: ids[1], accountId: account)
+            XCTAssertFalse(batch.submitIfCurrent {
+                books.submitIfCurrent { starts.append(ids); return true }
+            })
+            XCTAssertTrue(starts.isEmpty)
+            XCTAssertNil(Rows.mcpInboxReceipt(accountId: account, ids: Set(ids)))
+            let kept = [ids[0]]
+            guard let fresh = Rows.mcpInboxReceipt(accountId: account, ids: Set(kept)),
+                  let assignment = proof(kept) else { return XCTFail("Expected surviving row receipt") }
+            XCTAssertTrue(fresh.submitIfCurrent {
+                assignment.submitIfCurrent { starts.append(kept); return true }
+            })
+            XCTAssertEqual(starts, [kept])
+        }
+        wait(for: [done], timeout: 15)
+    }
+
     func testMCPBookReceiptRejectsRenameReassignmentAndClearBeforeStart() throws {
         typealias Store = BearyDiaryBookStore
         typealias Proof = BearyEntrySyncStore.MCPResultProof
