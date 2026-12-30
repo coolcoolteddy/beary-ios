@@ -1042,11 +1042,12 @@ final class BearyChromeViewController: UIViewController {
     ///（时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与
     /// 填色版 IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
     let tabOutlineIcons: [(String, String)] = [
-        ("icon_home", "icon_home"),
-        ("icon_grid_four", "icon_grid_four"),
+        ("TabDawn", "TabDawn"),
+        ("TabPages", "TabPages"),
+        ("TabMemories", "TabMemories"),
     ]
     let tabFilledIcons: [String] = [
-        "IconHomeFilled", "icon_grid_four_filled",
+        "TabDawnFilled", "TabPagesFilled", "TabMemoriesFilled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
@@ -1112,9 +1113,11 @@ final class BearyChromeViewController: UIViewController {
     var launchVeilLastResort: DispatchWorkItem?
     // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     enum ContainerPage {
-        case timeline, memory, me, search, user
+        case today, timeline, memory, me, search, user
     }
     var currentPage: ContainerPage?
+    var todayVC: BearyToday?
+    var searchPull: BearySearchPull?
     var placeholderVCs: [ContainerPage: UIViewController] = [:]
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
     var timelineVC: BearyTimelineViewController?
@@ -1153,6 +1156,7 @@ final class BearyChromeViewController: UIViewController {
     var startupMeWorkItem: DispatchWorkItem?
     /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     var composerMeWaitPending = false
+    var pendingTodayComposer = false
     /// 直达编辑器初始态（voice／photo）等 /me 回包时暂存，补开时带上。
     var pendingCaptureAction: String?
     /// 深链／通知落点排队（冷启动锁未解或 modal 在栈时）：FIFO 队列
