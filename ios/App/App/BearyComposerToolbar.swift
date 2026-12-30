@@ -785,7 +785,7 @@ extension BearyComposerViewController {
     /// animated 只在选定/清除地点时传 true：定位钮淡入＋天气 chip 位移
     /// （FLIP：先记 chip 旧帧，再改布局、按帧差反向位移、动画归零），
     /// 取消定位时 chip 滑回左下角；其余刷新直接换字，不带动效。
-    /// 天气 chip 图标走 icon_wx_*，9 个天气资产已核齐全、无缺款；
+    /// 天气 chip 图标走 icon_wx_*，12 个天气资产已核齐全、无缺款；
     /// drizzle/hail/overcast 无专属静态图与中文名，就近取 rain/snow/cloudy
     /// 的图与名，不再隐藏。图标只是视觉辅助：accessibilityLabel 一律保留
     /// 完整表述（“天气：晴”），不只靠图标传达信息。
@@ -835,7 +835,7 @@ extension BearyComposerViewController {
             showWeatherChip()
             let weatherTitle = selectedTemperature != nil ? "\(name) \(selectedTemperature!)°" : name
             weatherChipButton.setTitle(weatherTitle, for: .normal)
-            let icon = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15)
+            let icon = BearyWeatherLottie.image(weather == "sun" ? clearSkyArtwork : weather, pointSize: 15)
             if icon == nil {
                 BearyLog.debug(tag: "BearyComposer", "selected weather chip icon missing key=%@", weather)
             }
@@ -1037,6 +1037,21 @@ extension BearyComposerViewController {
             return BearyBeijingDay.timeZone(tzName: tzName)
         }
         return TimeZone.current
+    }
+
+    private var clearSkyArtwork: String {
+        let ms: Int?
+        if let entry = editingEntry {
+            if let selectedDiaryDate {
+                ms = Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: entry.createdAt, tzName: entry.tzName)
+            } else {
+                ms = entry.createdAt
+            }
+        } else {
+            let date = selectedDiaryDate.flatMap { $0 == diaryTodayKey() ? nil : $0 }
+            ms = BearyPublishCenter.localOnlyCreatedAtMs(date: date, tzName: diaryDateTimeZone.identifier)
+        }
+        return BearyText.weatherArtwork("sun", createdAt: ms, timeZone: diaryDateTimeZone)
     }
 
     /// 计日日历（时区同 diaryDateTimeZone）。
@@ -1341,7 +1356,9 @@ extension BearyComposerViewController {
         }
         metadataPickerGeneration &+= 1
         let pickerGeneration = metadataPickerGeneration
-        let sheet = BearyWeatherPickerSheetViewController(selectedKey: selectedWeather.map { BearyText.weatherStaticKey(for: $0) }) { [weak self] key in
+        let sheet = BearyWeatherPickerSheetViewController(
+            clearSkyArtwork: selectedWeather == "night" ? "night" : clearSkyArtwork,
+            selectedKey: selectedWeather.map { $0 == "night" ? "sun" : BearyText.weatherStaticKey(for: $0) }) { [weak self] key in
             guard let self = self, self.metadataPickerGeneration == pickerGeneration,
                   self.acceptsMetadata(scope) else { return nil }
             self.metadataPickerGeneration &+= 1
@@ -1570,8 +1587,8 @@ extension BearyComposerViewController {
     /// 引用面板行天气图标全部停播并摘掉（行重渲染／面板关闭时调）。
     func clearQuoteWeatherEmotes() {
         for overlay in quoteWeatherEmoteViews {
-            overlay.stop()
-            overlay.removeFromSuperview()
+            var weatherOverlay: BearyEmoteView? = overlay
+            BearyWeatherLottie.stop(overlay: &weatherOverlay)
         }
         quoteWeatherEmoteViews.removeAll()
     }
@@ -2225,12 +2242,15 @@ extension BearyComposerViewController {
 final class BearyWeatherPickerSheetViewController: UIViewController, BearySystemSheetSizing {
     private let selectedKey: String?
     private let onPick: (String?) -> (() -> Void)?
-    private let order = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind", "night"]
+    private let order = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind"]
     private var iconViews: [(key: String, view: UIImageView)] = []
     private var lottieOverlays: [String: BearyEmoteView] = [:]
     private let titleLabel = UILabel()
 
-    init(selectedKey: String?, onPick: @escaping (String?) -> (() -> Void)?) {
+    private let clearSkyArtwork: String
+
+    init(clearSkyArtwork: String, selectedKey: String?, onPick: @escaping (String?) -> (() -> Void)?) {
+        self.clearSkyArtwork = clearSkyArtwork
         self.selectedKey = selectedKey
         self.onPick = onPick
         super.init(nibName: nil, bundle: nil)
@@ -2267,7 +2287,8 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
             rowStack.spacing = BearySpace.sm
             rowStack.distribution = .fillEqually
             for col in 0..<3 {
-                rowStack.addArrangedSubview(makeCell(key: order[row * 3 + col]))
+                let index = row * 3 + col
+                rowStack.addArrangedSubview(index < order.count ? makeCell(key: order[index]) : UIView())
             }
             grid.addArrangedSubview(rowStack)
         }
@@ -2312,7 +2333,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         // 竖栈按 intrinsic 排版，格高改最小 84 随字长高；栈顶距 18、
         // 图标名称间距 9 即原 edgeInsets 折算位置（图标顶 18、名称顶约
         // 55），默认字号视觉不变。
-        let iconView = UIImageView(image: BearyIconImages.image(named: "icon_wx_\(key)", pointSize: 28))
+        let iconView = UIImageView(image: BearyWeatherLottie.image(key == "sun" ? clearSkyArtwork : key, pointSize: 28))
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
@@ -2398,7 +2419,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         guard !UIAccessibility.isReduceMotionEnabled else { return }
         for entry in iconViews where entry.key == selectedKey {
             var overlay: BearyEmoteView?
-            BearyWeatherLottie.play(weatherKey: entry.key, iconView: entry.view, overlay: &overlay)
+            BearyWeatherLottie.play(weatherKey: entry.key == "sun" ? clearSkyArtwork : entry.key, iconView: entry.view, overlay: &overlay)
             lottieOverlays[entry.key] = overlay
         }
     }

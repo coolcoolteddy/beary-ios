@@ -318,7 +318,7 @@ extension BearyDiaryCardCell {
             stopWeatherLottie()
             return
         }
-        BearyWeatherLottie.play(weatherKey: currentEntry?.weather, iconView: weatherImageView, overlay: &weatherEmoteView)
+        BearyWeatherLottie.play(weatherKey: currentEntry.flatMap { entry in entry.weather.map { BearyText.weatherArtwork($0, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone) } }, iconView: weatherImageView, overlay: &weatherEmoteView)
     }
 
     /// E3：停播落点天气 Lottie 并摘掉覆盖层，底层 wx 静态图即恢复。
