@@ -56,9 +56,19 @@ extension BearySettingsViewController {
             return
         }
         let title = NSLocalizedString("editprofile.name_label", comment: "")
-        let content = makeRow(title: title, detailLabel: nil, iconName: "icon_user", showChevron: true)
-        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: #selector(editLocalProfile))
-        button.isEnabled = SessionManager.shared.isConfirmedLocalGuest
+        let local = SessionManager.shared.isConfirmedLocalGuest
+        let name = local ? BearyLocalDisplayName.value : ""
+        let detail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        detail.text = name
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let content = makeRow(title: title, detailLabel: name.isEmpty ? nil : detail, iconName: "icon_user", showChevron: true)
+        detail.numberOfLines = 1
+        detail.lineBreakMode = .byTruncatingTail
+        content.accessibilityElementsHidden = true
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title,
+            accessibilityValue: name.isEmpty ? nil : name, target: self, action: #selector(editLocalProfile))
+        button.accessibilityIdentifier = "settings.localName"
+        button.isEnabled = local
         accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
     }
 

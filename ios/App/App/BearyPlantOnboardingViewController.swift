@@ -22,10 +22,6 @@ enum BearyLocalDisplayName {
             return UserDefaults.standard.string(forKey: key) == name
         } == true
     }
-
-    static func clear() {
-        UserDefaults.standard.removeObject(forKey: key)
-    }
 }
 
 /// 引导草稿（杀进程恢复用）：正文与补齐项的引用，照片只存内容
@@ -107,17 +103,6 @@ final class BearyPlantOnboardingViewController: UIViewController,
     /// 录音中点了继续/跳过：先停录成稿，再执行待办动作，不丢录音。
     private var pendingAfterRecording: (() -> Void)?
     private var restoredTextStorage = ""
-
-    static func clearLocalName() {
-        BearyLocalDisplayName.clear()
-        // Legacy onboarding drafts may duplicate the name. Preserve all unrelated fields.
-        let defaults = UserDefaults.standard
-        guard let data = defaults.data(forKey: draftKey),
-              var fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              fields.removeValue(forKey: "displayName") != nil,
-              let cleaned = try? JSONSerialization.data(withJSONObject: fields) else { return }
-        defaults.set(cleaned, forKey: draftKey)
-    }
 
     private static let draftKey = "beary.plantOnboarding.draft"
     // Snapshot runners use a unique synthetic draft namespace; never touch a

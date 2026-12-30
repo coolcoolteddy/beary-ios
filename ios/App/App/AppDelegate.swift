@@ -4,17 +4,11 @@ import UIKit
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
-    private var localNameClearObserver: NSObjectProtocol?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // 输入光标/选中色全 App 深橙（与批注选中同档），不走系统蓝；
         // appearance 作用本进程输入框（含 App 内系统弹窗的输入框，同色一致），
         // 分享单/自动填充等系统进程界面不受影响。
-        localNameClearObserver = NotificationCenter.default.addObserver(
-            forName: BearyLocalClearDurableState.didBeginNotification, object: nil, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { BearyPlantOnboardingViewController.clearLocalName() }
-        }
         UITextField.appearance().tintColor = BearyColors.deepOrangeText
         UITextView.appearance().tintColor = BearyColors.deepOrangeText
         // 第三轮审计 ④：注册 BGAppRefreshTask 后台刷新（此前全仓 0 命中，

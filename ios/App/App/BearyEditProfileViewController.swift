@@ -401,6 +401,11 @@ class BearyEditProfileViewController: UIViewController {
         buildLayout()
         // U3：输入框 Return 收起/切换 + 滑动收键盘 + 键盘顶起时调 inset
         //（私信页口径：三通知全齐，帧转视图坐标后算实际遮挡，浮动键盘不按全高垫）。
+        if isGuestProfile {
+            nameField.accessibilityIdentifier = "profile.localName"
+            nameField.accessibilityLabel = NSLocalizedString("editprofile.name_label", comment: "")
+            saveButton.accessibilityIdentifier = "profile.localSave"
+        }
         nameField.delegate = self
         signatureField.delegate = self
         // UID（2026-12-17 Li 定）：10 位随机数字、唯一、不可更改，
