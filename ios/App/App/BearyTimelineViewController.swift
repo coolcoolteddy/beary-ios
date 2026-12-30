@@ -148,6 +148,10 @@ class BearyTimelineViewController: UIViewController {
     /// timelineEntries 代际：后台合并（mergeLocalOnlyIntoTimeline）
     /// 以入参快照算 overlay＋签名，回主线程凭代际未变才落模型，
     /// 期间模型被分页／刷新改过则重算，不拿旧快照盖新模型。
+    var paperPinsCurrent: (() -> Bool)?
+    var paperPinScan: BlockOperation?
+    var onPaperPinCommitted: (() -> Void)?
+    var paperPinEpoch = 0
     var timelineEntriesVersion = 0
     var timelineEntries: [Entry] = [] {
         didSet {
@@ -779,6 +783,8 @@ class BearyTimelineViewController: UIViewController {
     var batchSelect: BearyBatchSelectController?
     /// 滚动收栏方向跟踪（上滑藏顶栏/底栏/+、下滑恢复，见 BearyChromeScrollTracker）。
     var chromeScrollTracker = BearyChromeScrollTracker()
+    lazy var paperArrival = PaperArrival(tableView)
+    var oldestPaperFirst = UserDefaults.standard.bool(forKey: "beary.timeline.paper.oldest")
     let calendarCard = BearyCalendarCardView()
     /// 留灯·回来卡片：离上一篇超过 7 天时在表头顶部轻轻放一张
     /// （视图见 BearyTimelineHeader.BearyWelcomeBackCardView，
@@ -1208,6 +1214,7 @@ class BearyTimelineViewController: UIViewController {
     }
 
     func pageDidLeave() {
+        paperArrival.stop()
         // A true → false transition retires via didSet. An already hidden
         // host must also invalidate any retained callbacks.
         if !syncRefreshPageVisible { cancelVisibleSongRequests() }
@@ -1307,6 +1314,7 @@ class BearyTimelineViewController: UIViewController {
 
     /// 动画批 11 号离屏停播：行离屏即停其全部表情（含心情位）。
     func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        paperArrival.end(cell)
         (cell as? BearyTimelineCell)?.cancelSongRequests()
         cell.stopAllBearyEmotes()
     }

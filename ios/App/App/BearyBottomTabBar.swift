@@ -34,7 +34,7 @@ enum BearyBottomTabBar {
     /// 能撑：栏框 252＋画布 64 时两钮各 104、图标中心距正好 96
     /// （与分段器时代同距），胶囊约 200 宽（旧 192，每侧多 4）；
     /// 栏框 192 时胶囊只剩约 142、间距 67。图标本体仍 24 不放大。
-    static let iconCanvasWidth: CGFloat = 64
+    static let iconCanvasWidth: CGFloat = 52
 
     /// 把 24pt 图标居中垫进 iconCanvasWidth 宽透明画布；
     /// 渲染模式原样保留（未选烘灰 alwaysOriginal、选中 template）。

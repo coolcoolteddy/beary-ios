@@ -16,18 +16,62 @@ extension BearyTimelineViewController {
     /// 未置顶篇：已满 3 篇时只弹 toast“最多置顶 3 篇”，不调接口、不改本地态；
     /// 未满直接置顶。置顶 3 篇人人可用，不走 Plus 门（2026-12-08 改定；
     /// 旧的“第二篇起走 Plus 门／替换确认”随单槽位一起作废）。
+    func acceptPaperPinProof(_ proof: BearyEntrySyncStore.RowSnapshot,
+                             authority: BearyEntrySyncStore.TimelineRead, bucket: String,
+                             days: [String: [Entry]]) {
+        BearyDiaryPin.currentPinnedEntryIds = Set(days.values.joined().compactMap { row in
+            row.isPinned && !row.isArchived ? row.id : nil
+        })
+        paperPinsCurrent = { [weak self] in
+            guard let self else { return false }
+            return proof.current() && authority.admits(self.timelineReadContext(bucket))
+        }
+    }
+
     func handlePinToggle(entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         guard BearyDiaryPin.isOwn(entry) else { return }
         guard !pinBusy else { return }
         if entry.isPinned {
             performPinToggle(entry: entry, pinning: false)
+        } else if paperPinsCurrent?() != true && !BearyDevPreviewState.fakeEntriesEnabled {
+            verifyPaperPinTarget(entry)
         } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: allPinEntries) {
             // 置顶达上限 warning（2026-12-20 Li 批准）：与上限 toast 同发，只震一次。
             BearyHaptics.rejectionWarning()
             BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
         } else {
             performPinToggle(entry: entry, pinning: true)
+        }
+    }
+
+    private func verifyPaperPinTarget(_ entry: Entry) {
+        guard let id = entry.id, let stamp = entry.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: stamp, tzName: entry.tzName),
+              let bucket = BearyLocalBucket.confirmedBucket(),
+              let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)),
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        let epoch = paperPinEpoch
+        pinBusy = true
+        dayDiskReadQueue.async { [weak self] in
+            let days = BearyEntrySyncStore.paperPinDays(accountId: owner.accountId, proof: proof,
+                                                        previous: [day], active: { true })
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pinBusy = false
+                guard owner == BearyBookmarkStore.currentOwner(), self.paperPinEpoch == epoch,
+                      authority.admits(self.timelineReadContext(bucket)), proof.current(),
+                      !BearyAppLockManager.shared.isLocked else { return }
+                guard let days, let target = days[day]?.first(where: { $0.id == id }),
+                      !target.isPinned, BearyDiaryPin.isOwn(target),
+                      target.isFaceLocked == entry.isFaceLocked else {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("diary.pin.failed", comment: ""))
+                    return
+                }
+                self.acceptPaperPinProof(proof, authority: authority, bucket: bucket, days: days)
+                self.handlePinToggle(entry: target)
+            }
         }
     }
 
@@ -135,6 +179,8 @@ extension BearyTimelineViewController {
         // 飞入动效（预览定版①）：改模型前先拍旧分区快照，改完与新分区
         // 做受限 diff，只动目标行（＋跨 id 副本行）的分区迁移；diff 超出
         // 预期（同步刷新等另一路更新交错）时整表对齐，不冒 batch 风险。
+        paperPinScan?.cancel()
+        paperPinEpoch &+= 1
         let oldSections = currentSections()
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
             timelineEntries[index].pinned = entry.pinned
@@ -157,7 +203,9 @@ extension BearyTimelineViewController {
             }
         }
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            if !oldestPaperFirst && !timelineEntries.isEmpty {
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            }
         }
         // 分区快照显式失效：该篇只在日缓存里时 timelineEntries／dayEntries
         // 无下标改写、didSet 不触发，快照不清会拿旧分区渲染（置顶区不出
@@ -167,9 +215,17 @@ extension BearyTimelineViewController {
         // 盘上无此篇回落整篇 upsert；乐观／成功／回滚三路都经本函数，
         // 落盘态与内存态恒一致，重启不丢、本地读侧看得到。
         let pinAccount = BearyDiaryPin.pinAccountId(for: entry)
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) {
+        let epoch = paperPinEpoch
+        let owner = BearyBookmarkStore.currentOwner()
+        paperPinsCurrent = nil
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) { [weak self] in
             if !BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: entryId, pinned: entry.pinned, pinnedAt: entry.pinnedAt) {
                 _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, owner == BearyBookmarkStore.currentOwner(), epoch == self.paperPinEpoch else { return }
+                self.refreshPaperPins(includingAscending: true)
+                self.onPaperPinCommitted?()
             }
         }
         animatePinSectionChange(entryId: entryId, oldSections: oldSections)

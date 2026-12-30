@@ -4335,6 +4335,144 @@ enum BearyEntrySyncStore {
         var exhaustedArchive: Bool
     }
 
+    struct PaperPage {
+        let days: [String: [Entry]]
+        let entries: [Entry]
+        let exhaustedArchive: Bool
+    }
+
+    private struct PaperPinFlag: Decodable {
+        let pinned: Int?
+        let id: String?
+        let createdAt: Int?
+        let tzName: String?
+        let placeholder: Bool?
+        let archived: Int?
+    }
+
+    static func paperDayContainsPin(_ bytes: Data, key: String, ids: inout Set<String>,
+                                    blocked: Set<String>, trash: Set<String>) -> Bool? {
+        guard let flags = BearyStoreSchema.decodeArrayForCompleteExport(
+            PaperPinFlag.self, from: bytes, decoder: BearyJSON.decoder) else { return nil }
+        var pinned = false
+        for row in flags {
+            guard let id = row.id, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  ids.insert(id).inserted, row.placeholder != true, let stamp = row.createdAt,
+                  stamp > 0, BearyBeijingDay.dayKey(ofMs: stamp, tzName: row.tzName) == key else { return nil }
+            if row.pinned == 1 && row.archived != 1 && !blocked.contains(id) && !trash.contains(id) {
+                pinned = true
+            }
+        }
+        return pinned
+    }
+
+    // There is no persistent global pin index. Inspect flags off the UI queue,
+    // then open only matching primary days and previously pinned days as rows.
+    static func paperPinDays(accountId: Int, proof: RowSnapshot, previous: Set<String>,
+                             active: () -> Bool) -> [String: [Entry]]? {
+        guard !Thread.isMainThread, proof.current(), active(), let marker = loadStrictLocalCompletionMarker(accountId: accountId),
+              let directory = accountDir(accountId: accountId),
+              let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: proof.trash, expectedPublication: proof.publication) else { return nil }
+        var keys = previous
+        var ids = Set<String>()
+        for name in files where name.hasSuffix(".json") {
+            let key = String(name.dropLast(5))
+            guard isDayKey(key) else { continue }
+            let url = directory.appendingPathComponent(name)
+            guard active(), proof.current(),
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  attrs[.type] as? FileAttributeType == .typeRegular,
+                  let bytes = try? Data(contentsOf: url),
+                  let pinned = paperDayContainsPin(bytes, key: key, ids: &ids, blocked: blocked, trash: trash)
+            else { return nil }
+            if pinned { keys.insert(key) }
+        }
+        guard active(), proof.current(), ids.count == marker.entryCount,
+              let end = loadStrictLocalCompletionMarker(accountId: accountId),
+              end.entryCount == marker.entryCount, end.syncedAtMs == marker.syncedAtMs else { return nil }
+        return paperDayRows(directory: directory, supplemental: keys, proof: proof, blocked: blocked, trash: trash)
+    }
+
+    private static func paperDayRows(directory: URL, supplemental: Set<String>, proof: RowSnapshot,
+                                     blocked: Set<String>, trash: Set<String>) -> [String: [Entry]]? {
+        var daysByKey: [String: [Entry]] = [:]
+        for key in supplemental {
+            guard isDayKey(key), proof.current() else { return nil }
+            switch strictRepairDayRead(at: directory.appendingPathComponent(key + ".json")) {
+            case .unknown: return nil
+            case .missing: daysByKey[key] = []
+            case .complete(let rows, _):
+                daysByKey[key] = rows.compactMap { original -> Entry? in
+                    guard !original.isArchived, !original.isPlaceholder,
+                          let id = original.id, !id.isEmpty, !blocked.contains(id), !trash.contains(id),
+                          let time = original.createdAt,
+                          BearyBeijingDay.dayKey(ofMs: time, tzName: original.tzName) == key else { return nil }
+                    var row = original
+                    row.isMine = true
+                    return row
+                }
+            }
+        }
+        return proof.current() ? daysByKey : nil
+    }
+
+    // Civil date is the section key. Decode only buckets intersecting this
+    // page, with one eligible row of lookahead. Never repair or read backups.
+    static func oldestPaperPage(accountId: Int, proof: RowSnapshot, after: Entry?,
+                                seenIds: Set<String>, limit: Int, supplemental: Set<String>) -> PaperPage? {
+        guard proof.current(), limit > 0, loadStrictLocalCompletionMarker(accountId: accountId) != nil,
+              let directory = accountDir(accountId: accountId),
+              let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: proof.trash, expectedPublication: proof.publication)
+        else { return nil }
+        let cursor = after.flatMap { row in
+            row.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: row.tzName) }
+        }
+        guard after == nil || cursor != nil else { return nil }
+        var daysByKey: [String: [Entry]] = [:]
+        if after == nil {
+            guard let result = paperPinDays(accountId: accountId, proof: proof,
+                                             previous: supplemental, active: { true }) else { return nil }
+            daysByKey = result
+        }
+        var seen = seenIds
+        var page: [Entry] = []
+        let days = files.filter { $0.hasSuffix(".json") && isDayKey(String($0.dropLast(5))) }.sorted()
+        for name in days {
+            let key = String(name.dropLast(5))
+            if let cursor, key < cursor { continue }
+            guard proof.current(), case .complete(let rows, _) =
+                strictRepairDayRead(at: directory.appendingPathComponent(name)) else { return nil }
+            let ordered = rows.sorted { a, b in
+                if a.createdAt == b.createdAt { return (a.id ?? "") < (b.id ?? "") }
+                return (a.createdAt ?? 0) < (b.createdAt ?? 0)
+            }
+            for var row in ordered {
+                guard !row.isArchived, !row.isPlaceholder,
+                      let id = row.id, !id.isEmpty, !blocked.contains(id), !trash.contains(id),
+                      let stamp = row.createdAt, !seen.contains(id) else { continue }
+                guard BearyBeijingDay.dayKey(ofMs: stamp, tzName: row.tzName) == key else { return nil }
+                if key == cursor, let previous = after, let time = previous.createdAt,
+                   stamp < time || (stamp == time && id <= (previous.id ?? "")) { continue }
+                if page.count == limit { return PaperPage(days: daysByKey, entries: page, exhaustedArchive: false) }
+                row.isMine = true
+                seen.insert(id)
+                page.append(row)
+            }
+        }
+        if after != nil {
+            guard paperPinDays(accountId: accountId, proof: proof, previous: [], active: { true }) != nil
+            else { return nil }
+        }
+        guard proof.current() else { return nil }
+        return PaperPage(days: daysByKey, entries: page, exhaustedArchive: true)
+    }
+
     static func localArchivePage(
         accountId: Int,
         beforeCreatedAt: Int,

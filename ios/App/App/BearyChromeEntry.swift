@@ -682,7 +682,8 @@ extension BearyChromeViewController {
     /// 不跳转；编辑旧日记（presentComposerForEdit）与草稿箱不受影响。silent
     /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
     func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false, captureAction: String? = nil,
-                         handoffTarget: BearyHandoffDraftTarget? = nil, handoffVersion: UInt64? = nil) {
+                         handoffTarget: BearyHandoffDraftTarget? = nil, handoffVersion: UInt64? = nil,
+                         todayOrigin: Bool = false) {
         if isComposerPresented() { return }
         if let handoffTarget {
             guard handoffTarget.isCurrent, openingDraft?.draftId == handoffTarget.draftId,
@@ -711,6 +712,7 @@ extension BearyChromeViewController {
             }
             if !startupMeResolved && SessionManager.shared.hasCachedSession {
                 composerMeWaitPending = true
+                pendingTodayComposer = todayOrigin
                 pendingCaptureAction = captureAction
                 if !silentDisabled { showToast(message: NSLocalizedString("common.opening", comment: "")) }
                 SessionManager.shared.refreshMe { [weak self] _ in
@@ -729,8 +731,14 @@ extension BearyChromeViewController {
         let publishToken = UUID()
         latestPublishToken = publishToken
         c.publishToken = publishToken
+        let originOwner = BearyBookmarkStore.currentOwner()
+        let originTicket = BearyLocalClearDurableState.captureLocalMutation()
         c.onPublished = { [weak self] entryId, token in
             guard let self = self else { return }
+            if todayOrigin {
+                guard let originTicket, BearyLocalClearDurableState.acceptsLocalMutation(originTicket),
+                      originOwner == BearyBookmarkStore.currentOwner() else { return }
+            }
             // 列表刷新与落盘：新旧发布都做（新篇已落盘，列表须更新；pill
             // 已显示「已发布」，此处不再另弹提示）。
             self.timelineVC?.invalidateStatsLine()
@@ -768,6 +776,14 @@ extension BearyChromeViewController {
             if SessionManager.shared.currentUser?.id == nil {
                 profileVC?.reloadProfile()
             }
+            if todayOrigin {
+                guard token == self.latestPublishToken, self.currentPage == .today else { return }
+                self.todayVC?.refreshAfterWriting()
+                if self.presentedViewController == nil {
+                    BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: self)
+                }
+                return
+            }
             guard token == self.latestPublishToken, self.presentedViewController == nil else { return }
             // 两栏内嵌编辑器发布成功：摘右栏后同走落时间线+通知提示。
             if self.splitComposerVC != nil {
@@ -791,7 +807,15 @@ extension BearyChromeViewController {
         c.onOpenDraft = { [weak self] in
             self?.presentDraftBoxFromChrome()
         }
-        configureComposerPresentation(c, forEdit: false)
+        if todayOrigin {
+            c.modalPresentationStyle = .pageSheet
+            c.isModalInPresentation = true
+            c.sheetPresentationController?.detents = [.large()]
+            c.sheetPresentationController?.prefersGrabberVisible = true
+            c.presentationController?.delegate = c
+        } else {
+            configureComposerPresentation(c, forEdit: false)
+        }
         // 临时诊断（86 包，定根因后删除）：present 调用之前。
         DiagFile.mark("presentComposer-willPresent")
         // P1-5 关联：modal 路径改从 topmost present（与详情／编辑
@@ -801,7 +825,7 @@ extension BearyChromeViewController {
         // 两栏：编辑器嵌右栏（右栏详情先关，编辑优先占右栏）；
         // 草稿载入/引用预挂在内嵌完成后同口径执行。单栏走原 modal。
         // P1-5：modal 盖着时不嵌，编辑器叠 modal 之上，右栏详情保留。
-        if canEmbedInSplitPane {
+        if !todayOrigin && canEmbedInSplitPane {
             closeSplitDetail()
             c.onCloseRequest = { [weak self] in self?.closeSplitComposer() }
             splitComposerVC = c
@@ -857,19 +881,22 @@ extension BearyChromeViewController {
     func resumePendingComposerAfterMe() {
         guard composerMeWaitPending else { return }
         composerMeWaitPending = false
+        let todayOrigin = pendingTodayComposer
+        pendingTodayComposer = false
+        guard !todayOrigin || currentPage == .today else { return }
         startupMeResolved = true
         let captureAction = pendingCaptureAction
         pendingCaptureAction = nil
         if SessionManager.shared.isLoggedIn {
-            presentComposer(captureAction: captureAction)
+            presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)
         } else if SessionManager.shared.authUnknown {
             // 纯本地定版：身份未确认也先写本地，不等 /me、不弹登录页。
             if !isComposerPresented() && presentedViewController == nil {
-                presentComposer(captureAction: captureAction)
+                presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)
             }
         } else if !isComposerPresented() && presentedViewController == nil {
             // /me 已确认未登录：本地免登，直接开编辑器。
-            presentComposer(captureAction: captureAction)
+            presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)
         }
     }
 
@@ -1677,5 +1704,12 @@ final class BearyDetailEditPaper {
         }
         motion.startAnimation()
         return true
+    }
+}
+
+extension BearyComposerViewController: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+        guard presentationController.presentedViewController === self, canBeginEdgeCancel() else { return }
+        _ = didTapCancel()
     }
 }

@@ -236,9 +236,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             weatherSize: CGSize(width: weather.width, height: ceil(weather.height)),
             locked: entry.isFaceLocked, marked: false)
         var height = insets + date.height
-        if entry.isPinned {
-            height += max(15, ceil(BearyDynamicType.captionSemiboldFont().lineHeight)) + Geometry.pinGap
-        }
+        height += PaperMarks.inset - BearySpace.sm
 
         func textHeight(_ text: String, font: UIFont, spacing: CGFloat, lines: Int? = nil) -> CGFloat {
             guard !text.isEmpty else { return 0 }
@@ -361,6 +359,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onFooterNeedsProjection = { [weak self] in self?.scheduleCardFooterProjection() }
         let configured = sections[indexPath.section].entries[entryRow]
         let recorder = heightRecorder(at: indexPath, entry: configured, table: tableView)
+        cell.prepareDiarySheet()
         cell.configure(entry: configured,
                        datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
                        paper: !isDayPanelSection(indexPath.section, in: sections), footerSourceOwner: footerCorpusOwner(for: configured))
@@ -426,32 +425,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return nil
     }
 
-    private func presentTimelineImageViewer(entry viewerEntry: Entry, cell: BearyTimelineCell, keys: [String], index: Int,
-                                            originFrame: CGRect?, thumbnail: UIImage?,
-                                            originCornerRadius: CGFloat) {
-        guard presentedViewController == nil else { return }
-        let binding = cell.lockBlurView.bindingGeneration
-        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
-        if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
-            self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
-                viewer.dismissOriginProvider = { [weak cell] index in
-                    guard let cell, cell.window != nil, cell.lockBlurView.bindingGeneration == binding,
-                          !cell.isLockFoamActive else { return nil }
-                    return cell.thumbOrigin(at: index)
-                }
-            }
-            return
-        }
-        self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
-            // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
-            // 行已滚出视口或被复用时返回 nil、走淡出兜底。
-            viewer.dismissOriginProvider = { [weak cell] index in
-                guard let cell, cell.window != nil, cell.lockBlurView.bindingGeneration == binding,
-                      !cell.isLockFoamActive else { return nil }
-                return cell.thumbOrigin(at: index)
-            }
-        }
-    }
+
 
     // 有条目时日期、星期跟首篇菜单同行；空面板仍用原来的日期头。
     // 独立状态行保留篇数、同步和失败重试，加载中无文案时不留空行。
@@ -569,6 +543,12 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         // 按面板行序号错峰（步进 0.03s、封顶 0.24s，下偏 12pt，预览定版③；减动效时队列为空，不播）。
         // 与 M2 同机制：播过即摘、代际不符即弃；仅新日行播，已有行不重播。
         // 只动 transform/opacity，严禁逐帧改 height。
+        if cell is BearyTimelineCell, tableView.isDragging || tableView.isDecelerating {
+            daySwitchStagger[indexPath] = nil
+            staggerInsertOrder[indexPath] = nil
+            if batchSelect?.isActive != true { paperArrival.begin(cell) }
+            return
+        }
         if let dayOrder = daySwitchStagger[indexPath] {
             daySwitchStagger[indexPath] = nil
             if daySwitchGeneration == staggerGeneration {
@@ -726,6 +706,36 @@ extension BearyTimelineViewController {
         }
         for indexPath in indexPaths {
             (tableView.cellForRow(at: indexPath) as? BearyTimelineCell)?.popInResponseChip(entryId: entryId)
+        }
+    }
+}
+
+
+extension UIViewController {
+    func presentTimelineImageViewer(entry viewerEntry: Entry, cell: BearyTimelineCell, keys: [String], index: Int,
+                                            originFrame: CGRect?, thumbnail: UIImage?,
+                                            originCornerRadius: CGFloat) {
+        guard presentedViewController == nil else { return }
+        let binding = cell.lockBlurView.bindingGeneration
+        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
+        if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
+            self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
+                viewer.dismissOriginProvider = { [weak cell] index in
+                    guard let cell, cell.window != nil, cell.lockBlurView.bindingGeneration == binding,
+                          !cell.isLockFoamActive else { return nil }
+                    return cell.thumbOrigin(at: index)
+                }
+            }
+            return
+        }
+        self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
+            // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
+            // 行已滚出视口或被复用时返回 nil、走淡出兜底。
+            viewer.dismissOriginProvider = { [weak cell] index in
+                guard let cell, cell.window != nil, cell.lockBlurView.bindingGeneration == binding,
+                      !cell.isLockFoamActive else { return nil }
+                return cell.thumbOrigin(at: index)
+            }
         }
     }
 }

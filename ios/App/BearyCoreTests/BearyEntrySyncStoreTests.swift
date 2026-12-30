@@ -4629,3 +4629,29 @@ extension BearyArchiveRowInstallTests {
     }
 }
 #endif
+
+final class BearyPaperPinProjectionTests: XCTestCase {
+    func testUnloadedPinAndStrictIdentity() {
+        let json = #"[{"id":"old","created_at":1704067200000,"tz_name":"UTC","pinned":1,"face_locked":1}]"#
+        var ids = Set<String>()
+        func inspect(_ raw: String, blocked: Set<String> = [], trash: Set<String> = []) -> Bool? {
+            BearyEntrySyncStore.paperDayContainsPin(Data(raw.utf8), key: "2024-01-01",
+                ids: &ids, blocked: blocked, trash: trash)
+        }
+        XCTAssertEqual(inspect(json), true)
+        XCTAssertNil(inspect(json))
+        ids.removeAll()
+        XCTAssertEqual(inspect(json, blocked: ["old"]), false)
+        ids.removeAll()
+        XCTAssertEqual(inspect(json, trash: ["old"]), false)
+        ids.removeAll()
+        XCTAssertEqual(inspect(json.replacingOccurrences(of: "face_locked", with: "archived")), false)
+        ids.removeAll()
+        XCTAssertNil(inspect(json.replacingOccurrences(of: "1704067200000", with: "0")))
+        ids.removeAll()
+        XCTAssertNil(inspect(json.replacingOccurrences(of: "1704067200000", with: "1704153600000")))
+        ids.removeAll()
+        XCTAssertNil(inspect(json.replacingOccurrences(of: "old", with: " ")))
+        XCTAssertNil(inspect("["))
+    }
+}
