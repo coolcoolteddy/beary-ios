@@ -144,12 +144,26 @@ final class BearyLANConnection {
 
     // MARK: Sending
 
-    func sendMessage(_ message: BearyLANMessage, completion: ((Bool) -> Void)? = nil) {
+    func sendMessage(_ message: BearyLANMessage, requestTimer: DispatchWorkItem? = nil, completion: ((Bool) -> Void)? = nil) {
         guard let data = message.encode() else {
             completion?(false)
             return
         }
-        sendFrame(.json(data), admission: message.submission, completion: completion)
+        let operation = message.op
+        sendFrame(.json(data), admission: message.submission, messageID: message.id,
+                  requestTimer: requestTimer) { ok in
+            if !ok {
+                // Never log remote operation strings, request IDs or payloads.
+                switch operation {
+                case BearyLANSync.opSyncBookmarks: BearyLog.debug(tag: "BearyLAN", message: "bookmark send failed")
+                case BearyLANSync.opSyncProfileAssets: BearyLog.debug(tag: "BearyLAN", message: "profile send failed")
+                case BearyLANSync.opSyncAttachments: BearyLog.debug(tag: "BearyLAN", message: "attachment send failed")
+                case BearyLANSync.opSyncBooks: BearyLog.debug(tag: "BearyLAN", message: "book send failed")
+                default: break
+                }
+            }
+            completion?(ok)
+        }
     }
 
     /// Sends a request and matches the response by id. Times out with a
@@ -171,10 +185,11 @@ final class BearyLANConnection {
         pendingRequests[message.id] = (completion, timeoutItem)
         lock.unlock()
         queue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
-        sendMessage(message) { [weak self] ok in
+        sendMessage(message, requestTimer: timeoutItem) { [weak self] ok in
             guard let self else { return }
             if !ok {
                 self.lock.lock()
+                guard self.pendingRequests[message.id]?.timeout === timeoutItem else { self.lock.unlock(); return }
                 let pending = self.pendingRequests.removeValue(forKey: message.id)
                 self.lock.unlock()
                 pending?.timeout.cancel()
@@ -224,23 +239,52 @@ final class BearyLANConnection {
     }
 
     @discardableResult
-    private func sendFrame(_ frame: BearyLANFrame, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)?) -> Bool {
+    private func sendFrame(_ frame: BearyLANFrame, admission: BearyLANMessage.Submission? = nil,
+                           messageID: String? = nil, requestTimer: DispatchWorkItem? = nil,
+                           completion: ((Bool) -> Void)?) -> Bool {
         let data = BearyLANFrameCodec.encode(frame)
+        return submitFrame(data, admission: admission, messageID: messageID, requestTimer: requestTimer,
+                           deadline: .now() + .milliseconds(250), attempt: 0, completion: completion)
+    }
+
+    // Defer only unsent JSON on table contention. Never sleep with the
+    // transport lifetime held. Binary parts require synchronous admission.
+    private func submitFrame(_ data: Data, admission: BearyLANMessage.Submission?, messageID: String?,
+                             requestTimer: DispatchWorkItem?, deadline: DispatchTime, attempt: Int,
+                             completion: ((Bool) -> Void)?) -> Bool {
+        var sent = false
         let submit = { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            guard !closed, !failedFired else { return }
+            if let requestTimer, let messageID,
+               pendingRequests[messageID]?.timeout !== requestTimer { return }
+            if attempt > 0 && DispatchTime.now() >= deadline { return }
             nwConnection.send(content: data, completion: .contentProcessed { [weak self] error in
                 if error != nil {
                     self?.failAllPending(with: .network(URLError(.notConnectedToInternet)))
                 }
                 completion?(error == nil)
             })
+            sent = true
+            metrics.noteBytesSent(data.count)
         }
+        var busy = false
         if let admission {
-            guard admission(submit) else { completion?(false); return false }
+            _ = admission.attempt(submit, { busy = true })
         } else { submit() }
-        lock.lock()
-        metrics.noteBytesSent(data.count)
-        lock.unlock()
-        return true
+        if sent { return true }
+        if busy, messageID != nil, attempt < 12, DispatchTime.now() < deadline {
+            queue.asyncAfter(deadline: .now() + .milliseconds(min(25, 2 << min(attempt, 4)))) { [weak self] in
+                guard let self else { completion?(false); return }
+                _ = self.submitFrame(data, admission: admission, messageID: messageID, requestTimer: requestTimer,
+                                     deadline: deadline, attempt: attempt + 1, completion: completion)
+            }
+            return false
+        }
+        BearyLog.debug(tag: "BearyLAN", message: busy ? "submission busy limit" : "submission retired")
+        completion?(false)
+        return false
     }
 
     // MARK: Receiving
