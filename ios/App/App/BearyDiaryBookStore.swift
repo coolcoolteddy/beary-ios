@@ -850,6 +850,12 @@ enum BearyDiaryBookStore {
     static func completeInboxAssignment(accountId: Int, entryId: String, bookId: String?, bookName: String?,
                                         ownerIsCurrent: () -> Bool = { true }) -> Bool {
         guard bookId != nil || bookName != nil else { return true }
+        return completeAssignment(accountId: accountId, entryId: entryId, bookId: bookId,
+                                  bookName: bookName, publication: false, ownerIsCurrent: ownerIsCurrent)
+    }
+
+    private static func completeAssignment(accountId: Int, entryId: String, bookId: String?, bookName: String?,
+                                           publication: Bool, ownerIsCurrent: () -> Bool) -> Bool {
         editorCommitLock.lock()
         defer { editorCommitLock.unlock() }
         guard editorClearDepth == 0, ownerIsCurrent() else { return false }
@@ -868,6 +874,9 @@ enum BearyDiaryBookStore {
         let byName = state.books.filter { $0.name == bookName }
         guard byID.count <= 1, byName.count <= 1 else { return false }
         guard let book = byID.first ?? byName.first else {
+            if publication, let bookId {
+                return deletedDraftBook(accountId: accountId, bookId: bookId, ownerIsCurrent: ownerIsCurrent)
+            }
             // A real complete catalog has no such book; do not invent it.
             return receipt() == state
         }
@@ -937,12 +946,28 @@ enum BearyDiaryBookStore {
         return InboxAssignmentProof(generation: inboxReceiptGeneration, clear: editorClearGeneration)
     }
 
-    static func permitsPublicationRetry(accountId: Int, entryId: String, bookId: String?) -> Bool {
-        guard let state = loadStateStrict(accountId: accountId) else { return false }
-        if state.assignmentUpdatedAt[entryId] != nil || state.assignments[entryId] != nil {
-            return state.assignments[entryId] == bookId
+    // Preserve the draft's original ID in its fingerprint until all sidecars
+    // finish. A new assignment or explicit unassignment beats a stale retry.
+    static func completePublicationBook(accountId: Int, entryId: String, bookId: String,
+                                        admission: UInt64?, ownerIsCurrent: () -> Bool) -> Bool {
+        guard !entryId.isEmpty, !bookId.isEmpty, let admission else { return false }
+        return completeAssignment(accountId: accountId, entryId: entryId, bookId: bookId,
+                                  bookName: nil, publication: true) {
+            admission == editorClearGeneration && ownerIsCurrent()
         }
-        return true
+    }
+
+    static func deletedDraftBook(accountId: Int, bookId: String, ownerIsCurrent: () -> Bool) -> Bool {
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        let generation = inboxReceiptGeneration
+        guard editorClearDepth == 0,
+              let state = strictInboxCatalog(accountId: accountId, ownerIsCurrent: ownerIsCurrent),
+              !state.books.contains(where: { $0.id == bookId }),
+              let proof = BearyBookSync.durableDeletion(accountId: accountId, bookId: bookId),
+              strictInboxCatalog(accountId: accountId, ownerIsCurrent: ownerIsCurrent) == state,
+              BearyBookSync.durableDeletion(accountId: accountId, bookId: bookId) == proof else { return false }
+        return generation == inboxReceiptGeneration && editorClearDepth == 0 && ownerIsCurrent()
     }
 
     static func bookId(forEntryId entryId: String, accountId: Int) -> String? {

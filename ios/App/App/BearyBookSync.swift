@@ -233,6 +233,23 @@ final class BearyBookSync {
         return base.appendingPathComponent("beary_book_sync_\(accountId).json")
     }
 
+    // Publication must not infer deletion from a missing catalog row, a
+    // recovery copy or an in-flight noteLocalDelete. Never sync onto our
+    // queue from the book commit lock.
+    static func durableDeletion(accountId: Int, bookId: String) -> Data? {
+        guard !bookId.isEmpty, let url = stateFileURL(accountId: accountId),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path),
+              !names.contains(where: { $0.hasPrefix(url.lastPathComponent + ".corrupt-") ||
+                  $0.hasPrefix(url.lastPathComponent + ".lastgood.corrupt-") }),
+              let bytes = try? Data(contentsOf: url),
+              !BearyStoreSchema.isNewerThanSupported(bytes),
+              let state = try? BearyJSON.decoder.decode(SyncState.self, from: bytes),
+              state.valid, state.allDeletes[bookId] != nil else { return nil }
+        return bytes
+    }
+
     private func loadState(accountId: Int) -> SyncState? {
         guard let url = BearyBookSync.stateFileURL(accountId: accountId) else { return nil }
         do {
