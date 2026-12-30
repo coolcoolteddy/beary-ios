@@ -1,5 +1,9 @@
 import Foundation
 import UIKit
+#if DEBUG && targetEnvironment(simulator)
+import Combine
+import SwiftUI
+#endif
 
 /// 截图测试种子（Li 2026-11-30 点头：CI 加截图测试，合入前先过一遍图）。
 ///
@@ -679,5 +683,139 @@ enum BearyScreenshotSeed {
 /// false（时间线／标签页的种子跳过分支在生产恒不触发）。
 enum BearyScreenshotSeed {
     static var isSeedEnabled: Bool { false }
+}
+#endif
+
+#if DEBUG && targetEnvironment(simulator)
+extension BearyScreenshotSeed {
+    // Use a real application scene, without installing a seeded account or starting Plus services.
+    @MainActor static func twilightModalWindow(in scene: UIWindowScene) -> UIWindow? {
+        guard requestedPage == .plus, isSeedEnabled,
+              ProcessInfo.processInfo.arguments.contains("-BearyTwilightModalProbe") else { return nil }
+        let window = UIWindow(windowScene: scene)
+        let probe = TwilightModalProbe()
+        probe.sceneWindow = window
+        window.rootViewController = probe
+        return window
+    }
+}
+
+@MainActor private final class TwilightModalProbe: UIViewController {
+    private final class ProbeButton: UIButton {
+        var readState: (() -> String?)?
+        override var accessibilityValue: String? {
+            get { readState?() }
+            set { super.accessibilityValue = newValue }
+        }
+    }
+
+    private let opening = BearyTwilightOpening()
+    private let cover = UIViewController()
+    weak var sceneWindow: UIWindow?
+    private weak var originalCrown: UIView?
+    private weak var currentCrown: UIView?
+    private var bindings = 0
+    private var starts: [TimeInterval] = []
+    private var elapsed: TimeInterval?
+    private var observation: AnyCancellable?
+    private let showButton = ProbeButton(frame: .zero)
+    private let closeButton = ProbeButton(frame: .zero)
+    private lazy var host = BearyTwilightHost(rootView: makeWall())
+
+    private func makeWall() -> BearyTwilightPaywall {
+        let quotes = BearyPlusProduct.allCases.map {
+            BearyTwilightPaywall.Quote(id: $0, title: BearyTwilightCopy.planTitle($0), price: nil)
+        }
+        let snapshot = BearyTwilightPaywall.Snapshot(
+            visible: [], benefitCount: 0, quotes: quotes, selection: .yearly, loading: false,
+            busy: false, confirming: false, guest: true, comparisonLines: ([], false),
+            restoreEmptyAt: nil, member: false, lifetimeEntry: nil, title: "", enabled: false,
+            disclosure: ("", false, nil))
+        return BearyTwilightPaywall(s: snapshot, opening: opening) { [weak self] intent in
+            guard let self, case .anchor(let image) = intent else { return }
+            if bindings == 0 { originalCrown = image }
+            currentCrown = image
+            bindings += 1
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        observation = opening.$phase.sink { [weak self] phase in
+            guard let self else { return }
+            switch phase {
+            case .waiting: break
+            case .playing(let start): starts.append(start)
+            case .settled:
+                if let start = starts.first { elapsed = CACurrentMediaTime() - start }
+                showButton.accessibilityIdentifier = "twilight.present"
+            }
+        }
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        host.didMove(toParent: self)
+        cover.modalPresentationStyle = .fullScreen
+        cover.view.backgroundColor = .systemBackground
+        install(showButton, in: view, action: #selector(showCover))
+        install(closeButton, in: cover.view, action: #selector(closeCover))
+    }
+
+    private func install(_ button: ProbeButton, in parent: UIView, action: Selector) {
+        button.setTitle("Twilight", for: .normal)
+        button.backgroundColor = .systemBlue
+        button.readState = { [weak self] in self?.readState() }
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        parent.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: parent.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: parent.centerYAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+    }
+
+    @objc private func showCover() {
+        present(cover, animated: false) { [weak self] in
+            self?.closeButton.accessibilityIdentifier = "twilight.dismiss"
+        }
+    }
+
+    @objc private func closeCover() {
+        cover.dismiss(animated: false) { [weak self] in
+            self?.showButton.accessibilityIdentifier = "twilight.returned"
+        }
+    }
+
+    // Read the live hierarchy on every XCUI query, including while the presenter is detached.
+    private func readState() -> String {
+        guard let window = sceneWindow, let crown = currentCrown as? UIImageView else { return "missing" }
+        func location(_ view: UIView?) -> String {
+            guard let view else { return "missing" }
+            guard let owner = view.window else { return "detached" }
+            return owner === window ? "attached" : "foreign"
+        }
+        let active = window.windowScene?.activationState == .foregroundActive && window.isKeyWindow
+            && window.rootViewController === self && host.parent === self
+        let validCrown = crown === originalCrown && crown.isDescendant(of: host.view)
+            && crown.bounds.width > 0 && crown.bounds.height > 0 && crown.image != nil
+        let fullScreen = cover.modalPresentationStyle == .fullScreen && cover.view.bounds.size == window.bounds.size
+        let clear = presentedViewController == nil && cover.presentingViewController == nil
+        return [
+            "active=\(active)", "presented=\(presentedViewController === cover)",
+            "presenting=\(cover.presentingViewController === self)", "clear=\(clear)",
+            "fullScreen=\(fullScreen)", "cover=\(location(cover.viewIfLoaded))",
+            "page=\(location(viewIfLoaded))", "host=\(location(host.viewIfLoaded))", "crown=\(location(crown))",
+            "visible=\(host.rootView.opening.visible)", "sameOpening=\(host.rootView.opening === opening)",
+            "sameCrown=\(validCrown)", "bindings=\(bindings)", "settled=\(opening.phase == .settled)",
+            "starts=\(starts.count)", "duration=\(BearyTwilightOpening.duration)", "elapsed=\(elapsed ?? -1)"
+        ].joined(separator: " ")
+    }
 }
 #endif

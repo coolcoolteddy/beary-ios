@@ -124,6 +124,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     private var iCloudGateRetryScheduled = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        #if DEBUG && targetEnvironment(simulator)
+        if let scene = scene as? UIWindowScene, let probe = BearyScreenshotSeed.twilightModalWindow(in: scene) {
+            window = probe
+            probe.makeKeyAndVisible()
+            return
+        }
+        #endif
         // 冷启量测：willConnectTo 起、首屏首次显示收（见容器
         // viewDidAppear），进程内只记一次。
         BearyPerf.beginColdLaunch()
