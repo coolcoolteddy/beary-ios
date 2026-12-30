@@ -517,6 +517,9 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
                 let member = supplementalGrant || current.snapshot != nil || session.isPlus ||
                     BearyPlusGate.realPlusState(user: session.currentUser) == true
+                // grantJoin 只认商店权益防重扣：服务端授予在期不是
+                // 已订阅，购买时快照若已有商店权益仍被 member 拦下。
+                let permitsMember = intent.isGrantJoin ? current.snapshot != nil : member
                 if case .upgrade = intent, let end = current.snapshot?.expirationDate, end <= Date() {
                     completion(.membershipChanged)
                     refreshEntitlement()
@@ -524,7 +527,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                 }
                 guard intent.permits(origin: origin, productID: product.id,
                                      lifetimeID: BearyPlusProduct.lifetime.productID,
-                                     member: member, permanent: permanent,
+                                     member: permitsMember, permanent: permanent,
                                      subscriptionID: current.subscriptionID) else {
                     completion(.membershipChanged)
                     return
