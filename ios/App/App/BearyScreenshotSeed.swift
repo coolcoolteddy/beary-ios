@@ -249,6 +249,14 @@ enum BearyScreenshotSeed {
         }
         // 种子写盘是异步串行队列：留 1.5 秒让写盘落定，再导航；各页读缓存
         // 时写操作已入队在前，同队列 FIFO 保证读到种子。
+        if isPDFNativeProbe {
+            // SceneDelegate already installed the root window. This probe
+            // uses the real drawer from the seeded timeline; its primary day
+            // write is synchronous. Do not wait for the obsolete UID-named
+            // cache or schedule any later navigation that could race a tap.
+            chrome.screenshotNavigate(to: .timeline)
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak chrome] in
             guard let chrome = chrome else { return }
             let navigate = {

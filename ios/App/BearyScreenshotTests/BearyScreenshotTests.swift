@@ -198,7 +198,15 @@ final class BearyScreenshotTests: XCTestCase {
                          extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"],
                          extraEnvironment: ["BEARY_PDF_NATIVE_ACCEPTANCE": dedicatedDevice])
         defer { app.terminate() }
-        waitFor(app, textContaining(app, "Settings"), name: "pdf-native-settings", timeout: 60)
+        // The dedicated fixture leaves the real timeline visible. Navigate
+        // the production drawer instead of waiting for a DEBUG cache-driven
+        // automatic route (the current physical bucket is "local").
+        let menu = app.buttons["Menu"]
+        waitForHittable(app, menu, name: "pdf-native-timeline-menu", timeout: 60)
+        menu.tap()
+        let settings = app.buttons["Settings"]
+        waitForHittable(app, settings, name: "pdf-native-drawer-settings")
+        settings.tap()
         let transfer = app.buttons["Import & Export"]
         // Settings can scroll; the actual existing row is the only entry.
         for _ in 0..<8 where !transfer.isHittable {
