@@ -119,6 +119,11 @@ enum BearyBackupPackage {
         var voice: [VoiceRef] = []
         var draftFiles: [DraftFileRef] = []
         var attachmentTombstones: [AttachmentTombstone] = []
+        // No historical format carries the originating local clear ticket.
+        // This path has no mutation authority, even for a winning parent.
+        func deferredAttachmentDeletes(installed: Set<String>) -> Int {
+            attachmentTombstones.filter { !installed.contains($0.item.id) }.count
+        }
         /// 头像记录（hash＋LWW 时间戳）：字节随 media 段按 hash
         /// 进包，恢复按 LWW 合并，不盖更新的头像。可选同上。
         var avatar: BearyAvatarSyncRecord? = nil

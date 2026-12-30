@@ -60,6 +60,12 @@ enum BearyLocalClearDurableState {
     }
 
     /// Only the clear worker waits; no UI/store lock held while waiting.
+    static var explicitClearDrained: Bool {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        return localClearRunning && admittedLocalMutations == 0 && hasUnresolved
+    }
+
     static func drainAdmittedLocalMutations() {
         localMutationLock.lock()
         defer { localMutationLock.unlock() }
@@ -75,6 +81,7 @@ enum BearyLocalClearDurableState {
         UserDefaults.standard.set(true, forKey: inflightKey)
     }
     static func markCompleted() {
+        defer { BearyPaths.requestRestoreRetry() }
         localMutationLock.lock()
         defer { localMutationLock.unlock() }
         UserDefaults.standard.removeObject(forKey: inflightKey)
@@ -249,7 +256,9 @@ enum BearyDraftStore {
             "beary_draft_attachments_-1",
             "beary_edit_checkpoint_-1_",
         ]
-        guard let base = BearyPaths.appSupport,
+        // Only the original explicit clear, after draining admitted writers.
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              let base = BearyPaths.appSupport,
               let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return 1 }
         var failures = 0
         for name in names where prefixes.contains(where: { name.hasPrefix($0) }) {
@@ -283,7 +292,7 @@ enum BearyDraftStore {
     static func fileURL(for accountId: Int?, createDirectory: Bool = true) -> URL? {
         // 单桶：入参只作兼容保留，nil（身份未确认）与真账号同归本地桶。
         _ = accountId
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         if createDirectory, !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.ensureDirectory(at: base)
         }
@@ -292,12 +301,12 @@ enum BearyDraftStore {
 
     /// 旧全局 v3 文件路径（仅迁移源，不再作为读写路径）。
     static func legacyGlobalFileURL() -> URL? {
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         return base.appendingPathComponent(fileName)
     }
 
     static func legacyV2FileURL() -> URL? {
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         return base.appendingPathComponent(legacyV2FileName)
     }
 
@@ -771,14 +780,25 @@ enum BearyDraftStore {
         return saveAll(drafts, files: .live(accountId))
     }
 
-    static func saveAll(_ drafts: [BearyDraft], files: CommitFiles, affected: [BearyDraft]? = nil) -> Bool {
+    static func saveAll(_ drafts: [BearyDraft], forAccount accountId: Int?,
+                        restore: @escaping (URL, URL) -> Bool) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return saveAll(drafts, files: .live(accountId), restore: restore)
+    }
+
+    static func saveAll(_ drafts: [BearyDraft], files: CommitFiles, affected: [BearyDraft]? = nil,
+                        restore: ((URL, URL) -> Bool)? = nil) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard let url = files.destination(),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(drafts.map(\.quoteReferenceOnly), encoder: JSONEncoder()),
               let transitions = affected ?? files.existingRows().map({ $0 + drafts }) else { return false }
-        let tmp = url.appendingPathExtension("tmp")
+        // The strict restore source rejects an existing .tmp. Never mask
+        // that evidence or make our own staging input look like one.
+        let tmp = restore == nil ? url.appendingPathExtension("tmp")
+            : BearyPaths.temporary.appendingPathComponent("restore-draft-" + UUID().uuidString)
         do {
             try data.writeAtomically(to: tmp)
             // A failed final swap can leave an inert marker. Do not reissue
@@ -787,7 +807,12 @@ enum BearyDraftStore {
                 try? FileManager.default.removeItem(at: tmp)
                 return false
             }
-            try FileManager.replaceItemOrMove(at: tmp, to: url)
+            if let restore {
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                guard restore(tmp, url) else { return false }
+            } else {
+                try FileManager.replaceItemOrMove(at: tmp, to: url)
+            }
             files.committed()
             return true
         } catch {

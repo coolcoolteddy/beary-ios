@@ -52,6 +52,7 @@ extension BearyDraftStore {
     /// 捕获账号已使跨账号任务互不干扰，本锁只补同账号同文件的竞态；目录与文件
     /// 路径一律用捕获账号算，执行中不再重读 currentAccountId。
     private static func migrateLegacyFiles(for accountId: Int) -> Bool {
+        guard !BearyPaths.restoreAdmission.blocked else { return false }
         // 审计 A 批：登录/切号时跑一次旧图排除备份属性 sweep（幂等，见函数注释）。
         BearyDraftImageStore.sweepClearExcludedFromBackupIfNeeded()
         writeLock.lock()
@@ -161,7 +162,7 @@ extension BearyDraftStore {
     static func mergeLegacyDraftBucket(from sourceAccountId: Int,
                                        mediaPhase: BearyLegacyMediaProof.Phase = .publish) -> Bool {
         if sourceAccountId == SessionManager.localAccountId { return true }
-        guard let base = BearyPaths.appSupport,
+        guard let base = BearyPaths.restoredStoreRoot,
               mergeLegacyDraftImages(from: sourceAccountId, phase: .prepare),
               mergeLegacyDraftImages(from: sourceAccountId, phase: mediaPhase) else { return false }
         let sourceURL = base.appendingPathComponent("beary_draft_v3_\(sourceAccountId).json")
@@ -187,7 +188,7 @@ extension BearyDraftStore {
     static func mergeLegacyDraftImages(from sourceAccountId: Int, phase: BearyLegacyMediaProof.Phase) -> Bool {
         let targetId = SessionManager.localAccountId
         if sourceAccountId == targetId { return true }
-        guard let base = BearyPaths.appSupport else { return false }
+        guard let base = BearyPaths.restoredStoreRoot else { return false }
         return BearyLegacyMediaProof.transferChildren(
             from: base.appendingPathComponent("beary_draft_images_\(sourceAccountId)", isDirectory: true),
             to: base.appendingPathComponent("beary_draft_images_\(targetId)", isDirectory: true),
@@ -261,7 +262,7 @@ extension BearyDraftStore {
     /// 审计 A 批：仅当旧目录已空（全部移走）才删旧目录——重名跳过与移走失败的文件都会留在旧目录，
     /// 此时保留旧目录 + 记诊断日志，不在登录流程弹 toast；下次切号再跑即重试。
     private static func mergeLegacyImageDir(for accountId: Int) {
-        guard let base = BearyPaths.appSupport else { return }
+        guard let base = BearyPaths.restoredStoreRoot else { return }
         let legacyDir = base.appendingPathComponent(BearyDraftImageStore.directoryName, isDirectory: true)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: legacyDir.path),
               let targetDir = BearyDraftImageStore.directory(forAccount: accountId) else { return }

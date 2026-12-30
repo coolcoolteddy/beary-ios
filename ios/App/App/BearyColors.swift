@@ -369,7 +369,7 @@ enum BearyVoiceFileNaming {
     static let supportedExtensions: Set<String> = ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
 
     static var directory: URL? {
-        BearyPaths.appSupport?.appendingPathComponent("beary_voice_-1", isDirectory: true)
+        BearyPaths.restoredStoreRoot?.appendingPathComponent("beary_voice_-1", isDirectory: true)
     }
 
     static func sanitizedId(_ id: String) -> String {
@@ -377,7 +377,94 @@ enum BearyVoiceFileNaming {
     }
 }
 
+// A read barrier for the single physical bucket. Only an existing intent
+// closes it. It grants no write permission and never waits for authentication.
+final class BearyRestoreAdmission {
+    private let lock = NSLock()
+    private let url: URL?
+    private var pending: Bool
+    init(url: URL?) {
+        self.url = url
+        pending = !Self.absent(url)
+    }
+    private static func absent(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        var info = stat()
+        return Darwin.lstat(url.path, &info) != 0 && errno == ENOENT
+    }
+    private var active: UUID?
+
+    // Reserve before resolving paths. Never wait for a reader under a writer
+    // lock or hold this mutex over I/O. A busy restore fails before intent.
+    private var attachmentReaders = 0
+    private var attachmentRevision = UUID()
+    var needsRecovery: Bool { lock.withLock { pending && active == nil } }
+
+    func withAttachmentRead<T>(matching revision: UUID? = nil, _ body: (UUID) -> T) -> T? {
+        guard let current = beginAttachmentRead(matching: revision) else { return nil }
+        defer { endAttachmentRead() }
+        return body(current)
+    }
+
+    func beginAttachmentRead(matching expected: UUID? = nil) -> UUID? {
+        lock.withLock {
+            guard !pending, active == nil,
+                  expected == nil || expected == attachmentRevision else { return nil }
+            attachmentReaders += 1
+            return attachmentRevision
+        }
+    }
+
+    func endAttachmentRead() {
+        lock.withLock { attachmentReaders -= 1 }
+    }
+    var blocked: Bool { lock.withLock { pending || active != nil } }
+    // Only the journal's own final CAS can see its original publication.
+    // A token never opens a path or admits a queued ordinary writer.
+    func permitsPublication(_ token: UUID?) -> Bool {
+        lock.withLock { !pending && active == token }
+    }
+    func enter(_ token: UUID) -> Bool {
+        lock.withLock {
+            guard !pending, active == nil, attachmentReaders == 0 else { return false }
+            guard Self.absent(url) else { pending = true; return false }
+            attachmentRevision = UUID()
+            active = token
+            return true
+        }
+    }
+    func leave(_ token: UUID) {
+        lock.withLock {
+            guard active == token else { return }
+            pending = !Self.absent(url)
+            active = nil
+        }
+    }
+    func resolve(_ root: URL?) -> URL? { blocked ? nil : root }
+    // Only the serial restore worker or a completed explicit clear reconciles.
+    @discardableResult
+    func reconcile() -> Bool {
+        lock.withLock {
+            guard active == nil, attachmentReaders == 0 else { return false }
+            let prior = pending
+            pending = !Self.absent(url)
+            if prior && !pending { attachmentRevision = UUID() }
+            return prior && !pending
+        }
+    }
+}
+
 enum BearyPaths {
+    static let restoreIntent = appSupport?.appendingPathComponent("beary_entry_attachments_-1.restore-intent")
+    static let restoreAdmission = BearyRestoreAdmission(url: restoreIntent)
+    static var restoredStoreRoot: URL? { restoreAdmission.resolve(appSupport) }
+    static let retryRestore = Notification.Name("beary.retryInterruptedRestore")
+    static func requestRestoreRetry() {
+        DispatchQueue.main.async {
+            if restoreAdmission.blocked { BearyBroadcast.post(name: retryRestore, object: nil) }
+        }
+    }
+
     /// Application Support：本地库、草稿、附件等用户数据根目录。
     static var appSupport: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

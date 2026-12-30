@@ -458,6 +458,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
+        BearyBackup.resumeInterruptedRestore()
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
         if let window {
             BearyAppLockManager.shared.activate(on: window) { [generation = sceneObservationGeneration] in
