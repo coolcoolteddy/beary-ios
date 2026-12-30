@@ -4963,3 +4963,35 @@ final class BearyPaperPinProjectionTests: XCTestCase {
         XCTAssertNil(inspect("["))
     }
 }
+
+final class BearyTagMarkerTests: XCTestCase {
+    func testBackgroundRevisionRejectsReplacementCorruptionAndRemoval() {
+        let done = expectation(description: "isolated tag marker")
+        DispatchQueue.global().async {
+            defer { done.fulfill() }
+            do {
+                typealias Marker = BearyEntrySyncStore.TagMarkerIdentity
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let url = dir.appendingPathComponent("revision.marker")
+                let legacy = try XCTUnwrap(Marker.capture(url))
+                XCTAssertEqual(legacy.verifiedRevision(url), 0)
+                let data = Data(#"{"revision":42}"#.utf8)
+                try data.write(to: url, options: .atomic)
+                XCTAssertNil(legacy.verifiedRevision(url))
+                let first = try XCTUnwrap(Marker.capture(url))
+                XCTAssertEqual(first.verifiedRevision(url), 42)
+                try data.write(to: url, options: .atomic)
+                XCTAssertNil(first.verifiedRevision(url))
+                let second = try XCTUnwrap(Marker.capture(url))
+                try Data("broken".utf8).write(to: url, options: .atomic)
+                XCTAssertNil(second.verifiedRevision(url))
+                XCTAssertNil(Marker.capture(url)?.verifiedRevision(url))
+                try FileManager.default.removeItem(at: url)
+                XCTAssertNil(second.verifiedRevision(url))
+            } catch { XCTFail(String(describing: error)) }
+        }
+        wait(for: [done], timeout: 5)
+    }
+}
