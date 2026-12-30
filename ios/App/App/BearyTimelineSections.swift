@@ -604,6 +604,7 @@ extension BearyTimelineViewController {
     /// 坐标 reloadRows（行数再核一遍，对不上宁可不刷也不带病刷）。
     @discardableResult
     func applySectionDiff(oldSections: [DaySection], completion: (() -> Void)? = nil) -> Bool {
+        guard batchSelect?.isActive != true else { return false }
         guard view.window != nil, !view.isHidden else { return false }
         guard tableView.numberOfSections == oldSections.count else { return false }
         for section in oldSections.indices {

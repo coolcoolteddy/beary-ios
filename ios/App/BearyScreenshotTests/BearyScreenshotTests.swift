@@ -857,7 +857,7 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         let done = app.buttons["batch.done"]
         let all = app.buttons["batch.all"]
-        let count = app.staticTexts["batch.count"]
+        let count = app.buttons["batch.count"]
         for _ in 0..<2 {
             row.press(forDuration: 0.65)
             XCTAssertTrue(done.waitForExistence(timeout: 5))
@@ -872,6 +872,141 @@ final class BearyScreenshotTests: XCTestCase {
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
             XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 3), .completed)
         }
+    }
+
+    private func paperFixture(_ n: Int, today: Bool, handlers: Bool = false, reseal: Bool = false) throws -> XCUIApplication {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let args = ["-BearyPile\(n)"] + (today ? ["-BearyPileToday"] : []) + (handlers ? ["-BearyPileAX"] : [])
+            + (reseal ? ["-BearyPileReseal"] : [])
+        let app = launch(page: "timeline", seeded: true, dark: n == 8, ax3: n == 32, extraArgs: args)
+        let row = textContaining(app, "Paper fixture")
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.press(forDuration: 0.65)
+        let count = app.buttons["batch.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
+        let all = app.buttons["batch.all"]
+        all.tap()
+        // Clear and reselect in source order so the gesture always begins on the first paper.
+        all.tap()
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "0")
+        all.tap()
+        XCTAssertEqual(count.label.filter { $0.isNumber }, String(n))
+        return app
+    }
+
+    private func paperPoint(_ face: XCUIElement, x: CGFloat = 110) -> XCUICoordinate {
+        face.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: 23))
+    }
+
+    func testPaperStackBothPages() throws {
+        for today in [false, true] {
+            for n in [3, 8, 32] {
+                let app = try paperFixture(n, today: today)
+                let count = app.buttons["batch.count"]
+                let open = app.descendants(matching: .any).matching(identifier: "paper.open")
+                let face = open.firstMatch
+                XCTAssertTrue(face.waitForExistence(timeout: 4))
+                XCTAssertEqual(open.count, 1)
+                let before = face.label
+                XCTAssertTrue(before.contains("Paper fixture"))
+                if n == 3 {
+                    let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+                    XCTAssertTrue(covered.isHittable)
+                    let next = covered.label
+                    XCTAssertNotEqual(before, next)
+                    let start = paperPoint(face)
+                    start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -108)))
+                    XCTAssertEqual(face.label, next)
+                    let back = paperPoint(face)
+                    back.press(forDuration: 0.08, thenDragTo: back.withOffset(CGVector(dx: 0, dy: 108)))
+                    XCTAssertEqual(face.label, before)
+                    paperPoint(covered).tap()
+                    XCTAssertEqual(face.label, next)
+                    paperPoint(face, x: 20).tap()
+                    XCTAssertEqual(count.label.filter { $0.isNumber }, "2")
+                    app.buttons["batch.all"].tap()
+                    XCTAssertEqual(count.label.filter { $0.isNumber }, "3")
+                }
+                let focus = face.label
+                count.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["paper.folded"].waitForExistence(timeout: 4))
+                count.tap()
+                XCTAssertTrue(face.waitForExistence(timeout: 4))
+                XCTAssertEqual(open.count, 1)
+                XCTAssertEqual(face.label, focus)
+                app.buttons["batch.done"].tap()
+                XCTAssertFalse(count.exists)
+                app.terminate()
+            }
+        }
+    }
+
+    func testFoldAndAddThirtyThirdPaper() throws {
+        for today in [false, true] {
+            let app = try paperFixture(33, today: today)
+            let count = app.buttons["batch.count"]
+            let face = app.descendants(matching: .any)["paper.open"]
+            let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+            let focus = face.label
+            let removed = String(covered.label.prefix(while: { $0 != "\n" }))
+            XCTAssertTrue(removed.contains("Paper fixture"))
+            paperPoint(covered, x: 20).tap()
+            XCTAssertEqual(count.label.filter { $0.isNumber }, "32")
+            count.tap()
+            let folded = app.descendants(matching: .any)["paper.folded"]
+            XCTAssertTrue(folded.waitForExistence(timeout: 4))
+            let row = textContaining(app, removed)
+            XCTAssertTrue(row.waitForExistence(timeout: 4))
+            row.tap()
+            XCTAssertEqual(count.label.filter { $0.isNumber }, "33")
+            XCTAssertTrue(folded.exists)
+            count.tap()
+            XCTAssertEqual(face.label, focus)
+            XCTAssertEqual(app.tables.containing(.any, identifier: "paper.open").count, 1)
+            app.buttons["batch.done"].tap()
+            app.terminate()
+        }
+    }
+
+    func testSelectedPaperResealsInPlace() throws {
+        for today in [false, true] {
+            let app = try paperFixture(3, today: today, handlers: true, reseal: true)
+            defer { app.terminate() }
+            let face = app.descendants(matching: .any)["paper.open"]
+            XCTAssertTrue(face.label.contains("Paper fixture"))
+            paperPoint(face).tap()
+            XCTAssertEqual(app.buttons["batch.count"].value as? String, "handler.ok")
+            XCTAssertTrue(face.label.contains("Rebound fixture"))
+            XCTAssertFalse(face.label.contains("Paper fixture"))
+            paperPoint(face, x: 20).tap()
+            XCTAssertEqual(app.buttons["batch.count"].label.filter { $0.isNumber }, "2")
+        }
+    }
+
+    func testPaperAccessibilityHandlersAndTagPicker() throws {
+        let app = try paperFixture(3, today: true, handlers: true)
+        defer { app.terminate() }
+        let count = app.buttons["batch.count"]
+        let face = app.descendants(matching: .any)["paper.open"]
+        let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+        if ProcessInfo.processInfo.environment["BEARY_EXPECT_RM"] == "1" {
+            XCTAssertEqual(count.value as? String, "system.rm")
+        }
+        let next = covered.label
+        paperPoint(face).tap()
+        XCTAssertEqual(count.value as? String, "handler.noop")
+        paperPoint(covered).tap()
+        XCTAssertEqual(count.value as? String, "handler.ok")
+        XCTAssertEqual(face.label, next)
+        paperPoint(face, x: 20).tap()
+        XCTAssertEqual(count.value as? String, "handler.ok")
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "2")
+        app.buttons["batch.tag"].tap()
+        XCTAssertTrue(app.buttons["确定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["标签"].exists)
+        // No confirmation or write. The disposable simulator is terminated with the picker open.
     }
 
     func test01Timeline() {
