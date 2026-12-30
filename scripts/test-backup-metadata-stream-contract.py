@@ -17,7 +17,7 @@ collections = (root / "BearyProfileAssetsSync.swift").read_text()
 payload_fields = {
     "diaries", "collections", "drafts", "trash", "templates", "settings", "media",
     "attachments", "voice", "draftFiles", "attachmentTombstones", "avatar",
-    "transcriptSidecars", "songs", "draftSongs",
+    "transcriptSidecars", "songs", "draftSongs", "stickerLibrary",
 }
 collection_fields = {
     "comments", "commentImageData", "snapshots", "books", "bookCoverImageData",

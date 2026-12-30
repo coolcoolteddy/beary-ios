@@ -1069,6 +1069,76 @@ final class BearyRestoreSwapTests: XCTestCase {
         XCTAssertEqual(BearyEntrySyncStore.restoreRevision(updated: 70, created: 50, existing: true, latest: 100), 70)
     }
 
+    func testOptionalLibraryTargetRejectsDamagedAndConflictingIndexes() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let meta = root.appendingPathComponent("meta.json")
+        let hash = String(repeating: "a", count: 64)
+        let stamp = DiaryStamp(x: 0.5, y: 1, width: 0.3, angle: 0, z: 1)
+        let item = BearyDiaryAttachment(id: BearyDiaryAttachmentStore.shelfID("fixture", 41, hash),
+            fileName: stamp.name, storedName: "stlib1.41.0.pdf", size: 4,
+            mimeType: "application/pdf", contentHash: hash, updatedAt: 123)
+        func admitted(_ incoming: BearyDiaryAttachment, account: Int = 41) -> Bool {
+            BearyDiaryAttachmentStore.withRestoreLocks {
+                BearyDiaryAttachmentStore.libraryTarget(meta, entry: "fixture", account: account,
+                    incoming: [incoming]) != nil
+            }
+        }
+        XCTAssertTrue(admitted(item))
+        try fm.createDirectory(at: meta, withIntermediateDirectories: false)
+        XCTAssertFalse(admitted(item))
+        try fm.removeItem(at: meta)
+        try Data("{".utf8).write(to: meta)
+        XCTAssertFalse(admitted(item))
+        XCTAssertEqual(try Data(contentsOf: meta), Data("{".utf8))
+        let original = try XCTUnwrap(BearyStoreSchema.encodeArray([item], encoder: JSONEncoder()))
+        try original.write(to: meta)
+        XCTAssertTrue(admitted(item))
+        XCTAssertFalse(admitted(item, account: 42))
+        var conflict = item
+        conflict.storedName = "stlib1.41.1.pdf"
+        XCTAssertFalse(admitted(conflict))
+        conflict.updatedAt = 122
+        XCTAssertFalse(admitted(conflict))
+        conflict.updatedAt = 124
+        XCTAssertTrue(admitted(conflict))
+        XCTAssertEqual(try Data(contentsOf: meta), original)
+    }
+
+    func testLibraryRestoreRevocationBeforeAndDuringPublication() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("source")
+        try Data("incoming".utf8).write(to: source)
+        for kind in [BearyRestoreJournal.Kind.day, .trash] {
+            let tx = BearyRestoreJournal(url: root.appendingPathComponent("intent"),
+                owner: 41, epoch: 2, kind: kind, ids: ["fixture"])
+            func plan(_ name: String) throws -> BearyEditorPreparedFile {
+                let target = root.appendingPathComponent(name)
+                try Data("original".utf8).write(to: target)
+                return try XCTUnwrap(BearyEditorPreparedFile.prepareRestore(
+                    source: source, target: target, isCurrent: { true }))
+            }
+            let row = try plan("row"), photo = try plan("photo"), pdf = try plan("placed.pdf")
+            tx.media = [photo, pdf, try plan("meta.json")]
+            var current = false
+            XCTAssertFalse(tx.begin(row, current: { current }))
+            current = true
+            XCTAssertFalse(tx.begin(row, current: { current }, checkpoint: { step in
+                if step == 1 { current = false }
+                return true
+            }))
+            tx.finish(false)
+            for file in [row, photo, pdf] {
+                XCTAssertEqual(try Data(contentsOf: file.target), Data("original".utf8))
+            }
+        }
+    }
+
     func testRestoreIntentDiskFullAndRollbackConflict() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -102,6 +102,20 @@ extension BearyEntrySync {
         }
     }
 
+    // LAN exchanges the full purge set before fetching page one. An empty
+    // exchange or an echo of settled tombstones must not retire that page.
+    func runLANPurgeExchange(accountId: Int, onRetired: @escaping () -> Void,
+                             _ work: @escaping (() -> Void) -> Void) {
+        let generation = purgeGeneration(forAccountId: accountId)
+        queue.async { [weak self] in
+            guard let self, generation == self.purgeGeneration(forAccountId: accountId) else {
+                onRetired()
+                return
+            }
+            work { self.diaryWriteSequence += 1 }
+        }
+    }
+
     /// Transaction callers must receive failure even if local data was cleared
     /// before execution; a discarded write is not a successful commit.
     func runDiaryDiskWriteResult<T>(accountId: Int, work: @escaping () -> T,

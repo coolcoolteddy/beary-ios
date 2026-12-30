@@ -27,6 +27,22 @@ enum BearyBackupPackage {
         var entryId: String
         var item: BearyDiaryAttachment
         var path: String
+
+        func permitsLibraryRestore(account: Int, enabled: Bool) -> Bool {
+            enabled && BearyDiaryAttachmentStore.shelfAccount(item, entry: entryId) == account
+        }
+    }
+
+    // Optional v1 extension. A malformed index cannot make ordinary records undecodable.
+    struct StickerLibrary: Codable {
+        var refs: [AttachmentRef]?
+        init() { refs = [] }
+        init(from decoder: Decoder) throws {
+            refs = try? [AttachmentRef](from: decoder)
+        }
+        func encode(to encoder: Encoder) throws {
+            try (refs ?? []).encode(to: encoder)
+        }
     }
 
     struct VoiceRef: Codable, Equatable {
@@ -178,6 +194,7 @@ enum BearyBackupPackage {
         var settings: [SettingEntry] = []
         var media: [MediaRef] = []
         var attachments: [AttachmentRef] = []
+        var stickerLibrary: StickerLibrary?
         var voice: [VoiceRef] = []
         var draftFiles: [DraftFileRef] = []
         var attachmentTombstones: [AttachmentTombstone] = []
@@ -203,7 +220,7 @@ enum BearyBackupPackage {
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case diaries, collections, drafts, trash, templates, settings, media
             case attachments, voice, draftFiles, attachmentTombstones, avatar, transcriptSidecars
-            case songs, draftSongs
+            case songs, draftSongs, stickerLibrary
         }
 
         /// The stream uses the same exhaustive key list as synthesized v1
@@ -211,6 +228,7 @@ enum BearyBackupPackage {
         func writeMetadata(to writer: MetadataJSONWriter) throws {
             let keys = CodingKeys.allCases.filter { key in
                 switch key {
+                case .stickerLibrary: return stickerLibrary != nil
                 case .avatar: return avatar != nil
                 case .transcriptSidecars: return transcriptSidecars != nil
                 case .songs: return songs != nil
@@ -228,6 +246,7 @@ enum BearyBackupPackage {
                 case .settings: try writer.array(settings)
                 case .media: try writer.array(media)
                 case .attachments: try writer.array(attachments)
+                case .stickerLibrary: try writer.array(stickerLibrary?.refs ?? [])
                 case .voice: try writer.array(voice)
                 case .draftFiles: try writer.array(draftFiles)
                 case .attachmentTombstones: try writer.array(attachmentTombstones)

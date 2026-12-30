@@ -61,8 +61,13 @@ class DraftAttachmentRestore(unittest.TestCase):
 
     def test_import_precedes_durable_ownership(self):
         ordered(body("DiaryAttachments", "func saveDraftFile("), "acceptsLocalMutation(clearTicket)",
-                "copyItem(at: sourceURL", "fileHash(at: staged)", "withLocalMutation(clearTicket)",
-                "draftDirectory(", "moveItem(at: staged, to: dest)", "return BearyDiaryAttachment(")
+                "prepareDraftFile(sourceURL: sourceURL", "prepared.publish(accountId: accountId,clearTicket: clearTicket)")
+        ordered(body("DiaryAttachments", "func prepareDraftFile("), "copyItem(at: sourceURL",
+                "isWithinQuota(", "fileHash(at: staged)", "return PreparedDraftFile(staged,BearyDiaryAttachment(")
+        ordered(body("DiaryAttachments", "func publish(accountId: Int?,clearTicket:"),
+                "withLocalMutation(clearTicket)", "draftDirectory(", "RENAME_EXCL",
+                "BearyPeoplePublicationFence.shared.installRefetch(", "authorized: authorized,install: install",
+                "guard authorized()", "moveItem(at: staged,to: dest)", "return item")
         ordered(body("ComposerMedia", "func addAttachmentFile("), "let clearTicket = editDocumentClearTicket",
                 "saveDraftFile(", "clearTicket: clearTicket", "guard editDocumentClearIsCurrent",
                 "attachmentItems.append(item)", "scheduleDraftSave()")

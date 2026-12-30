@@ -1229,6 +1229,7 @@ extension BearyComposerViewController {
     /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
     /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
     private func beginDraftDocumentReplacement() {
+        if DiaryStamp.enabled { stampBoard.reset() }
         retireRealtimeEditor()
         invalidateHandoffDonation(clearProof: true)
         draftDocumentIdentity.replace()
@@ -1339,6 +1340,10 @@ extension BearyComposerViewController {
         // 恢复文件详情同款只认本地存在的文件。
         var seenAttachments = Set<String>()
         for item in draft?.attachments ?? [] {
+            if item.diaryStamp != nil, seenAttachments.insert(item.id).inserted {
+                attachmentItems.append(item)
+                continue
+            }
             guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: accountId),
                   FileManager.default.fileExists(atPath: url.path),
                   seenAttachments.insert(item.id).inserted else { continue }

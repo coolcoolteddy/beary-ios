@@ -52,6 +52,19 @@ extension BearyComposerViewController {
                 }
             ]
         }
+        if DiaryStamp.enabled {
+            for id in ["image","camera","file"] {
+                guard let button = toolbarButtons[id] else { continue }
+                let label = NSLocalizedString(id == "file" ? "stamp.library" : "stamp.add", comment: "")
+                let add = UIAccessibilityCustomAction(name: label) { [weak self] _ in
+                    guard let self else { return false }
+                    self.stampBoard.refresh(self)
+                    self.stampBoard.open(id)
+                    return true
+                }
+                button.accessibilityCustomActions = (button.accessibilityCustomActions ?? []) + [add]
+            }
+        }
         for name in [ToolbarSession.changed, .bearyUserDidChange, BearyAPI.authEpochDidChange] { // local-first: allow Observe local session invalidation only.
             NotificationCenter.default.addObserver(self, selector: #selector(refreshToolbarOrder), name: name, object: nil)
         }
@@ -73,6 +86,11 @@ extension BearyComposerViewController {
             let id = toolbarButtons.first { _, button in
                 button.isEnabled && !button.isHidden && button.isDescendant(of: toolbarTools) && button.bounds.contains(sender.location(in: button))
             }?.key
+            if DiaryStamp.enabled, let id, ["image","camera","file"].contains(id) {
+                stampBoard.refresh(self)
+                stampBoard.open(id)
+                return
+            }
             guard let id, let editor = beginOrganizing(from: toolbarButtons[id]) else { return }
             editor.drag(sender, id: id)
         } else {

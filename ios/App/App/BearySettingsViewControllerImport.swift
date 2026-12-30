@@ -501,6 +501,9 @@ final class BearyDiaryImportCoordinator: NSObject {
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
                        report.diaries, report.drafts, report.trash),
             ]
+            if report.incompleteStickerLibrary {
+                parts.append(NSLocalizedString("settings.backup.incomplete_sticker_library", comment: ""))
+            }
             if report.deferredAttachmentDeletes > 0 {
                 parts.append(String(format: NSLocalizedString("settings.backup.deferred_attachment_deletes", comment: ""),
                                     report.deferredAttachmentDeletes))
