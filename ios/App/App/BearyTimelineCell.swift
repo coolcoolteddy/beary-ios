@@ -203,6 +203,256 @@ final class BearyTimelineCell: UITableViewCell {
 
     private var datePosition: DatePosition = .timeOnly
     private var timelinePaper = false
+    private var sheet: UIView?
+    private var sheetClock: UILabel?
+    private var sheetSky: UIImageView?
+
+    private var paperMarks: PaperMarks?
+    private var paperFace: UIView?
+    private lazy var cardBottom = cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom)
+    private lazy var cardTrailing = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+    private var exposure: NSLayoutConstraint?
+    #if DEBUG && targetEnvironment(simulator)
+    var paperAXProbe: ((Int) -> Bool)?
+
+    // In-memory seed only. Exercise the real in-place sealed configuration
+    // without granting a reveal or changing a persisted diary.
+    func probePaperReseal(rejectsOldActions: () -> Bool) -> Bool {
+        guard var row = currentEntry, row.id?.hasPrefix("seed-pile-") == true,
+              row.canJoinPaperSelection, accessibilityLabel?.contains("Paper fixture") == true else { return false }
+        let owner = footerRenderedOwner
+        for index in 0..<4 {
+            var restricted = row
+            switch index {
+            case 0: restricted.archived = 1
+            case 1: restricted.deviceOnly = true
+            case 2: restricted.placeholder = true
+            default: restricted.updatedAt = (row.updatedAt ?? 0) + 1
+            }
+            configure(entry: restricted, paper: true, footerSourceOwner: owner)
+            guard accessibilityLabel == nil, accessibilityCustomActions == nil, rejectsOldActions() else { return false }
+        }
+        configure(entry: row, paper: true, footerSourceOwner: owner)
+        row.faceLocked = 1
+        row.faceLockedAt = 1
+        // Simulate revocation before the observer runs, with the old labels still mounted.
+        currentEntry = row
+        guard accessibilityLabel?.contains("Paper fixture") == false else { return false }
+        lockRevealCleared()
+        guard lockBlurView.isSealed(row), titleLabel.text == nil, contentLabel.text == nil else { return false }
+        let protection = NSLocalizedString("diary.locked.accessibility_label", comment: "")
+        guard let label = accessibilityLabel, label == dateRow.activationText(protection: protection, sealed: true),
+              label.contains(protection), !label.contains("Paper fixture"),
+              accessibilityElements?.isEmpty != false, contentView.accessibilityElementsHidden,
+              accessibilityCustomActions == nil, rejectsOldActions() else { return false }
+        row.faceLocked = nil
+        row.faceLockedAt = nil
+        row.title = nil
+        row.content = "Rebound fixture"
+        configure(entry: row, paper: true, footerSourceOwner: owner)
+        return accessibilityLabel?.contains("Rebound fixture") == true
+            && accessibilityLabel?.contains("Paper fixture") == false && accessibilityCustomActions?.count == 2
+            && rejectsOldActions()
+    }
+    #endif
+    // Never store a second readable copy on the cell. A reveal may expire
+    // before the main queue delivers the notification that reseals the card.
+    var paperReadingAllowed: (() -> Bool)?
+    var paperSourceAllows: ((Int?) -> Bool)?
+    var makePaperActions: (() -> [UIAccessibilityCustomAction])?
+    private var paperConfiguring = false
+    private var ordinaryPaperReadable: Bool {
+        guard !paperConfiguring, let entry = currentEntry, entry.canJoinPaperSelection,
+              !lockBlurView.isSealed(entry), paperReadingAllowed?() == true else { return false }
+        return paperSourceAllows?(entry.updatedAt) == true
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            if reuseIdentifier == "Beary.SelectedPaper", !ordinaryPaperReadable { return nil }
+            return super.accessibilityCustomActions
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+    override var accessibilityLabel: String? {
+        get {
+            guard reuseIdentifier == "Beary.SelectedPaper" else { return super.accessibilityLabel }
+            guard !paperConfiguring, paperReadingAllowed?() == true, let entry = currentEntry else { return nil }
+            if lockBlurView.isSealed(entry) || BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+                return dateRow.activationText(protection: NSLocalizedString("diary.locked.accessibility_label", comment: ""), sealed: true)
+            }
+            guard ordinaryPaperReadable else { return nil }
+            return [titleLabel.text, contentLabel.text, sheetClock?.text].compactMap { $0 }.joined(separator: " ")
+        }
+        set {
+            super.accessibilityLabel = reuseIdentifier == "Beary.SelectedPaper" ? nil : newValue
+        }
+    }
+
+    func retirePaperReading() {
+        guard reuseIdentifier == "Beary.SelectedPaper" else { return }
+        paperReadingAllowed = nil
+        paperSourceAllows = nil
+        makePaperActions = nil
+        accessibilityCustomActions = nil
+        accessibilityElements = nil
+        accessibilityElementsHidden = true
+        contentView.accessibilityElementsHidden = true
+        isAccessibilityElement = false
+        accessibilityIdentifier = nil
+        accessibilityValue = nil
+        accessibilityHint = nil
+        super.accessibilityLabel = nil
+        #if DEBUG && targetEnvironment(simulator)
+        paperAXProbe = nil
+        #endif
+    }
+    var paperNaturalHeight: CGFloat {
+        max(46, cardView.frame.maxY + Geometry.bottom)
+    }
+
+    // The complete paper still lays out at natural height behind the next sheet.
+    func setPaperExposure(_ height: CGFloat?) {
+        clipsToBounds = true
+        cardTrailing.constant = -42
+        if let height {
+            cardBottom.isActive = false
+            if exposure == nil {
+                exposure = contentView.heightAnchor.constraint(equalToConstant: height)
+                exposure?.priority = UILayoutPriority(999)
+            }
+            exposure?.constant = height
+            exposure?.isActive = true
+        } else {
+            exposure?.isActive = false
+            cardBottom.isActive = true
+        }
+    }
+
+    func animatePaperMove(from distance: CGFloat, previousHeight: CGFloat, lifted: Bool) {
+        let move = CASpringAnimation(keyPath: "transform.translation.y")
+        move.fromValue = distance + (previousHeight - bounds.height) / 2
+        move.toValue = 0
+        move.mass = 1
+        move.stiffness = lifted ? 245 : 315
+        move.damping = lifted ? 30 : 35
+        move.duration = move.settlingDuration
+        clipsToBounds = true
+        let edge = CASpringAnimation(keyPath: "bounds.size.height")
+        edge.mass = move.mass
+        edge.stiffness = move.stiffness
+        edge.damping = move.damping
+        edge.duration = move.duration
+        edge.fromValue = previousHeight
+        edge.toValue = bounds.height
+        layer.add(edge, forKey: "paper.edge")
+        layer.add(move, forKey: "paper.move")
+        if lifted {
+            let lift = CAKeyframeAnimation(keyPath: "zPosition")
+            lift.values = [2, 2, 0]
+            lift.duration = move.duration
+            layer.add(lift, forKey: "paper.lift")
+        }
+    }
+    private var pressFeedback: PaperFeedback?
+    func prepareDiarySheet() { _ = installPaper() }
+    private func installPaper() -> UIView {
+        if let paperFace { return paperFace }
+        let page = UIView()
+        page.translatesAutoresizingMaskIntoConstraints = false
+        page.isUserInteractionEnabled = false
+        page.backgroundColor = BearyColors.surface1Warm
+        page.layer.cornerCurve = .continuous
+        cardView.insertSubview(page, at: 0)
+        NSLayoutConstraint.activate([
+            page.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 6),
+            page.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -6),
+            page.topAnchor.constraint(equalTo: cardView.topAnchor),
+            page.bottomAnchor.constraint(equalTo: cardView.bottomAnchor)
+        ])
+        paperFace = page
+        paperMarks = PaperMarks(page: page)
+        pressFeedback = PaperFeedback(host: cardView, page: page)
+        return page
+    }
+
+    func releasePaper() { pressFeedback?.reset() }
+
+    private func bindPaper(_ entry: Entry) {
+        guard let sheet = paperFace else { return }
+        releasePaper()
+        paperMarks?.reset()
+        BearyPaperFace.style(sheet, id: entry.id)
+    }
+
+    // Only called by the dedicated Today reuse pool.
+    func prepareTodaySheet() {
+        guard sheet == nil, let stack = cardStackReference else { return }
+        let page = installPaper()
+        let clock = UILabel()
+        clock.textColor = BearyColors.gray
+        let sky = UIImageView()
+        sky.contentMode = .scaleAspectFit
+        sky.tintColor = BearyColors.gray
+        let note = UIStackView(arrangedSubviews: [UIView(), clock, sky])
+        note.spacing = BearySpace.compactInset
+        note.alignment = .center
+        stack.addArrangedSubview(note)
+        let action = UIButton(type: .custom)
+        action.translatesAutoresizingMaskIntoConstraints = false
+        action.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
+        lockBlurView.trackMenuPress(on: action)
+        action.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        note.addSubview(action)
+        NSLayoutConstraint.activate([
+            note.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            action.leadingAnchor.constraint(equalTo: clock.leadingAnchor, constant: -10),
+            action.trailingAnchor.constraint(equalTo: note.trailingAnchor),
+            action.topAnchor.constraint(equalTo: note.topAnchor),
+            action.bottomAnchor.constraint(equalTo: note.bottomAnchor)
+        ])
+        NSLayoutConstraint.activate([
+            sky.widthAnchor.constraint(lessThanOrEqualToConstant: 16),
+            sky.heightAnchor.constraint(equalToConstant: 16)
+        ])
+        sheet = page
+        sheetClock = clock
+        sheetSky = sky
+    }
+
+    func todayPaperActions(current: @escaping () -> Bool) -> [BearyConfirmSheet.Action] {
+        guard sheet != nil, current(), let entry = currentEntry, entry.isContentExposable,
+              !entry.isFaceLocked, !isLockFoamActive else { return [] }
+        var actions = [BearyConfirmSheet.Action(title: NSLocalizedString("emote_picker.sticker_title", comment: ""),
+            style: .default, handler: { [weak self] in if current() { self?.responseTapped() } })]
+        for tag in Geometry(entry).tags {
+            actions.append(BearyConfirmSheet.Action(title: "#" + tag, style: .default, handler: { [weak self] in
+                if current() { self?.onTagTapped?(tag) }
+            }))
+        }
+        return actions
+    }
+
+    private func finishTodaySheet(_ entry: Entry) {
+        guard sheet != nil else { return }
+        dateRow.isHidden = true
+        pinRow.isHidden = true
+        moreButton.isHidden = true
+        footStack.isHidden = true
+        timelineLocationStack.isHidden = true
+        timelineTagsScrollView.isHidden = true
+        paperDay.isHidden = true
+        paperWeekday.isHidden = true
+        sheetClock?.font = BearyDynamicType.secondaryFont()
+        sheetClock?.text = entry.createdAt.map {
+            BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: $0), timeZone: entry.diaryTimeZone)
+        }
+        sheetSky?.image = metaWeatherIconView.image
+        sheetSky?.isHidden = metaWeatherIconView.image == nil
+        sheetSky?.accessibilityLabel = weatherLabel.text
+        sheetSky?.isAccessibilityElement = metaWeatherIconView.image != nil
+        cardStackTopConstraint?.constant = max(BearySpace.md, PaperMarks.inset)
+    }
     private var renderedImageLayout: BearyImageLayout?
     private var paperFloor: NSLayoutConstraint?
     private var paperLeading: NSLayoutConstraint?
@@ -697,8 +947,8 @@ final class BearyTimelineCell: UITableViewCell {
             // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
-            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 0),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom),
+            cardTrailing,
+            cardBottom,
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
@@ -915,7 +1165,7 @@ final class BearyTimelineCell: UITableViewCell {
             stopWeatherLottie()
             return
         }
-        BearyWeatherLottie.play(weatherKey: currentEntry?.weather, iconView: iconView, overlay: &weatherEmoteView)
+        BearyWeatherLottie.play(weatherKey: currentEntry.flatMap { entry in entry.weather.map { BearyText.weatherArtwork($0, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone) } }, iconView: iconView, overlay: &weatherEmoteView)
     }
 
     /// E3：停播天气 Lottie 并摘掉覆盖层。复用、重配、滑出可视区
@@ -963,7 +1213,7 @@ final class BearyTimelineCell: UITableViewCell {
     private func renderDateRow(_ entry: Entry, sealed: Bool) {
         // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
         cardTopConstraint?.constant = datePosition.topInset
-        cardStackTopConstraint?.constant = BearySpace.sm
+        cardStackTopConstraint?.constant = paperFace == nil || sealed ? BearySpace.sm : PaperMarks.inset
         var day: String?
         var weekday: String?
         var time = ""
@@ -1011,7 +1261,7 @@ final class BearyTimelineCell: UITableViewCell {
             paperDay.text = String(entry.diaryCalendar.component(.day, from: date))
         }
         dateRow.configure(date: day, weekday: weekday, time: time, locked: entry.isFaceLocked,
-                          marked: !sealed && bookmarkIconView.marked)
+                          marked: !sealed && bookmarkIconView.marked && paperMarks == nil)
         let moreName = NSLocalizedString("detail.more_actions", comment: "")
         moreButton.accessibilityLabel = sealed || time.isEmpty ? moreName : moreName + ", " + time
         moreButton.accessibilityUserInputLabels = [moreName]
@@ -1051,6 +1301,17 @@ final class BearyTimelineCell: UITableViewCell {
         BearyBatchOperations.invalidateRowPresentation(self)
         cancelSongRequests()
         super.prepareForReuse()
+        #if DEBUG && targetEnvironment(simulator)
+        paperAXProbe = nil
+        #endif
+        layer.removeAnimation(forKey: "paper.edge")
+        layer.removeAnimation(forKey: "paper.move")
+        layer.removeAnimation(forKey: "paper.lift")
+        if reuseIdentifier == "Beary.SelectedPaper" {
+            setPaperExposure(nil)
+            retirePaperReading()
+        }
+        releasePaper()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
         onEditEntry = nil
@@ -1128,6 +1389,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
+        paperMarks?.reset()
         bookmarkIconView.setMarked(false)
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
@@ -1287,6 +1549,17 @@ final class BearyTimelineCell: UITableViewCell {
 
     func configure(entry: Entry, datePosition: DatePosition = .timeOnly, paper: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        paperConfiguring = true
+        defer {
+            paperConfiguring = false
+            if let makePaperActions, ordinaryPaperReadable { accessibilityCustomActions = makePaperActions() }
+        }
+        if reuseIdentifier == "Beary.SelectedPaper" {
+            accessibilityCustomActions = nil
+            accessibilityElements = nil
+            contentView.accessibilityElementsHidden = true
+            if currentEntry?.id != entry.id || !paper { retirePaperReading() }
+        }
         revokeMeasuredHeight()
         BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
@@ -1294,13 +1567,18 @@ final class BearyTimelineCell: UITableViewCell {
         timelinePaper = paper
         renderedImageLayout = nil
         self.datePosition = datePosition
+        bindPaper(entry)
         let previousEntry = currentEntry
         footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图不渲染。原地重配也要撤掉上一轮的照片。
         if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            sheetClock?.text = nil
+            sheetSky?.image = nil
+            sheetSky?.accessibilityLabel = nil
             configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)
             return
         }
+        defer { finishTodaySheet(entry) }
         currentEntry = entry
         lockBlurView.bind(entry.cardCallbackBinding, host: cardView, fading: [titleLabel, contentLabel, thumbsScrollView])
         cardStackReference?.setCustomSpacing(0, after: dateRow)
@@ -1314,7 +1592,7 @@ final class BearyTimelineCell: UITableViewCell {
         }
         let geometry = Geometry(entry)
         if !geometry.imageKeys.isEmpty { renderedImageLayout = geometry.layout }
-        pinRow.isHidden = !entry.isPinned
+        pinRow.isHidden = paperMarks != nil || !entry.isPinned
         // 图钉偏角：FNV 稳定哈希（hashValue 每进程随机不用），同篇恒同角。
         pinIconView.layer.removeAnimation(forKey: "pinTwist")
         var pinHash: UInt32 = 2166136261
@@ -1341,7 +1619,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 显隐以归一化后的图标／天气名为准；只有气温（无天气 key 或
             // 图标取不到）时气温单独显，图标藏起不占宽。
             let weatherImage = geometry.weatherKey.flatMap {
-                BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: $0))", pointSize: 14)
+                BearyWeatherLottie.image(BearyText.weatherArtwork($0, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone), pointSize: 14)
             }
             weatherLabel.text = geometry.weatherText
             weatherLabel.isHidden = weatherLabel.text == nil
@@ -1351,8 +1629,10 @@ final class BearyTimelineCell: UITableViewCell {
             if weatherImage != nil {
                 // 本图标即 Lottie 锚点：逐行播彩色动图（同 key 覆盖层只重播、不重建；
                 // 解析中／失败时仍显底层静态图，不留空白）。
-                self.weatherIconView = metaWeatherIconView
-                playWeatherLottie()
+                if sheet == nil {
+                    self.weatherIconView = metaWeatherIconView
+                    playWeatherLottie()
+                }
             }
         }
         rebuildTitleBodyRichText(entry: entry, preparedTitle: geometry.title)
@@ -1399,12 +1679,12 @@ final class BearyTimelineCell: UITableViewCell {
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         thumbsPlaceholder.isHidden = thumbsScrollView.isHidden
-        updateThumbsBleedConstraints(carousel: !timelinePaper && (useCarousel || bleedSingle))
+        updateThumbsBleedConstraints(carousel: sheet != nil ? useCarousel : !timelinePaper && (useCarousel || bleedSingle))
         // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
         // 所有页同高滑动不跳；横列／单图仍 216。轮播出血贴
         // cardView 两缘（窄屏屏宽、宽屏 600 列宽），页宽即条宽。
         let carouselPageWidth = thumbsScrollView.bounds.width
-        let pair = timelinePaper && !locked && geometry.paperPair
+        let pair = sheet == nil && timelinePaper && !locked && geometry.paperPair
         let stripHeight = pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth)
         thumbsHeightConstraint?.constant = stripHeight
         thumbsStackHeightConstraint?.constant = pair ? stripHeight : max(stripHeight, BearyImageStrip.height)
@@ -1600,7 +1880,11 @@ final class BearyTimelineCell: UITableViewCell {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
-        refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
+        let projection = BearyBookmarkStore.currentProjection()
+        if !locked {
+            paperMarks?.bind(entry, today: sheet != nil, projection: projection, label: pinLabel.text)
+        }
+        refreshBookmarkProjection(projection)
         renderDateRow(entry, sealed: false)
         // The visible-card coordinator applies the shared, authorized
         // comment projection. Never carry a reused row's count into this row.
@@ -1669,7 +1953,14 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 收藏变化也可能改变可用宽度。
     func refreshBookmarkProjection(_ projection: BearyBookmarkProjection) {
-        guard !isLockFoamActive else { return }
+        guard !isLockFoamActive else {
+            paperMarks?.reset()
+            return
+        }
+        if let paperMarks {
+            paperMarks.refresh(projection)
+            return
+        }
         let marked = projection.contains(currentEntry?.id)
         guard marked != bookmarkIconView.marked else { return }
         revokeMeasuredHeight()
@@ -1680,9 +1971,23 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，
     /// 进时间线/滚动不播；绕偏角 -8°→+2°→偏角，0.3s 停；减动效静态。
-    func playPinTwist(entryId: String) {
-        guard currentEntry?.id == entryId, currentEntry?.isPinned == true,
+    func playCommittedPin(_ receipt: BearyEntrySyncStore.PaperPinReceipt) {
+        guard receipt.matchesVisibleCell(id: currentEntry?.id, pinned: currentEntry?.isPinned,
+            visible: window != nil && !isHidden && !isLockFoamActive, motion: BearyMotion.animated(true)) else { return }
+        playPinTwist(entryId: receipt.id, pinned: receipt.pinned)
+    }
+
+    func stopPaperPin() { paperMarks?.stopMotion() }
+
+    func playPinTwist(entryId: String, pinned: Bool = true) {
+        guard currentEntry?.id == entryId, currentEntry?.isPinned == pinned,
+              !isHidden, !isLockFoamActive,
               BearyMotion.animated(true), window != nil else { return }
+        if let paperMarks {
+            paperMarks.land(pinned: pinned)
+            return
+        }
+        guard pinned else { return }
         let tilt = pinTiltDegrees * .pi / 180
         let anim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         anim.values = [tilt, tilt - 8 * .pi / 180, tilt + 2 * .pi / 180, tilt]
@@ -1756,6 +2061,7 @@ final class BearyTimelineCell: UITableViewCell {
         bodyMoodOverlay.setVisible(visible)
         titleMoodOverlay.setVisible(visible)
         // 泡沫盖着时图片条不横滑（图在泡沫下移动漏轮廓），揭示后恢复。
+        if locked { paperMarks?.reset() }
         if locked { stripPinch.cancelForBlockedPresentation(slots: thumbImageViews, stack: thumbsStack, normalizeRow: !imageCarousel.isActive) }
         imageCarousel.setInteractionBlocked(locked)
         if !imageCarousel.isActive { thumbsScrollView.isScrollEnabled = !locked && !stripPinch.isTracking }
@@ -1837,6 +2143,7 @@ final class BearyTimelineCell: UITableViewCell {
         inlineGridView.configure(imageKeys: [])
         inlineGridView.isHidden = true
         applyCommentCount(0)
+        paperMarks?.reset()
         bookmarkIconView.setMarked(false)
         renderDateRow(entry, sealed: true)
         // Keep the display host for a later in-place unlock, never its old actions.
@@ -2328,5 +2635,210 @@ extension BearyTimelineCell: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === thumbsScrollView else { return }
         imageCarousel.scrollViewDidScroll(scrollView)
+    }
+}
+
+@MainActor private final class PaperFeedback: NSObject, UIGestureRecognizerDelegate {
+    private weak var page: UIView?
+    init(host: UIView, page: UIView) {
+        super.init()
+        self.page = page
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(change(_:)))
+        press.minimumPressDuration = 0.19
+        press.cancelsTouchesInView = false
+        press.delegate = self
+        host.addGestureRecognizer(press)
+        for name in [UIApplication.willResignActiveNotification, UIAccessibility.reduceMotionStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(reset), name: name, object: nil)
+        }
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var node = touch.view
+        while let view = node, view !== gestureRecognizer.view {
+            if view is UIControl || view is UIScrollView { return false }
+            node = view.superview
+        }
+        return true
+    }
+    @objc private func change(_ press: UILongPressGestureRecognizer) {
+        guard let page else { return }
+        guard press.state == .began else {
+            if press.state == .ended && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    page.transform.ty = 0
+                    page.layer.shadowOpacity = 0
+                }
+            } else { reset() }
+            return
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            page.backgroundColor = BearyColors.bg
+            return
+        }
+        page.layer.shadowOffset = CGSize(width: 0, height: 3)
+        page.layer.shadowRadius = 5
+        UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            page.layer.shadowOpacity = 0.11
+            page.transform.ty = -3
+        }
+    }
+    @objc func reset() {
+        guard let page else { return }
+        page.layer.removeAnimation(forKey: "transform")
+        page.layer.removeAnimation(forKey: "shadowOpacity")
+        page.transform.ty = 0
+        page.layer.shadowOpacity = 0
+        page.backgroundColor = BearyColors.surface1Warm
+    }
+}
+
+
+/// Decorations belong to the sheet, never to the media stack or a separate tap target.
+@MainActor
+final class PaperMarks {
+    static let inset: CGFloat = 18
+    private let pin = UIImageView(image: UIImage(named: "PaperInkPin"))
+    private let shadow = UIImageView(image: UIImage(named: "PaperInkShadow"))
+    private let bookmark = BearyBookmarkMarkerView(frame: .zero)
+    private var edges: [NSLayoutConstraint] = []
+    private var owner: BearyBookmarkProjection.Owner?
+
+    init(page: UIView) {
+        for image in [pin, shadow] {
+            image.translatesAutoresizingMaskIntoConstraints = false
+            page.insertSubview(image, at: 0)
+            edges.append(image.trailingAnchor.constraint(equalTo: page.trailingAnchor))
+            NSLayoutConstraint.activate([
+                image.widthAnchor.constraint(equalToConstant: 29.44),
+                image.heightAnchor.constraint(equalTo: image.widthAnchor),
+                image.topAnchor.constraint(equalTo: page.topAnchor, constant: -5)
+            ])
+        }
+        // Clip only the ribbon at the rotated paper edge. The pin must still overhang.
+        let edge = UIView()
+        edge.isUserInteractionEnabled = false
+        edge.translatesAutoresizingMaskIntoConstraints = false
+        edge.clipsToBounds = true
+        page.addSubview(edge)
+        edge.addSubview(bookmark)
+        edges.append(edge.trailingAnchor.constraint(equalTo: page.trailingAnchor))
+        NSLayoutConstraint.activate([
+            edge.topAnchor.constraint(equalTo: page.topAnchor),
+            edge.widthAnchor.constraint(equalTo: bookmark.widthAnchor),
+            edge.heightAnchor.constraint(equalTo: bookmark.heightAnchor),
+            bookmark.centerXAnchor.constraint(equalTo: edge.centerXAnchor),
+            bookmark.centerYAnchor.constraint(equalTo: edge.centerYAnchor, constant: -2)
+        ])
+        // Carry the transparent padding and rounded cap behind the top of the sheet.
+        bookmark.transform = CGAffineTransform(scaleX: 1, y: 17.0 / 13.0)
+        NSLayoutConstraint.activate(edges)
+        reset()
+    }
+
+    func bind(_ entry: Entry, today: Bool, projection: BearyBookmarkProjection, label: String?) {
+        reset()
+        guard let id = entry.id, !id.isEmpty, projection.owner == BearyBookmarkStore.currentOwner() else { return }
+        owner = projection.owner
+        edges[0].constant = today ? -26 : -50
+        edges[1].constant = edges[0].constant
+        edges[2].constant = today ? -13 : -33
+        bookmark.bind(entryId: id, projection: projection)
+        boundPinned = entry.isPinned
+        pin.isHidden = !entry.isPinned
+        shadow.isHidden = pin.isHidden
+        pin.isAccessibilityElement = entry.isPinned
+        pin.accessibilityLabel = entry.isPinned ? label : nil
+    }
+
+    func refresh(_ projection: BearyBookmarkProjection) {
+        guard owner == projection.owner else { reset(); return }
+        bookmark.refresh(projection)
+    }
+
+    private var boundPinned = false
+    private var motionID = 0
+
+    func stopMotion() {
+        motionID += 1
+        for image in [pin, shadow] {
+            image.layer.removeAnimation(forKey: "paperLand")
+            image.isHidden = !boundPinned
+        }
+    }
+
+    func reset() {
+        motionID += 1
+        boundPinned = false
+        owner = nil
+        bookmark.clearBinding()
+        for image in [pin, shadow] {
+            image.layer.removeAnimation(forKey: "paperLand")
+            image.isHidden = true
+        }
+        pin.isAccessibilityElement = false
+        pin.accessibilityLabel = nil
+    }
+
+    func land(pinned: Bool) {
+        guard owner == BearyBookmarkStore.currentOwner(), boundPinned == pinned else { return }
+        stopMotion()
+        let token = motionID
+        CATransaction.begin()
+        if !pinned {
+            CATransaction.setCompletionBlock { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.motionID == token else { return }
+                    self.stopMotion()
+                }
+            }
+        }
+        for image in [pin, shadow] {
+            let move = CABasicAnimation(keyPath: "transform")
+            let offset = image === pin ? CGPoint(x: 5, y: -8) : CGPoint(x: 4, y: 1)
+            image.isHidden = false
+            let lifted = CATransform3DMakeTranslation(offset.x, offset.y, 0)
+            move.fromValue = NSValue(caTransform3D: pinned ? lifted : CATransform3DIdentity)
+            move.toValue = NSValue(caTransform3D: pinned ? CATransform3DIdentity : lifted)
+            if !pinned {
+                move.fillMode = .forwards
+                move.isRemovedOnCompletion = false
+            }
+            move.duration = 0.2
+            move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            image.layer.add(move, forKey: "paperLand")
+        }
+        CATransaction.commit()
+    }
+}
+
+
+@MainActor
+enum BearyPaperFace {
+    static func style(_ sheet: UIView, id: String?) {
+        let variant = (id ?? "").utf8.reduce(0) { ($0 * 31 + Int($1)) % 3 }
+        sheet.layer.cornerRadius = CGFloat(4 + variant * 2)
+        sheet.layer.maskedCorners = variant == 0 ? [.layerMinXMinYCorner, .layerMaxXMaxYCorner] :
+            [.layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        sheet.transform = CGAffineTransform(rotationAngle: CGFloat(variant - 1) * 0.004)
+    }
+
+    @discardableResult
+    static func install(in host: UIView, id: String?) -> UIView {
+        let sheet = UIView()
+        sheet.isUserInteractionEnabled = false
+        sheet.accessibilityElementsHidden = true
+        sheet.backgroundColor = BearyColors.surface1Warm
+        sheet.layer.cornerCurve = .continuous
+        sheet.translatesAutoresizingMaskIntoConstraints = false
+        host.insertSubview(sheet, at: 0)
+        NSLayoutConstraint.activate([
+            sheet.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 3),
+            sheet.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -3),
+            sheet.topAnchor.constraint(equalTo: host.topAnchor, constant: 3),
+            sheet.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -3)
+        ])
+        style(sheet, id: id)
+        return sheet
     }
 }

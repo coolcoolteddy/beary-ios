@@ -701,6 +701,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let titleTextStack = BearyCalendarTitleStackView()
     private let titleRow = UIStackView()
     /// 本月篇数与年月同组；今天入口占固定右侧槽位（Li 2026-12-23 定）。
+    let paperOrder = BearyHit44Button(type: .system)
     let statsLabel = UILabel()
     private let todayButton = BearyHit44Button(type: .system)
     private var todayVisible = false
@@ -893,6 +894,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleRow.addArrangedSubview(titleLeadingSpacer)
         titleRow.addArrangedSubview(titleTextStack)
         titleRow.addArrangedSubview(toggleButton)
+        paperOrder.tintColor = BearyColors.gray
+        paperOrder.showsMenuAsPrimaryAction = true
+        paperOrder.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        paperOrder.accessibilityIdentifier = "calendar.paperOrder"
         statsLabel.translatesAutoresizingMaskIntoConstraints = false
         statsLabel.font = BearyDynamicType.captionFont()
         statsLabel.adjustsFontForContentSizeCategory = true
@@ -904,11 +909,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         statsLabel.accessibilityIdentifier = "calendar.monthStats"
         titleRow.setCustomSpacing(BearySpace.xs, after: toggleButton)
-        titleRow.addArrangedSubview(statsLabel)
         titleRow.addArrangedSubview(titleSpacer)
         // 日期按钮保留完整文字；窄屏篇数先让步，年月组也可适度压缩。
         titleTextStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         titleRow.addArrangedSubview(todayButton)
+        titleRow.setCustomSpacing(BearySpace.sm, after: todayButton)
+        titleRow.addArrangedSubview(statsLabel)
+        titleRow.addArrangedSubview(paperOrder)
 
         // 星期头行走 App 语言统一入口（符号语言跟 App 语言档、首日跟系统地区，
         // 与月历格对齐同源；入口已含首日旋转）。

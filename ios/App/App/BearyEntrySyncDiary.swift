@@ -225,7 +225,12 @@ extension BearyEntrySync {
                     ok = BearyEntrySyncStore.writeCompletion(accountId: run.accountId, entryCount: completionCount)
                 }
                 if ok {
-                    _ = BearySyncStateStore.save(stateURL: BearyEntrySyncStore.stateFileURL(accountId: run.accountId), status: "complete", itemCount: completionCount)
+                    let saved = BearySyncStateStore.save(stateURL: BearyEntrySyncStore.stateFileURL(accountId: run.accountId), status: "complete", itemCount: completionCount)
+                    if run.transport is BearyLANSync {
+                        run.committedLANRows = saved
+                        ok = saved
+                        if !saved { self.markDiaryPartial(accountId: run.accountId) }
+                    }
                 } else {
                     BearyEntrySyncStore.removeCompletion(accountId: run.accountId)
                     self.markDiaryPartial(accountId: run.accountId)

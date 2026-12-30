@@ -19,7 +19,7 @@ extension BearySettingsViewController {
     }
 
     /// 帮助与反馈：反馈置顶；许愿墙、常见问题各一行。诊断
-    /// 日志／分享／开发者模式收进组底折叠。致谢入口在页底致谢块。
+    /// 日志／分享／开发者模式收进组底折叠。致谢入口在关于页。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
@@ -36,12 +36,15 @@ extension BearySettingsViewController {
         // 点按开系统分享面板（非进子页），故不带行尾箭头，与开发者模式行同口径。
         let shareContent = makeRow(title: NSLocalizedString("settings.share_beary.title", comment: ""), iconName: "icon_share")
         let shareButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.share_beary.title", comment: ""), target: self, action: #selector(shareBearyTapped(_:)))
-        // 帮助组只剩反馈／许愿墙／常见问题（2026-12-23 设置整合：
-        // 分享并入下方「更多」折叠，操作按钮纯说明行删、进 FAQ）。
+        let about = NSLocalizedString("settings.about.title", comment: "")
+        let aboutContent = makeRow(title: about, iconName: "icon_info", showChevron: true)
+        let aboutButton = BearySettingsUI.makeCoverButton(accessibilityLabel: about, target: self, action: #selector(openAboutPage))
+        aboutButton.accessibilityIdentifier = "settings.about"
         let helpRows: [UIView] = [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
             makeSettingsTappableRow(content: wishContent, button: wishButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
+            makeSettingsTappableRow(content: aboutContent, button: aboutButton),
         ]
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: helpRows)
         dataFeedbackWrap.addArrangedSubview(group.card)
@@ -112,6 +115,7 @@ extension BearySettingsViewController {
 
 
     @objc func editProfileTapped() {
+        guard SessionManager.shared.currentUser?.id != nil else { return }
         onEditProfile?()
     }
 

@@ -384,6 +384,126 @@ final class BearyCloudKitSyncTests: XCTestCase {
         ]), ["e-device"])
     }
 
+    func testVerifiedEmptyDiaryCanExchangeBooksButMissingMarkerCannot() throws {
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [:]))
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertFalse(proof.permits(.comment, "unknown"))
+        XCTAssertNotNil(BearyBookSync.shared.localSnapshot(accountId: accountId))
+        let marker = try XCTUnwrap(BearyEntrySyncStore.completionMarkerURL(accountId: accountId))
+        try FileManager.default.removeItem(at: marker)
+        XCTAssertNil(BearyBookSync.shared.localSnapshot(accountId: accountId))
+    }
+
+    func testAvatarOnlyDoesNotRewriteUnresolvedLegacyPayloadAndConvergesAfterRestart() throws {
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [:]))
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        let unknown = BearyCommentSyncRecord(uuid: "fixture-id", entryId: "fixture-owner",
+            content: "private-canary", imageHash: nil, createdAt: 10, deleted: false)
+        let old = BearyProfileAssetsSet(avatar: .empty, comments: [unknown])
+        let bytes = try JSONEncoder().encode(old)
+        let local = BearyProfileAssetsSet(avatar: .init(hash: String(repeating: "a", count: 64),
+            updatedAt: 20, deviceId: "fixture"), comments: [unknown])
+        let plan = local.legacyExchange(remote: old, proof: proof)
+        XCTAssertNil(plan.outgoing)
+        XCTAssertEqual(plan.deferred, [unknown.entryId])
+        let avatar = try XCTUnwrap(local.avatarChange(over: old))
+        XCTAssertTrue(avatar.isAvatarOnly)
+        XCTAssertFalse(local.isAvatarOnly)
+        let encoded = try JSONEncoder().encode(avatar)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("private-canary"))
+        let restarted = try JSONDecoder().decode(BearyProfileAssetsSet.self, from: encoded)
+        let legacy = try JSONDecoder().decode(BearyProfileAssetsSet.self, from: bytes)
+        XCTAssertEqual(legacy, old)
+        let combined = legacy.resolvingAvatar(restarted.avatar)
+        XCTAssertEqual(combined.comments, [unknown])
+        XCTAssertEqual(combined.avatar, local.avatar)
+        XCTAssertNil(local.avatarChange(over: combined))
+        var removed = combined
+        removed.avatar = .init(hash: nil, updatedAt: 21, deviceId: "fixture")
+        XCTAssertEqual(removed.resolvingAvatar(restarted.avatar), removed)
+        XCTAssertNil(restarted.avatarChange(over: removed))
+        XCTAssertTrue(try XCTUnwrap(removed.avatarChange(over: combined)).isAvatarOnly)
+        let row = BearySyncTestHelpers.makeEntry(id: unknown.entryId, createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: row))
+        XCTAssertFalse(proof.current)
+        XCTAssertNil(local.legacyExchange(remote: combined, proof: proof).outgoing)
+        let current = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertEqual(local.legacyExchange(remote: combined, proof: current).outgoing, combined)
+        XCTAssertTrue(avatar.acceptsAvatarReceipt(local.avatar, proof: current, lifetimeCurrent: true))
+        XCTAssertFalse(avatar.acceptsAvatarReceipt(.empty, proof: current, lifetimeCurrent: true))
+        XCTAssertFalse(avatar.acceptsAvatarReceipt(local.avatar, proof: current, lifetimeCurrent: false))
+        BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
+        XCTAssertFalse(avatar.acceptsAvatarReceipt(local.avatar, proof: current, lifetimeCurrent: true))
+    }
+
+    func testDiaryDependentRetryAndDamagedDay() throws {
+        let date = 1735689600000
+        let id = "queued-dependent"
+        var row = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: ["2025-01-01": [row]]))
+        let original = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertTrue(original.permits(.attachment, id))
+        XCTAssertFalse(original.permits(nil, id))
+        let frame = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        var sent = 0
+        XCTAssertTrue(frame.submitExport { sent += 1 })
+        let aggregate = BearyProfileAssetsSet(
+            avatar: BearyAvatarSyncRecord(hash: nil, updatedAt: 12, deviceId: "fixture"),
+            comments: [id, "unknown"].map {
+                BearyCommentSyncRecord(uuid: $0, entryId: $0, content: "fixture",
+                                       imageHash: nil, createdAt: 11, deleted: false)
+            })
+        let plan = aggregate.legacyExchange(remote: .empty, proof: original)
+        XCTAssertEqual(plan.deferred, ["unknown"])
+        let wire = try JSONEncoder().encode(XCTUnwrap(plan.outgoing))
+        let decoded = try JSONDecoder().decode(BearyProfileAssetsSet.self, from: wire)
+        XCTAssertEqual(decoded.avatar, aggregate.avatar)
+        XCTAssertEqual(decoded.comments.map { $0.entryId }, [id])
+        XCTAssertNil(decoded.legacyExchange(remote: aggregate, proof: original).outgoing)
+        XCTAssertEqual(aggregate.comments.count, 2)
+        row.deviceOnly = true
+        row.updatedAt = date + 1
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: row))
+        XCTAssertFalse(frame.submitExport { sent += 1 })
+        XCTAssertEqual(sent, 1)
+        XCTAssertNil(aggregate.legacyExchange(remote: .empty, proof: original).outgoing)
+        XCTAssertFalse(original.permits(.attachment, id))
+        let local = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertFalse(local.permits(.assignment, id))
+        let filtered = try XCTUnwrap(aggregate.legacyExchange(remote: decoded, proof: local).outgoing)
+        XCTAssertTrue(filtered.comments.isEmpty)
+        XCTAssertEqual(filtered.avatar, aggregate.avatar)
+        let file = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: accountId, dayKey: "2025-01-01"))
+        try Data([0xff]).write(to: file)
+        XCTAssertNil(BearyEntrySync.diaryAdmission(accountId: accountId))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertNil(BearyEntrySync.diaryAdmission(accountId: accountId))
+    }
+
+    func testDeviceOnlyTrashRestoreAndPurgeNeverAuthorizeDependents() throws {
+        let date = 1735689600000
+        let id = "private-lifecycle"
+        defer { BearyTombstoneStore.clearAll(accountId: accountId) }
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [:]))
+        var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: date)
+        item.isDeviceOnly = true
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: [item]))
+        let trash = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertFalse(trash.permits(.bookmark, id))
+        XCTAssertFalse(trash.permitsTrash(id))
+        var row = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+        row.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: ["2025-01-01": [row]]))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: []))
+        let restored = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertFalse(restored.permits(.comment, id))
+        BearyTombstoneStore.record(.purge, entryId: id, accountId: accountId, localOnly: true)
+        XCTAssertFalse(BearyTombstoneStore.purgeRecords(accountId: accountId).contains { $0.entryId == id })
+        let purged = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertTrue(purged.excluded.contains(id))
+        XCTAssertFalse(purged.permits(.attachment, id))
+    }
+
     func testPendingOriginKeepsPeerAttachmentsAndPurgeAuthority() throws {
         BearyTombstoneStore.clearAll(accountId: accountId)
         defer { BearyTombstoneStore.clearAll(accountId: accountId) }
@@ -421,7 +541,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
             }
         }
         func assertAttachmentScope() throws {
-            let excluded = try XCTUnwrap(BearyEntrySync.attachmentExcludedEntryIds(accountId: accountId))
+            let excluded = try XCTUnwrap(BearyEntrySync.syncExcludedEntryIds(accountId: accountId))
             XCTAssertFalse(excluded.contains("origin-pending"))
             XCTAssertFalse(excluded.contains("origin-plain"))
             XCTAssertTrue(excluded.contains("origin-device-only"))

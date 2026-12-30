@@ -1,6 +1,7 @@
 import UIKit
 
 @MainActor final class WeekInkFlight: UIView {
+    weak var peer: TimelineInkNumber?
     weak var origin: TimelineInkNumber?
     weak var rail: BearyReviewWeekRail?
     var slot = 0
@@ -34,15 +35,82 @@ import UIKit
         link?.invalidate()
         link = nil
         valid = nil
+        if peer?.flight === self { peer?.flight = nil }
         if origin?.flight === self { origin?.flight = nil }
         if rail?.flight === self { rail?.flight = nil }
         removeFromSuperview()
     }
 
+    private static func todayKey() -> String? {
+        BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar)
+    }
+
+    static func paper(in host: UIView, today: TimelineInkNumber?, card: BearyCalendarCardView?,
+                      forward: Bool) -> WeekInkFlight? {
+        guard let today, let card, let (day, digit) = card.sharedWeekDay,
+              day.key == todayKey(), day.isToday, today.text == String(day.day),
+              digit.text == today.text, host.window != nil,
+              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning else { return nil }
+        func center(_ v: UIView) -> CGPoint {
+            v.convert(CGPoint(x: v.bounds.midX, y: v.bounds.midY), to: host)
+        }
+        let a = center(today), b = center(digit)
+        guard host.bounds.contains(a), host.bounds.contains(b),
+              today.window === host.window, digit.window === host.window,
+              let h = today.fittedInkHeight(in: today.bounds),
+              let k = digit.fittedInkHeight(in: digit.bounds) else { return nil }
+        let flight = WeekInkFlight(frame: today.bounds)
+        flight.isUserInteractionEnabled = false
+        flight.accessibilityElementsHidden = true
+        flight.backgroundColor = BearyColors.orange
+        flight.layer.cornerRadius = min(today.bounds.height, today.bounds.width) / 2
+        flight.finalColor = BearyColors.orange
+        let ink = TimelineInkNumber(frame: flight.bounds)
+        ink.text = today.text
+        ink.textColor = BearyColors.ink
+        ink.font = today.font
+        ink.textAlignment = .center
+        flight.addSubview(ink)
+        let scale = CGAffineTransform(scaleX: k / h, y: k / h)
+        flight.center = forward ? a : b
+        flight.end = forward ? b : a
+        flight.transform = forward ? .identity : scale
+        flight.finalTransform = forward ? scale : .identity
+        flight.origin = today
+        flight.peer = digit
+        host.addSubview(flight)
+        today.flight = flight
+        digit.flight = flight
+        let size = host.bounds.size
+        flight.valid = { [weak host, weak today, weak card, weak digit, weak flight] in
+            guard let host, let today, let digit, let flight,
+                  let (current, label) = card?.sharedWeekDay,
+                  host.window != nil, size == host.bounds.size,
+                  today.flight === flight, digit.flight === flight, current == day,
+                  current.key == WeekInkFlight.todayKey(), label === digit,
+                  UIApplication.shared.applicationState == .active,
+                  !UIAccessibility.isReduceMotionEnabled else { return false }
+            return today.convert(CGPoint(x: today.bounds.midX, y: today.bounds.midY), to: host) == a &&
+                digit.convert(CGPoint(x: digit.bounds.midX, y: digit.bounds.midY), to: host) == b
+        }
+        let link = CADisplayLink(target: flight, selector: #selector(WeekInkFlight.checkFlight))
+        flight.link = link
+        link.add(to: .main, forMode: .common)
+        return flight
+    }
+
     static func start(in host: UIView, card: BearyCalendarCardView?, profile: BearyProfileViewController?,
-                      forward: Bool, carry: Carry?) -> WeekInkFlight? {
+                      forward: Bool, carry: Carry?, today: TimelineInkNumber? = nil) -> WeekInkFlight? {
+        let parts = BearyBeijingDay.deviceCalendar.dateComponents([.year, .month, .day], from: Date())
+        let endpoint: (BearyCalendarDay, TimelineInkNumber)?
+        if let today, let year = parts.year, let month = parts.month, let day = parts.day {
+            guard today.window === host.window else { return nil }
+            endpoint = (BearyCalendarDay(year: year, month: month, day: day, isOffMonth: false,
+                isFuture: false, isToday: true, isSelected: false, published: 0, unpublished: 0,
+                dataLoaded: false, dataFailed: false), today)
+        } else { endpoint = card?.sharedWeekDay }
         guard !UIAccessibility.isReduceMotionEnabled, !host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
-              let card, let (day, label) = card.sharedWeekDay, let profile,
+              let (day, label) = endpoint, let profile,
               let week = profile.reviewWeek, host.window != nil,
               let clear = BearyLocalClearDurableState.captureLocalMutation(),
               let fence = BearyPeoplePublicationFence.shared.voiceClaim(),
@@ -120,7 +188,7 @@ import UIKit
                                                    name: event, object: nil)
         }
         flight.valid = { [weak flight, weak profile, weak card, weak rail, weak label] in
-            guard let flight, let profile, let card, let rail, let label,
+            guard let flight, let profile, let rail, let label,
                   host.window != nil, flight.superview === host, label.flight === flight, rail.flight === flight,
                   !UIAccessibility.isReduceMotionEnabled, host.traitCollection == traits, host.safeAreaInsets == insets,
                   let current = profile.reviewWeek, current.generation == generation, current.scope == scope,
@@ -134,7 +202,8 @@ import UIKit
                   BearyLocalClearDurableState.acceptsLocalMutation(clear), rows.current(),
                   BearyPeoplePublicationFence.shared.voiceClaim() == fence,
                   current.resolve(id, in: proof) != nil,
-                  let (active, digit) = card.sharedWeekDay, digit === label, active == day,
+                  (today != nil ? day.key == WeekInkFlight.todayKey() && today === label :
+                    card?.sharedWeekDay?.0 == day && card?.sharedWeekDay?.1 === label),
                   label.bounds == labelBounds, rail.bounds == railBounds,
                   label.convert(CGPoint(x: rect.midX, y: rect.midY), to: host) == a,
                   rail.convert(point, to: host) == b else { return false }
@@ -228,6 +297,12 @@ extension BearyChromeViewController {
         removeLaunchVeil()
         switch page {
         case .timeline:
+            #if targetEnvironment(simulator)
+            if BearyScreenshotSeed.isSeedEnabled && ProcessInfo.processInfo.arguments.contains("-BearyPileToday") {
+                showPage(.today)
+                return
+            }
+            #endif
             showPage(.timeline)
         case .login:
             // 未登录态：showPage(.timeline) 走登录门，1.2 秒后弹出欢迎页。
@@ -437,6 +512,8 @@ extension BearyChromeViewController {
         lastRetapPage = nil
         lastRetapDidScrollToTop = false
         let previousPage = currentPage
+        searchPull?.interrupt()
+        if previousPage == .today { todayVC?.leave() }
         if previousPage != page { BearyDiaryLock.cancelPendingOpen() }
         // P1-7：切离时间线先藏右栏保活（不销毁），免得交叉淡入
         // 期间右栏详情还压在入场页上；回时间线在下方
@@ -513,6 +590,10 @@ extension BearyChromeViewController {
         // 开始前把布局定好；离场页保持原样直到淡出结束。100 包消息页 60pt 残态的根因
         // 是懒建初值曾按旧栏态取，现初值已是各自恒定态，不再需要切页广播。
         applyHeaderTopInsetForPage(page)
+        if page == .today {
+            timelineVC?.view.isHidden = true
+            todayVC?.enter()
+        }
         // 切页生命周期 7 号（最小化）：进时间线页时显式启动倒计时
         //（离页钩子在上方切离分支；其他页进页逻辑已有 showPage 各分支兜底）。
         if page == .timeline {
@@ -558,7 +639,7 @@ extension BearyChromeViewController {
         default: tabShift = 0
         }
         let shift = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -tabShift : tabShift
-        if UIAccessibility.isReduceMotionEnabled || outgoingView == nil {
+        if UIAccessibility.isReduceMotionEnabled || outgoingView == nil || page == .search || previousPage == .search {
             outgoingView?.isHidden = true
             outgoingView?.alpha = 1
             outgoingView?.transform = .identity
@@ -593,10 +674,21 @@ extension BearyChromeViewController {
             if page == .me {
                 BearyMotion.markPageSwitch()
             }
-            let shared = travel == 0 && ((previousPage == .timeline && page == .me)
-                || (previousPage == .me && page == .timeline))
-            let flight = shared ? WeekInkFlight.start(in: view, card: timelineVC?.calendarCard,
-                profile: profileVC, forward: page == .me, carry: carry) : nil
+            let flight: WeekInkFlight?
+            switch (previousPage, page) {
+            case (.some(.today), .timeline), (.some(.timeline), .today):
+                flight = WeekInkFlight.paper(in: view, today: todayVC?.sharedDate,
+                    card: timelineVC?.calendarCard, forward: page == .timeline)
+            case (.some(.today), .me), (.some(.me), .today):
+                flight = todayVC.flatMap { today in
+                    WeekInkFlight.start(in: view, card: nil, profile: profileVC,
+                        forward: page == .me, carry: carry, today: today.sharedDate)
+                }
+            case (.some(.timeline), .me), (.some(.me), .timeline):
+                flight = travel == 0 ? WeekInkFlight.start(in: view, card: timelineVC?.calendarCard,
+                    profile: profileVC, forward: page == .me, carry: carry) : nil
+            default: flight = nil
+            }
             weekFlight = flight
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
                 if let flight {
@@ -671,7 +763,7 @@ extension BearyChromeViewController {
         // 时间线/个人主页/消息的原口径保持原样）。setBarsVisible 内 header
         // 与上面一行同值收敛，无额外 header 变化。
         if page == .search && !splitActive {
-            setBarsVisible(false, animated: true)
+            setBarsVisible(true, animated: false)
         } else if previousPage == .search {
             setBarsVisible(true, animated: true)
         }
@@ -686,6 +778,7 @@ extension BearyChromeViewController {
     /// 容器页解析：时间线/记忆/我/搜索走真实现；.user 他人主页已删（审计 #4），走占位页。
     func pageView(for page: ContainerPage) -> UIViewController {
         switch page {
+        case .today: return ensureToday()
         case .timeline: return ensureTimelineVC()
         case .memory: return ensureMemoryVC()
         case .me: return ensureProfileVC()
@@ -911,6 +1004,8 @@ extension BearyChromeViewController {
         // 游客备份卡直达同步页（不用登录 Beary 账号即可开 iCloud）。
         vc.onOpenSyncSettings = { [weak self] in self?.presentSyncSettings() }
         addPageVC(vc, page: .timeline)
+        vc.onPaperPinCommitted = { [weak self] receipt in self?.todayVC?.acceptPin(receipt) }
+        searchPull = BearySearchPull(host: self, table: vc.tableView)
         timelineVC = vc
         vc.applyHeaderTopInset(visible: true)
         return vc
@@ -1044,6 +1139,7 @@ extension BearyChromeViewController {
         let title: String
         let message: String
         switch page {
+        case .today: title = NSLocalizedString("date.relative.today", comment: ""); message = ""
         case .timeline: title = NSLocalizedString("memory.tab.timeline", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .memory: title = NSLocalizedString("memory.tab.memory", comment: ""); message = NSLocalizedString("memory.empty", comment: "")
         case .me: title = NSLocalizedString("profile.me_title", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")

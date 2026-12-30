@@ -177,6 +177,16 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
     }
 
+    // Use the same live grant at the actual nonblocking ACK submission.
+    // No SDK, session lookup, I/O or waiting while this lock is held.
+    func submitIfCurrentMCPGrant(_ origin: BearyPlusGateLogic.MCPOrigin,
+                                 _ start: () -> Bool) -> Bool {
+        guard publicationLock.try() else { return false }
+        defer { publicationLock.unlock() }
+        guard origin.matchesStore(publication?.mcpGrant, at: Date()) else { return false }
+        return start()
+    }
+
     @MainActor private lazy var lane = BearyRevenueCatLane()
     private var isConfigured = false
     @MainActor private var delegateRead: Ticket?

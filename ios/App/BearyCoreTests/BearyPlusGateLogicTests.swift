@@ -254,9 +254,28 @@ final class BearyPlusGateLogicTests: XCTestCase {
         api.mcpCommandsClaim(authorization: denied, completion: cancelled)
         api.mcpCommandResult(id: "fixture", status: "done", result: [:], authorization: denied, completion: cancelled)
         api.mcpInboxList(limit: 1, authorization: denied, completion: cancelled)
-        api.mcpInboxAck(ids: ["fixture"], authorization: denied, completion: cancelled)
+        api.mcpInboxAck(ids: ["fixture"], authorization: denied, submit: { _, _ in
+            XCTFail("Denied token reached request submission")
+            return false
+        }, completion: cancelled)
         api.mcpLegacyPage(before: nil, beforeId: nil, authorization: denied, completion: cancelled)
         XCTAssertEqual(completions, 5)
+
+        // A synthetic token must not authorize this destructive endpoint on
+        // its own. The second case builds a suspended task but never resumes
+        // it, and must deliver one cancellation even with simulation normal.
+        let fixture = BearyAPI.MCPRequestAuthorization(epoch: 4) { "synthetic-test-only" }
+        api.mcpInboxAck(ids: ["fixture"], authorization: fixture, completion: cancelled)
+        XCTAssertEqual(completions, 6)
+        BearyDevPreviewState.networkSimulation = .normal
+        var submissions = 0
+        api.mcpInboxAck(ids: ["fixture"], authorization: fixture, submit: { token, _ in
+            XCTAssertEqual(token, "synthetic-test-only")
+            submissions += 1
+            return false // NEVER call resume; no actual request is sent.
+        }, completion: cancelled)
+        XCTAssertEqual(submissions, 1)
+        XCTAssertEqual(completions, 7)
     }
 
     // MARK: 离线宽限

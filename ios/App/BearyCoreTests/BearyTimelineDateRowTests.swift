@@ -4,6 +4,46 @@ import UIKit
 // Deliberately fixed Chinese-language fixture scalars, independent of the host locale.
 // These are test input/expectation data, not localized interface copy.
 final class BearyTimelineDateRowTests: XCTestCase {
+    func testChromeReleaseUsesLiveDistanceAndReversesWithoutJump() {
+        for distance: CGFloat in [0, 1, 29, 30, 36, 59, 59.99, 60, 90] {
+            for progress: CGFloat in [0, 0.49, 0.5, 0.6, 1] {
+                let target = BearyChromeScrollTracker.settle(progress: progress, distance: distance)
+                XCTAssertEqual(target, distance >= 60 && progress >= 0.5 ? 1 : 0)
+            }
+        }
+        var tracker = BearyChromeScrollTracker()
+        tracker.rebase(offsetY: -8)
+        XCTAssertEqual(BearyChromeScrollTracker.settle(progress: 0.6, distance: 36), 0)
+        // Grab the return animation at 40% hidden, before it reaches zero.
+        let reverse = tracker.update(offsetY: -9, topInset: 44, userScrolling: true, currentProgress: 0.4)
+        XCTAssertEqual(reverse ?? -1, 0.4 - 1.0 / 60, accuracy: 0.00001)
+        XCTAssertEqual(BearyChromeScrollTracker.cap(distance: 36), 0.6, accuracy: 0.00001)
+    }
+
+    @MainActor
+    func testNonanimatedSyncAnchorRestoresVisibleChromeWithoutEndCallback() {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        scroll.contentInsetAdjustmentBehavior = .never
+        let rowTop: CGFloat = 92
+        let viewportOffset: CGFloat = 100
+        let target = rowTop - viewportOffset
+        let distance: CGFloat = 36
+        scroll.contentInset.top = distance - target
+        scroll.contentSize = CGSize(width: 390, height: 2000)
+        scroll.setContentOffset(CGPoint(x: 0, y: 160), animated: false)
+        var tracker = BearyChromeScrollTracker()
+        tracker.rebase(offsetY: scroll.contentOffset.y)
+        scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        let inset = scroll.adjustedContentInset.top
+        XCTAssertEqual(scroll.contentOffset.y + inset, 36)
+        let restored = tracker.update(offsetY: scroll.contentOffset.y, topInset: inset,
+                                      userScrolling: scroll.isDragging || scroll.isDecelerating, currentProgress: 1)
+        XCTAssertEqual(restored, 0)
+        XCTAssertNil(tracker.update(offsetY: -8, topInset: inset, userScrolling: false, currentProgress: 0))
+        XCTAssertEqual(tracker.update(offsetY: -8, topInset: inset, userScrolling: true, currentProgress: 1), 0.6)
+        XCTAssertNil(tracker.update(offsetY: 16, topInset: inset, userScrolling: false, currentProgress: 1))
+    }
+
     // Native constraint probe for required-width fitting on an installed
     // header: geometry is measured without zeroing the live table header.
     @MainActor

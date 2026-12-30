@@ -487,13 +487,21 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     func serveSyncAttachments(_ records: [BearyAttachmentSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyAttachmentSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         // 排除集现算（negotiate/commit 各算一次，飞行期
         // 改只留本机在 commit 前生效）；算不出失败关闭。
-        guard let excluded = BearyEntrySync
-            .attachmentExcludedEntryIds(accountId: accountId) else {
+        guard let proof = BearyEntrySync
+            .diaryAdmission(accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 4, userInfo: [NSLocalizedDescriptionKey: "attachment exclusion set is unreadable"]))))
             return
         }
-        let local = BearyDiaryAttachmentStore.syncRecords(
-            accountId: accountId, excludedEntryIds: excluded)
+        let excluded = proof.excluded
+        let admission = BearyPaths.restoreAdmission
+        guard let inventory = BearyDiaryAttachmentStore.transportInventory(accountId: accountId, proof: proof),
+              admission.beginAttachmentRead(matching: inventory.revision) != nil else {
+            completion(.failure(.cancelled))
+            return
+        }
+        defer { admission.endAttachmentRead() }
+        guard inventory.current else { completion(.failure(.cancelled)); return }
+        let local = inventory.records
         // D24：预合并与落盘同口径先钳未来时间戳。
         let records = records.map { BearyClockClamp.attachment($0) }
         var merged = BearyAttachmentSyncRecord.merge(
@@ -508,11 +516,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             guard let applied = BearyDiaryAttachmentStore
                 .applyRemoteAttachments(
                     records, accountId: accountId,
-                    excludedEntryIds: excluded) else {
+                    excludedEntryIds: excluded, inventory: inventory) else {
                 completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
                 return
             }
-            merged = applied
+            merged = applied.filter { proof.permits(.attachment, $0.entryId) }
             let present = Set(presentHashes)
             let live = merged.filter { $0.deleted == 0 }
             let missingHere = Set(BearyDiaryAttachmentStore
@@ -543,11 +551,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         guard let applied = BearyDiaryAttachmentStore
             .applyRemoteAttachments(
                 records, accountId: accountId,
-                excludedEntryIds: excluded) else {
+                excludedEntryIds: excluded, inventory: inventory) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 5, userInfo: [NSLocalizedDescriptionKey: "attachment apply could not be stored"]))))
             return
         }
-        completion(.success((merged: applied, wantHashes: [],
+        completion(.success((merged: applied.filter { proof.permits(.attachment, $0.entryId) }, wantHashes: [],
                              offerHashes: [])))
     }
 

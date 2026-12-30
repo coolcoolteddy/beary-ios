@@ -6,6 +6,7 @@ final class BearyReviewPrints: UIView {
     let prints = (0..<3).map { _ in ProfilePhotoButton(type: .custom) }
     private(set) var ids: [BearyProfilePhotoID] = []
     private(set) var presented = BearyReviewPrintState<BearyProfilePhotoID>()
+    private let subscriptions = BearyReviewPrintSubscriptions()
     private var revision: Int { presented.generation }
 
     override init(frame: CGRect) {
@@ -53,6 +54,7 @@ final class BearyReviewPrints: UIView {
 
     func clear() {
         presented.reset()
+        subscriptions.cancelAll()
         ids.removeAll()
         for button in prints {
             button.layer.removeAllAnimations()
@@ -88,8 +90,10 @@ final class BearyReviewPrints: UIView {
                 continue
             }
             let width = max(1, owner.headerWidthValue) * traitCollection.displayScale * (i == 0 ? 1 : 0.32)
-            BearyImageLoader.shared.load(url: url, downsampleToWidth: width) { [weak self, weak button, weak owner] image in
-                guard let self, request == self.revision, let button, button.photoID == id,
+            let task = BearyImageLoader.shared.load(url: url, downsampleToWidth: width) { [weak self, weak button, weak owner] image in
+                guard let self, request == self.revision else { return }
+                self.subscriptions.finish(slot: i)
+                guard let button, button.photoID == id,
                       source.isCurrent, let owner, owner.currentReviewExposure() != nil,
                       epoch == owner.reviewPhotoRevision, owner.reviewIndex?.offsets[id] != nil,
                       !self.isHidden, !button.isHidden else { return }
@@ -104,6 +108,7 @@ final class BearyReviewPrints: UIView {
                     button.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
                 }
             }
+            subscriptions.track(task, slot: i)
         }
     }
 }

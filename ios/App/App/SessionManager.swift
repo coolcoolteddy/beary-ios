@@ -45,6 +45,15 @@ final class SessionManager {
     // see a denial even if /me has already recovered in the same login.
     private var mcpRevision = UUID()
     var mcpSessionRevision: UUID { currentUserLock.withLock { mcpRevision } }
+    // Nonwaiting last step of a suspended MCP ACK. A setter may be waiting
+    // on the row fence while holding this lock, so contention must deny.
+    func submitIfCurrentMCPRevision(_ revision: UUID, accountId: Int, _ start: () -> Bool) -> Bool {
+        guard currentUserLock.try() else { return false }
+        defer { currentUserLock.unlock() }
+        guard mcpRevision == revision, _currentUser?.id == accountId,
+              !_authUnknown, !_cloudSessionExpired, _identityResolved else { return false }
+        return start()
+    }
     private var _currentUser: MeUser?
     private(set) var currentUser: MeUser? {
         get {
@@ -199,17 +208,21 @@ final class SessionManager {
     private var meFlights = BearyMeFlightRegistry<MeWaiter>()
     private var meCredentialObservation = BearyMeCredentialObservation(token: nil)
     private var confirmedMeCredential: BearyMeConfirmedCredential? {
-        didSet {
-            // Retire queued MCP work if the original /me proof itself is
-            // withdrawn, even when the visible profile has not changed.
-            if oldValue != confirmedMeCredential {
+        didSet { BearyPaths.requestRestoreRetry() }
+        willSet {
+            // Retire the old /me proof before changing it, even when the
+            // visible profile does not change. The original ACK cannot
+            // race a replacement credential whose revision is not retired.
+            if newValue != confirmedMeCredential {
                 currentUserLock.withLock { mcpRevision = UUID() }
             }
         }
     }
     // Historical vault data may restore a local profile but is not a
     // current-process cloud credential proof.
-    private var restoredLocalProfileBinding: (accountId: Int, token: String)?
+    private var restoredLocalProfileBinding: (accountId: Int, token: String)? {
+        didSet { BearyPaths.requestRestoreRetry() }
+    }
 
     /// 账号隔离改造：会话状态写回统一到主线程。本类所有公开入口
     /// （refreshMe/signOutLocally）只在主
@@ -269,6 +282,7 @@ final class SessionManager {
     }
 
     private func notifyUserChanged(_ user: MeUser?) {
+        BearyPaths.requestRestoreRetry()
         DispatchQueue.main.async { [weak self] in self?.onUserChanged?(user) }
     }
 
@@ -746,6 +760,7 @@ final class SessionManager {
         // 去重记录、旧按账号分桶的最近搜索残留键（单桶现行
         // 键随日记留本机）。清本机日记走设置里独立的
         // 「清除本机数据」（Face ID＋二次确认），与注销是两个动作。
+        _ = SproutLocal.clear(owner: accountId)
         BearyWidgetSnapshotWriter.purgeForDeletedAccount(accountId: accountId)
         BearyLocalNotifications.shared.purgeForDeletedAccount(accountId: accountId)
         UserDefaults.standard.removeObject(forKey: "beary_transcript_consent_v1_\(accountId)")

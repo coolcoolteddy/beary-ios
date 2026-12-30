@@ -1,11 +1,22 @@
 import UIKit
 
+extension Notification.Name {
+    static let restoreBucketAvailable = Notification.Name("beary.restoreBucketAvailable")
+}
+
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        _ = BearyPaths.restoreAdmission.blocked
+        NotificationCenter.default.addObserver(self, selector: #selector(retryPendingRestore),
+                                               name: BearyPaths.retryRestore, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retryPendingRestore),
+                                               name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(restoreReleased),
+                                               name: .restoreBucketAvailable, object: nil)
         // 输入光标/选中色全 App 深橙（与批注选中同档），不走系统蓝；
         // appearance 作用本进程输入框（含 App 内系统弹窗的输入框，同色一致），
         // 分享单/自动填充等系统进程界面不受影响。
@@ -64,15 +75,38 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         BearySettingsViewController.BearyExportTempFileCleanup.cleanStaleExportFiles()
         // 本地化批4支16：启动扫孤儿录音（语音库引用 sidecar＋旧
         // tmp 残留），未被草稿引用的有效录音恢复成草稿。
-        BearyVoiceRecovery.runInBackground()
-        BearyWatchBridge.shared.start()
-        // Install in the process, not only on the first scene activation:
-        // background launches and a previous interrupted index must also
-        // take the existing domain back before any new projection.
         BearySpotlightIndex.install()
+        if BearyPaths.restoreAdmission.blocked {
+            BearyBackup.resumeInterruptedRestore()
+        } else {
+            startLocalProjections()
+        }
+        return true
+    }
+
+    @objc private func retryPendingRestore(_ notification: Notification) {
+        BearyBackup.resumeInterruptedRestore()
+    }
+
+    @objc private func restoreReleased(_ notification: Notification) {
+        guard !BearyPaths.restoreAdmission.blocked else { return }
+        startLocalProjections()
+        guard let owner = SessionManager.shared.handoffLocalOwner() else { return }
+        BearyDraftStore.setAccount(owner)
+        BearyBroadcast.post(name: .bearyLocalEntriesDidChange, object: nil, userInfo: ["accountId": owner])
+        BearyEntrySync.shared.kickForCurrentUser()
+        BearyDraftSync.shared.kickForCurrentUser()
+    }
+
+    private var projectionsStarted = false
+    private func startLocalProjections() {
+        if !projectionsStarted {
+            projectionsStarted = true
+            BearyVoiceRecovery.runInBackground()
+            BearyWatchBridge.shared.start()
+        }
         BearyPeopleStore.reconcileBirthdayPrivacy()
         BearySpotlightIndex.refreshIfNeeded()
-        return true
     }
 
     func application(_ application: UIApplication,

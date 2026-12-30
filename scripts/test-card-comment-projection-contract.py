@@ -129,7 +129,7 @@ recovery=assets.split("private static func recoverCorruptProfileSet(",1)[1].spli
 assert "guard mutationLock.try()" in recovery and "withLocalMutation(ticket)" in recovery
 assert recovery.index("isEqual(expected)") < recovery.index("markProfileRecoveryPending") < recovery.index("quarantineDefaultsValue")
 assert "setStrictUnderMutationLock(accountId: accountId, recoveryTicket: ticket)" in receipt
-assert primary.index("let records = assets.displayableComments") < primary.rindex("defaults.data(forKey: storeKey) == bytes")
+assert primary.index("let records = liveForMCP ? assets.liveComments(entryId: entryId) : assets.displayableComments") < primary.rindex("defaults.data(forKey: storeKey) == bytes")
 assert "cached.proof == proof, cached.clearTicket == clearTicket, cached.evidence.revision == revision" in assets
 assert 'withDefaultsEvidenceMutation(forKey: key)' in assets
 assert "defaultsEvidenceRoot(forKey: key)" in assets

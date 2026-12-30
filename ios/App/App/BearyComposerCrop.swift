@@ -314,10 +314,19 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return
         }
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+        guard let scope = currentPickerPreviewScope(), !isPublishOriginMismatch(), presentedViewController == nil else { return }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { didTapAddImage(); return }
         BearyCameraPermission.request(
-            authorized: { [weak self] in self?.presentCamera() },
-            denied: { [weak self] in self?.presentCameraDeniedSheet() }
+            authorized: { [weak self] in
+                guard let self, self.currentPickerPreviewScope() == scope,
+                      self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+                self.presentCamera()
+            },
+            denied: { [weak self] in
+                guard let self, self.currentPickerPreviewScope() == scope,
+                      self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+                self.presentCameraDeniedSheet()
+            }
         )
     }
 
@@ -339,15 +348,19 @@ extension BearyComposerViewController {
 
     func presentCamera() {
         guard let scope = currentPickerPreviewScope() else { return }
-        // 拍前存草稿＋记光标键盘态：系统相机全屏盖住编辑器，取消或
+        // 拍前存草稿＋记光标键盘态：取景器全屏盖住编辑器，取消或
         // 拍完回来恢复落点；草稿先落盘，拍照期间杀 App 不丢已写内容。
         saveDraftNow()
         cameraSavedSelectedRange = textView.selectedRange
         cameraSavedWasFirstResponder = textView.isFirstResponder
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.mediaTypes = ["public.image"]
-        picker.delegate = self
+        let picker = BearyLightCamera()
+        picker.modalPresentationStyle = .fullScreen
+        picker.valid = { [weak self, weak picker] in
+            guard let self, let picker else { return false }
+            return self.cameraPickerIdentity == ObjectIdentifier(picker)
+                && self.currentPickerPreviewScope() == scope && self.presentedViewController === picker
+        }
+        picker.onFinish = { [weak self] camera, value in self?.finishCamera(camera, value) }
         cameraPreviewScope = scope
         cameraPickerIdentity = ObjectIdentifier(picker)
         present(picker, animated: BearyMotion.animated(true))
@@ -364,48 +377,36 @@ extension BearyComposerViewController {
         cameraSavedWasFirstResponder = false
     }
 
-    private func consumeCameraScope(_ picker: UIImagePickerController) -> BearyPickerPreviewScope? {
+    private func consumeCameraScope(_ picker: BearyLightCamera) -> BearyPickerPreviewScope? {
         guard cameraPickerIdentity == ObjectIdentifier(picker) else { return nil }
         defer { cameraPickerIdentity = nil; cameraPreviewScope = nil }
         return cameraPreviewScope
     }
 
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        let scope = consumeCameraScope(picker)
-        picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            guard let self, let scope, scope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
+    private func finishCamera(_ picker: BearyLightCamera, _ value: BearyCameraPayload?) {
+        guard presentedViewController === picker, let scope = consumeCameraScope(picker) else { return }
+        dismiss(animated: BearyMotion.animated(view.window?.windowScene?.activationState == .foregroundActive)) { [weak self] in
+            guard let self, scope == self.currentPickerPreviewScope(), self.view.window != nil,
+                  self.view.window?.windowScene?.activationState == .foregroundActive else { return }
             self.restoreCameraFocus()
+            if let value { self.ingestCameraPhoto(value, scope: scope) }
         }
     }
 
-    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        let image = info[.originalImage] as? UIImage
-        let scope = consumeCameraScope(picker)
-        picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            guard let self, let scope, scope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
-            self.restoreCameraFocus()
-            guard let image else { return }
-            self.ingestCameraPhoto(image, scope: scope)
-        }
-    }
-
-    /// 拍完进本篇：与相册静态图同管线——占位建项计入 9 张、待定批
-    /// 收尾定画质、压缩落盘＋原图落 .orig。原图字节由 UIImage 重编
-    /// JPEG（不带 EXIF）再过 strippedGPSData 双保险剥定位；压缩图
-    /// 同样重编无 EXIF。不写系统相册（全程不调 PHPhotoLibrary 保存）。
-    func ingestCameraPhoto(_ image: UIImage, scope: BearyPickerPreviewScope) {
-        guard scope == currentPickerPreviewScope(allowBusyCompletion: true) else { return }
-        let clearTicket = scope.localMutationTicket
-        if imageItems.count >= BearyComposerViewController.maxImages {
+    func ingestCameraPhoto(_ value: BearyCameraPayload, scope: BearyPickerPreviewScope) {
+        guard scope == currentPickerPreviewScope() else { return }
+        let image = value.preview
+        if albumPickerCapacity.imageSlots == 0 {
             showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return
         }
         let item = createImageItem(localImage: nil, key: nil, uploading: true, localFile: nil, failed: false)
+        item.pickerPreviewOriginScope = scope
         insertImageItem(item)
         pendingChoiceAwaiting.append(item)
         pendingChoiceBatchItems.append(item)
         item.imageView.image = image
-        let pickAccountId = BearyDraftStore.currentAccountId
+        let pickAccountId = scope.verifiedOwner
         let pickDraftId = currentDraftId
         imagePrepQueue.async { [weak self, weak item] in
             guard let full = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
@@ -419,23 +420,16 @@ extension BearyComposerViewController {
                 }
                 return
             }
-            let saved = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            let saved = Self.admittedPickerMediaWrite(scope) {
                 BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
-            } ?? nil
-            // 原图：全尺寸重编 JPEG 后剥 GPS；编不出按取不到原图计，
-            // 与相册路同口径（原图档暂存失败、省空间档按压缩走）。
-            let originalData = image.jpegData(compressionQuality: 0.95).flatMap { BearyImagePrep.strippedGPSData($0) }
+            }
             DispatchQueue.main.async {
-                guard let self = self, scope == self.currentPickerPreviewScope(allowBusyCompletion: true), let item = item else { return }
-                guard self.imageItems.contains(where: { $0 === item }) else {
-                    if let saved = saved {
-                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                guard let self, scope == self.currentPickerPreviewScope(allowBusyCompletion: true), let item,
+                      self.imageItems.contains(where: { $0 === item }), item.localFile == nil else {
+                    if let saved { Self.discardPickerPair(saved, accountId: pickAccountId, scope: scope) }
+                    if let self, let item, scope == self.currentPickerPreviewScope(allowBusyCompletion: true) {
+                        self.notePickPrepFinished(item)
                     }
-                    self.notePickPrepFinished(item)
-                    return
-                }
-                if item.localFile != nil {
-                    self.notePickPrepFinished(item)
                     return
                 }
                 // markAsFailed：原图档取不到原图/落盘失败时，失败态须在批收尾
@@ -449,27 +443,17 @@ extension BearyComposerViewController {
                     self.updatePublishState()
                     self.notePickPrepFinished(item)
                 }
-                if let saved = saved {
-                    if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
-                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-                        item.uploadMode = BearyUploadQuality.modeForNewImage
-                        self.markUploadIdle(item)
-                        if BearyUploadQuality.current == .original { self.markFailed(item) }
-                        self.updatePublishState()
-                        self.notePickPrepFinished(item)
-                        return
-                    }
-                    item.localFile = saved
-                    if let originalData = originalData {
-                        self.applyOriginalData(originalData, for: item, stillName: saved, completion: { finishPrep(false) })
-                    } else {
-                        item.uploadMode = BearyUploadQuality.modeForNewImage
-                        finishPrep(BearyUploadQuality.current == .original)
-                    }
-                } else {
+                guard let saved, pickDraftId == nil || self.currentDraftId == pickDraftId else {
+                    if let saved { Self.discardPickerPair(saved, accountId: pickAccountId, scope: scope) }
                     item.uploadMode = BearyUploadQuality.modeForNewImage
-                    finishPrep(BearyUploadQuality.current == .original)
+                    finishPrep(true)
+                    return
                 }
+                item.localFile = saved
+                self.applyOriginalData(value.data, for: item, stillName: saved, pickerScope: scope,
+                                       accountId: pickAccountId, completion: {
+                    finishPrep(item.originalFile == nil && BearyUploadQuality.current == .original)
+                })
             }
         }
     }
@@ -1286,6 +1270,7 @@ extension BearyComposerViewController {
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
         item.progressView.isHidden = true
+        item.removeButton.isHidden = true
         item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }

@@ -258,6 +258,16 @@ enum BearyAuxStoreGuard {
         return defaultsEvidenceRevisions[root] ?? DefaultsEvidenceRevision(generation: 0, inFlight: 0)
     }
 
+    fileprivate static func submitIfEvidenceCurrent(forKey key: String, generation: UInt64,
+                                                   _ start: () -> Bool) -> Bool {
+        let root = defaultsEvidenceRoot(forKey: key)
+        guard defaultsEvidenceLock.try() else { return false }
+        defer { defaultsEvidenceLock.unlock() }
+        let current = defaultsEvidenceRevisions[root] ?? DefaultsEvidenceRevision(generation: 0, inFlight: 0)
+        guard current.isIdle, current.generation == generation else { return false }
+        return start()
+    }
+
     private static func updateDefaultsEvidenceRevision(forKey key: String, delta: Int) {
         let root = defaultsEvidenceRoot(forKey: key)
         defaultsEvidenceLock.lock()
@@ -694,6 +704,47 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
+    var isAvatarOnly: Bool {
+        guard comments.isEmpty, avatar.updatedAt > 0 else { return false }
+        guard let hash = avatar.hash else { return true }
+        return hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    func resolvingAvatar(_ companion: BearyAvatarSyncRecord?) -> Self {
+        guard let companion else { return self }
+        return Self(avatar: .merge(avatar, companion), comments: comments)
+    }
+
+    func avatarChange(over remote: Self) -> Self? {
+        guard avatar != remote.avatar, BearyAvatarSyncRecord.merge(avatar, remote.avatar) == avatar else { return nil }
+        let value = Self(avatar: avatar, comments: [])
+        return value.isAvatarOnly ? value : nil
+    }
+
+    func acceptsAvatarReceipt(_ saved: BearyAvatarSyncRecord, proof: BearyEntrySync.DiaryAdmission,
+                              lifetimeCurrent: Bool) -> Bool {
+        lifetimeCurrent && proof.current && isAvatarOnly && BearyAvatarSyncRecord.merge(avatar, saved) == saved
+    }
+
+    // Legacy clients replace one JSON field. An unresolved remote row cannot
+    // be omitted (destructive) or echoed (unproven), so defer that replacement.
+    func legacyExchange(remote: Self, proof: BearyEntrySync.DiaryAdmission?)
+        -> (outgoing: Self?, deferred: Set<String>) {
+        var deferred = Set<String>()
+        func admitted(_ row: BearyCommentSyncRecord) -> Bool {
+            if proof?.permits(.comment, row.entryId) == true { return true }
+            if proof?.excluded.contains(row.entryId) != true && !Entry.sampleEntryIds.contains(row.entryId) {
+                deferred.insert(row.entryId)
+            }
+            return false
+        }
+        let inbound = Self(avatar: remote.avatar, comments: remote.comments.filter(admitted))
+        let unresolvedRemote = !deferred.isEmpty
+        let local = Self(avatar: avatar, comments: comments.filter(admitted))
+        guard !unresolvedRemote, proof?.current == true else { return (nil, deferred) }
+        return (Self.merge(local: local, remote: inbound), deferred)
+    }
+
     static let empty = BearyProfileAssetsSet(avatar: .empty, comments: [])
 
     init(avatar: BearyAvatarSyncRecord, comments: [BearyCommentSyncRecord]) {
@@ -847,6 +898,14 @@ enum BearyProfileAssetsStore {
     struct CardRevision: Equatable {
         let write: UInt64
         let evidence: UInt64
+    }
+
+    static func submitIfCardCurrent(_ expected: CardRevision, _ start: () -> Bool) -> Bool {
+        guard mutationLock.try() else { return false }
+        defer { mutationLock.unlock() }
+        guard expected.write == cardWriteGeneration else { return false }
+        return BearyAuxStoreGuard.submitIfEvidenceCurrent(forKey: key(accountId: -1),
+                                                          generation: expected.evidence, start)
     }
 
     static func cardRevision() -> CardRevision? {
@@ -1222,6 +1281,22 @@ enum BearyProfileAssetsStore {
     /// 本地设置头像：字节须先经 storeAssetData 落盘校验（先落盘、后建
     /// 记录，记录指向的字节本机恒在）。updatedAt 取当前毫秒；与现行
     /// 记录同哈希时仍刷新时间（用户明确重设即最新意图）。
+    static func replaceLocalAvatar(_ data: Data, expected: BearyAvatarSyncRecord,
+                                   ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                                   mayCommit: () -> Bool) -> Bool {
+        guard mayCommit(),
+              let hash = BearyLocalClearDurableState.withLocalMutation(ticket, { storeAssetData(data) }) ?? nil
+        else { return false }
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        guard mayCommit(), var current = setStrictUnderMutationLock(accountId: -1, recoveryTicket: ticket),
+              current.avatar == expected else { return false }
+        current.avatar = BearyAvatarSyncRecord(hash: hash, updatedAt: Int64(Date.nowMs), deviceId: deviceId)
+        guard save(current, accountId: -1, readTicket: ticket, mayCommit: mayCommit) else { return false }
+        postChanged()
+        return true
+    }
+
     static func setAvatar(hash: String, accountId: Int, nowMs: Int64? = nil) {
         guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         mutationLock.lock()
@@ -1310,8 +1385,18 @@ enum BearyProfileAssetsStore {
         case damaged
     }
 
+    // Use the primary-only leg. Display recovery must never recreate an outbound comment.
+    static func strictMCPComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord]? {
+        guard !entryId.isEmpty, let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              case .result(let result) = readDetailPrimary(entryId: entryId, accountId: accountId,
+                                                          clearTicket: ticket, liveForMCP: true),
+              result.isComplete else { return nil }
+        return result.records
+    }
+
     private static func readDetailPrimary(
-        entryId: String, accountId: Int, clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+        entryId: String, accountId: Int, clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+        liveForMCP: Bool = false
     ) -> DetailPrimaryRead {
         let unavailable = DetailCommentRead(records: [], isComplete: false)
         guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return .result(unavailable) }
@@ -1370,7 +1455,7 @@ enum BearyProfileAssetsStore {
             evidence = nil
             isComplete = false
         }
-        let records = assets.displayableComments(entryId: entryId)
+        let records = liveForMCP ? assets.liveComments(entryId: entryId) : assets.displayableComments(entryId: entryId)
         guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
               defaults.data(forKey: storeKey) == bytes, recoveryProof(forKey: storeKey) == proof,
               (defaults.object(forKey: backupKey) != nil) == backupExists,
@@ -1859,16 +1944,17 @@ enum BearyProfileAssetsStore {
         return true
     }
 
-    /// 外发同步集：本地全集滤掉只留本机篇的评论（仿收藏
-    /// syncRecords 的 deviceOnly 过滤——只留本机篇不产生同步
-    /// 内容，其评论不出本机，本地仍可写可读）。本地找不到的篇
-    /// （尚未同步到本机／已删）照发，对端存下、详情打开即显；
-    /// 读盘损坏（loadEntries 回 nil）fail-closed：本轮评论一条
-    /// 不发（头像照走），不拿猜测的过滤结果外泄。示例篇
+    /// 外发同步集：本地全集滤掉只留本机篇的评论（排除集走
+    /// BearyEntrySync.syncExcludedEntryIds 共享口径：活篇＋
+    /// 回收站＋purge 集——只留本机篇进回收站后评论同样不出
+    /// 本机，本地仍可写可读）。本地找不到的篇（尚未同步到
+    /// 本机）照发，对端存下、详情打开即显；排除集算不出
+    /// fail-closed：本轮评论一条不发（头像照走），不拿猜测
+    /// 的过滤结果外泄。示例篇
     /// 评论恒不发。暗格篇评论照常同步（暗格日记本身默认随
     /// iCloud／LAN／WebDAV 同步，收藏记录同口径；只留本机是
     /// 独立开关，打开才滤）。调用方须在同步／后台队列
-    /// （loadEntries 同步读盘）。
+    /// （排除集同步读盘）。
     static func syncSet(accountId: Int) -> BearyProfileAssetsSet {
         // 本地集损坏且无 last-good 可恢复时本轮只发空集：评论
         // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
@@ -1876,14 +1962,11 @@ enum BearyProfileAssetsStore {
         guard var result = setStrict(accountId: accountId) else { return .empty }
         result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
-        let ids = Set(result.comments.map { $0.entryId })
-        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else {
+        guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else {
             result.comments = []
             return result
         }
-        let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
-        guard !deviceOnlyIds.isEmpty else { return result }
-        result.comments.removeAll { deviceOnlyIds.contains($0.entryId) }
+        result.comments.removeAll { !proof.permits(.comment, $0.entryId) }
         return result
     }
 
@@ -2262,7 +2345,7 @@ enum BearyExportCollections {
 
     static func collectExport(
         accountId: Int, entryIds: Set<String>? = nil, entryFiles: [EntryFile] = [],
-        excludingEntryIds: Set<String> = [], requireComplete: Bool
+        excludingEntryIds: Set<String> = [], includeAllBooks: Bool = false, requireComplete: Bool
     ) -> Payload? {
         let assets: BearyProfileAssetsSet
         let bookState: BearyDiaryBookStore.State
@@ -2295,12 +2378,7 @@ enum BearyExportCollections {
         payload.comments = comments
         // 导出侧单图上限与导入侧对齐（10 新一般 4）：超限图导入
         // 本就截断，收集段不再整份读入 base64 驻内存。
-        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }).sorted() {
-            if let data = BearyProfileAssetsStore.assetData(forHash: hash),
-               data.count <= maxCommentImageBytes {
-                payload.commentImageData[hash] = data.base64EncodedString()
-            }
-        }
+        payload.commentImageData = verifiedCommentImages(comments)
 
         let nowMs = Date.nowMs
         payload.snapshots = snapshots
@@ -2334,7 +2412,7 @@ enum BearyExportCollections {
                 updatedAt: bookState.assignmentUpdatedAt[entryId] ?? 0))
         }
         payload.bookAssignments = assignments.sorted { $0.entryId < $1.entryId }
-        if entryIds != nil {
+        if entryIds != nil && !includeAllBooks {
             let usedBookIds = Set(assignments.compactMap { $0.bookId })
             payload.books = bookState.books.filter { usedBookIds.contains($0.id) }
         } else {
@@ -2360,6 +2438,25 @@ enum BearyExportCollections {
     /// 判定——真备份计入 missingMedia、Markdown 标
     /// collectionsMissing、JSON 进 truncated 明细，不再各算各的。
     /// 评论图按活评论引用的 hash 去重计数，封面按本计数。
+    static func verifiedCommentImages(
+        _ comments: [BearyCommentSyncRecord],
+        candidates: (String) -> [URL] = { BearyCloudKitSync.localMediaCandidates(forKey: $0, createDirectories: false) }
+    ) -> [String: String] {
+        var result: [String: String] = [:]
+        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }) {
+            guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { continue }
+            for url in candidates(hash) {
+                guard let size = BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: nil),
+                      size <= Int64(maxCommentImageBytes),
+                      let data = BearyCloudKitSync.firstVerifiedMediaData(candidates: [url], expectedHash: hash),
+                      data.count == Int(size) else { continue }
+                result[hash] = data.base64EncodedString()
+                break
+            }
+        }
+        return result
+    }
+
     static func missingMediaCount(_ payload: Payload) -> Int {
         let liveHashes = Set(payload.comments.filter { !$0.deleted }
             .compactMap { $0.imageHash })
