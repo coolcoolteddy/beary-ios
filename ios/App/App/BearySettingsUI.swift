@@ -130,7 +130,7 @@ enum BearySettingsUI {
     /// （第十一轮审计 1：通知提示行与开发者模式行只藏 row，残留 wrap 内边距与分隔线）。
     /// - Parameter repinCoverButtons: 默认 true：可点行的覆盖按钮改钉外层
     ///   wrap 四边（含留白）；传 false 的调用方（如导入映射行自挂手势）保持原样。
-    static func makeGroupCard(title: String?, rows: [UIView], repinCoverButtons: Bool = true) -> (card: UIView, wrappers: [UIView], separators: [UIView]) {
+    static func makeGroupCard(title: String?, rows: [UIView], repinCoverButtons: Bool = true, captureTitle: ((UILabel) -> Void)? = nil) -> (card: UIView, wrappers: [UIView], separators: [UIView]) {
         let card = makeGroupedCardView()
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -146,6 +146,7 @@ enum BearySettingsUI {
         ])
         if let titleText = title {
             let titleLabelValue = makeSectionTitle(titleText)
+            captureTitle?(titleLabelValue)
             titleLabelValue.translatesAutoresizingMaskIntoConstraints = false
             let titleWrap = UIView()
             titleWrap.translatesAutoresizingMaskIntoConstraints = false

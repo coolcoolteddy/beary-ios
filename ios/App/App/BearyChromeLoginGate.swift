@@ -77,8 +77,10 @@ extension BearyChromeViewController {
     /// A7：账号 ID 一并传入；签名传 nil，页内按已知 ID 补查（编辑页自拉签名）。
     func presentEditProfile() {
         let user = SessionManager.shared.currentUser
-        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, userId: user?.id, signature: nil)
-        // 游客只开头像入口（-1 本地桶）；昵称无游客本地逻辑，不开口。
+        guard user != nil || SessionManager.shared.isConfirmedLocalGuest else { return }
+        let name = user == nil ? BearyLocalDisplayName.value : user?.displayName
+        let vc = BearyEditProfileViewController(displayName: name, handle: user?.handle, avatarUrl: user?.avatar, userId: user?.id, signature: nil)
+        // Local edits use the onboarding name, never the server profile.
         vc.isGuestProfile = user == nil
         vc.modalPresentationStyle = .fullScreen
         vc.onSaved = { [weak self, weak vc] in

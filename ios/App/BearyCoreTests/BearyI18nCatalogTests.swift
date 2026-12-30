@@ -524,7 +524,7 @@ final class BearySettingsSearchIndexTests: XCTestCase {
     /// 动作、空态、选项行）；新行若确属此类，加到这里并写明类别。
     private static let rowTitleExemptions: Set<String> = [
         // 组名/页名（索引 groupKey 已覆盖，不单独成条）
-        "settings.data_sync_group", "settings.account_privacy_group",
+        "settings.data_sync_group",
         "settings.personalize.title", "settings.general_group",
         "settings.help_feedback.title", "settings.privacy.peek_group",
         "settings.privacy.collect_group", "drawer.settings",
@@ -545,7 +545,6 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         "settings.privacy.open_system_settings",
         "local_notifications.permission_off_title",
         "common.cancel", "common.clear", "common.load_failed",
-        "common.login_action",
         // 导入/导出二级选择：三个格式已收口到同一个可搜索导出入口；
         // 本组弹层动作由下方 testTransferMenuSearchRoutes 单独对账。
         "settings.backup.title", "settings.markdown_export.title",
