@@ -20,6 +20,54 @@ final class BearyCaptureQueueTests: XCTestCase {
         super.tearDown()
     }
 
+    private func target(_ item: BearyCaptureItem, stale: Bool = false) -> BearyHandoffDraftTarget {
+        let account = 987654313
+        let session = SessionManager.shared
+        return BearyHandoffDraftTarget(
+            draftId: item.id, accountId: account,
+            sessionGeneration: session.currentSessionGeneration &- (stale ? 1 : 0),
+            authEpoch: session.currentAuthEpoch,
+            purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: account),
+            clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch)
+    }
+
+    private func captureFixture() throws -> (BearyCaptureItem, BearyDraft) {
+        let item = try XCTUnwrap(BearyCaptureQueue.enqueueText("fixture", source: "test"))
+        let draft = BearyDraft(
+            draftId: item.id, content: "fixture", title: nil, images: [], clientReq: item.id,
+            updatedAt: 1000, weather: nil, recipientId: nil, recipientName: nil,
+            recipientAvatar: nil, quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+            quoteCreatedAt: nil, quoteContent: nil, quoteImages: [], quoteIsPublic: nil,
+            quoteDeleted: false)
+        return (item, draft)
+    }
+
+    func testCapturePrefillRequiresUniqueUnchangedRowAndOriginalSession() throws {
+        let (item, draft) = try captureFixture()
+        let scope = target(item)
+        XCTAssertNotNil(scope.capturePrefill(saved: draft, rows: [draft]))
+        XCTAssertNil(scope.capturePrefill(saved: draft, rows: nil))
+        XCTAssertNil(scope.capturePrefill(saved: draft, rows: [draft, draft]))
+        var changed = draft
+        changed.content = "other"
+        XCTAssertNil(scope.capturePrefill(saved: draft, rows: [changed]))
+        XCTAssertNil(target(item, stale: true).capturePrefill(saved: draft, rows: [draft]))
+    }
+
+    func testFailedDraftDestinationLeavesReadablePendingBytes() throws {
+        let (item, draft) = try captureFixture()
+        let url = try XCTUnwrap(FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil).first { $0.pathExtension == "json" })
+        let before = try Data(contentsOf: url)
+        let files = BearyDraftStore.CommitFiles(destination: { nil }, voiceDirectory: nil,
+            load: { [] }, version: { 0 }, committed: { XCTFail() }, localSave: { _ in XCTFail() })
+        XCTAssertFalse(BearyDraftStore.save(draft, files: files))
+        BearyCaptureQueue.directoryOverride = nil
+        BearyCaptureQueue.directoryOverride = dir
+        XCTAssertEqual(BearyCaptureQueue.pendingItems().map { $0.id }, [item.id])
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
     func testTextRoundTripAndOrder() {
         let later = BearyCaptureQueue.enqueueText(
             "second", source: "test", createdAtMs: 2000)
