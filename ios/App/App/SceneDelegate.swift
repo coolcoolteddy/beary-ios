@@ -981,6 +981,7 @@ final class BearyChromeViewController: UIViewController {
     /// 滚动逐帧驱动，顶栏／吸顶条／横幅／缝线／底栏同认此值，
     /// 落位见 BearyChromeTopBar.applyChromeHideProgress。
     var chromeHideProgress: CGFloat = 0
+    var timelineChromeSettlement: UIViewPropertyAnimator?
     /// 底栏显隐态（setBarsVisible 写）：底栏 transform 拼抽屉 X 位移＋
     /// 收起 Y 下移时读它，与 headerVisible 同口径，免得两处直写互相盖掉。
     var barsVisible = true
