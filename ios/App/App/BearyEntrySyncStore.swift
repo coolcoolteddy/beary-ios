@@ -650,6 +650,15 @@ final class BearyPeoplePublicationFence {
         }
     }
 
+    // Stage and verify outside the lock. Auth/owner/clear retirement and
+    // this single same-volume rename must have an unambiguous order.
+    func installHistoricalMedia(staged: URL, destination: URL, expectedRetirement: UInt64) -> Bool {
+        lock.withLock {
+            guard retirement == expectedRetirement else { return false }
+            return Darwin.rename(staged.path, destination.path) == 0
+        }
+    }
+
     func installVoiceRecovery(_ claim: VoiceClaim, staged: URL?, destination: URL,
                               pending: (URL, URL)?) -> Bool {
         lock.withLock {
@@ -2777,6 +2786,17 @@ enum BearyEntrySyncStore {
             didInstall: { bumpRevision(accountId: accountId) })
     }
 
+    // Only the existing diary writer may call this, under the pre-conversion clear ticket.
+    static func commitHistoricalMedia(accountId: Int, original: Entry, replacements: [String: String],
+                                      source: RowSnapshot, authorized: () -> Bool) -> RowReceipt? {
+        guard !Thread.isMainThread, accountId > 0, original.authorId == accountId,
+              let directory = admittedDirectory(accountId: accountId, original: original,
+                                                source: source, authorized: authorized) else { return nil }
+        return installChange(.historicalMedia(replacements), in: directory, original: original,
+                             source: source, fence: .shared, authorized: { authorized() && source.current() },
+                             didInstall: { bumpRevision(accountId: accountId) })
+    }
+
     static func commitUnlock(accountId: Int, original: Entry, source: RowSnapshot,
                                authorized: () -> Bool) -> RowReceipt? {
         guard let directory = admittedDirectory(accountId: accountId, original: original,
@@ -2856,7 +2876,48 @@ enum BearyEntrySyncStore {
     private enum RowChange {
         case unarchive
         case response(String?)
+        case historicalMedia([String: String])
         case unlock
+    }
+
+    // Apply only references that still belong to the verified primary. Two old
+    // image keys must not silently collapse different dimension or Live Photo rows.
+    private static func migrateMedia(_ replacements: [String: String], row: inout Entry) -> Bool {
+        guard row.isContentExposable, !row.isDeviceOnly, row.isLocked != true,
+              row.isMine != false, !replacements.isEmpty else { return false }
+        var keys = Set(row.images ?? [])
+        if let live = row.liveVideos { keys.formUnion(live.values) }
+        if let video = row.videoKey { keys.insert(video) }
+        if let poster = row.videoPosterKey { keys.insert(poster) }
+        guard replacements.allSatisfy({ key, hash in
+            !key.isEmpty && keys.contains(key) && !isContentHashMediaKey(key) && isContentHashMediaKey(hash)
+        }) else { return false }
+        func mapped(_ key: String) -> String { replacements[key] ?? key }
+        if let images = row.images { row.images = images.map(mapped) }
+        if let dims = row.imgDims {
+            var result: [String: [Int]] = [:]
+            for (key, size) in dims {
+                guard result.updateValue(size, forKey: mapped(key)) == nil else { return false }
+            }
+            row.imgDims = result
+        }
+        if let live = row.liveVideos {
+            var result: [String: String] = [:]
+            for (key, video) in live {
+                guard result.updateValue(mapped(video), forKey: mapped(key)) == nil else { return false }
+            }
+            row.liveVideos = result
+        }
+        if let key = row.videoKey, let hash = replacements[key] {
+            row.videoKey = hash
+            row.videoUrl = nil
+        }
+        if let key = row.videoPosterKey, let hash = replacements[key] {
+            row.videoPosterKey = hash
+            row.videoPosterUrl = nil
+        }
+        row.localOrigin = true
+        return true
     }
 
     // Keep the original envelope, sibling rows and unknown fields.
@@ -2870,6 +2931,22 @@ enum BearyEntrySyncStore {
               items.count == expected.count, items[index]["updatedAt"] == nil,
               let updated = expected[index].updatedAt else { return nil }
         switch change {
+        case .historicalMedia:
+            let row = expected[index]
+            guard ["imgDims", "liveVideos", "videoKey", "videoPosterKey", "videoUrl", "videoPosterUrl",
+                   "localOrigin"].allSatisfy({ items[index][$0] == nil }) else { return nil }
+            if row.images != original.images { items[index]["images"] = row.images }
+            if row.imgDims != original.imgDims { items[index]["img_dims"] = row.imgDims }
+            if row.liveVideos != original.liveVideos { items[index]["live_videos"] = row.liveVideos }
+            if row.videoKey != original.videoKey {
+                items[index]["video_key"] = row.videoKey
+                items[index].removeValue(forKey: "video_url")
+            }
+            if row.videoPosterKey != original.videoPosterKey {
+                items[index]["video_poster_key"] = row.videoPosterKey
+                items[index].removeValue(forKey: "video_poster_url")
+            }
+            items[index]["local_origin"] = true
         case .unarchive:
             guard items[index]["archivedAt"] == nil else { return nil }
             items[index]["archived"] = 0
@@ -2929,6 +3006,8 @@ enum BearyEntrySyncStore {
         let revision = displayed.updatedAt ?? created
         guard sameModels([displayed], [original]), revision < Int.max else { return nil }
         switch change {
+        case .historicalMedia(let replacements):
+            guard migrateMedia(replacements, row: &rows[index]) else { return nil }
         case .unarchive:
             rows[index].archived = 0
             rows[index].archivedAt = nil
@@ -2976,6 +3055,16 @@ enum BearyEntrySyncStore {
 
     #if DEBUG
     // The core test target compiles this file directly, without the UI.
+    static func testHistoricalMedia(in directory: URL, original: Entry, replacements: [String: String],
+                                    source: RowSnapshot, fence: BearyPeoplePublicationFence,
+                                    authorized: () -> Bool) -> RowReceipt? {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/"),
+              fence !== BearyPeoplePublicationFence.shared else { return nil }
+        return installChange(.historicalMedia(replacements), in: directory, original: original, source: source,
+                             fence: fence, authorized: authorized, didInstall: {})
+    }
+
     static func testUnarchive(in directory: URL, original: Entry, source: RowSnapshot,
                               fence: BearyPeoplePublicationFence, authorized: () -> Bool,
                               didInstall: () -> Void) -> RowReceipt? {
@@ -3552,7 +3641,7 @@ enum BearyEntrySyncStore {
     /// 返回恢复篇数。同步读盘，调用方须在后台队列调，且写盘须与
     /// 同步轮次串行（迁移扫经 runDiaryDiskWrite 调本函数）。
     @discardableResult
-    static func recoverHashMediaFromBackup(accountId: Int) -> Int {
+    static func recoverHashMediaFromBackup(accountId: Int, authorized: () -> Bool = { true }) -> Int {
         guard let backup = backupDir(accountId: accountId),
               let live = accountDir(accountId: accountId) else { return 0 }
         var restored = 0
@@ -3581,6 +3670,7 @@ enum BearyEntrySyncStore {
                 restored += 1
             }
             if changed {
+                guard authorized() else { break }
                 _ = saveDay(accountId: accountId, dayKey: dayKey, entries: liveEntries)
             }
         }
@@ -3602,7 +3692,7 @@ enum BearyEntrySyncStore {
     /// 须与同步轮次串行（迁移扫经 runDiaryDiskWrite 调本函数）。
     @discardableResult
     static func rescueOrphanHashMedia(
-        accountId: Int, cacheHashDims: [String: [Int]]
+        accountId: Int, cacheHashDims: [String: [Int]], authorized: () -> Bool = { true }
     ) -> (reattached: Int, broken: Int, orphans: Int) {
         guard let live = accountDir(accountId: accountId) else { return (0, 0, 0) }
         // 仍被引用的哈希（活盘 + .bak 全日）：不是孤儿。
@@ -3681,6 +3771,7 @@ enum BearyEntrySyncStore {
             reattached += 1
         }
         for dayKey in changedDays {
+            guard authorized() else { break }
             _ = saveDay(accountId: accountId, dayKey: dayKey, entries: liveByDay[dayKey] ?? [])
         }
         return (reattached, broken.count, orphanDims.count)
