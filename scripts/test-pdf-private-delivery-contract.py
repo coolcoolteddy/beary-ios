@@ -114,12 +114,28 @@ class SourceContract(unittest.TestCase):
         self.assertLess(activity.index("lease.delivery.revoke()"), activity.index("Task { @MainActor [activity]"))
         self.assertIn("coordinator.probeFinished(controller)", activity)
         for required in ("gate.probeID == probeID", "guard let completed", "guard completed",
-                         "destination == .copyToPasteboard", "board.changeCount != pending.before",
+                         "destination == .copyToPasteboard", "revision != pending.before",
                          "board.data(forPasteboardType: UTType.pdf.identifier)",
-                         "SHA256.hash(data: bytes) == pending.digest", "PDFDocument(data: bytes)",
+                         "SHA256.hash(data: bytes) == digest", "PDFDocument(data: bytes)",
                          'text.contains("PDFNATIVEFIRST"), text.contains("PDFNATIVESECOND")'):
             self.assertIn(required, view)
 
+
+    def test_system_copy_provider_is_bound_to_one_changed_item(self):
+        view = read("PDFStudio")
+        probe = view.split("func probeReadCopy()", 1)[1].split("#endif", 1)[0]
+        for term in ("board.numberOfItems == 1", "board.itemProviders", "providers.count == 1",
+                     "provider.hasItemConformingToTypeIdentifier(pdf)", "types.contains(raw)",
+                     "provider.loadDataRepresentation(forTypeIdentifier: type)",
+                     "probeID == operation, probeRetired, check(), valid()",
+                     "UIPasteboard.general.changeCount == revision", "let digest = pending.digest"):
+            self.assertIn(term, probe)
+        self.assertEqual(probe.count("Data(contentsOf:"), 1)
+        self.assertIn("provider.loadFileRepresentation(forTypeIdentifier: pdf)", probe)
+        self.assertIn("info.isRegularFile == true, info.isSymbolicLink == false", probe)
+        for term in ("board.url", "board.string", "delivery.take()", "result.bytes"):
+            self.assertNotIn(term, probe)
+        self.assertEqual(probe.count('probeStage = "delivered"'), 1)
 
     def test_failure_requires_current_presentation_and_source(self):
         view = read("PDFStudio")

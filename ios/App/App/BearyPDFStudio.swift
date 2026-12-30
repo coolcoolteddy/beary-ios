@@ -157,7 +157,7 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor var probeRetired = false
     @MainActor var probeID = UUID()
     @MainActor var probeStage = ""
-    @MainActor var probePending: (before: Int, digest: SHA256.Digest)?
+    @MainActor var probePending: (before: Int, digest: SHA256.Digest, size: Int)?
 
     @MainActor func invalidateProbe() {
         probeID = UUID()
@@ -169,13 +169,75 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor func probeReadCopy() {
         guard let pending = probePending, check(), valid() else { return }
         let board = UIPasteboard.general
-        guard board.changeCount != pending.before else { return }
+        let revision = board.changeCount
+        guard revision != pending.before else { return }
         probePending = nil
-        guard let bytes = board.data(forPasteboardType: UTType.pdf.identifier) else {
-            probeStage = "missing-pdf-type"
+        let operation = probeID
+        let digest = pending.digest
+        let expectedSize = pending.size
+        guard board.numberOfItems == 1 else { probeStage = "ambiguous-copy"; return }
+        if let bytes = board.data(forPasteboardType: UTType.pdf.identifier) {
+            verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
             return
         }
-        guard SHA256.hash(data: bytes) == pending.digest else {
+        // Inspect only the newly copied simulator item. A generic NSData
+        // representation is evidence only after byte and document checks.
+        let providers = board.itemProviders
+        guard providers.count == 1, let provider = providers.first else {
+            probeStage = "ambiguous-provider"
+            return
+        }
+        let pdf = UTType.pdf.identifier
+        let raw = UTType.data.identifier
+        let types = provider.registeredTypeIdentifiers
+        let type: String
+        if provider.hasItemConformingToTypeIdentifier(pdf) {
+            type = pdf
+            probeStage = "loading-pdf"
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            // Never open a path or resolve a URL supplied by the pasteboard.
+            probeStage = "url-without-pdf"
+            return
+        } else if types.contains(raw) {
+            type = raw
+            probeStage = "loading-data"
+        } else {
+            probeStage = "unsupported-copy-type"
+            return
+        }
+        guard board.changeCount == revision else { probeStage = "copy-replaced"; return }
+        if type == pdf {
+            // Only the provider's temporary typed copy is valid inside this
+            // callback. Never dereference public.file-url pasteboard payloads.
+            provider.loadFileRepresentation(forTypeIdentifier: pdf) { [weak self] url, error in
+                let bytes: Data?
+                if error == nil, let url, url.isFileURL,
+                   let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                   info.isRegularFile == true, info.isSymbolicLink == false, info.fileSize == expectedSize {
+                    bytes = try? Data(contentsOf: url)
+                } else {
+                    bytes = nil
+                }
+                Task { @MainActor [weak self] in
+                    self?.verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
+                }
+            }
+            return
+        }
+        provider.loadDataRepresentation(forTypeIdentifier: type) { [weak self] data, error in
+            let bytes = error == nil ? data : nil
+            Task { @MainActor [weak self] in
+                self?.verifyCopy(bytes, operation: operation, revision: revision, digest: digest)
+            }
+        }
+    }
+
+    @MainActor private func verifyCopy(_ bytes: Data?, operation: UUID, revision: Int,
+                                       digest: SHA256.Digest) {
+        guard probeID == operation, probeRetired, check(), valid() else { return }
+        guard UIPasteboard.general.changeCount == revision else { probeStage = "copy-replaced"; return }
+        guard let bytes else { probeStage = "provider-read-failed"; return }
+        guard SHA256.hash(data: bytes) == digest else {
             probeStage = "digest-mismatch"
             return
         }
@@ -275,6 +337,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
     #if DEBUG && targetEnvironment(simulator)
     private let probeID = UUID()
     private var probeReturnedDigest: SHA256.Digest?
+    private var probeReturnedSize: Int?
     private var probePasteboardBefore: Int?
     func probeFinished(_ activity: UIActivityViewController?, completed: Bool? = nil,
                        destination: UIActivity.ActivityType? = nil) {
@@ -294,12 +357,12 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
         guard let completed else { return }
         guard completed else { gate.probeStage = "cancel-or-error"; return }
         guard destination == .copyToPasteboard else { gate.probeStage = "other-destination"; return }
-        guard let digest = probeReturnedDigest, let before = probePasteboardBefore else {
+        guard let digest = probeReturnedDigest, let size = probeReturnedSize, let before = probePasteboardBefore else {
             gate.probeStage = "no-copy-bytes"
             return
         }
         gate.probeStage = "pasteboard-unchanged"
-        gate.probePending = (before, digest)
+        gate.probePending = (before, digest, size)
         gate.probeReadCopy()
     }
     #endif
@@ -338,6 +401,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
             if BearyScreenshotSeed.isPDFNativeProbe, activityType == .copyToPasteboard {
                 self.probePasteboardBefore = UIPasteboard.general.changeCount
                 self.probeReturnedDigest = SHA256.hash(data: bytes)
+                self.probeReturnedSize = bytes.count
                 gate.probeStage = "copy-bytes-returned"
             }
             #endif
