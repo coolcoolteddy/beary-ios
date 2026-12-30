@@ -236,10 +236,16 @@ enum BearyMarkdownExport {
                 mediaSlots.wait()
                 guard scope.current() else { mediaSlots.signal(); break }
                 group.enter()
-                // 回调持有 self 直至收尾跑完，不存在中途释放导致 completion 丢包。
-                BearyImageLoader.shared.loadImageData(url: url) { result in
+                // 与真备份共用总时限回执：迟到回调不写暂存、不重复释放槽位。
+                // 保留普通导出的作用域与原件哈希校验。
+                let receipt = BearyBackupPackage.MediaFetchCompletion<Data>(
+                    timeout: BearyExportVideoDownloader.resourceTimeout) { data in
                     self.ioQueue.async {
-                        if case .success(let data) = result, self.scope.current(), BearyCrypto.sha256Hex(data) == key {
+                        defer {
+                            mediaSlots.signal()
+                            group.leave()
+                        }
+                        if let data, self.scope.current(), BearyCrypto.sha256Hex(data) == key {
                             // 默认剥照片定位 EXIF；剥失败不进包（计缺图），
                             // 绝不把带定位的原字节发出去。原图导出才原样。
                             let exportData = self.keepOriginalPhotos ? data : BearyImagePrep.strippedGPSData(data)
@@ -252,8 +258,13 @@ enum BearyMarkdownExport {
                                 }
                             }
                         }
-                        mediaSlots.signal()
-                        group.leave()
+                    }
+                }
+                BearyImageLoader.shared.loadImageData(url: url) { result in
+                    if case .success(let data) = result {
+                        receipt.resolve(data)
+                    } else {
+                        receipt.resolve(nil)
                     }
                 }
             }
@@ -277,17 +288,27 @@ enum BearyMarkdownExport {
                 mediaSlots.wait()
                 guard scope.current() else { mediaSlots.signal(); break }
                 group.enter()
-                Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
+                // 视频同走回执封口。迟到的下载暂存文件只在本次目录内清理。
+                let downloadDirectory = videosDir
+                let receipt = BearyBackupPackage.MediaFetchCompletion<URL>(
+                    timeout: BearyExportVideoDownloader.resourceTimeout) { fileURL in
                     self.ioQueue.async {
-                        if let fileURL = fileURL, self.scope.current(),
+                        defer {
+                            mediaSlots.signal()
+                            group.leave()
+                        }
+                        if let fileURL, self.scope.current(),
                            let sourceURL = BearyOrdinaryExportScope.verifiedCopy(fileURL, hash: job.key, directory: self.videosDir) {
                             self.videoCounter += 1
                             let ext = Self.fileExtension(forVideoFile: fileURL, key: job.key)
                             let name = String(format: "%03d.%@", self.videoCounter, ext)
                             self.videoFileByKey[job.key] = (relativePath: "videos/" + name, fileURL: sourceURL)
                         }
-                        mediaSlots.signal()
-                        group.leave()
+                    }
+                }
+                Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
+                    if receipt.resolve(fileURL) == .lateAfterMissing, let fileURL {
+                        BearyBackupPackage.discardLateExportVideo(at: fileURL, within: downloadDirectory)
                     }
                 }
             }
