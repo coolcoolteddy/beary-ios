@@ -26,6 +26,20 @@ final class BearyAsyncBridgeTests: XCTestCase {
         XCTAssertNil(completed.sealAndTake())
     }
 
+    func testSemaphoreBoxFailureBeforeDuplicateSuccessOwnsTerminal() {
+        // A failed provider callback signals before the waiter can seal.
+        // A duplicate success delivered in that interval must not win.
+        let photoKey = BearySemaphoreBox<String>()
+        XCTAssertTrue(photoKey.complete(nil))
+        XCTAssertFalse(photoKey.complete("duplicate upload key"))
+        XCTAssertNil(photoKey.sealAndTake())
+
+        let conversion = BearySemaphoreBox<[String: String]>()
+        XCTAssertTrue(conversion.complete(nil))
+        XCTAssertFalse(conversion.complete(["local": "duplicate remote"]))
+        XCTAssertNil(conversion.sealAndTake())
+    }
+
     func testSemaphoreBoxConcurrentCompletesAcceptExactlyOne() {
         let box = BearySemaphoreBox<Int>()
         let counterLock = NSLock()

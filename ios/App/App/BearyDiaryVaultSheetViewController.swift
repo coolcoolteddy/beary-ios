@@ -1146,7 +1146,11 @@ enum BearyDeviceOnlyMediaBackfill {
         let outcomeBox = BearySemaphoreBox<BearyDeviceOnlyConverter.Outcome>()
         let convertSem = DispatchSemaphore(value: 0)
         BearyDeviceOnlyConverter.convert(entry: stored) { result in
-            if case .success(let value) = result { outcomeBox.complete(value) }
+            if case .success(let value) = result {
+                outcomeBox.complete(value)
+            } else {
+                outcomeBox.complete(nil)
+            }
             convertSem.signal()
         }
         _ = convertSem.wait(timeout: .now() + 300)

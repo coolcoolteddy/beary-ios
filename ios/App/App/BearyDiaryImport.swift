@@ -3509,6 +3509,8 @@ enum BearyDiaryImport {
             ) { result in
                 if case .success(let upload) = result {
                     keyBox.complete(upload.key)
+                } else {
+                    keyBox.complete(nil)
                 }
                 semaphore.signal()
             }
