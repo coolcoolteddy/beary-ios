@@ -3668,9 +3668,7 @@ enum BearyEntrySyncStore {
     private static func preserveConflictSnapshotIfNeeded(accountId: Int, entryId: String, local: Entry, server: Entry) {
         // 暗格／上锁／只留本机篇不进快照（2026-12-09 白名单，上锁与
         // 只留本机同口径）：输掉的本地版是隐私内容，不另存冲突快照副本。
-        guard !local.isArchived && !server.isArchived else { return }
-        guard !local.isFaceLocked && !server.isFaceLocked else { return }
-        guard !local.isDeviceOnly && !server.isDeviceOnly else { return }
+        guard BearySyncConflictSnapshotStore.allowsDiarySnapshot(local, server) else { return }
         // 服务端严格更新，或同毫秒 tie-break 服务端指纹胜（本地版
         // 即将被覆盖）：两种都走下面的冲突快照判定，不静默丢。
         guard BearySyncTieBreak.candidateWins(
@@ -4386,8 +4384,7 @@ enum BearyEntrySyncStore {
             guard decision == .conflictLocalWins || decision == .conflictServerWins
             else { continue }
             let loser = decision == .conflictLocalWins ? server : local
-            let snapshotAllowed = local.isContentVisible && server.isContentVisible
-                && !local.isDeviceOnly && !server.isDeviceOnly
+            let snapshotAllowed = BearySyncConflictSnapshotStore.allowsDiarySnapshot(local, server)
             let saved = snapshotAllowed && BearySyncConflictSnapshotStore.saveConflictSnapshot(
                 accountId: accountId, entryId: entryId,
                 content: loser.content ?? "", title: loser.title)
@@ -6032,6 +6029,11 @@ enum BearyEntrySyncStore {
 /// （BearyConflictSnapshotsViewController 读 loadAllConflictSnapshots，可打开／
 /// 恢复／删单条），退出登录清整桶（见 SessionManager）。
 enum BearySyncConflictSnapshotStore {
+    /// Active diary merges only. The caller retains its own loser/recovery policy.
+    static func allowsDiarySnapshot(_ lhs: Entry, _ rhs: Entry) -> Bool {
+        lhs.isContentVisible && rhs.isContentVisible && !lhs.isDeviceOnly && !rhs.isDeviceOnly
+    }
+
     static let directoryPrefix = "beary_sync_conflict_snapshots"
 
     /// 每篇最多保留的冲突快照条数：只防单篇无限攒，不按天清（见本 enum 头注）。
@@ -6168,18 +6170,23 @@ enum BearySyncConflictSnapshotStore {
         }
     }
 
-    /// 删单条冲突副本（entryId＋createdAt＋content＋title 精确匹配、只删首条；
-    /// 删空删文件）。找不到该条也算成功（已不在），写盘失败返 false。
+    /// 删单条冲突副本（entryId＋createdAt＋content＋title 精确匹配、仅删唯一匹配；
+    /// 删空删文件）。仅严格读证实已不存在才幂等成功，读写或回验失败均保留重试入口。
     @discardableResult
     static func deleteConflictSnapshot(accountId: Int, snapshot: BearyEntrySnapshot) -> Bool {
         queue.sync {
             guard let entryId = snapshot.entryId, !entryId.isEmpty,
                   let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
-            var snapshots = loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
-            guard let index = snapshots.firstIndex(where: {
-                $0.createdAt == snapshot.createdAt && $0.content == snapshot.content && $0.title == snapshot.title
-            }) else { return true }
+            // The presentation reader salvages partial rows and maps I/O errors to [].
+            // Never rewrite that projection or treat it as proof of absence.
+            guard var snapshots = strictConflictSnapshots(at: url, entryId: entryId) else { return false }
+            func matches(_ row: BearyEntrySnapshot) -> Bool {
+                row.createdAt == snapshot.createdAt && row.content == snapshot.content && row.title == snapshot.title
+            }
+            guard let index = snapshots.firstIndex(where: matches) else { return true }
             snapshots.remove(at: index)
+            // Indistinguishable duplicates cannot produce a single-delete receipt.
+            guard !snapshots.contains(where: matches) else { return false }
             guard BearyStoreSchema.mayWrite(to: url) else { return false }
             do {
                 if snapshots.isEmpty {
@@ -6189,7 +6196,7 @@ enum BearySyncConflictSnapshotStore {
                         snapshots, encoder: BearyJSON.encoder) else { return false }
                     try data.writeAtomically(to: url)
                 }
-                return true
+                return strictConflictSnapshots(at: url, entryId: entryId) == snapshots
             } catch {
                 return false
             }

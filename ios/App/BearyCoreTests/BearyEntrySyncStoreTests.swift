@@ -1805,6 +1805,77 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(Data("bad fixture".utf8), entryId: id, nowMs: now))
     }
 
+    func testActiveConflictPrivacyIsSymmetric() {
+        let plain = guestEntry(id: "privacy", createdAtMs: 1)
+        for bits in 0..<8 {
+            var row = plain
+            row.faceLocked = bits & 1
+            row.archived = (bits >> 1) & 1
+            row.deviceOnly = (bits & 4) != 0
+            row.localOrigin = true
+            XCTAssertEqual(BearySyncConflictSnapshotStore.allowsDiarySnapshot(row, plain), bits == 0)
+            XCTAssertEqual(BearySyncConflictSnapshotStore.allowsDiarySnapshot(plain, row), bits == 0)
+        }
+    }
+
+    func testConflictDeleteRequiresCompleteReadAndPreservesOtherRows() throws {
+        typealias Store = BearySyncConflictSnapshotStore
+        let id = "delete-" + UUID().uuidString
+        let dir = try XCTUnwrap(Store.legacyDirectoryURL(accountId: localBucketId))
+        let url = dir.appendingPathComponent(id + ".json")
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: url) }
+        let row = BearyEntrySnapshot(id: nil, entryId: id, content: "one", title: nil, createdAt: 10, starred: 0)
+        func remove() -> Bool { Store.deleteConflictSnapshot(accountId: localBucketId, snapshot: row) }
+        XCTAssertTrue(remove())
+        var other = row
+        other.title = "different"
+        let valid = try XCTUnwrap(BearyStoreSchema.encodeArray([row, other], encoder: BearyJSON.encoder))
+        let invalid = [
+            Data("{".utf8),
+            Data(("[{\"entry_id\":\"" + id + "\",\"content\":\"one\",\"created_at\":10},42]").utf8),
+            Data("[{\"entry_id\":\"foreign\"}]".utf8),
+            Data("{\"schemaVersion\":999999,\"items\":[]}".utf8),
+            try XCTUnwrap(BearyStoreSchema.encodeArray([row, row], encoder: BearyJSON.encoder))
+        ]
+        for data in invalid {
+            try data.write(to: url)
+            XCTAssertFalse(remove())
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+        try valid.write(to: url)
+        XCTAssertTrue(remove())
+        XCTAssertEqual(Store.loadConflictSnapshots(accountId: localBucketId, entryId: id), [other])
+        let remaining = try Data(contentsOf: url)
+        XCTAssertTrue(remove())
+        XCTAssertEqual(try Data(contentsOf: url), remaining)
+        XCTAssertTrue(Store.deleteConflictSnapshot(accountId: localBucketId, snapshot: other))
+        XCTAssertFalse(fm.fileExists(atPath: url.path))
+        XCTAssertTrue(remove())
+    }
+
+    func testConflictDeleteReadDeniedDoesNotClaimSuccess() throws {
+        typealias Store = BearySyncConflictSnapshotStore
+        let id = "denied-" + UUID().uuidString
+        let dir = try XCTUnwrap(Store.legacyDirectoryURL(accountId: localBucketId))
+        let url = dir.appendingPathComponent(id + ".json")
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let row = BearyEntrySnapshot(id: nil, entryId: id, content: "protected", title: nil, createdAt: 1, starred: 0)
+        let data = try XCTUnwrap(BearyStoreSchema.encodeArray([row], encoder: BearyJSON.encoder))
+        try data.write(to: url)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try? fm.removeItem(at: url)
+        }
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+        guard (try? Data(contentsOf: url)) == nil else { throw XCTSkip("Host bypasses read permissions") }
+        XCTAssertFalse(Store.deleteConflictSnapshot(accountId: localBucketId, snapshot: row))
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        XCTAssertEqual(try Data(contentsOf: url), data)
+    }
+
     func testConflictSnapshotsLoadAllAndDeleteSingle() {
         // 可见箱读全部（P0-4）：多篇合并倒序、单删只删首条、删空删文件。
         purgeLocalBucketAndSidecars()
