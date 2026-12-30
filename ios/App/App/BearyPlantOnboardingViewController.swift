@@ -1425,6 +1425,8 @@ extension BearyPlantOnboardingViewController {
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .images
+        // 原图口径：钉住原始表示，系统自动模式可能转码丢 HDR。
+        config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
         present(picker, animated: BearyMotion.animated(true))
