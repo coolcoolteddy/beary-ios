@@ -308,20 +308,61 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(app.frame.contains(share.frame))
         XCTAssertTrue(app.frame.contains(page.frame))
         XCTAssertLessThan(page.frame.midY, share.frame.midY)
+        // The system action can be exposed as a cell or a text descendant,
+        // not necessarily a button. Resolve each presentation independently.
+        func systemCopy(_ name: String) throws -> (XCUIApplication, XCUIElement) {
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let activityID = UIActivity.ActivityType.copyToPasteboard.rawValue
+            let deadline = Date().addingTimeInterval(30)
+            var expanded = false
+            repeat {
+                for host in [app, system] {
+                    let elements = host.descendants(matching: .any)
+                    let match = host === app
+                        ? NSPredicate(format: "identifier == %@ OR label == %@", activityID, "Copy")
+                        : NSPredicate(format: "identifier == %@", activityID)
+                    let actions = elements.matching(match).allElementsBoundByIndex
+                    if let action = actions.first(where: { $0.isHittable }) {
+                        print("[PDFNative] system Copy host=\(host === app ? "app" : "system") type=\(action.elementType.rawValue)")
+                        return (host, action)
+                    }
+                    // Expand only an identified activity surface, never the
+                    // underlying document, Settings or a random system view.
+                    if !expanded {
+                        let list = elements.matching(identifier: "ActivityListView").firstMatch
+                        if list.exists && list.isHittable {
+                            list.swipeUp()
+                            expanded = true
+                        }
+                    }
+                }
+                sleep(1)
+            } while Date() < deadline
+            let tree = app.debugDescription
+            print("[PDFNative] share hierarchy tail:\n" + String(tree.suffix(12000)))
+            diagnose(app, name: name)
+            throw NSError(domain: "PDFNative", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "No hittable system Copy destination: " + name
+            ])
+        }
         share.tap()
-        let copy = app.buttons["Copy"]
-        waitForHittable(app, copy, name: "pdf-native-system-sheet")
+        let (sheetHost, _) = try systemCopy("pdf-native-system-sheet")
         // Dismiss the actual system sheet, rather than substituting a fake
         // activity. The old item-source callback must subsequently deny bytes.
-        let close = app.buttons.matching(identifier: "Close").firstMatch
-        let cancel = app.buttons.matching(identifier: "Cancel").firstMatch
-        if close.exists && close.isHittable { close.tap() }
-        else if cancel.exists && cancel.isHittable { cancel.tap() }
-        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap() }
+        let dismiss = sheetHost.buttons.matching(NSPredicate(
+            format: "label == 'Close' OR identifier == 'Close' OR label == 'Cancel' OR identifier == 'Cancel'"
+        )).allElementsBoundByIndex.first(where: { $0.isHittable })
+        if let dismiss { dismiss.tap() }
+        else {
+            let list = sheetHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
+            if list.exists && list.isHittable { list.swipeDown() }
+            else if sheetHost === app { app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap() }
+            else { XCTFail("System share sheet has no dismissal control"); return }
+        }
         proof("|retired", "pdf-native-retired")
         waitForHittable(app, share, name: "pdf-native-share-again")
         share.tap()
-        waitForHittable(app, copy, name: "pdf-native-copy-destination")
+        let (_, copy) = try systemCopy("pdf-native-copy-destination")
         // An actual local native destination, not a synthetic completion.
         // The PDFLease probe requires real item-source bytes, successful Copy
         // completion, a changed system pasteboard with exactly the same PDF SHA,
