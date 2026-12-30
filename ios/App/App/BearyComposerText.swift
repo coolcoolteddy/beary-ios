@@ -122,7 +122,8 @@ extension BearyComposerViewController: NSTextStorageDelegate {
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard textStorage === textView.textStorage, editedMask.contains(.editedCharacters) else { return }
         // 组词、粘贴、占位填入与程序化回填也先撤掉天气，不等高度或保存回调。
-        if textStorage.length > 0 { stopWeatherIntro() }
+        // 换稿时系统也会清空旧正文，不能把这次清空记作新稿输入。
+        if textStorage.length > 0 { stopWeatherForInput() }
         indentationEdits.recordCharacters(in: editedRange)
         textView.fusion.edited(range: editedRange, delta: delta)
     }
@@ -171,7 +172,7 @@ extension BearyComposerViewController {
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        stopWeatherIntro()
+        stopWeatherForInput()
         if textView === self.textView {
             self.textView.fusion.changed(font: effectiveBodyFont, composing: writingToolsSessionActive)
         }
@@ -246,6 +247,7 @@ extension BearyComposerViewController {
     /// 内容坐标、覆盖视图随内容一起滚，滚动不用重算位置。外层 scrollView
     /// 也会进本回调，只认正文 textView（`===` 守卫）。
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === self.scrollView { checkWeatherViewport() }
         guard scrollView === textView else { return }
         bodyGIFOverlay.updateVisibility()
         bodyMoodOverlay.updateVisibility()
@@ -285,6 +287,7 @@ extension BearyComposerViewController {
 
     @available(iOS 18.0, *)
     func textViewWritingToolsWillBegin(_ textView: UITextView) {
+        stopWeatherIntro()
         self.textView.fusion.cancel()
     }
 

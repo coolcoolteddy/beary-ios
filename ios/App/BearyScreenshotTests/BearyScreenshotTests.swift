@@ -298,6 +298,54 @@ final class BearyScreenshotTests: XCTestCase {
                       "\(name) 渲染像素过少疑似不可见 diff=\(diff)/\(total) frame=\(element.frame)")
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // 复用离线种子入口。选单按真实按钮操作；由应用在确定的批次边界输入，
+    // 避免依赖 XCUI 等待动画空闲的时长或用 sleep 猜测首字落点。
+    private func exerciseWeatherInput(_ argument: String) throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone ||
+                      UIAccessibility.isReduceMotionEnabled || UIAccessibility.isReduceTransparencyEnabled ||
+                      ProcessInfo.processInfo.isLowPowerModeEnabled, "需要允许天气动画的 iPhone 模拟器")
+        let app = launch(page: "composer", seeded: true, extraArgs: [argument])
+        defer { app.terminate() }
+        let pick = app.buttons["weather.pick"]
+        waitForHittable(app, pick, name: "weather-entry", timeout: 75)
+        let clearTitle = argument == "-WeatherClearTitle"
+        if clearTitle {
+            let title = app.textViews["标题"]
+            waitForHittable(app, title, name: "weather-title")
+            XCTAssertEqual(title.value as? String, "73192")
+            title.tap()
+            let clear = app.buttons["清除标题"]
+            waitForHittable(app, clear, name: "weather-clear")
+            clear.tap()
+            XCTAssertTrue(app.textViews["weather.silent"].waitForExistence(timeout: 5))
+            waitForHittable(app, pick, name: "weather-after-clear")
+        }
+        pick.tap()
+        let wind = app.buttons["风"]
+        waitForHittable(app, wind, name: "weather-wind")
+        wind.tap()
+        let body = app.textViews[clearTitle ? "weather.manual" : "weather.interrupted"]
+        waitForHittable(app, body, name: "weather-result", timeout: 10)
+        body.tap()
+        body.typeText("8")
+        XCTAssertEqual(body.value as? String, "8")
+        body.typeText(XCUIKeyboardKey.delete.rawValue)
+    }
+
+    func testWeatherTitleClearSuppressesLateWeatherButAllowsManualWind() throws {
+        try exerciseWeatherInput("-WeatherClearTitle")
+    }
+
+    func testWeatherFirstCharacterDuringWindStaging() throws {
+        try exerciseWeatherInput("-WeatherMidBatch")
+    }
+
+    func testWeatherFirstCharacterDuringWindPlayback() throws {
+        try exerciseWeatherInput("-WeatherMounted")
+    }
+    #endif
+
     func test17DraftBox() {
         let app = launch(page: "draftbox", seeded: true)
         waitFor(app, textContaining(app, "草稿箱"), name: "17-draftbox", timeout: 60)
