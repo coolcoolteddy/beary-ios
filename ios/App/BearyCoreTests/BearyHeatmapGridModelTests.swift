@@ -82,6 +82,25 @@ final class BearyHeatmapGridModelTests: XCTestCase {
         XCTAssertEqual(model.longestStreak, 1)
     }
 
+    func testTraceableMoodUsesDisplayedWritingDaysAndExcludesFutureOrEmptyCells() {
+        let counts = ["2025-02-02": 1, "2025-03-05": 1,
+                      "2025-03-10": 1, "2025-03-03": 0]
+        let pastOnly = ["2025-02-02": "bear_happy", "2025-03-10": "bear_happy",
+                        "2025-03-03": "bear_happy"]
+        let model = BearyHeatmapGridModel.prepare(dayCounts: counts, dayEmoteKeys: pastOnly,
+            todayYear: 2025, todayMonth: 3, todayDay: 9)
+        XCTAssertFalse(model.hasTraceableMood(inYear: false))
+        XCTAssertTrue(model.hasTraceableMood(inYear: true))
+        var current = pastOnly
+        current["2025-03-05"] = "bear_happy"
+        let withCurrent = BearyHeatmapGridModel.prepare(dayCounts: counts, dayEmoteKeys: current,
+            todayYear: 2025, todayMonth: 3, todayDay: 9)
+        XCTAssertTrue(withCurrent.hasTraceableMood(inYear: false))
+        let empty = BearyHeatmapGridModel.prepare(dayCounts: [:], dayEmoteKeys: current,
+            todayYear: 2025, todayMonth: 3, todayDay: 9)
+        XCTAssertFalse(empty.hasTraceableMood(inYear: true))
+    }
+
     func testLongestStreakCrossesMonthAndIgnoresFutureDays() {
         let counts = [
             "2025-01-30": 1,

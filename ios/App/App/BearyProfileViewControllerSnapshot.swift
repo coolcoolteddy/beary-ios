@@ -29,7 +29,7 @@ extension BearyProfileViewController {
             guard let self = self, let snap = snap, self.modulesCorpus.isEmpty else { return }
             guard !self.modulesCorpusComplete else { return }
             guard read.isCurrent, read.owner.accountId == accountId else { return }
-            self.heatmapView.reviewRead = read
+            self.heatmapView.bindReviewRead(read)
             self.applyStatsSnapshot(snap)
         }
     }

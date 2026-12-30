@@ -99,6 +99,43 @@ extension BearyProfileViewController {
         heatmapView.onPreparedModelApplied = { [weak self] in
             self?.refreshModulesLayoutPreservingInputFocus()
         }
+        #if DEBUG
+        if BearyScreenshotSeed.isHeatmapTraceProbe {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-BearyHeatmapTraceRefresh") || args.contains("-BearyHeatmapTraceRevoke")
+                || args.contains("-BearyHeatmapTraceOptimisticOnly") {
+                heatmapView.onHeatmapTraceProbeAction = { [weak self] in
+                    guard let self, self.isOwnProfile,
+                          SessionManager.shared.currentUser?.id == BearyScreenshotSeed.seedUserId,
+                          self.modulesCorpus.allSatisfy({ $0.id?.hasPrefix("seed-heatmap-") == true })
+                    else { return false }
+                    if args.contains("-BearyHeatmapTraceRevoke") || args.contains("-BearyHeatmapTraceOptimisticOnly") {
+                        guard var row = self.modulesCorpus.first(where: { $0.id == "seed-heatmap-day-1" }),
+                              row.authorId == BearyScreenshotSeed.seedUserId,
+                              let ms = row.createdAt,
+                              let day = BearyBeijingDay.dayKey(ofMs: ms, tzName: row.tzName)
+                        else { return false }
+                        row.faceLocked = 1
+                        // Real optimistic edit route followed by real dated
+                        // primary-store write, not a mock authority toggle.
+                        self.applyEditedEntry(row)
+                        // Separate replay: intentionally never publish the
+                        // durable change (models a pending/failed write). The
+                        // original presentation row stamp remains current.
+                        if args.contains("-BearyHeatmapTraceOptimisticOnly") { return true }
+                        return BearyEntrySyncStore.saveDay(accountId: BearyScreenshotSeed.seedUserId,
+                                                           dayKey: day, entries: [row])
+                    }
+                    // Re-submit the exact currently presented, countable corpus
+                    // through the existing Profile render + background model path.
+                    let countable = BearyProfilePersonalLogic.countableEntries(
+                        self.modulesCorpus, isOwn: self.isOwnProfile, isMutualFriend: self.isMutualFriend)
+                    self.renderHeatmap(visible: countable)
+                    return true
+                }
+            }
+        }
+        #endif
         statsCard.contentStack.insertArrangedSubview(heatmapView, at: 0)
         statsCard.contentStack.setCustomSpacing(BearySpace.xxl, after: heatmapView)
         statsCard.contentStack.addArrangedSubview(statsRow)

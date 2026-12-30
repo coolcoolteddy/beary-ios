@@ -16,7 +16,8 @@ for guard in ['read?.onRetire','table.tableHeaderView = header','table.isHidden 
 assert 'snapshotView' not in full and '.configure(entries:' not in full
 assert 'pendingRead.isCurrent' in s and 'modelRead = pendingRead' in s
 assert 'read.isCurrent, read.owner.accountId == accountId' in (root/'BearyProfileViewControllerSnapshot.swift').read_text('utf8')
-assert 'heatmapView.reviewRead = photoSource?.ticketOnly' in (root/'BearyProfileViewControllerStats.swift').read_text('utf8')
+assert 'heatmapView.bindReviewRead(photoSource)' in (root/'BearyProfileViewControllerStats.swift').read_text('utf8')
+assert 'reviewRead = source?.ticketOnly' in (root/'BearyHeatmapView.swift').read_text('utf8')
 # Independent synthetic calendar oracle for the monthly/yearly directory's expected content.
 dates={'2023-12-31':1,'2024-01-01':0,'2024-02-29':2,'2024-03-01':1,'2024-03-02':8}
 today=dt.date(2024,3,1)

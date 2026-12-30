@@ -91,6 +91,16 @@ enum BearyScreenshotSeed {
 
     // Only the synthetic timeline gesture probe gets extra identifiers on
     // the existing controls. No accessibility role or presentation changes.
+    // Real Review UI regression, restricted to disposable offline simulator seed.
+    static var isHeatmapTraceProbe: Bool {
+        #if targetEnvironment(simulator)
+        return requestedPage == .timeline && isSeedEnabled
+            && ProcessInfo.processInfo.arguments.contains("-BearyHeatmapTraceProbe")
+        #else
+        return false
+        #endif
+    }
+
     static var isSheetModalityProbe: Bool {
         requestedPage == .timeline && isSeedEnabled
             && ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe")
@@ -522,6 +532,39 @@ enum BearyScreenshotSeed {
         e3.isPublic = true
         e3.visibility = "public"
         e3.tzName = "Asia/Shanghai"
+        if isHeatmapTraceProbe {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let components = calendar.dateComponents([.year, .month, .day], from: Date())
+            guard let year = components.year, let month = components.month, let today = components.day,
+                  let first = calendar.date(from: DateComponents(year: year, month: month, day: 1, hour: 12)),
+                  let prior = calendar.date(byAdding: .day, value: -1, to: first) else { return [] }
+            let empty = ProcessInfo.processInfo.arguments.contains("-BearyHeatmapTraceEmpty")
+            func row(_ id: String, date: Date, mood: String?, locked: Bool = false, archived: Bool = false) -> Entry {
+                var entry = e1
+                entry.id = "seed-heatmap-" + id
+                entry.content = "Synthetic review heatmap fixture"
+                entry.createdAt = Int(date.timeIntervalSince1970 * 1000)
+                entry.tzName = calendar.timeZone.identifier
+                entry.isMine = true
+                entry.faceLocked = locked ? 1 : 0
+                entry.archived = archived ? 1 : 0
+                entry.emotes = mood.map { [EmoteCount(emote: $0, count: 1, mine: true)] }
+                return entry
+            }
+            var rows = [row("older", date: prior, mood: "happy")]
+            // The first two date centers are known real mood-bearing cells.
+            // All available dates are written as fixtures to avoid stale rows
+            // when this suite is run repeatedly in the same disposable simulator.
+            for day in 1...today {
+                guard let date = calendar.date(byAdding: .day, value: day - 1, to: first) else { continue }
+                let dateForToday = min(date, Date())
+                let mood = day == 3 || day == 4 ? "happy" : (!empty && day <= 2 ? (day == 1 ? "happy" : "love") : nil)
+                rows.append(row("day-\(day)", date: dateForToday, mood: mood,
+                                locked: day == 3, archived: day == 4))
+            }
+            return rows
+        }
         if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {
             e1.isMine = true
             e1.createdAt = now
@@ -589,7 +632,17 @@ enum BearyScreenshotSeed {
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
                                 counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
-        if let today = BearyBeijingDay.todayComponents(timeZone: .current) {
+        if isHeatmapTraceProbe, SessionManager.shared.currentUser?.id == seedUserId,
+           entries.allSatisfy({ $0.id?.hasPrefix("seed-heatmap-") == true }) {
+            let rows = Dictionary(grouping: entries) { entry in
+                entry.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: entry.tzName) } ?? ""
+            }
+            // Existing normal seed route writes only today. This dedicated
+            // fixture writes the real dated primary rows using normal store API.
+            for (key, dayEntries) in rows where !key.isEmpty {
+                _ = BearyEntrySyncStore.saveDay(accountId: seedUserId, dayKey: key, entries: dayEntries)
+            }
+        } else if let today = BearyBeijingDay.todayComponents(timeZone: .current) {
             let dayKey = BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day)
             let todays = entries.filter { entry in
                 guard let ms = entry.createdAt, let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }

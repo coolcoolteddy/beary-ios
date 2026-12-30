@@ -82,10 +82,73 @@ final class BearyHeatmapScopeTouchTests: XCTestCase {
         XCTAssertTrue(heatmap.contains("UILongPressGestureRecognizer(target: self, action: #selector(traceMood(_:)))"))
         XCTAssertTrue(heatmap.contains("moodLongPress.minimumPressDuration = 0.35"))
         XCTAssertFalse(heatmap.contains("moodPan"))
-        XCTAssertFalse(heatmap.contains("shouldRecognizeSimultaneouslyWith"))
-        XCTAssertTrue(heatmap.contains("moodLockedScrollView?.isScrollEnabled = false"))
-        XCTAssertTrue(heatmap.contains("moodLockedScrollView?.isScrollEnabled = true"))
-        XCTAssertTrue(heatmap.contains("scroll.panGestureRecognizer.state == .possible"))
+        // Long press may coexist ONLY with the exact ancestor pan; the
+        // scroller still wins an ordinary drag. Short taps wait for the hold
+        // to fail, and only an originally-enabled pan is restored.
+        XCTAssertTrue(heatmap.contains("shouldRecognizeSimultaneouslyWith"))
+        XCTAssertTrue(heatmap.contains("gestureRecognizer === moodLongPress && otherGestureRecognizer === pan"))
+        XCTAssertTrue(heatmap.contains("pan.state == .began || pan.state == .changed"))
+        XCTAssertTrue(heatmap.contains("scroll.isDragging || scroll.isDecelerating"))
+        XCTAssertTrue(heatmap.contains("fullscreenMoodReadIsCurrent = { [weak self] in self?.canRead == true }"))
+        XCTAssertTrue(heatmap.contains("tap.require(toFail: moodLongPress)"))
+        XCTAssertTrue(heatmap.contains("cardTap.require(toFail: moodLongPress)"))
+        XCTAssertTrue(heatmap.contains("scroll.isScrollEnabled"))
+        XCTAssertTrue(heatmap.contains("scroll.panGestureRecognizer.isEnabled else { return }"))
+        XCTAssertTrue(heatmap.contains("moodLockedPan = pan"))
+        XCTAssertTrue(heatmap.contains("pan.isEnabled = false"))
+        XCTAssertTrue(heatmap.contains("pan?.isEnabled = true"))
+        XCTAssertFalse(heatmap.contains("isScrollEnabled = true"))
+        XCTAssertFalse(heatmap.contains("scroll.panGestureRecognizer.state == .possible"))
+    }
+
+    func testRefreshPreservesTraceOnlyUnderOriginalCurrentTicketAndEqualModel() throws {
+        let heatmap = try source("App/BearyHeatmapView.swift")
+        let bind = try section(heatmap, from: "func bindReviewRead", to: "private var pendingRead")
+        XCTAssertTrue(bind.contains("reviewReadOrigin === source, source.isCurrent"))
+        XCTAssertTrue(bind.contains("reviewRead?.isCurrent == true"))
+        XCTAssertTrue(bind.contains("clearMoodTrail()"))
+        XCTAssertTrue(bind.contains("reviewRead = source?.ticketOnly"))
+
+        let apply = try section(heatmap, from: "private func applyPreparedModel", to: "private static func displayMonths")
+        let admit = try XCTUnwrap(apply.range(of: "admission.mayShow(")).lowerBound
+        let preserve = try XCTUnwrap(apply.range(of: "if modelRead === pendingRead,")).lowerBound
+        let invalidate = try XCTUnwrap(apply.range(of: "invalidateBitmapCache()")).lowerBound
+        XCTAssertLessThan(admit, preserve)
+        XCTAssertLessThan(preserve, invalidate)
+        XCTAssertTrue(apply.contains("preserveActiveMoodTrace(model, timeZone: timeZone) {"))
+        XCTAssertTrue(String(apply[preserve..<invalidate]).contains("return"))
+        let same = try section(heatmap, from: "private func preserveActiveMoodTrace", to: "private func lockMoodScroll")
+        for condition in ["moodGeometry != nil", "moodCanvasSize == canvas.bounds.size",
+                          "configuredTimeZone == timeZone", "monthFormatter.locale == Self.appLocale()",
+                          "preparedModel == model", "!canvas.isHidden"] {
+            XCTAssertTrue(same.contains(condition), condition)
+        }
+        let trace = try section(heatmap, from: "@objc private func traceMood", to: "private func visitMood")
+        XCTAssertTrue(trace.contains("guard hasCurrentMoodRead() else { clearMoodTrail(); return }"))
+        XCTAssertTrue(trace.contains("guard traceMoodMayBegin()"))
+        XCTAssertTrue(trace.contains("unlockMoodScroll()"))
+        let clear = try section(heatmap, from: "private func clearMoodTrail", to: "private var presentingFullscreen")
+        XCTAssertTrue(clear.contains("unlockMoodScroll()"))
+        XCTAssertTrue(clear.contains("moodGeometry = nil"))
+        XCTAssertTrue(clear.contains("moodTrail.forEach { $0.view.removeFromSuperview() }"))
+    }
+
+    func testFullscreenOpeningUsesTransientAndDurableAuthority() throws {
+        let heat = try source("App/BearyHeatmapView.swift")
+        let mutate = try section(heat, from: "func invalidateMoodTraceForCorpusMutation", to: "private var pendingRead")
+        XCTAssertTrue(mutate.contains("retireMoodPresentation()"))
+        let retire = try section(heat, from: "private func retireMoodPresentation", to: "@objc private func cardTapped")
+        XCTAssertTrue(retire.contains("moodPresentationRevision &+= 1"))
+        XCTAssertTrue(retire.contains("activeFullscreen?.retireFromSource()"))
+        XCTAssertTrue(heat.contains("private weak var activeFullscreen"))
+        let full = try section(heat, from: "final class BearyHeatmapFullscreenViewController", to: "override func viewDidLoad")
+        XCTAssertTrue(full.contains("source.isCurrentMoodPresentation(openingRevision)"))
+        XCTAssertTrue(full.contains("return read?.current ?? (source.modelRead == nil)"))
+        XCTAssertTrue(full.contains("table.accessibilityElementsHidden = true"))
+        XCTAssertTrue(full.contains("copy?.clearMoodTrailForPresentationRetirement()"))
+        XCTAssertTrue(full.contains("copy?.removeFromSuperview()"))
+        XCTAssertTrue(heat.contains("source.isCurrentMoodPresentation(revision)"))
+        XCTAssertTrue(heat.contains("source?.releaseFullscreen(self)"))
     }
 
     private func source(_ relative: String) throws -> String {
