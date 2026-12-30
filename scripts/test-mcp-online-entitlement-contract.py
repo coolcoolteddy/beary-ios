@@ -302,7 +302,7 @@ class Contract(unittest.TestCase):
         self.assertLess(clear.index('BearyLocalClearDurableState.markUnresolved()'),
                         clear.index('BearyLocalClearDurableState.drainAdmittedLocalMutations()'))
         self.assertIn('drainAdmittedLocalMutations()\n            let failures = clearSingleBucketLocalData()',clear)
-        for token in ['BearyBookmarkSyncStore.clearLocalBookmarkTables()', 'key.hasPrefix("beary.mcp.executed.")']:
+        for token in ['BearyBookmarkSyncStore.clearLocalBookmarkTables()', 'BearyMCPPersistentKeys.allPrefixes.contains(where: { key.hasPrefix($0) })']:
             self.assertIn(token,clear)
 
     def test_finite_original_leases_end_before_network(self):

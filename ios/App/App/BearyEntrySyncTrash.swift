@@ -156,7 +156,12 @@ extension BearyEntrySync {
                 }
                 // r17-C2：收尾成败同时记状态文件——成功记 complete，失败记 partial。
                 if ok {
-                    _ = BearySyncStateStore.save(stateURL: BearyTrashSyncStore.stateFileURL(accountId: run.accountId), status: "complete", itemCount: run.totalFetched)
+                    let saved = BearySyncStateStore.save(stateURL: BearyTrashSyncStore.stateFileURL(accountId: run.accountId), status: "complete", itemCount: run.totalFetched)
+                    if run.transport is BearyLANSync {
+                        run.committedLANRows = saved
+                        ok = saved
+                        if !saved { self.markTrashPartial(accountId: run.accountId) }
+                    }
                 } else {
                     self.markTrashPartial(accountId: run.accountId)
                 }

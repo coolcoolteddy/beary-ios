@@ -530,10 +530,12 @@ final class BearyBookSync {
         // under the existing LWW policy. The old proof remains retained.
         books = Self.mergedSet(local: Self.deletionSet(state.allDeletes),
                                remote: BearyBookSyncSet(books: books)).books
-        let deviceOnlyIds = Entry.deviceOnlyIds(
-            in: BearyDiaryBookStore.localEntries(accountId: accountId))
+        // 排除集走共享口径（活篇＋回收站＋purge 集）；算不出
+        // fail-closed 整份快照不发，不拿猜测的过滤结果外泄。
+        guard let proof = BearyEntrySync.diaryAdmission(
+            accountId: accountId) else { return nil }
         let assignments: [BearyBookAssignmentRecord] = localState.assignmentUpdatedAt
-            .filter { !deviceOnlyIds.contains($0.key) }
+            .filter { proof.permits(.assignment, $0.key) }
             .map { entryId, ms in
                 let bookId = localState.assignments[entryId]
                 return BearyBookAssignmentRecord(
@@ -561,7 +563,9 @@ final class BearyBookSync {
                   owner.isCurrent, authority.isCurrentLANPeer(),
                   let state = loadState(accountId: accountId),
                   let actual = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return nil }
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else { return nil }
             var response = merged
+            response.assignments.removeAll { !proof.permits(.assignment, $0.entryId) }
             let live = Set(actual.books.map(\.id))
             response.confirmedDeleteStamps = Dictionary(uniqueKeysWithValues: merged.books.compactMap { record -> (String, Int64)? in
                 guard record.deleted == 1, !live.contains(record.bookId),
@@ -1037,53 +1041,63 @@ final class BearyBookSync {
     }
 
     private func pushAssignments(accountId: Int, forcePushIds: Set<String>, completion: @escaping (Bool) -> Void) {
+        let owner = Owner.capture(accountId)
         queue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, owner.isCurrent else { completion(false); return }
             let localState = BearyDiaryBookStore.loadState(accountId: accountId)
             guard let state = self.loadState(accountId: accountId) else { completion(false); return }
             var dirtyIds = localState.assignmentUpdatedAt.keys.filter { entryId in
                 (localState.assignmentUpdatedAt[entryId] ?? 0) > state.lastPushMs || forcePushIds.contains(entryId)
             }
             // 只留在这台手机的篇，指派记录（entryId＋bookId）也不出境：
-            // 篇本身不去服务端，归属痕迹同样不去。关掉只留本机时隐私页
-            // 同值重记指派时间戳（水位可能已越过旧时间戳），恢复后照常推。
-            if !dirtyIds.isEmpty {
-                let deviceOnlyIds = Entry.deviceOnlyIds(
-                    in: BearyDiaryBookStore.localEntries(accountId: accountId))
-                if !deviceOnlyIds.isEmpty {
-                    dirtyIds.removeAll { deviceOnlyIds.contains($0) }
-                }
+            // 篇本身不去服务端，归属痕迹同样不去，进回收站后同样
+            // 不去（排除集走共享口径：活篇＋回收站＋purge 集）。
+            // 关掉只留本机时隐私页同值重记指派时间戳（水位可能已
+            // 越过旧时间戳），恢复后照常推。排除集算不出
+            // fail-closed：本轮一条不推，下次 kick 重试。
+            guard !dirtyIds.isEmpty else { completion(true); return }
+            guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else {
+                completion(false)
+                return
             }
-            self.pushAssignmentList(dirtyIds.sorted(), index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)
+            dirtyIds.removeAll { !proof.permits(.assignment, $0) }
+            self.pushAssignmentList(dirtyIds.sorted(), owner: owner, proof: proof, index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)
         }
     }
 
-    private func pushAssignmentList(_ entryIds: [String], index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
+    static func finishAssignmentPush(isCurrent: () -> Bool, persist: () -> Bool, completion: (Bool) -> Void) {
+        completion(isCurrent() && persist() && isCurrent())
+    }
+
+    private func pushAssignmentList(_ entryIds: [String], owner: Owner, proof: BearyEntrySync.DiaryAdmission, index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
+        guard owner.isCurrent, proof.current else { completion(false); return }
         guard index < entryIds.count else {
             queue.async { [weak self] in
-                guard let self = self else { return }
-                guard var state = self.loadState(accountId: accountId) else { return }
-                if pushedMaxMs > state.lastPushMs {
+                Self.finishAssignmentPush(isCurrent: { owner.isCurrent && proof.current }, persist: {
+                    guard let self, var state = self.loadState(accountId: accountId) else { return false }
+                    guard pushedMaxMs > state.lastPushMs else { return true }
                     state.lastPushMs = pushedMaxMs
-                    self.saveState(state, accountId: accountId)
-                }
+                    return self.saveState(state, accountId: accountId)
+                }, completion: completion)
             }
-            completion(true)
             return
         }
         let entryId = entryIds[index]
         let localState = BearyDiaryBookStore.loadState(accountId: accountId)
         guard let ms = localState.assignmentUpdatedAt[entryId] else {
             // 映射时间戳丢了（理论上不应发生）：跳过本条，继续推其余条。
-            pushAssignmentList(entryIds, index: index + 1, accountId: accountId, pushedMaxMs: pushedMaxMs, completion: completion)
+            pushAssignmentList(entryIds, owner: owner, proof: proof, index: index + 1, accountId: accountId, pushedMaxMs: pushedMaxMs, completion: completion)
             return
         }
         let bookId = localState.assignments[entryId]
+        guard proof.permits(.assignment, entryId),
+              owner.isCurrent, BearyAPI.shared.authAccountId == accountId
+        else { completion(false); return }
         BearyAPI.shared.assignBook(entryId: entryId, bookId: bookId, updatedAtMs: ms) { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success:
-                self.pushAssignmentList(entryIds, index: index + 1, accountId: accountId, pushedMaxMs: max(pushedMaxMs, ms), completion: completion)
+                self.pushAssignmentList(entryIds, owner: owner, proof: proof, index: index + 1, accountId: accountId, pushedMaxMs: max(pushedMaxMs, ms), completion: completion)
             case .failure:
                 completion(false)
             }

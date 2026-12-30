@@ -754,6 +754,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.attachmentMirror = [:]
             self.templateMirror = [:]
             self.profileAssetsMirror = nil
+            self.avatarMirror = nil
+            self.needsAvatarLookup = false
+            self.avatarPermit = nil
+            self.withdrawnSaves.removeAll()
+            self.deferredCommentOwners.removeAll()
             self.pendingSaves = [:]
             self.pendingDeletes = []
             self.diaryBuilds = .init()
@@ -1632,6 +1637,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var templateMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
+    private var avatarMirror: CKRecord?
+    private var needsAvatarLookup = false
+    private var avatarPermit: (record: CKRecord, revision: BearyProfileAssetsStore.CardRevision, owner: DiaryBatchOwner, proof: BearyEntrySync.DiaryAdmission)?
+    private var withdrawnSaves = Set<CKRecord.ID>()
+    // Recomputed from durable mirrors + local store at every explicit exchange.
+    private var deferredCommentOwners = Set<String>()
+    var hasDeferredProfileComments: Bool { stateLock.withLock { !deferredCommentOwners.isEmpty } }
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
     // Protected by stateLock alongside pendingSaves and pendingDeletes.
@@ -1942,6 +1954,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
         recordID.recordName == BearyCloudKitRecord.profileAssetsRecordName
+            || recordID.recordName == BearyCloudKitRecord.avatarRecordName
     }
 
     /// 引擎就绪（懒建、token 门控）：无 iCloud 账号时抛 .network，调用方
@@ -2037,7 +2050,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                     purgeMirror = restoredMirrors["purge"] ?? [:]
                     attachmentMirror = restoredMirrors["attachment"] ?? [:]
                     templateMirror = restoredMirrors["template"] ?? [:]
-                    profileAssetsMirror = restoredMirrors["profileAssets"]?.values.first
+                    avatarMirror = restoredMirrors["profileAssets"]?[BearyCloudKitRecord.avatarRecordName]
+                    needsAvatarLookup = avatarMirror == nil
+                    profileAssetsMirror = restoredMirrors["profileAssets"]?[BearyCloudKitRecord.profileAssetsRecordName]
                     checkpointMirrorData = restoredMirrorData
                     if restoredMirrorDataDirty { checkpointMirrorDirty = true }
                     committedMirrorGeneration = restoredGeneration
@@ -2210,7 +2225,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private func reannouncePendingLocked() {
         guard let engine else { return }
         var changes: [CKSyncEngine.PendingRecordZoneChange] = []
-        for id in pendingSaves.keys { changes.append(.saveRecord(id)) }
+        for id in pendingSaves.keys where !withdrawnSaves.contains(id) { changes.append(.saveRecord(id)) }
         for id in pendingDeletes { changes.append(.deleteRecord(id)) }
         if !changes.isEmpty {
             engine.state.add(pendingRecordZoneChanges: changes)
@@ -2253,7 +2268,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         case "purge": purgeMirror[id] = record
         case "attachment": attachmentMirror[id] = record
         case "template": templateMirror[id] = record
-        case "profileAssets": profileAssetsMirror = record
+        case "profileAssets":
+            if id == BearyCloudKitRecord.profileAssetsRecordName { profileAssetsMirror = record }
+            if id == BearyCloudKitRecord.avatarRecordName { avatarMirror = record; needsAvatarLookup = false }
         default: break
         }
     }
@@ -2274,7 +2291,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         case "purge": purgeMirror.removeValue(forKey: id)
         case "attachment": attachmentMirror.removeValue(forKey: id)
         case "template": templateMirror.removeValue(forKey: id)
-        case "profileAssets": profileAssetsMirror = nil
+        case "profileAssets":
+            if id == BearyCloudKitRecord.profileAssetsRecordName { profileAssetsMirror = nil }
+            if id == BearyCloudKitRecord.avatarRecordName { avatarMirror = nil; needsAvatarLookup = false }
         default: break
         }
     }
@@ -2553,7 +2572,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             stateLock.withLock {
                 // 与 enqueueDelete 对称：先删后恢复重存时摘掉待删，
                 // 同一 id 不让保存与删除同时待发。
-                if entryId(from: record.recordID) != nil { diaryBuilds.replaced(record.recordID) }
+                diaryBuilds.replaced(record.recordID)
+                withdrawnSaves.remove(record.recordID)
                 pendingDeletes.remove(record.recordID)
                 pendingDraftAssetRepairs.removeValue(forKey: record.recordID)
                 pendingSaves[record.recordID] = record
@@ -2661,7 +2681,27 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 // Explicit sync reannounces a deferred request once proof is ready.
                 engine.state.add(pendingRecordZoneChanges: ready.map { .deleteRecord($0) })
             }
-            guard !ready.isEmpty || stateLock.withLock({ !pendingSaves.isEmpty }) else { return }
+            let saves = stateLock.withLock { pendingSaves }
+            let proof = BearyEntrySync.diaryAdmission(accountId: accountId)
+            let eligible = saves.filter { admitsQueuedSave($0.value, proof: proof) }
+            let active = stateLock.withLock { () -> Set<CKRecord.ID> in
+                guard self.engine === engine else { return [] }
+                var active = Set<CKRecord.ID>()
+                for (id, record) in saves where pendingSaves[id] === record {
+                    if eligible[id] == nil {
+                        withdrawnSaves.insert(id)
+                        engine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
+                    } else if withdrawnSaves.contains(id) {
+                        // Profile snapshots must be rebuilt against the latest remote mirror.
+                        guard !isProfileAssetsRecord(id) else { continue }
+                        withdrawnSaves.remove(id)
+                        engine.state.add(pendingRecordZoneChanges: [.saveRecord(id)])
+                        active.insert(id)
+                    } else { active.insert(id) }
+                }
+                return active
+            }
+            guard !ready.isEmpty || !active.isEmpty else { return }
             let pendingDrafts = stateLock.withLock {
                 pendingSaves.keys.filter { draftId(from: $0) != nil && !pendingDeletes.contains($0) }
             }
@@ -2673,10 +2713,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 真实进度分母：发送前枚举待发记录集合登记；
             // 多腿多次 sendPending 登记同一集合按 id 去重，
             // 新入队记录登记进来分母变大、比例如实回退。
-            let pendingIds = stateLock.withLock {
-                Set(pendingSaves.keys.map { $0.recordName })
-                    .union(pendingDeletes.map { $0.recordName })
-            }
+            let pendingIds = Set(active.map { $0.recordName }).union(ready.map { $0.recordName })
             BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
                 $0.registerUpload(ids: pendingIds)
             }
@@ -2987,6 +3024,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 }
             }
         }
+        // Avatar assets have an independent exact-ID repair below. A missing
+        // temporary file must not hold the shared diary change token hostage.
+        if let avatar = stateLock.withLock({ avatarMirror }), authorized(),
+           BearyCloudKitRecord.avatarOnly(from: avatar) != nil {
+            _ = cacheProfileAssetsAssets(record: avatar)
+        }
         if let profileRecord = stateLock.withLock({ profileAssetsMirror }),
            stateLock.withLock({ profileAssetScannedTag })
                != (profileRecord.recordChangeTag ?? "") {
@@ -3049,7 +3092,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         // 附件：只留本机／本地独有／已 purge 篇的字节不暂存
         // （与附件腿同排除口径）；排除集算不出时不推进检查点，
         // 不把排除篇字节落进暂存区。
-        let excluded = BearyEntrySync.attachmentExcludedEntryIds(
+        let excluded = BearyEntrySync.syncExcludedEntryIds(
             accountId: accountId)
         if excluded == nil { complete = false }
         var referencedStaged: Set<String> = []
@@ -3170,6 +3213,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 模板同入 D21 对账集。
             records += templateMirror.values
             if let profileAssetsMirror { records.append(profileAssetsMirror) }
+            if let avatarMirror { records.append(avatarMirror) }
             return records
         }
     }
@@ -3301,7 +3345,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                let fileURL = asset.fileURL,
                let raw = try? Data(contentsOf: fileURL),
                let data = try? BearySyncEncryption.decryptIfEncrypted(
-                   raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
+                   raw, logicalPath: "icloud/\(record.recordID.recordName)/avatarAsset") {
                 _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
             }
             complete = BearyProfileAssetsStore
@@ -3328,7 +3372,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             if let fileURL = asset.fileURL,
                let raw = try? Data(contentsOf: fileURL),
                let data = try? BearySyncEncryption.decryptIfEncrypted(
-                   raw, logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/\(assetsField)/\(hash)") {
+                   raw, logicalPath: "icloud/\(record.recordID.recordName)/\(assetsField)/\(hash)") {
                 _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
             }
             if BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil {
@@ -4166,7 +4210,7 @@ extension BearyCloudKitSync {
                 // 拉完现算排除集：kick 后改只留本机的篇不装
                 // 字节、不推记录；算不出失败关闭整腿。
                 guard let excluded = BearyEntrySync
-                    .attachmentExcludedEntryIds(accountId: accountId)
+                    .syncExcludedEntryIds(accountId: accountId)
                 else {
                     throw URLError(.cannotWriteToFile)
                 }
@@ -4292,7 +4336,7 @@ extension BearyCloudKitSync {
                 // 只留本机的篇摘掉待发，字节与记录都不出；
                 // 算不出失败关闭（待发保留，下轮重算）。
                 guard let excludedBeforeSend = BearyEntrySync
-                    .attachmentExcludedEntryIds(accountId: accountId)
+                    .syncExcludedEntryIds(accountId: accountId)
                 else {
                     throw URLError(.cannotWriteToFile)
                 }
@@ -4964,19 +5008,70 @@ extension BearyCloudKitSync {
         }
     }
 
+    // A legacy token can be newer than the singleton that its reader ignored.
+    // Recover only this ID, never reset unrelated cursors or infer a deletion.
+    private func recoverAvatarIfNeeded(_ owner: DiaryBatchOwner) async throws {
+        let (session, lookup, prior) = stateLock.withLock { (engine, needsAvatarLookup, avatarMirror) }
+        guard let original = session else { throw APIError.cancelled }
+        let expected = prior.flatMap { BearyCloudKitRecord.avatarOnly(from: $0)?.hash }
+        func verified(_ hash: String) -> Bool {
+            guard let url = BearyProfileAssetsStore.persistentFileURL(forHash: hash),
+                  let bytes = try? Data(contentsOf: url) else { return false }
+            return BearyCrypto.sha256Hex(bytes) == hash
+        }
+        guard lookup || expected.map({ !verified($0) }) == true else { return }
+        guard owner.current(self), !Task.isCancelled else { throw APIError.cancelled }
+        let id = CKRecord.ID(recordName: BearyCloudKitRecord.avatarRecordName, zoneID: BearyCloudKitRecord.zoneID())
+        let database = CKContainer(identifier: Self.containerIdentifier).privateCloudDatabase
+        let fetched: CKRecord?
+        do { fetched = try await database.record(for: id) }
+        catch let error as CKError where error.code == .unknownItem { fetched = nil }
+        guard owner.current(self), !Task.isCancelled else { throw APIError.cancelled }
+        if let fetched {
+            guard fetched.recordID == id, let value = BearyCloudKitRecord.avatarOnly(from: fetched),
+                  prior == nil || prior?.recordChangeTag == fetched.recordChangeTag
+            else { throw APIError.cancelled }
+            if let hash = value.hash, !verified(hash) {
+                guard let asset = fetched["avatarAsset"] as? CKAsset, let file = asset.fileURL,
+                      let raw = try? Data(contentsOf: file),
+                      let bytes = try? BearySyncEncryption.decryptIfEncrypted(raw, logicalPath: "icloud/\(id.recordName)/avatarAsset"),
+                      owner.current(self), !Task.isCancelled,
+                      BearyLocalClearDurableState.withLocalMutation(owner.mutation, {
+                          BearyProfileAssetsStore.storeAssetData(bytes, expectedHash: hash)
+                      }) == true else { throw APIError.cancelled }
+            }
+        } else if prior != nil { throw APIError.cancelled }
+        guard owner.current(self), stateLock.withLock({
+            guard engine === original, avatarMirror === prior else { return false }
+            if needsAvatarLookup, avatarMirror == nil {
+                avatarMirror = fetched
+                if let fetched { noteCheckpointRecordLocked(fetched) }
+                needsAvatarLookup = false
+            }
+            return true
+        }) else { throw APIError.cancelled }
+    }
+
     /// profile-assets 版先推后拉：拉镜像 -> 本地与镜像合并 -> 合并集
     /// 与镜像不同才入队发（头像字节本机有就挂 CKAsset）-> 再拉一次
     /// 拿发完后的最新态（含对端期间的新改动与头像 asset 落盘）。
     /// 回去的是最终镜像集；镜像始终没有记录时回本地集（本轮已推，
     /// 下轮拉到即对齐），不回空集误导调用方清本地。
     private func pushThenPullProfileAssets(_ local: BearyProfileAssetsSet) async throws -> BearyProfileAssetsSet {
+        let owner = DiaryBatchOwner(self)
+        guard owner.current(self) else { throw APIError.cancelled }
         try await ensureEngine()
         try await pullLatest()
+        try await recoverAvatarIfNeeded(owner)
+        guard owner.current(self), !Task.isCancelled else { throw APIError.cancelled }
         // 镜像记录在却解不出：不能当空集继续——合并后会把本机集
         // 推上去覆盖坏记录（对端数据被冲掉）。前 3 轮整腿失败；
         // 第 4 轮起隔离：只回本机集、不推不覆盖，其余腿不受影响，
         // 每轮复检、记录修好自动解除。
-        if let mirrorRecord = stateLock.withLock({ profileAssetsMirror }),
+        let (mirrorRecord, companion) = stateLock.withLock { (profileAssetsMirror, avatarMirror) }
+        let avatar = companion.flatMap { BearyCloudKitRecord.avatarOnly(from: $0) }
+        guard companion == nil || avatar != nil else { throw APIError.cancelled }
+        if let mirrorRecord,
            BearyCloudKitRecord.profileAssets(from: mirrorRecord) == nil {
             let quarantined = BearySyncDecodeQuarantine.recordFailure(
                 accountId: accountId, road: "icloud", leg: "profile-assets",
@@ -4993,12 +5088,26 @@ extension BearyCloudKitSync {
         BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
                                         leg: "profile-assets",
                                         id: BearyCloudKitRecord.profileAssetsRecordName)
-        let remote = stateLock.withLock { profileAssetsMirror }
-            .flatMap { BearyCloudKitRecord.profileAssets(from: $0) } ?? .empty
-        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        let legacy = mirrorRecord.flatMap { BearyCloudKitRecord.profileAssets(from: $0) } ?? .empty
+        let resolved = legacy.resolvingAvatar(avatar)
+        guard let revision = BearyProfileAssetsStore.cardRevision(),
+              let source = BearyProfileAssetsStore.setStrict(accountId: accountId),
+              revision == BearyProfileAssetsStore.cardRevision(),
+              let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else { throw APIError.cancelled }
+        let plan = source.legacyExchange(remote: resolved, proof: proof)
+        guard proof.current else { throw APIError.cancelled }
+        stateLock.withLock { deferredCommentOwners = plan.deferred }
+        guard let merged = plan.outgoing else {
+            guard let change = source.avatarChange(over: resolved) else {
+                guard BearyAvatarSyncRecord.merge(source.avatar, resolved.avatar) == resolved.avatar
+                else { throw APIError.cancelled }
+                return resolved
+            }
+            return try await publishAvatar(change, previous: companion, revision: revision, proof: proof, owner: owner)
+        }
         // 记录已对齐但镜像没挂头像字节、本机有字节时也要推一轮补挂
         // （首推设备当时没字节的残局，靠有字节的设备收尾）。
-        let mirrorAssetHash = stateLock.withLock { profileAssetsMirror }
+        let mirrorAssetHash = mirrorRecord
             .flatMap { record -> String? in
                 guard record["avatarAsset"] as? CKAsset != nil else { return nil }
                 return BearyCloudKitRecord.string(record, "avatarHash")
@@ -5008,7 +5117,6 @@ extension BearyCloudKitSync {
             && BearyProfileAssetsStore.hasAssetData(forHash: merged.avatar.hash ?? "")
         // 评论图同理：镜像哈希列表缺本机有字节的活条目时补推一轮；
         // 镜像还挂着已删自定义表情的旧字段时也推一轮清掉。
-        let mirrorRecord = stateLock.withLock { profileAssetsMirror }
         let mirrorCommentHashes = mirrorRecord
             .flatMap { BearyCloudKitRecord.stringArray($0, "commentHashes") } ?? []
         let needsCommentAssets = merged.liveCommentImageHashes.contains { hash in
@@ -5019,9 +5127,13 @@ extension BearyCloudKitSync {
             BearyCloudKitRecord.stringArray($0, "emojiHashes")?.isEmpty == false
                 || $0["emojiAssets"] != nil
         } ?? false
-        if merged != remote || needsAvatarAsset || needsCommentAssets || needsLegacyEmojiCleanup {
-            if let existing = stateLock.withLock({ profileAssetsMirror }) {
+        if merged != legacy || needsAvatarAsset || needsCommentAssets || needsLegacyEmojiCleanup {
+            guard owner.current(self), proof.current, revision == BearyProfileAssetsStore.cardRevision(),
+                  !Task.isCancelled else { throw APIError.cancelled }
+            if let mirrorRecord {
+                guard let existing = mirrorRecord.copy() as? CKRecord else { throw APIError.cancelled }
                 BearyCloudKitRecord.update(existing, withProfileAssets: merged)
+                guard BearyCloudKitRecord.profileAssets(from: existing) == merged else { throw APIError.cancelled }
                 attachProfileAssetsAssets(to: existing, set: merged)
                 enqueueSave(existing)
             } else if let record = BearyCloudKitRecord.record(forProfileAssets: merged) {
@@ -5033,7 +5145,49 @@ extension BearyCloudKitSync {
         }
         let final = stateLock.withLock { profileAssetsMirror }
             .flatMap { BearyCloudKitRecord.profileAssets(from: $0) }
-        return final ?? merged
+        guard let final, BearyProfileAssetsSet.merge(local: merged, remote: final) == final else {
+            if legacy == .empty && merged == .empty { return .empty }
+            throw APIError.cancelled
+        }
+        guard owner.current(self), !Task.isCancelled else { throw APIError.cancelled }
+        let newest = stateLock.withLock { avatarMirror }
+        return final.resolvingAvatar(newest.flatMap { BearyCloudKitRecord.avatarOnly(from: $0) })
+    }
+
+    private func publishAvatar(_ change: BearyProfileAssetsSet, previous: CKRecord?,
+                               revision: BearyProfileAssetsStore.CardRevision,
+                               proof: BearyEntrySync.DiaryAdmission, owner: DiaryBatchOwner) async throws -> BearyProfileAssetsSet {
+        let id = CKRecord.ID(recordName: BearyCloudKitRecord.avatarRecordName, zoneID: BearyCloudKitRecord.zoneID())
+        let record: CKRecord
+        if let previous {
+            guard let copy = previous.copy() as? CKRecord else { throw APIError.cancelled }
+            record = copy
+        } else {
+            record = CKRecord(recordType: BearyCloudKitRecord.RecordType.profileAssets, recordID: id)
+        }
+        BearyCloudKitRecord.update(record, withProfileAssets: change)
+        if let hash = change.avatar.hash {
+            guard let url = BearyProfileAssetsStore.persistentFileURL(forHash: hash),
+                  let bytes = try? Data(contentsOf: url), BearyCrypto.sha256Hex(bytes) == hash,
+                  let upload = assetUploadURL(plaintextAt: url, logicalPath: "icloud/\(id.recordName)/avatarAsset")
+            else { throw APIError.cancelled }
+            record["avatarAsset"] = CKAsset(fileURL: upload)
+        }
+        guard owner.current(self), !Task.isCancelled, BearyCloudKitRecord.avatarOnly(from: record) == change.avatar,
+              proof.current, revision == BearyProfileAssetsStore.cardRevision(), isLifecycleActive
+        else { throw APIError.cancelled }
+        stateLock.withLock { avatarPermit = (record, revision, owner, proof) }
+        defer { stateLock.withLock { if avatarPermit?.record === record { avatarPermit = nil } } }
+        enqueueSave(record)
+        try await sendPending()
+        try await pullLatest()
+        let (base, saved) = stateLock.withLock { (profileAssetsMirror, avatarMirror) }
+        guard owner.current(self), !Task.isCancelled, isLifecycleActive, proof.current, revision == BearyProfileAssetsStore.cardRevision(),
+              let base, let legacy = BearyCloudKitRecord.profileAssets(from: base),
+              let saved, let avatar = BearyCloudKitRecord.avatarOnly(from: saved),
+              change.acceptsAvatarReceipt(avatar, proof: proof, lifetimeCurrent: owner.current(self))
+        else { throw APIError.cancelled }
+        return legacy.resolvingAvatar(avatar)
     }
 
     /// 挂 asset：头像单份＋评论图平行列表。合并集引用
@@ -5047,7 +5201,7 @@ extension BearyCloudKitSync {
                 ?? Self.localMediaFileURL(forKey: hash),
                let uploadURL = assetUploadURL(
                    plaintextAt: fileURL,
-                   logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/avatarAsset") {
+                   logicalPath: "icloud/\(record.recordID.recordName)/avatarAsset") {
                 record["avatarAsset"] = CKAsset(fileURL: uploadURL)
             } else {
                 record["avatarAsset"] = nil
@@ -5079,7 +5233,7 @@ extension BearyCloudKitSync {
                 ?? Self.localMediaFileURL(forKey: hash),
                let uploadURL = assetUploadURL(
                    plaintextAt: fileURL,
-                   logicalPath: "icloud/\(BearyCloudKitRecord.profileAssetsRecordName)/\(assetsField)/\(hash)") {
+                   logicalPath: "icloud/\(record.recordID.recordName)/\(assetsField)/\(hash)") {
                 keptHashes.append(hash)
                 keptAssets.append(CKAsset(fileURL: uploadURL))
             } else if let existing = assetByHash[hash] {
@@ -6157,6 +6311,55 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         }
     }
 
+    // Called outside stateLock. Re-evaluate queued saves on automatic retries too.
+    // A new record type needs an explicit ownership classification.
+    private func admitsQueuedSave(_ record: CKRecord, proof: BearyEntrySync.DiaryAdmission?) -> Bool {
+        typealias Kind = BearyCloudKitRecord.RecordType
+        switch record.recordType {
+        case Kind.bookmark:
+            guard let row = BearyCloudKitRecord.bookmark(from: record) else { return false }
+            return proof?.permits(.bookmark, row.entryId) == true
+        case Kind.assignment:
+            guard let row = BearyCloudKitRecord.assignmentRecord(from: record) else { return false }
+            return proof?.permits(.assignment, row.entryId) == true
+        case Kind.attachment:
+            guard let row = BearyCloudKitRecord.attachment(from: record) else { return false }
+            return proof?.permits(.attachment, row.entryId) == true
+        case Kind.profileAssets:
+            if record.recordID.recordName == BearyCloudKitRecord.avatarRecordName {
+                guard proof?.current == true, let avatar = BearyCloudKitRecord.avatarOnly(from: record),
+                      let revision = BearyProfileAssetsStore.cardRevision() else { return false }
+                let (permit, companion, base) = stateLock.withLock { (avatarPermit, avatarMirror, profileAssetsMirror) }
+                guard let permit, permit.record === record, permit.revision == revision,
+                      permit.owner.current(self), permit.proof.current,
+                      companion?.recordChangeTag == record.recordChangeTag,
+                      let base, let legacy = BearyCloudKitRecord.profileAssets(from: base) else { return false }
+                let previous = companion.flatMap { BearyCloudKitRecord.avatarOnly(from: $0) }
+                guard companion == nil || previous != nil else { return false }
+                let resolved = legacy.resolvingAvatar(previous)
+                return BearyAvatarSyncRecord.merge(avatar, resolved.avatar) == avatar && avatar != resolved.avatar
+            }
+            guard isProfileAssetsRecord(record.recordID), let proof, proof.current,
+                  let set = BearyCloudKitRecord.profileAssets(from: record) else { return false }
+            if let mirror = stateLock.withLock({ profileAssetsMirror }) {
+                guard mirror.recordChangeTag == record.recordChangeTag,
+                      let remote = BearyCloudKitRecord.profileAssets(from: mirror),
+                      set.legacyExchange(remote: remote, proof: proof).outgoing == set else { return false }
+            } else if record.recordChangeTag != nil { return false }
+            let hashes = BearyCloudKitRecord.stringArray(record, "commentHashes") ?? []
+            let assets = record["commentAssets"] as? [CKAsset] ?? []
+            guard hashes.count == assets.count,
+                  Set(hashes).isSubset(of: Set(set.liveCommentImageHashes)) else { return false }
+            return set.comments.allSatisfy { proof.permits(.comment, $0.entryId) } && proof.current
+        case Kind.trash:
+            guard let row = BearyCloudKitRecord.trashItem(from: record) else { return false }
+            return row.isSyncable && proof?.permitsTrash(row.id) == true
+        case Kind.entry, Kind.draft, Kind.book, Kind.setting, Kind.purge, Kind.template:
+            return true // existing diary, draft and causal deletion owners below
+        default: return false
+        }
+    }
+
     func nextRecordZoneChangeBatch(
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
@@ -6177,7 +6380,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 $0.permits(engine: syncEngine, token: $0.token) ? $0.token : nil
             }
             var list: [CKSyncEngine.PendingRecordZoneChange] = []
-            for id in pendingSaves.keys where draftId(from: id) == nil || cycle != nil {
+            for id in pendingSaves.keys where !withdrawnSaves.contains(id) && (draftId(from: id) == nil || cycle != nil) {
                 list.append(.saveRecord(id))
             }
             for id in pendingDeletes { list.append(.deleteRecord(id)) }
@@ -6192,8 +6395,17 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
         var privateProofs: [String: Bool] = [:]
         var blocked: [CKSyncEngine.PendingRecordZoneChange] = []
+        let admission = BearyEntrySync.diaryAdmission(accountId: accountId)
         let inScope = pending.filter { change in
             guard context.options.scope.contains(change) else { return false }
+            if case .saveRecord(let id) = change {
+                guard let record = stateLock.withLock({ pendingSaves[id] }) else { return false }
+                guard admitsQueuedSave(record, proof: admission) else {
+                    blocked.append(change)
+                    return false
+                }
+                return true
+            }
             guard case .deleteRecord(let recordID) = change else { return true }
             guard maySubmitExistingDelete(recordID, purged: purged, privateProofs: &privateProofs) else {
                 blocked.append(change)
@@ -6205,8 +6417,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // automatic engine delegate's ineligible requests to avoid hot retries.
         if !blocked.isEmpty {
             let blockedIDs = Set(blocked.compactMap { change -> CKRecord.ID? in
-                guard case .deleteRecord(let id) = change else { return nil }
-                return id
+                switch change {
+                case .saveRecord(let id), .deleteRecord(let id): return id
+                @unknown default: return nil
+                }
             })
             // A stale rejection must not withdraw a replacement delete.
             if blockedIDs.contains(where: { entryId(from: $0) != nil }) {
@@ -6214,11 +6428,34 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }
             guard stateLock.withLock({
                 guard engine === syncEngine, diaryBuilds.unchanged(batch, ids: blockedIDs) else { return false }
+                for change in blocked {
+                    if case .saveRecord(let id) = change { withdrawnSaves.insert(id) }
+                }
                 syncEngine.state.remove(pendingRecordZoneChanges: blocked)
                 return true
             }) else { return nil }
         }
         guard !inScope.isEmpty else { return nil }
+        let containsAvatar = inScope.contains { change in
+            guard case .saveRecord(let id) = change else { return false }
+            return id.recordName == BearyCloudKitRecord.avatarRecordName
+        }
+        let originalPermit = stateLock.withLock { avatarPermit }
+        @Sendable func avatarCurrent() -> Bool {
+            guard containsAvatar else { return true }
+            guard let originalPermit, originalPermit.owner.current(self), originalPermit.proof.current,
+                  originalPermit.revision == BearyProfileAssetsStore.cardRevision()
+            else { return false }
+            return self.stateLock.withLock {
+                self.avatarPermit?.record === originalPermit.record
+                    && self.pendingSaves[originalPermit.record.recordID] === originalPermit.record
+            }
+        }
+        let dependentSaves = inScope.contains { change in
+            guard case .saveRecord(let id) = change,
+                  let record = stateLock.withLock({ pendingSaves[id] }) else { return false }
+            return !admitsQueuedSave(record, proof: nil)
+        }
         let deletionIDs = Set(inScope.compactMap { change -> CKRecord.ID? in
             guard case .deleteRecord(let recordID) = change else { return nil }
             return recordID
@@ -6259,11 +6496,14 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                             return self.pendingSaves[recordID]
                         }
                     }
-                    return self.stateLock.withLock { self.pendingSaves[recordID] }
+                    guard let record = self.stateLock.withLock({ self.pendingSaves[recordID] }),
+                          self.admitsQueuedSave(record, proof: admission) else { return nil }
+                    return record
                 }
             },
             validateAfterBuild: {
-                (!hasDiary || (owner.current(self) && source?.current() == true))
+                avatarCurrent() && (!dependentSaves || (owner.current(self) && admission?.current == true))
+                    && (!hasDiary || (owner.current(self) && source?.current() == true))
                     && self.revalidateBatchDeletionProof(deletionIDs, batch: batch, syncEngine: syncEngine)
                     && self.revalidateDraftRepairBatch(draftSaveIDs, syncEngine: syncEngine,
                                                        cycle: cycle, batch: batch)
@@ -6271,6 +6511,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // The helper itself can suspend after validation. Recheck the
         // original engine, owner, source and pending intent at handoff.
         guard let result, !Task.isCancelled,
+              avatarCurrent(), !dependentSaves || (owner.current(self) && admission?.current == true),
               !hasDiary || acceptsDiaryHandoff(batch, syncEngine: syncEngine, cycle: cycle,
                                                 owner: owner, source: source,
                                                 saves: diarySaves, deletes: diaryDeletes) else {
