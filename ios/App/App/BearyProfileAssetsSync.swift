@@ -1263,6 +1263,22 @@ enum BearyProfileAssetsStore {
     /// 本地设置头像：字节须先经 storeAssetData 落盘校验（先落盘、后建
     /// 记录，记录指向的字节本机恒在）。updatedAt 取当前毫秒；与现行
     /// 记录同哈希时仍刷新时间（用户明确重设即最新意图）。
+    static func replaceLocalAvatar(_ data: Data, expected: BearyAvatarSyncRecord,
+                                   ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                                   mayCommit: () -> Bool) -> Bool {
+        guard mayCommit(),
+              let hash = BearyLocalClearDurableState.withLocalMutation(ticket, { storeAssetData(data) }) ?? nil
+        else { return false }
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        guard mayCommit(), var current = setStrictUnderMutationLock(accountId: -1, recoveryTicket: ticket),
+              current.avatar == expected else { return false }
+        current.avatar = BearyAvatarSyncRecord(hash: hash, updatedAt: Int64(Date.nowMs), deviceId: deviceId)
+        guard save(current, accountId: -1, readTicket: ticket, mayCommit: mayCommit) else { return false }
+        postChanged()
+        return true
+    }
+
     static func setAvatar(hash: String, accountId: Int, nowMs: Int64? = nil) {
         guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         mutationLock.lock()

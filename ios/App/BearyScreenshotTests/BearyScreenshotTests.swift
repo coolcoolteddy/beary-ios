@@ -69,6 +69,158 @@ final class BearyScreenshotTests: XCTestCase {
         #endif
     }
 
+    func testIdentityRestoresScrolledRowsAndFooter() throws {
+        try checkIdentityScrollReturn(rotate: false)
+    }
+
+    func testIdentityScrollReturnReducedMotion() throws {
+        try XCTSkipUnless(UIAccessibility.isReduceMotionEnabled, "Use a Reduce Motion simulator")
+        try checkIdentityScrollReturn(rotate: false)
+    }
+
+    func testIdentityScrollReturnAfterIPadRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        try checkIdentityScrollReturn(rotate: true)
+    }
+
+    private func checkIdentityScrollReturn(rotate: Bool) throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let device = XCUIDevice.shared
+        let initialOrientation = device.orientation
+        defer { if rotate { device.orientation = initialOrientation } }
+        if rotate { device.orientation = .portrait }
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let row = app.buttons["settings.localName"]
+        let entry = app.buttons["settings.identity"]
+        let back = app.buttons["settings.identity.back"]
+        let footer = app.buttons["settings.footer.privacy"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        let list = app.scrollViews.firstMatch
+        let initialY = row.frame.midY
+        func scrollStep() {
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        func expectPosition(_ element: XCUIElement, _ y: CGFloat) {
+            let match = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                element.exists && element.isHittable && abs(element.frame.midY - y) < 2
+            }, object: nil)
+            wait(for: [match], timeout: 6)
+        }
+        scrollStep()
+        for _ in 0..<16 where !row.isHittable { scrollStep() }
+        XCTAssertTrue(row.isHittable)
+        let rowY = row.frame.midY
+        XCTAssertLessThan(rowY, initialY - 30)
+        row.tap()
+        let field = app.textFields["profile.localName"]
+        waitForHittable(app, field, name: "identity-nickname")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Disable the simulator hardware keyboard")
+        if rotate {
+            device.orientation = .landscapeLeft
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            waitForHittable(app, back, name: "identity-landscape")
+            device.orientation = .portrait
+            XCTAssertGreaterThan(app.frame.height, app.frame.width)
+        }
+        back.tap()
+        expectPosition(row, rowY)
+        for _ in 0..<18 where !footer.isHittable { list.swipeUp() }
+        XCTAssertTrue(footer.isHittable)
+        list.swipeUp()
+        let bottomY = footer.frame.midY
+        entry.tap()
+        waitForHittable(app, back, name: "identity-bottom")
+        back.tap()
+        expectPosition(footer, bottomY)
+        XCTAssertTrue(app.buttons["settings.footer.terms"].isHittable)
+        XCTAssertFalse(app.buttons["settings.account.logout"].exists)
+        XCTAssertFalse(app.buttons["teddyhn.com/app"].exists)
+        let about = app.buttons["settings.about"]
+        for _ in 0..<10 where !about.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)),
+                       withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(about.isHittable)
+        about.tap()
+        XCTAssertTrue(app.buttons["teddyhn.com/app"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["settings.about.uid"].exists)
+        let licenses = app.buttons["settings.about.licenses"]
+        if !licenses.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        waitForHittable(app, licenses, name: "about-licenses")
+        licenses.tap()
+        XCTAssertTrue(app.buttons["Lottie"].waitForExistence(timeout: 6))
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
+    func testLocalIdentityAdaptiveSheet() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false)
+        let entry = app.buttons["settings.identity"]
+        let last = app.buttons["settings.avatar.19"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        let screen = app.windows.firstMatch.frame
+        try XCTSkipUnless(screen.height >= 800 && screen.width < 500)
+        let top = entry.frame.minY
+        for _ in 0..<2 {
+            entry.tap()
+            waitForHittable(app, last, name: "identity-last")
+            let compact = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                last.frame.maxY > screen.maxY - 90 && last.frame.maxY <= screen.maxY
+                    && app.buttons["settings.identity.back"].frame.minY > top + 80
+            }, object: nil)
+            wait(for: [compact], timeout: 5)
+            app.buttons["settings.identity.back"].tap()
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                entry.exists && abs(entry.frame.minY - top) < 2 && !last.exists
+            }, object: nil)
+            wait(for: [restored], timeout: 5)
+        }
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
+    func testSettingsAvatarDiscardSaveAndReopen() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let entry = app.buttons["settings.identity"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        entry.tap()
+        let first = app.buttons["settings.avatar.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let original = first.isSelected
+        let choice = original ? "settings.avatar.1" : "settings.avatar.0"
+        XCTAssertFalse(app.buttons["profile.localSave"].isEnabled)
+        app.buttons[choice].tap()
+        app.buttons["settings.identity.back"].tap()
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        XCTAssertEqual(first.isSelected, original)
+        app.buttons[choice].tap()
+        app.buttons["profile.localSave"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, language: "en", dark: true)
+        XCTAssertTrue(reopened.buttons["settings.identity"].waitForExistence(timeout: 30))
+        reopened.buttons["settings.identity"].tap()
+        XCTAssertTrue(reopened.buttons[choice].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons[choice].isSelected)
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     // MARK: - 启动与截图
 
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
@@ -230,7 +382,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     func test13Settings() {
         let app = launch(page: "settings", seeded: true)
-        waitFor(app, textContaining(app, "设置"), name: "13-settings", timeout: 60)
+        waitFor(app, app.buttons["settings.identity"], name: "13-settings", timeout: 60)
         capture(app, name: "13-settings")
     }
 
@@ -655,24 +807,21 @@ final class BearyScreenshotTests: XCTestCase {
         waitForHittable(app, entry, name: "editor-restored")
     }
 
-    func test61EditorSettingsSearchDarkAX3() {
+    func test61EditorSettingsDarkAX3() {
         let app = launch(page: "settings", seeded: true, language: "en", dark: true, ax3: true)
-        let search = app.textFields["Search Settings"]
-        waitFor(app, search, name: "editor-search", timeout: 60)
-        if !search.isHittable { app.swipeDown() }
-        waitForHittable(app, search, name: "editor-search")
-        search.tap()
-        search.typeText("indent")
-        let result = app.buttons["First-line indent"]
-        waitForHittable(app, result, name: "editor-result")
+        let result = app.buttons["Editor"]
+        waitFor(app, result, name: "editor-entry", timeout: 60)
+        XCTAssertFalse(app.textFields["Search Settings"].exists)
+        for _ in 0..<18 where !result.isHittable { app.swipeUp() }
+        waitForHittable(app, result, name: "editor-entry")
         result.tap()
-        let done = app.buttons["Done"]
-        waitForHittable(app, done, name: "editor-search-done")
+        let done = app.buttons["Done"].firstMatch
+        waitForHittable(app, done, name: "editor-done")
         let smart = app.switches["Smart calculations"]
-        waitFor(app, smart, name: "editor-search-calc")
+        waitFor(app, smart, name: "editor-calc")
         let scroll = app.scrollViews["settings.editor.scroll"]
         for _ in 0..<4 where !smart.isHittable { scroll.swipeUp() }
-        waitForHittable(app, smart, name: "editor-search-calc")
+        waitForHittable(app, smart, name: "editor-calc")
         XCTAssertTrue(done.isHittable)
         capture(app, name: "61-settings-editor-dark-ax3")
         done.tap()
