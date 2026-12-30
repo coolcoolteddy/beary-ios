@@ -133,6 +133,70 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(commits, 1)
     }
 
+    func testLatePhotoCropCannotReplaceAnotherRequestOrColor() {
+        typealias Cover = BearyDiaryBookStore.EditorCover
+        let first = UUID()
+        let next = UUID()
+        XCTAssertTrue(Cover.acceptsPhotoResult(first, active: first, ownerIsCurrent: true, hasPlus: true))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: first, ownerIsCurrent: false, hasPlus: true))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: first, ownerIsCurrent: true, hasPlus: false))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: next, ownerIsCurrent: true, hasPlus: true))
+        XCTAssertFalse(Cover.acceptsPhotoResult(first, active: nil, ownerIsCurrent: true, hasPlus: true))
+    }
+
+    func testPhotoCoverPreservationAndReplacement() throws {
+        typealias Cover = BearyDiaryBookStore.EditorCover
+        func save(_ book: BearyDiaryBook, _ cover: Cover, plus: Bool) throws -> BearyDiaryBook {
+            let transaction = BearyDiaryBookStore.EditorTransaction(book: book, admission: 0)
+            var state = BearyDiaryBookStore.State(books: [book])
+            var files: [String: Data] = [:]
+            return try XCTUnwrap(transaction.commit(name: "renamed", theme: book.coverTheme,
+                font: nil, cover: cover,
+                isCurrent: {
+                    guard case .image = cover else { return true }
+                    return Cover.permitsPhotoWrite(ownerIsCurrent: true, hasPlus: plus)
+                },
+                load: { state }, stage: { files[$0] = $1; return true },
+                publish: { _, proposed in state = proposed; return .confirmed },
+                readCover: { files[$0] }, didCommit: { _ in }))
+        }
+        var photo = BearyDiaryBook(id: "fixture", name: "old", coverTheme: "china", createdAt: 1)
+        photo.customCoverImageKey = "remote"
+        XCTAssertEqual(try save(photo, .preserve, plus: false).customCoverImageKey, "remote")
+        photo.customCoverImageFileName = "local.jpg"
+        let retained = try save(photo, .preserve, plus: false)
+        XCTAssertEqual(retained.customCoverImageFileName, "local.jpg")
+        XCTAssertEqual(retained.customCoverImageKey, "remote")
+        let replacement = try save(photo, .image(Data([1])), plus: true)
+        XCTAssertNotNil(replacement.customCoverImageFileName)
+        XCTAssertNotEqual(replacement.customCoverImageFileName, "local.jpg")
+        XCTAssertNil(replacement.customCoverImageKey)
+    }
+
+    func testEditorPhotoPermissionIsLiveThroughStaging() {
+        typealias Cover = BearyDiaryBookStore.EditorCover
+        let photo = Cover.image(Data([1]))
+        XCTAssertFalse(Cover.permitsPhotoWrite(ownerIsCurrent: true, hasPlus: false))
+        XCTAssertFalse(Cover.permitsPhotoWrite(ownerIsCurrent: false, hasPlus: true))
+        for revokePlus in [true, false] {
+            var plus = true
+            var owner = true
+            var staged = false
+            let transaction = BearyDiaryBookStore.EditorTransaction(book: nil, admission: 0)
+            XCTAssertNil(transaction.commit(name: "fixture", theme: "none", font: nil, cover: photo,
+                isCurrent: { Cover.permitsPhotoWrite(ownerIsCurrent: owner, hasPlus: plus) },
+                load: { BearyDiaryBookStore.State(books: []) },
+                stage: { _, _ in
+                    staged = true
+                    if revokePlus { plus = false } else { owner = false }
+                    return true
+                },
+                publish: { _, _ in XCTFail("published after revocation"); return .confirmed },
+                readCover: { _ in nil }, didCommit: { _ in XCTFail("reported success") }))
+            XCTAssertTrue(staged)
+        }
+    }
+
     func testEditorRejectsDeletedOrChangedBookBeforeStaging() {
         let original = BearyDiaryBook(id: "fixture", name: "old", coverTheme: "china", createdAt: 1)
         let transaction = BearyDiaryBookStore.EditorTransaction(book: original, admission: 0)
