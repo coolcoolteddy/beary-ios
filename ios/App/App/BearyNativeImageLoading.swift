@@ -1015,7 +1015,9 @@ final class BearyImageLoader {
               let clear = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
         let generation = self.generation(for: photo.account)
         func admit() -> Bool {
-            photo.current() && !Task.isCancelled && currentAccountId == photo.account
+            !Task.isCancelled && BearyProfilePhotoProof.admitsPDFImage(
+                account: photo.account, loaderAccount: currentAccountId, ticketCurrent: photo.current()
+            )
                 && self.generation(for: photo.account) == generation
                 && BearyLocalClearDurableState.acceptsLocalMutation(clear) && photo.current()
         }

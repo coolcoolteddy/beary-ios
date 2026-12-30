@@ -19,6 +19,16 @@ struct BearyProfilePhotoID: Hashable {
 /// primary once per module load. Count all copies before filtering, including
 /// hidden copies and rows without photos. Keep only eligible photo entries.
 struct BearyProfilePhotoProof {
+    // Only the original PDF ticket establishes a confirmed guest. A cold
+    // loader has no account until the first session-change callback.
+    static func admitsPDFImage(account: Int, loaderAccount: Int?, ticketCurrent: Bool) -> Bool {
+        guard ticketCurrent else { return false }
+        if account == BearyGuestLANIdentity.accountId {
+            return loaderAccount == nil || loaderAccount == account
+        }
+        return account > 0 && loaderAccount == account
+    }
+
     private let permitted: [String: Entry]
     // Constructed only for the annual presentation, never cached in the album.
     private(set) var annualRows: [Entry]?

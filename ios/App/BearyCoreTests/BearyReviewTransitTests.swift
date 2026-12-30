@@ -2,6 +2,21 @@ import UIKit
 import XCTest
 
 final class BearyReviewTransitTests: XCTestCase {
+    func testPDFImageRequiresOriginalTicketAndMatchingLoader() {
+        let guest = BearyGuestLANIdentity.accountId
+        let admits = BearyProfilePhotoProof.admitsPDFImage
+        for loader in [nil, Optional(guest)] {
+            XCTAssertTrue(admits(guest, loader, true))
+            XCTAssertFalse(admits(guest, loader, false)) // unconfirmed guest or retired ticket
+            XCTAssertFalse(admits(42, loader, true))
+        }
+        XCTAssertFalse(admits(guest, 42, true))
+        XCTAssertTrue(admits(42, 42, true))
+        XCTAssertFalse(admits(42, 42, false)) // same ID after session change
+        XCTAssertFalse(admits(42, 43, true))
+        XCTAssertFalse(admits(0, 0, true))
+    }
+
     func testStableRefreshRequiresCompleteOrderedEncodedCorpus() throws {
         var first = Entry()
         first.id = "synthetic-a"

@@ -25,7 +25,14 @@ class SourceContract(unittest.TestCase):
         self.assertNotIn("BearyImageURLs", engine)
         self.assertNotIn("cachedImage", engine)
         loader = read("NativeImageLoading").split("func privatePDFImage(", 1)[1].split("\n    }", 1)[0]
-        for required in ("currentAccountId == photo.account", "photo.current()", "withLocalMutation",
+        proof = read("ProfilePhotoItem").split("func admitsPDFImage(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("guard ticketCurrent else { return false }", proof)
+        self.assertIn("if account == BearyGuestLANIdentity.accountId", proof)
+        self.assertIn("return loaderAccount == nil || loaderAccount == account", proof)
+        self.assertIn("return account > 0 && loaderAccount == account", proof)
+        self.assertIn("SessionManager.shared.isConfirmedLocalGuest", read("ProfilePhotosViewControllerPermissions"))
+        for required in ("BearyProfilePhotoProof.admitsPDFImage(", "account: photo.account",
+                         "loaderAccount: currentAccountId", "ticketCurrent: photo.current()", "withLocalMutation",
                          "privateVerifiedLocalMediaData(rawHash: photo.hash", "sha256Hex(bytes) == photo.hash"):
             self.assertIn(required, loader)
         for denied in ("memoryKey", "URL(", "loadImageData", "storeMemory", "delete", "removeItem"):
