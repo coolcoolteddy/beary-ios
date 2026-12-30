@@ -501,6 +501,19 @@ final class BearyDiaryImportCoordinator: NSObject {
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
                        report.diaries, report.drafts, report.trash),
             ]
+            if report.deferredAttachmentDeletes > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.deferred_attachment_deletes", comment: ""),
+                                    report.deferredAttachmentDeletes))
+            }
+            if report.interrupted {
+                parts.append(NSLocalizedString("settings.backup.interrupted", comment: ""))
+            }
+            if report.keptCrossDay > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.cross_day", comment: ""), report.keptCrossDay))
+            }
+            if report.keptUnverified > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.unverified", comment: ""), report.keptUnverified))
+            }
             if report.diariesSkippedNewer > 0 {
                 parts.append(NSString.localizedStringWithFormat(
                     NSLocalizedString("settings.backup.skipped_newer", comment: "") as NSString,
