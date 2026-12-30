@@ -140,9 +140,11 @@ extension BearyEditProfileViewController {
         formStack.addArrangedSubview(makeFormRowWrap(nameRow))
         formStack.addArrangedSubview(nameHintWrapValue)
         formStack.addArrangedSubview(BearyDividerView.make())
-        formStack.addArrangedSubview(makeFormRowWrap(signatureRow))
-        formStack.addArrangedSubview(signatureHintWrapValue)
-        formStack.addArrangedSubview(BearyDividerView.make())
+        if !isGuestProfile {
+            formStack.addArrangedSubview(makeFormRowWrap(signatureRow))
+            formStack.addArrangedSubview(signatureHintWrapValue)
+            formStack.addArrangedSubview(BearyDividerView.make())
+        }
         // UID 挪设置页底部（2026-12-17 Li 定）：编辑资料不再显 UID 行。
         // 加入日期只读行（2026-12-14 Li 定）：表单底部，58 标签＋灰值，
         // 只到月；值未拉到前整行隐藏（stack 收起），不显占位。
@@ -171,9 +173,11 @@ extension BearyEditProfileViewController {
             savingSpinner.centerXAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -12),
         ])
         contentStack.addArrangedSubview(avatarWrap)
-        // 游客只开头像：昵称／UID／签名表单整组不出现。
-        if isGuestProfile { titleLabel.text = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "") }
-        formStack.isHidden = isGuestProfile
+        if isGuestProfile {
+            avatarCamBadge.isHidden = true
+            avatarTapButton.isHidden = true
+            titleLabel.text = NSLocalizedString("editprofile.name_label", comment: "")
+        }
         contentStack.addArrangedSubview(formStack)
         // 顶行后留 16 间距再放头像（2026-12-09 Li 定：封面带已拿掉，
         // 旧 168 间距是给 180 高封面留的半压位，不再需要）。

@@ -14,6 +14,7 @@ extension BearyEditProfileViewController {
     /// 改昵称输入：值回到上次失败记录值时复现失败提示；
     /// 不发预检请求（16 轻微11），重名由保存时服务端判定。
     @objc func nameFieldChanged() {
+        guard !isGuestProfile else { hideNameHint(); return }
         namePrecheckWorkItem?.cancel()
         namePrecheckTask?.cancel()
         let name = (nameField.text ?? "").trimmed

@@ -55,9 +55,9 @@ extension BearySettingsViewController {
             accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
             return
         }
-        let title = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
+        let title = NSLocalizedString("editprofile.name_label", comment: "")
         let content = makeRow(title: title, detailLabel: nil, iconName: "icon_user", showChevron: true)
-        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: #selector(editLocalAvatar))
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: #selector(editLocalProfile))
         button.isEnabled = SessionManager.shared.isConfirmedLocalGuest
         accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
     }

@@ -10,6 +10,24 @@ import UniformTypeIdentifiers
 // 全新安装同步初值由 BearyImportOnboarding 决定，此处只展示实际开关，
 // 不修改初始策略或用户既有设置。
 
+enum BearyLocalDisplayName {
+    private static let key = "beary.user.displayName"
+    static var value: String { UserDefaults.standard.string(forKey: key) ?? "" }
+    static var hasValue: Bool { UserDefaults.standard.object(forKey: key) != nil }
+
+    @discardableResult
+    static func save(_ name: String, ticket: BearyLocalClearDurableState.LocalMutationTicket?) -> Bool {
+        BearyLocalClearDurableState.withLocalMutation(ticket) {
+            UserDefaults.standard.set(name, forKey: key)
+            return UserDefaults.standard.string(forKey: key) == name
+        } == true
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 /// 引导草稿（杀进程恢复用）：正文与补齐项的引用，照片只存内容
 /// 哈希 key、语音只存 voiceId，字节都在各自的本地库里。
 private struct BearyPlantOnboardingDraft: Codable, Equatable {
@@ -90,6 +108,17 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private var pendingAfterRecording: (() -> Void)?
     private var restoredTextStorage = ""
 
+    static func clearLocalName() {
+        BearyLocalDisplayName.clear()
+        // Legacy onboarding drafts may duplicate the name. Preserve all unrelated fields.
+        let defaults = UserDefaults.standard
+        guard let data = defaults.data(forKey: draftKey),
+              var fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              fields.removeValue(forKey: "displayName") != nil,
+              let cleaned = try? JSONSerialization.data(withJSONObject: fields) else { return }
+        defaults.set(cleaned, forKey: draftKey)
+    }
+
     private static let draftKey = "beary.plantOnboarding.draft"
     // Snapshot runners use a unique synthetic draft namespace; never touch a
     // person's existing onboarding draft, even if a test aborts.
@@ -133,9 +162,10 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let nameField = UITextField()
     private var doneTitleLabel: UILabel?
     private var doneSummaryLabel: UILabel?
+    private let nameTicket = BearyLocalClearDurableState.captureLocalMutation()
     private var displayName: String {
-        get { UserDefaults.standard.string(forKey: "beary.user.displayName") ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: "beary.user.displayName") }
+        get { BearyLocalDisplayName.value }
+        set { BearyLocalDisplayName.save(newValue, ticket: nameTicket) }
     }
 
     // 第一页
@@ -1868,7 +1898,7 @@ extension BearyPlantOnboardingViewController {
             locationLatitude: location?.latitude, locationLongitude: location?.longitude,
             tags: tags, photoKey: photoKey, photoDims: photoDims,
             voiceId: voiceId, voiceDuration: voiceDuration, savedEntryId: savedEntryId,
-            displayName: displayName, step: page, savedUpdatedAt: savedUpdatedAt)
+            displayName: nil, step: page, savedUpdatedAt: savedUpdatedAt)
     }
 
     private func persistDraft() {
@@ -1900,7 +1930,7 @@ extension BearyPlantOnboardingViewController {
         voiceDuration = draft.voiceDuration
         savedEntryId = draft.savedEntryId
         savedUpdatedAt = draft.savedUpdatedAt
-        if let name = draft.displayName { displayName = name }
+        if !BearyLocalDisplayName.hasValue, let name = draft.displayName { displayName = name }
         if !draft.text.trimmed.isEmpty || draft.photoKey != nil || draft.voiceId != nil
             || draft.savedEntryId != nil || (draft.step ?? 0) > 0 {
             restoredStep = Stage.write.rawValue

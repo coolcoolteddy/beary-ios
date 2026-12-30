@@ -6,6 +6,61 @@ extension BearyEditProfileViewController {
 
     // MARK: - 保存（网页 edSaveAll 顺序：先 handle、后 profile）
 
+    private func saveVerifiedAvatar(_ data: Data, owner: Int) -> Bool {
+        func current() -> Bool {
+            let session = SessionManager.shared
+            let matchesOwner = isGuestProfile
+                ? (session.isConfirmedLocalGuest && owner == SessionManager.localAccountId)
+                : (session.currentUser?.id == owner && currentAccountId == owner)
+            return matchesOwner && BearyAvatarLocal.accountId == owner
+                && session.currentSessionGeneration == openingGeneration
+                && session.currentAuthEpoch == openingEpoch
+                && BearyLocalClearDurableState.acceptsLocalMutation(localProfileTicket)
+        }
+        return BearyLocalClearDurableState.withLocalMutation(localProfileTicket) {
+            guard current(), let before = BearyProfileAssetsStore.setStrict(accountId: owner),
+                  let hash = BearyProfileAssetsStore.storeAssetData(data) else { return false }
+            let stamp = Int64(Date.nowMs)
+            let device = BearyProfileAssetsStore.deviceId
+            guard stamp > before.avatar.updatedAt, current() else { return false }
+            BearyProfileAssetsStore.setAvatar(hash: hash, accountId: owner, nowMs: stamp)
+            let key = BearyProfileAssetsStore.key(accountId: owner)
+            let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+            guard current(), let saved = BearyProfileAssetsStore.setStrict(accountId: owner),
+                  saved.avatar.hash == hash, saved.avatar.updatedAt == stamp,
+                  saved.avatar.deviceId == device,
+                  BearyProfileAssetsStore.matchesCommentSave(saved,
+                      primary: UserDefaults.standard.data(forKey: key),
+                      lastGood: UserDefaults.standard.data(forKey: backup)),
+                  BearyProfileAssetsStore.assetData(forHash: hash) == data else { return false }
+            return current()
+        } == true
+    }
+
+    private func saveLocalProfile() {
+        guard nameField.markedTextRange == nil else { return }
+        let name = (nameField.text ?? "").trimmed
+        if name.utf16.count > 30 && name != initialDisplayName {
+            presentSimpleAlert(message: NSLocalizedString("editprofile.name_too_long", comment: ""))
+            return
+        }
+        let session = SessionManager.shared
+        func current() -> Bool {
+            session.isConfirmedLocalGuest && session.currentSessionGeneration == openingGeneration
+                && session.currentAuthEpoch == openingEpoch
+                && BearyLocalClearDurableState.acceptsLocalMutation(localProfileTicket)
+        }
+        guard current(), BearyLocalDisplayName.value == (initialDisplayName ?? ""),
+              !avatarChanged,
+              BearyLocalDisplayName.save(name, ticket: localProfileTicket),
+              current(), BearyLocalDisplayName.value == name else {
+            presentSimpleAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+            return
+        }
+        committedDisplayName = name
+        onSaved?()
+    }
+
     @objc func saveButtonTapped() {
         // 第八轮审计 06：压缩在途时也不接保存点按——保存快照在点按时
         // 一次性定格待存标记，压缩未完成时点保存会把新图静默丢出本次
@@ -13,16 +68,7 @@ extension BearyEditProfileViewController {
         // 这里是同一口径的兜底。
         guard !isSaving, !isCompressingImage else { return }
         if isGuestProfile {
-            guard avatarChanged else { onCancel?(); return }
-            let session = SessionManager.shared
-            guard session.isConfirmedLocalGuest, session.currentSessionGeneration == openingGeneration,
-                  let data = pendingAvatarData, let hash = BearyProfileAssetsStore.storeAssetData(data) else {
-                presentSimpleAlert(message: NSLocalizedString("editprofile.avatar_save_failed", comment: ""))
-                return
-            }
-            BearyProfileAssetsStore.setAvatar(hash: hash, accountId: SessionManager.localAccountId)
-            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
-            onSaved?()
+            saveLocalProfile()
             return
         }
         let nameValue = (nameField.text ?? "").trimmed
@@ -72,11 +118,10 @@ extension BearyEditProfileViewController {
         // 提示，不关页、不丢待存图。
         if snapshot.avatarChanged {
             guard let avatarData = snapshot.avatarData,
-                  let hash = BearyProfileAssetsStore.storeAssetData(avatarData) else {
+                  let owner = currentAccountId, saveVerifiedAvatar(avatarData, owner: owner) else {
                 presentSimpleAlert(message: NSLocalizedString("editprofile.avatar_save_failed", comment: ""))
                 return
             }
-            BearyProfileAssetsStore.setAvatar(hash: hash, accountId: BearyAvatarLocal.accountId)
             BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
         }
         savingSnapshot = snapshot

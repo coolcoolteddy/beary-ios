@@ -628,7 +628,7 @@ extension BearySettingsViewController {
         let scrollTarget: UIView?
         /// 设置同步记账键（最近改动一行按它对号；无记账的项为 nil）。
         var recentKey: String? = nil
-        enum Availability { case always, localAvatar, account, alternateIcons, appLockEnabled }
+        enum Availability { case always, localProfile, account, alternateIcons, appLockEnabled }
         var availability: Availability = .always
         var revealHelpMore: Bool = false
     }
@@ -666,7 +666,7 @@ extension BearySettingsViewController {
             .init(titleKey: "settings.devices.title", groupKey: profileGroupKey, keywordKeys: [], action: #selector(openSecuritySettingsPage), scrollTarget: nil, availability: .account),
             .init(titleKey: "settings.applock.grace_title", groupKey: profileGroupKey, keywordKeys: [], action: #selector(openSecuritySettingsPage), scrollTarget: nil, availability: .appLockEnabled),
             .init(titleKey: "settings.security.passkey_title", groupKey: profileGroupKey, keywordKeys: ["settings.security.passkey_add"], action: #selector(openSecuritySettingsPage), scrollTarget: nil, availability: .account),
-            .init(titleKey: "editprofile.change_avatar_accessibility", groupKey: profileGroupKey, keywordKeys: [], action: #selector(editLocalAvatar), scrollTarget: nil, availability: .localAvatar),
+            .init(titleKey: "editprofile.name_label", groupKey: profileGroupKey, keywordKeys: [], action: #selector(editLocalProfile), scrollTarget: nil, availability: .localProfile),
             .init(titleKey: "editprofile.title", groupKey: profileGroupKey, keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap, availability: .account),
             .init(titleKey: "settings.account.delete_account", groupKey: profileGroupKey, keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap, availability: .account),
             .init(titleKey: "feedback.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openFeedbackPage), scrollTarget: nil),
@@ -701,7 +701,7 @@ extension BearySettingsViewController {
             guard entry.action != nil || entry.scrollTarget != nil else { return false }
             switch entry.availability {
             case .always: return true
-            case .localAvatar: return SessionManager.shared.isConfirmedLocalGuest
+            case .localProfile: return SessionManager.shared.isConfirmedLocalGuest
             case .account: return SessionManager.shared.currentUser?.id != nil
             case .alternateIcons: return UIApplication.shared.supportsAlternateIcons
             case .appLockEnabled: return BearyAppLockSettings.isEnabled
