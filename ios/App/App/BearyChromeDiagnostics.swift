@@ -258,11 +258,34 @@ enum DiagFile {
         }
     }
 
-    /// 诊断页清空：同步进写入队列（先排空在途写入再删，不复活旧行）。
-    static func clear() {
-        diagQueue.sync {
+    /// FIFO with append, trim and reads. Later writes belong to the next log.
+    static func clearAsync(completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void) {
+        DiagnosticClearFIFO.enqueue(on: diagQueue, remove: {
+            try FileManager.default.removeItem(at: url)
+        }, reset: {
             writesSinceTrim = 0
-            try? FileManager.default.removeItem(at: url)
+            didExcludeFromBackup = false
+        }, completion: completion)
+    }
+}
+
+enum DiagnosticClearFIFO {
+    static func enqueue(on queue: DispatchQueue,
+                        remove: @escaping @Sendable () throws -> Void,
+                        reset: @escaping @Sendable () -> Void,
+                        completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void) {
+        queue.async {
+            let result: Result<Void, Error>
+            do {
+                try remove()
+                result = .success(())
+            } catch CocoaError.fileNoSuchFile {
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            if case .success = result { reset() }
+            DispatchQueue.main.async { completion(result) }
         }
     }
 }
