@@ -128,6 +128,7 @@ final class BearySettingsViewController: UIViewController {
     // 点按不动仍走 touchUpInside。
     let scrollView = BearyCancellableScrollView()
     let contentStack = UIStackView()
+    private let recoveryButton = UIButton(type: .system)
     let identityHeader = BearySettingsIdentityHeader()
     /// 恢复默认就地刷新原行开关（D9 增量，build 时赋值）。
     var soundToggle: UISwitch?
@@ -237,6 +238,18 @@ final class BearySettingsViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
         buildLayout()
+        recoveryButton.setTitle(NSLocalizedString("restore.pending.retry", comment: ""), for: .normal)
+        recoveryButton.titleLabel?.numberOfLines = 0
+        recoveryButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
+        recoveryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        let minimumHeight = recoveryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimumHeight.priority = .defaultHigh
+        minimumHeight.isActive = true
+        recoveryButton.addTarget(self, action: #selector(explainRecovery), for: .touchUpInside)
+        contentStack.insertArrangedSubview(recoveryButton, at: 0)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshRecovery),
+                                               name: .restoreBucketAvailable, object: nil)
+        refreshRecovery()
         loadAll()
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         auxObservation = BearySettingsAuxObservation { [weak self] in self?.auxAuthorityChanged() }
@@ -256,6 +269,7 @@ final class BearySettingsViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshRecovery()
         settingsLayoutLogged = false
         refreshAccountCard()
         refreshGeneralRowDetails()
@@ -268,6 +282,30 @@ final class BearySettingsViewController: UIViewController {
             if let detail = currentPlusDetail { fillPlusDetail(detail: detail) }
             loadPlusDetailIfStale()
         }
+    }
+
+    @objc private func refreshRecovery() {
+        recoveryButton.isHidden = !BearyPaths.restoreAdmission.needsRecovery
+    }
+
+    @objc private func explainRecovery() {
+        guard BearyPaths.restoreAdmission.needsRecovery else { refreshRecovery(); return }
+        BearyConfirmSheet.show(
+            from: self, title: NSLocalizedString("restore.pending.retry", comment: ""),
+            message: NSLocalizedString("restore.pending.help", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.retry", comment: ""), style: .default) { [weak self] in
+                    self?.recoveryButton.isEnabled = false
+                    BearyBackup.retryInterruptedRestoreFromSettings { [weak self] in
+                        self?.recoveryButton.isEnabled = true
+                        self?.refreshRecovery()
+                        if BearyPaths.restoreAdmission.needsRecovery {
+                            self?.showToast(message: NSLocalizedString("restore.pending.failed", comment: ""))
+                        }
+                    }
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ])
     }
 
     override func accessibilityPerformEscape() -> Bool {
