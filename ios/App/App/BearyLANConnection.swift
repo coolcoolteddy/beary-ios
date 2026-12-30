@@ -183,12 +183,13 @@ final class BearyLANConnection {
         }
     }
 
-    func sendMediaPart(header: BearyLANMediaPartHeader, bytes: Data, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)? = nil) {
+    @discardableResult
+    func sendMediaPart(header: BearyLANMediaPartHeader, bytes: Data, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard let headerData = try? JSONSerialization.data(withJSONObject: header.dictionary) else {
             completion?(false)
-            return
+            return false
         }
-        sendFrame(.mediaPart(header: headerData, bytes: bytes), admission: admission, completion: completion)
+        return sendFrame(.mediaPart(header: headerData, bytes: bytes), admission: admission, completion: completion)
     }
 
     /// Register before sending. The serial upload queue owns the only deadline.
@@ -198,23 +199,32 @@ final class BearyLANConnection {
         partNumber: Int,
         completion: @escaping (Result<String, APIError>) -> Void
     ) -> (() -> Void)? {
+        registerPartAttempt(uploadId: uploadId, partNumber: partNumber, completion: completion)?.discard
+    }
+
+    func registerPartAttempt(
+        uploadId: String, partNumber: Int,
+        completion: @escaping (Result<String, APIError>) -> Void
+    ) -> (discard: () -> Void, reject: () -> Void)? {
         let key = "\(uploadId):\(partNumber)"
         let token = UUID()
         lock.lock()
         defer { lock.unlock() }
         guard !closed, !failedFired, pendingPartAcks[key] == nil else { return nil }
         pendingPartAcks[key] = (token, completion)
-        return { [weak self] in
-            guard let self else { return }
+        let remove = { [weak self] () -> Bool in
+            guard let self else { return false }
             self.lock.lock()
             defer { self.lock.unlock() }
-            if self.pendingPartAcks[key]?.token == token {
-                self.pendingPartAcks[key] = nil
-            }
+            guard self.pendingPartAcks[key]?.token == token else { return false }
+            self.pendingPartAcks[key] = nil
+            return true
         }
+        return ({ _ = remove() }, { if remove() { completion(.failure(.cancelled)) } })
     }
 
-    private func sendFrame(_ frame: BearyLANFrame, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)?) {
+    @discardableResult
+    private func sendFrame(_ frame: BearyLANFrame, admission: BearyLANMessage.Submission? = nil, completion: ((Bool) -> Void)?) -> Bool {
         let data = BearyLANFrameCodec.encode(frame)
         let submit = { [self] in
             nwConnection.send(content: data, completion: .contentProcessed { [weak self] error in
@@ -225,11 +235,12 @@ final class BearyLANConnection {
             })
         }
         if let admission {
-            guard admission(submit) else { completion?(false); return }
+            guard admission(submit) else { completion?(false); return false }
         } else { submit() }
         lock.lock()
         metrics.noteBytesSent(data.count)
         lock.unlock()
+        return true
     }
 
     // MARK: Receiving

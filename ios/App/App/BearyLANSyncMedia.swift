@@ -256,12 +256,15 @@ extension BearyLANSync {
         var discard: (() -> Void)?
         transportLifetime.performIfActive {
             guard isLifecycleActive, liveConnection() === connection else { return }
-            discard = connection.registerPartAck(uploadId: header.uploadId, partNumber: header.partNumber) { outcome in
+            guard let attempt = connection.registerPartAttempt(uploadId: header.uploadId, partNumber: header.partNumber, completion: { outcome in
                 result = outcome
                 semaphore.signal()
+            }) else { return }
+            let submitted = connection.sendMediaPart(header: header, bytes: chunk, admission: submission) { sent in
+                if !sent { attempt.reject() }
             }
-            guard discard != nil else { return }
-            connection.sendMediaPart(header: header, bytes: chunk, admission: submission)
+            // A late ACK for a reused wire ID cannot turn a refused submission into success.
+            if submitted { discard = attempt.discard }
         }
         guard let discard else { return .failure(.cancelled) }
         let wait = semaphore.wait(timeout: deadline)

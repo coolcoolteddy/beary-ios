@@ -197,7 +197,7 @@ enum BearyCloudKitRecord {
     static func purgeRecordName(entryId: String) -> String { "purge-\(entryId)" }
     static func attachmentRecordName(attachmentId: String) -> String { "attach-\(attachmentId)" }
     static func templateRecordName(templateId: String) -> String { "template-\(templateId)" }
-    /// profile-assets 兼容全集（依附项暂缓期间另存独立分片）：payload 存整集
+    /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
     static let profileAssetsRecordName = "profile-assets"
 
@@ -1035,11 +1035,11 @@ enum BearyCloudKitRecord {
     /// 单独存一份供引擎判定要不要挂 asset／拉回后落哪份字节；
     /// commentHashes/commentAssets 平行列表（同序同长）载评论图字节。
     /// 编不出来时返回 nil。
-    static func record(forProfileAssets set: BearyProfileAssetsSet, name: String = profileAssetsRecordName, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+    static func record(forProfileAssets set: BearyProfileAssetsSet, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
         guard let payload = jsonString(for: set) else { return nil }
         let record = CKRecord(
             recordType: RecordType.profileAssets,
-            recordID: CKRecord.ID(recordName: name, zoneID: zoneID))
+            recordID: CKRecord.ID(recordName: profileAssetsRecordName, zoneID: zoneID))
         writeFields(["payload": payload], into: record)
         if let hash = set.avatar.hash { record["avatarHash"] = hash as CKRecordValue }
         record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue

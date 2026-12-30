@@ -1065,18 +1065,21 @@ final class BearyBookSync {
         }
     }
 
+    static func finishAssignmentPush(isCurrent: () -> Bool, persist: () -> Bool, completion: (Bool) -> Void) {
+        completion(isCurrent() && persist() && isCurrent())
+    }
+
     private func pushAssignmentList(_ entryIds: [String], owner: Owner, proof: BearyEntrySync.DiaryAdmission, index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
         guard owner.isCurrent, proof.current else { completion(false); return }
         guard index < entryIds.count else {
             queue.async { [weak self] in
-                guard let self = self else { return }
-                guard owner.isCurrent, proof.current, var state = self.loadState(accountId: accountId) else { return }
-                if pushedMaxMs > state.lastPushMs {
+                Self.finishAssignmentPush(isCurrent: { owner.isCurrent && proof.current }, persist: {
+                    guard let self, var state = self.loadState(accountId: accountId) else { return false }
+                    guard pushedMaxMs > state.lastPushMs else { return true }
                     state.lastPushMs = pushedMaxMs
-                    self.saveState(state, accountId: accountId)
-                }
+                    return self.saveState(state, accountId: accountId)
+                }, completion: completion)
             }
-            completion(true)
             return
         }
         let entryId = entryIds[index]

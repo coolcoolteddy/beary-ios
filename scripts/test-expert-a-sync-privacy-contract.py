@@ -50,10 +50,15 @@ class SharedExclusionSet(unittest.TestCase):
         self.assertIn('bytes: chunk, admission: submission', media)
         self.assertIn('sendPartSync(submission: submission', media)
 
-    def test_cloud_split_and_retry(self):
+    def test_cloud_legacy_and_retry(self):
         ck = read('BearyCloudKitSync.swift')
-        self.assertIn('let split = merged.exportPartition(proof: proof)', ck)
-        self.assertIn('profileParts = restoredMirrors["profileAssets"]', ck)
+        self.assertNotIn('profile-part-v1', ck)
+        self.assertIn('let plan = source.legacyExchange(remote: legacy, proof: proof)', ck)
+        self.assertIn('guard let merged = plan.outgoing else { return legacy }', ck)
+        self.assertIn('set.legacyExchange(remote: remote, proof: proof).outgoing == set', ck)
+        self.assertIn('recordName: profileAssetsRecordName', read('BearyCloudKitMapping.swift'))
+        self.assertIn('if !sent { attempt.reject() }', read('BearyLANSyncMedia.swift'))
+        self.assertIn('completion(isCurrent() && persist() && isCurrent())', BOOK)
         self.assertIn('withdrawnSaves.insert(id)', ck)
         self.assertIn('syncEngine.state.remove(pendingRecordZoneChanges: blocked)', ck)
         self.assertIn('!withdrawnSaves.contains(id)', ck)

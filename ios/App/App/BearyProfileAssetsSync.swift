@@ -694,20 +694,23 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
-    func exportPartition(proof: BearyEntrySync.DiaryAdmission?)
-        -> (records: [String: Self], deferred: Set<String>) {
-        var records: [String: Self] = [:]
-        if avatar != .empty { records["profile-part-v1-avatar"] = Self(avatar: avatar, comments: []) }
+    // Legacy clients replace one JSON field. An unresolved remote row cannot
+    // be omitted (destructive) or echoed (unproven), so defer that replacement.
+    func legacyExchange(remote: Self, proof: BearyEntrySync.DiaryAdmission?)
+        -> (outgoing: Self?, deferred: Set<String>) {
         var deferred = Set<String>()
-        for (owner, rows) in Dictionary(grouping: comments, by: { $0.entryId }) {
-            guard proof?.permits(.comment, owner) == true else {
-                deferred.insert(owner)
-                continue
+        func admitted(_ row: BearyCommentSyncRecord) -> Bool {
+            if proof?.permits(.comment, row.entryId) == true { return true }
+            if proof?.excluded.contains(row.entryId) != true && !Entry.sampleEntryIds.contains(row.entryId) {
+                deferred.insert(row.entryId)
             }
-            records["profile-part-v1-comments-" + BearyCrypto.sha256Hex(owner)] =
-                Self(avatar: .empty, comments: rows)
+            return false
         }
-        return (records, deferred)
+        let inbound = Self(avatar: remote.avatar, comments: remote.comments.filter(admitted))
+        let unresolvedRemote = !deferred.isEmpty
+        let local = Self(avatar: avatar, comments: comments.filter(admitted))
+        guard !unresolvedRemote, proof?.current == true else { return (nil, deferred) }
+        return (Self.merge(local: local, remote: inbound), deferred)
     }
 
     static let empty = BearyProfileAssetsSet(avatar: .empty, comments: [])

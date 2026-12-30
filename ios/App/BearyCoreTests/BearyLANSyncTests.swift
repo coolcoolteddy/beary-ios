@@ -2066,6 +2066,42 @@ final class BearyLANSyncSettingsTests: XCTestCase {
 
 /// No listener, network start, pairing or account state.
 final class BearyLANPartAckTests: XCTestCase {
+    func testRejectedMediaSubmissionSettlesOnceAndCannotCancelReplacement() throws {
+        let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        let connection = BearyLANConnection(nwConnection: socket, isServer: false)
+        var failures = 0
+        let attempt = try XCTUnwrap(connection.registerPartAttempt(uploadId: "fixture", partNumber: 1) { result in
+            guard case .failure(.cancelled) = result else { return XCTFail("unexpected ACK") }
+            failures += 1
+        })
+        let header = BearyLANMediaPartHeader(uploadId: "fixture", partNumber: 1, offset: 0, length: 1, sha256: "fixture")
+        connection.sendMediaPart(header: header, bytes: Data([1]), admission: { _ in false }) { sent in
+            XCTAssertFalse(sent)
+            attempt.reject()
+        }
+        XCTAssertEqual(failures, 1)
+        let replacement = try XCTUnwrap(connection.registerPartAttempt(uploadId: "fixture", partNumber: 1) { _ in
+            XCTFail("stale rejection")
+        })
+        attempt.reject()
+        XCTAssertNil(connection.registerPartAck(uploadId: "fixture", partNumber: 1) { _ in })
+        replacement.discard()
+        XCTAssertEqual(failures, 1)
+    }
+
+    func testAssignmentCompletionRequiresCurrentPersistedCursor() {
+        for stage in 0...3 {
+            var current = stage != 0
+            var results = [Bool]()
+            BearyBookSync.finishAssignmentPush(isCurrent: { current }, persist: {
+                XCTAssertNotEqual(stage, 0)
+                if stage == 2 { current = false }
+                return stage != 1
+            }, completion: { results.append($0) })
+            XCTAssertEqual(results, [stage == 3])
+        }
+    }
+
     func testOldTimeoutCannotRemoveRetryAndCloseSettlesOnlyLiveWaiter() throws {
         let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
         let connection = BearyLANConnection(nwConnection: socket, isServer: false)
