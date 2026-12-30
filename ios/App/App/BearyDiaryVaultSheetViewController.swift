@@ -1190,7 +1190,23 @@ enum BearyHistoricalMediaMigration {
     static func run(accountId: Int) {
         // 登录账号与游客本地桶（-1）都扫；其余负数不是真桶。
         guard accountId > 0 || accountId == BearyEntrySyncStore.localBucketAccountId else { return }
-        queue.async { sweep(accountId: accountId) }
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        let session = SessionManager.shared
+        let generation = session.currentSessionGeneration
+        let epoch = accountId > 0 ? session.currentAuthEpoch : 0
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        queue.async {
+            func authorized() -> Bool {
+                guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                      BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge else { return false }
+                return accountId < 0 || (session.currentSessionGeneration == generation &&
+                    session.isCurrentAuthSession(accountId: accountId, epoch: epoch) &&
+                    session.identityResolved && !session.authUnknown && !session.cloudSessionExpired)
+            }
+            guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge else { return }
+            sweep(accountId: accountId, ticket: ticket, authorized: authorized)
+        }
     }
 
     /// 先把旧 Caches／保全区字节校验迁入持久目录（迁好才清旧、
@@ -1226,7 +1242,8 @@ enum BearyHistoricalMediaMigration {
         return false
     }
 
-    private static func sweep(accountId: Int) {
+    private static func sweep(accountId: Int, ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                              authorized: @escaping () -> Bool) {
         lock.lock()
         guard !running else { lock.unlock(); return }
         running = true
@@ -1285,52 +1302,57 @@ enum BearyHistoricalMediaMigration {
         }
         // 用可读快照不用全量完整性口径：待同步篇使总数与标记对不上时
         // loadAllEntries 恒 nil，迁移会永远扫不到历史篇。
-        guard let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) else { return }
-        var batch: [Entry] = []
-        for entry in entries where needsMigration(entry) {
-            guard let entryId = entry.id else { continue }
-            let attemptKey = "\(accountId)|\(entryId)"
-            lock.lock()
-            let seen = attempted.contains(attemptKey)
-            if !seen { attempted.insert(attemptKey) }
-            lock.unlock()
-            if seen { continue }
-            batch.append(entry)
-            if batch.count >= maxEntriesPerRound { break }
-        }
+        guard authorized(), var source = BearyEntrySyncStore.RowSnapshot.capture(),
+              let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId),
+              source.current() else { return }
         var convertedAny = recoveredCount > 0
-        for entry in batch {
-            guard entry.id != nil else { continue }
-            var outcome: BearyDeviceOnlyConverter.Outcome?
+        var attempts = 0
+        for entry in entries where needsMigration(entry) {
+            guard attempts < maxEntriesPerRound, authorized(), source.current() else { break }
+            guard let entryId = entry.id, !entryId.isEmpty, entry.authorId == accountId,
+                  entry.isContentExposable, entry.isLocked != true else { continue }
+            let attemptKey = "\(accountId)|\(entryId)"
+            guard attempted.insert(attemptKey).inserted else { continue }
+            attempts += 1
+            var mapping: [String: String] = [:]
             let sem = DispatchSemaphore(value: 0)
             BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false) { result in
-                if case .success(let value) = result { outcome = value }
+                if case .success(let value) = result { mapping = value.replacements }
                 sem.signal()
             }
-            _ = sem.wait(timeout: .now() + 300)
-            guard let outcome, !outcome.replacements.isEmpty else { continue }
-            var converted = outcome.entry
-            converted.updatedAt = Date.nowMs
-            // 本地独有保护：转换版只在本机与 iCloud／局域网／WebDAV
-            // 路上存在，服务端还是旧 key 版——置 localOrigin 后同步
-            // 收尾不把它当已删清掉、mergeDayPage 的 LWW 不被旧版
-            // 盖回；哈希版推到对端并拉回同版时标记自动清除。
-            converted.localOrigin = true
-            var upserted = false
-            let writeSem = DispatchSemaphore(value: 0)
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                upserted = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: converted)
-                writeSem.signal()
+            // Do not inspect a late callback's result on timeout.
+            guard sem.wait(timeout: .now() + 300) == .success, !mapping.isEmpty else { continue }
+            let replacements = mapping
+            // Hash large files off the diary writer. Never publish a failed conversion.
+            guard authorized(), source.current(), Set(replacements.values).allSatisfy({ hash in
+                guard let url = BearyCloudKitSync.localMediaFileURL(forKey: hash) else { return false }
+                return BearyCloudKitSync.verifyMediaFile(at: url, expectedHash: hash)
+            }) else {
+                attempted.remove(attemptKey)
+                continue
             }
-            // runDiaryDiskWrite 代际不符时 work 不执行，带超时防扫一遍卡死。
-            _ = writeSem.wait(timeout: .now() + 60)
-            guard upserted else { continue }
+            let expected = source
+            var receipt: BearyEntrySyncStore.RowReceipt?
+            let installed = sync.runDiaryDiskWriteSync(accountId: accountId) {
+                guard authorized(), expected.current() else { return false }
+                return BearyLocalClearDurableState.withLocalMutation(ticket) {
+                    receipt = BearyEntrySyncStore.commitHistoricalMedia(
+                        accountId: accountId, original: entry, replacements: replacements,
+                        source: expected, authorized: authorized)
+                    return receipt != nil
+                } ?? false
+            }
+            guard installed, let receipt else {
+                attempted.remove(attemptKey)
+                continue
+            }
+            // Advance only through our own verified publication, never a concurrent writer.
+            source = .init(publication: receipt.publication, trash: expected.trash, tombstones: expected.tombstones)
             convertedAny = true
-            // 止血：不删服务端副本（outcome.keysToDelete 不再使用）。
-            // 转换只落本地，服务端旧副本留作兜底——见本枚举头注释。
         }
         if convertedAny {
             DispatchQueue.main.async {
+                guard authorized() else { return }
                 BearyEntrySync.shared.kickForCurrentUser()
             }
         }
