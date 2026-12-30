@@ -44,7 +44,7 @@ struct BearyDiaryAttachment: Codable, Equatable {
 /// existing original clear ticket; this type never captures one or publishes
 /// anything. Large reads/copies happen in private temporary storage.
 final class BearyEditorPreparedFile {
-    enum Stamp: Equatable {
+    enum Stamp: Equatable, Codable {
         case absent
         case present(device: UInt64, inode: UInt64, mode: UInt16, bytes: Int64,
                      modifiedSeconds: Int, modifiedNanoseconds: Int,
@@ -85,8 +85,14 @@ final class BearyEditorPreparedFile {
         self.temporaryStamp = temporaryStamp
     }
 
+    // A failed rollback can leave the only previous bytes in the swap slot.
+    private var keepRecoveryFile = false
+
     deinit {
-        if let temporary { try? FileManager.default.removeItem(at: temporary) }
+        if !keepRecoveryFile, let temporary,
+           case let .present(d,i,_,_,_,_,_,_)? = Self.stamp(temporary),
+           case let .present(dd,ii,_,_,_,_,_,_)? = temporaryStamp,
+           d == dd && i == ii { _ = Darwin.unlink(temporary.path) }
     }
 
     static func hashFile(_ url: URL, isCurrent: () -> Bool, output: FileHandle? = nil) -> String? {
@@ -106,6 +112,8 @@ final class BearyEditorPreparedFile {
     }
 
     static func prepare(source: URL, target: URL, allowReplacement: Bool,
+                        stageBesideTarget: Bool = false, forceSwap: Bool = false,
+                        beforeSync: (FileHandle) throws -> Void = { _ in },
                         isCurrent: () -> Bool) -> BearyEditorPreparedFile? {
         guard isCurrent(), let sourceStamp = stamp(source),
               case .present(_, _, let mode, let bytes, _, _, _, _) = sourceStamp,
@@ -113,9 +121,12 @@ final class BearyEditorPreparedFile {
               let targetStamp = stamp(target) else { return nil }
         if case .present(_, _, let mode, _, _, _, _, _) = targetStamp,
            mode & UInt16(S_IFMT) != UInt16(S_IFREG) { return nil }
-        let temporary = BearyPaths.temporary.appendingPathComponent("beary-editor-" + UUID().uuidString)
-        guard FileManager.default.createFile(atPath: temporary.path, contents: nil),
-              let output = try? FileHandle(forWritingTo: temporary) else {
+        let temporary = stageBesideTarget
+            ? target.deletingLastPathComponent().appendingPathComponent(".restore-" + UUID().uuidString)
+            : BearyPaths.temporary.appendingPathComponent("beary-editor-" + UUID().uuidString)
+        guard stamp(temporary) == .absent,
+              FileManager.default.createFile(atPath: temporary.path, contents: nil) else { return nil }
+        guard let output = try? FileHandle(forWritingTo: temporary) else {
             try? FileManager.default.removeItem(at: temporary)
             return nil
         }
@@ -125,11 +136,18 @@ final class BearyEditorPreparedFile {
             if !retained { try? FileManager.default.removeItem(at: temporary) }
         }
         guard let hash = hashFile(source, isCurrent: isCurrent, output: output) else { return nil }
-        do { try output.close() } catch { return nil }
+        do {
+            if stageBesideTarget {
+                try beforeSync(output)
+                try output.synchronize()
+            }
+            try output.close()
+        } catch { return nil }
         guard stamp(source) == sourceStamp, let temporaryStamp = stamp(temporary),
-              temporaryStamp != .absent, hashFile(temporary, isCurrent: isCurrent) == hash,
+              case .present(_, _, _, let copied, _, _, _, _) = temporaryStamp,
+              copied == bytes, hashFile(temporary, isCurrent: isCurrent) == hash,
               stamp(temporary) == temporaryStamp else { return nil }
-        if source == target || (targetStamp != .absent && hashFile(target, isCurrent: isCurrent) == hash) {
+        if source == target || (!forceSwap && targetStamp != .absent && hashFile(target, isCurrent: isCurrent) == hash) {
             guard isCurrent(), stamp(target) == targetStamp else { return nil }
             return BearyEditorPreparedFile(source: source, sourceStamp: sourceStamp, target: target,
                 targetStamp: targetStamp, hash: hash, bytes: bytes, temporary: nil, temporaryStamp: nil)
@@ -144,6 +162,92 @@ final class BearyEditorPreparedFile {
     func isUnchanged() -> Bool {
         Self.stamp(source) == sourceStamp && Self.stamp(target) == targetStamp
             && temporary.map { Self.stamp($0) == temporaryStamp } != false
+    }
+
+    // Permit system aliases above the application container, never links inside it.
+    static func safeRestorePath(_ url: URL) -> Bool {
+        guard url.isFileURL, !url.path.contains("\0"),
+              !url.pathComponents.contains(".."), !url.pathComponents.contains(".") else { return false }
+        var cursor = url
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
+        while cursor.path != "/" {
+            if cursor.lastPathComponent == (home as NSString).lastPathComponent,
+               cursor.resolvingSymlinksInPath().path == home { return true }
+            guard stamp(cursor) != nil else { return false }
+            cursor.deleteLastPathComponent()
+        }
+        return false
+    }
+
+    static func prepareRestore(source: URL, target: URL, forceSwap: Bool = false,
+                               beforeSync: (FileHandle) throws -> Void = { _ in },
+                               isCurrent: () -> Bool) -> BearyEditorPreparedFile? {
+        guard isCurrent(), source != target, safeRestorePath(source), safeRestorePath(target),
+              let before = stamp(target) else { return nil }
+        do { try FileManager.ensureDirectory(at: target.deletingLastPathComponent()) }
+        catch { return nil }
+        guard safeRestorePath(target), stamp(target) == before,
+              let plan = prepare(source: source, target: target, allowReplacement: true,
+                                 stageBesideTarget: true, forceSwap: forceSwap, beforeSync: beforeSync, isCurrent: isCurrent),
+              plan.targetStamp == before, plan.bytes > 0 else { return nil }
+        return plan
+    }
+
+    private var installedPair: (Stamp, Stamp)?
+
+    func installRestore(isCurrent: () -> Bool) -> Bool {
+        guard Self.safeRestorePath(source), Self.safeRestorePath(target),
+              installedPair == nil, isCurrent(), isUnchanged() else { return false }
+        guard let temporary else { return true }
+        let replacing = targetStamp != .absent
+        if replacing {
+            guard renamex_np(temporary.path, target.path, UInt32(RENAME_SWAP)) == 0 else { return false }
+            keepRecoveryFile = true
+        } else {
+            guard Darwin.link(temporary.path, target.path) == 0 else { return false }
+            keepRecoveryFile = true
+        }
+        func sameFile(_ current: Stamp?, _ expected: Stamp?) -> Bool {
+            guard case let .present(d, i, m, b, s, n, _, _)? = current,
+                  case let .present(dd, ii, mm, bb, ss, nn, _, _)? = expected else { return false }
+            return d == dd && i == ii && m == mm && b == bb && s == ss && n == nn
+        }
+        guard let installed = Self.stamp(target), let slot = Self.stamp(temporary),
+              sameFile(installed, temporaryStamp),
+              sameFile(slot, replacing ? targetStamp : temporaryStamp) else { return false }
+        installedPair = (installed, slot)
+        return true
+    }
+
+    var restoreIntact: Bool {
+        guard let temporary else { return isUnchanged() }
+        guard let pair = installedPair else { return false }
+        return Self.stamp(target) == pair.0 && Self.stamp(temporary) == pair.1
+    }
+
+    // The original mutation claim drains before local clear. Only undo our
+    // exact installed inode pair. Retain the old slot on ambiguous failure.
+    @discardableResult
+    func finishRestore(commit: Bool) -> Bool {
+        guard let temporary, installedPair != nil else { return !keepRecoveryFile }
+        guard Self.safeRestorePath(target), restoreIntact else { return false }
+        if !commit {
+            if targetStamp == .absent {
+                guard Darwin.unlink(target.path) == 0 else { return false }
+            } else {
+                guard renamex_np(temporary.path, target.path, UInt32(RENAME_SWAP)) == 0 else { return false }
+            }
+        }
+        if commit && targetStamp != .absent {
+            guard Darwin.unlink(temporary.path) == 0 else { return false }
+        }
+        installedPair = nil
+        keepRecoveryFile = false
+        return true
+    }
+
+    func installIndexedRestore(meta: URL, prior: Stamp, isCurrent: () -> Bool) -> Bool {
+        installRestore { isCurrent() && Self.stamp(meta) == prior }
     }
 
     /// Strict final install: no hash, copy, or network under the clear claim.
@@ -214,7 +318,7 @@ enum BearyDiaryAttachmentStore {
     /// 草稿附件目录（单桶恒本地桶；nil 账号同归本地桶，不再恒失败）。
     static func draftDirectory(forAccount accountId: Int?, createDirectory: Bool = true) -> URL? {
         _ = accountId
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         let dir = base.appendingPathComponent("\(draftDirectoryName)_-1", isDirectory: true)
         if createDirectory, !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.ensureDirectory(at: dir)
@@ -225,7 +329,7 @@ enum BearyDiaryAttachmentStore {
     /// 日记附件根目录（单桶恒本地桶；nil 账号同归本地桶）。
     static func entryRootDirectory(forAccount accountId: Int?, createDirectory: Bool = true) -> URL? {
         _ = accountId
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         let dir = base.appendingPathComponent("\(entryDirectoryName)_-1", isDirectory: true)
         if createDirectory, !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.ensureDirectory(at: dir)
@@ -381,11 +485,16 @@ enum BearyDiaryAttachmentStore {
     /// 不外发（同日记腿 shouldPushEntry 口径）；暗格/上锁篇
     /// 随篇照常同步。字节在位判定走媒体缓存（内容寻址）。
     private static func localOverflowRecords(
-        accountId: Int?, excludedEntryIds: Set<String>)
-        -> [BearyAttachmentSyncRecord] {
-        guard let accountId,
-              let entries = BearyEntrySyncStore.loadReadableEntries(
-                accountId: accountId) else { return [] }
+        accountId: Int?, excludedEntryIds: Set<String>, strict: Bool)
+        -> [BearyAttachmentSyncRecord]? {
+        let entries: [Entry]
+        if strict {
+            guard let accountId, let owners = BearyEntrySyncStore.strictSyncOwners(accountId: accountId)
+            else { return nil }
+            entries = owners
+        } else {
+            entries = accountId.flatMap { BearyEntrySyncStore.loadReadableEntries(accountId: $0) } ?? []
+        }
         var records: [BearyAttachmentSyncRecord] = []
         for entry in entries {
             guard let entryId = entry.id, !entryId.isEmpty,
@@ -558,12 +667,15 @@ enum BearyDiaryAttachmentStore {
         } catch { return nil }
     }
 
-    /// 读某篇日记的附件列。无目录回空；meta 在却解不出时先
-    /// 隔离原 meta、再用 last-good 自愈；双坏（meta 与
-    /// last-good 都解不出）或 meta 缺失但目录里有文件时，
-    /// 按目录现存文件重建 meta——只重建记录、绝不删字节，
-    /// 原始显示名已随 meta 丢失，重建项以磁盘名作显示名。
+    // Fallback rows are for display only. A read must never turn recovery
+    // evidence into an authoritative primary for a later sync.
     static func entryAttachments(entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
+        BearyPaths.restoreAdmission.withAttachmentRead { _ in
+            readAndRepairAttachments(entryId: entryId, accountId: accountId)
+        } ?? []
+    }
+
+    private static func readAndRepairAttachments(entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId),
               let url = entryMetaURL(entryId: entryId, accountId: accountId) else { return [] }
         if FileManager.default.fileExists(atPath: url.path) {
@@ -577,32 +689,15 @@ enum BearyDiaryAttachmentStore {
                BearyStoreSchema.isNewerThanSupported(data) {
                 return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
             }
-            BearyAuxStoreGuard.quarantineFile(at: url)
-            if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
-                decodeMetaItems($0, beside: nil) != nil
-            }), let data = try? Data(contentsOf: url),
-               let healed = decodeMetaItems(data, beside: url) {
-                return healed
-            }
-            return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
+            if BearyAuxStoreGuard.quarantineFile(at: url) { bumpSyncCacheGeneration() }
         }
-        // meta 缺失但目录里有附件文件（崩溃在搬文件与写 meta
-        // 之间、或 meta 被外部删掉）：同样按现存文件重建，
-        // 不让字节成无主文件；目录不存在/无文件才是真空。
-        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
-        if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
-            decodeMetaItems($0, beside: nil) != nil
-        }), let data = try? Data(contentsOf: url),
-           let healed = decodeMetaItems(data, beside: url) {
-            return healed
-        }
+        let backup = BearyAuxStoreGuard.lastGoodURL(for: url)
+        if let data = try? Data(contentsOf: backup),
+           let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+                BearyDiaryAttachment.self, from: data, decoder: JSONDecoder()) { return rows }
         return rebuildMetaFromDirectory(dir: dir, entryId: entryId, accountId: accountId)
     }
 
-    /// 按目录现存文件重建附件列并写回 meta（+last-good）：
-    /// 只认白名单磁盘名（UUID+允许扩展名），隔离文件与
-    /// last-good 不算附件；按修改时间、再按名排序保持稳定。
-    /// 重建只写 meta，不删任何文件字节。
     private static func rebuildMetaFromDirectory(dir: URL, entryId: String, accountId: Int?) -> [BearyDiaryAttachment] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
         var rebuilt: [(item: BearyDiaryAttachment, modified: Date)] = []
@@ -624,11 +719,109 @@ enum BearyDiaryAttachmentStore {
             if $0.modified != $1.modified { return $0.modified < $1.modified }
             return $0.item.storedName < $1.item.storedName
         }
-        let items = rebuilt.map { $0.item }
-        if !items.isEmpty {
-            writeMeta(items, entryId: entryId, accountId: accountId)
+        return rebuilt.map { $0.item }
+    }
+
+    // Read only the primary index. The normal display reader may rebuild
+    // metadata from orphan bytes, which cannot prove restore ownership.
+    static func withRestoreLocks(_ work: () -> Bool) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        tombstoneLock.lock()
+        defer { tombstoneLock.unlock() }
+        return work()
+    }
+
+    // Caller holds both locks until the primary writer finishes.
+    static func collectRestoreAttachment(_ plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)],
+                                  entryId: String, accountId: Int, isCurrent: () -> Bool,
+                                  journal: BearyRestoreJournal) -> Bool {
+        guard isCurrent(), !plans.isEmpty,
+              let dir = entryDirectory(entryId: entryId, accountId: accountId),
+              let meta = entryMetaURL(entryId: entryId, accountId: accountId),
+              BearyEditorPreparedFile.safeRestorePath(meta),
+              let prior = BearyEditorPreparedFile.stamp(meta),
+              BearyStoreSchema.mayWrite(to: meta) else { return false }
+        var rows: [BearyDiaryAttachment] = []
+        if prior == .absent {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+                  !names.contains(where: { isAllowedStoredName($0, in: dir) }),
+                  BearyEditorPreparedFile.stamp(BearyAuxStoreGuard.lastGoodURL(for: meta)) == .absent
+            else { return false }
+        } else {
+            guard let data = try? Data(contentsOf: meta),
+                  let decoded = BearyStoreSchema.decodeArrayForCompleteExport(
+                    BearyDiaryAttachment.self, from: data, decoder: JSONDecoder()) else { return false }
+            rows = decoded
         }
-        return items
+        guard Set(rows.map(\.id)).count == rows.count,
+              Set(rows.map { $0.storedName.lowercased() }).count == rows.count,
+              rows.allSatisfy({ isValidSyncId($0.id) && isAllowedStoredName($0.storedName, in: dir) }) else { return false }
+        guard let deleted = completeExportTombstonesLocked() else { return false }
+        for (incoming, file) in plans {
+            guard isValidSyncId(incoming.id),
+                  !deleted.contains(where: {
+                      $0.attachmentId == incoming.id && $0.updatedAt >= (incoming.updatedAt ?? 0)
+                  }),
+                  entryFileURL(for: incoming, entryId: entryId, accountId: accountId) == file.target,
+                  incoming.contentHash == nil || incoming.contentHash == file.hash,
+                  let size = Int(exactly: file.bytes),
+                  !rows.contains(where: { $0.storedName.lowercased() == incoming.storedName.lowercased()
+                      && $0.id != incoming.id }) else { return false }
+            var item = incoming
+            item.size = size
+            item.contentHash = file.hash
+            if let index = rows.firstIndex(where: { $0.id == item.id }) {
+                guard rows[index].storedName.lowercased() == item.storedName.lowercased()
+                        || file.targetStamp == .absent || file.temporary == nil,
+                      (rows[index].updatedAt ?? 0) <= (item.updatedAt ?? 0) else { return false }
+                rows[index] = item
+            } else {
+                guard file.targetStamp == .absent || file.temporary == nil else { return false }
+                rows.append(item)
+            }
+        }
+        guard let data = BearyStoreSchema.encodeArray(rows, encoder: JSONEncoder()),
+              decodeMetaItems(data, beside: nil) == rows else { return false }
+        let input = dir.appendingPathComponent(".restore-index-" + UUID().uuidString)
+        journal.retainInput(input)
+        do { try data.writeAtomically(to: input) } catch { return false }
+        guard let index = BearyEditorPreparedFile.prepareRestore(source: input, target: meta, forceSwap: true, isCurrent: isCurrent),
+              index.targetStamp == prior else { return false }
+        guard let proof = restoreDeletionProofLocked() else { return false }
+        journal.deletionProof = proof
+        for (_, file) in plans { journal.indexChecks[file.target] = (meta, prior) }
+        journal.media.append(contentsOf: plans.map { $0.1 })
+        journal.media.append(index)
+        return true
+    }
+
+    static func restoreAttachment(_ plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)],
+                                  entryId: String, accountId: Int, isCurrent: () -> Bool,
+                                  journal: BearyRestoreJournal, commit: () -> Bool) -> Bool {
+        withRestoreLocks {
+            guard collectRestoreAttachment(plans, entryId: entryId, accountId: accountId,
+                                           isCurrent: isCurrent, journal: journal) else { return false }
+            var done = false
+            defer { journal.finish(done) }
+            if journal.kind == .retry {
+                guard let index = journal.media.popLast(), journal.begin(index, current: isCurrent),
+                      index.installRestore(isCurrent: isCurrent), index.restoreIntact,
+                      commit(), index.finishRestore(commit: true) else { return false }
+            } else if !commit() { return false }
+            done = true
+            refreshRestoreIndexes(journal)
+            return true
+        }
+    }
+
+    static func refreshRestoreIndexes(_ journal: BearyRestoreJournal) {
+        for plan in journal.media where plan.target.lastPathComponent == "meta.json" {
+            if let data = try? Data(contentsOf: plan.target), BearyCrypto.sha256Hex(data) == plan.hash {
+                BearyAuxStoreGuard.saveLastGood(data, for: plan.target)
+            }
+        }
+        bumpSyncCacheGeneration()
     }
 
     /// 写 meta.json（原子写）＋同数据 last-good；回读校验
@@ -1284,27 +1477,24 @@ enum BearyDiaryAttachmentStore {
     private static let tombstoneKey = "beary.attachment.tombstones.-1"
     private static let tombstoneLock = NSLock()
 
-    /// 同步集缓存（第 2 组增量化）：syncRecords 枚举全部篇目录逐篇
-    /// 读 meta，LAN 逐份拉取时每份全扫近似平方。meta/墓碑任一写
-    /// 入推进代次使缓存失效；60 秒 TTL 兜底外部改动。排除集不同
-    /// 不共用。只缓存记录集，字节在位判定仍逐次 stat。
+    // A generation invalidates an in-flight receipt. It never certifies
+    // cached rows: each new inventory must observe the primary itself.
     private static let syncCacheLock = NSLock()
     private static var syncCacheGeneration = 0
-    private static var syncCache: (accountId: Int?, excluded: Set<String>,
-                                   generation: Int, revision: Int, at: Date,
-                                   records: [BearyAttachmentSyncRecord])?
 
     private static func bumpSyncCacheGeneration() {
-        syncCacheLock.lock()
-        syncCacheGeneration += 1
-        syncCache = nil
-        syncCacheLock.unlock()
+        syncCacheLock.withLock { syncCacheGeneration += 1 }
     }
 
     static func completeExportTombstones() -> [BearyAttachmentSyncRecord]? {
         tombstoneLock.lock()
         defer { tombstoneLock.unlock() }
         return completeExportTombstonesLocked()
+    }
+
+    static func restoreDeletionProofLocked() -> String? {
+        guard completeExportTombstonesLocked() != nil else { return nil }
+        return BearyCrypto.sha256Hex(UserDefaults.standard.data(forKey: tombstoneKey) ?? Data())
     }
 
     private static func completeExportTombstonesLocked() -> [BearyAttachmentSyncRecord]? {
@@ -1327,6 +1517,7 @@ enum BearyDiaryAttachmentStore {
     /// 全程持锁靠这组 Locked 助手避免重入死锁）。
     private static func attachmentTombstonesLocked()
         -> [BearyAttachmentSyncRecord] {
+        guard !BearyPaths.restoreAdmission.blocked else { return [] }
         // 损坏守卫（专家审计 20 主要9）：键在却整份解不出与真没有
         // 严格区分——此前回空后下一次记墓碑整表覆盖，已删附件
         // 墓碑全丢、远端活项复活。整份损坏先隔离、last-good 自愈；
@@ -1375,6 +1566,7 @@ enum BearyDiaryAttachmentStore {
     @discardableResult
     private static func saveAttachmentTombstonesLocked(
         _ records: [BearyAttachmentSyncRecord]) -> Bool {
+        guard !BearyPaths.restoreAdmission.blocked else { return false }
         // D23：高版本墓碑表只读不写（含清空删除）。
         guard BearyStoreSchema.mayWrite(
             defaultsData: UserDefaults.standard.data(forKey: tombstoneKey)) else { return false }
@@ -1436,67 +1628,186 @@ enum BearyDiaryAttachmentStore {
     /// 本机同步全集：各篇 meta 活项（播种哈希/时间并写回）
     /// ＋墓碑。excludedEntryIds 为只留本机/已
     /// purge 篇，其附件与墓碑都不外发。
-    static func syncRecords(accountId: Int?,
-                            excludedEntryIds: Set<String>)
-        -> [BearyAttachmentSyncRecord] {
-        // 溢出记录由篇的图片清单现算：篇编辑推进归档修订号，
-        // 缓存键带上修订号，改图后不拿旧溢出集外发。
-        let revision = accountId.map {
-            BearyEntrySyncStore.archiveRevision(accountId: $0)
-        } ?? 0
-        syncCacheLock.lock()
-        let cacheGeneration = syncCacheGeneration
-        if let cache = syncCache, cache.accountId == accountId,
-           cache.excluded == excludedEntryIds,
-           cache.generation == cacheGeneration,
-           cache.revision == revision,
-           Date().timeIntervalSince(cache.at) < 60 {
-            let cached = cache.records
-            syncCacheLock.unlock()
-            return cached
+    struct TransportInventory {
+        let account: Int
+        let records: [BearyAttachmentSyncRecord]
+        let proof: BearyEntrySync.DiaryAdmission
+        let revision: UUID
+        let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        let generation: Int
+
+        var current: Bool {
+            BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && BearyPaths.restoreAdmission.withAttachmentRead(matching: revision) { _ in
+                    proof.current && syncCacheLock.withLock { syncCacheGeneration == generation }
+                } == true
         }
-        syncCacheLock.unlock()
-        metaLock.lock()
-        defer { metaLock.unlock() }
-        var records: [BearyAttachmentSyncRecord] = []
-        if let root = entryRootDirectory(forAccount: accountId),
-           let entryIds = try? FileManager.default
-            .contentsOfDirectory(atPath: root.path) {
-            for entryId in entryIds where isValidSyncId(entryId) && !excludedEntryIds.contains(entryId) {
-                let items = entryAttachments(
-                    entryId: entryId, accountId: accountId)
-                guard !items.isEmpty else { continue }
-                let seeded = items.map {
-                    seededItem($0, entryId: entryId, accountId: accountId)
-                }
-                if seeded != items {
-                    saveEntryAttachments(
-                        seeded, entryId: entryId, accountId: accountId)
-                }
-                for item in seeded {
-                    guard let hash = item.contentHash, !hash.isEmpty else {
-                        continue
-                    }
-                    records.append(BearyAttachmentSyncRecord(
-                        attachmentId: item.id, entryId: entryId,
-                        contentHash: hash, fileName: item.fileName,
-                        storedName: item.storedName,
-                        size: Int64(item.size), mimeType: item.mimeType,
-                        updatedAt: item.updatedAt ?? 0, deleted: 0))
+
+        func stage(_ record: BearyAttachmentSyncRecord,
+                   authorized: () -> Bool) -> BearyEditorPreparedFile? {
+            guard current, record.deleted == 0, proof.permits(.attachment, record.entryId),
+                  records.contains(record), authorized() else { return nil }
+            let gate = BearyPaths.restoreAdmission
+            guard gate.beginAttachmentRead(matching: revision) != nil else { return nil }
+            defer { gate.endAttachmentRead() }
+            var receipt: (URL, BearyEditorPreparedFile.Stamp)?
+            if !isOverflowRecord(record) {
+                guard let dir = entryDirectory(entryId: record.entryId, accountId: account, createRootDirectory: false)
+                else { return nil }
+                let meta = dir.appendingPathComponent("meta.json")
+                guard let before = BearyEditorPreparedFile.stamp(meta), before != .absent,
+                      let rows = primaryTransportRows(directory: dir, entryId: record.entryId,
+                          current: { current && authorized() }),
+                      rows.contains(record), BearyEditorPreparedFile.stamp(meta) == before else { return nil }
+                receipt = (meta, before)
+            }
+            return stageTransportFile(admission: gate, revision: revision,
+                hash: record.contentHash, size: record.size,
+                resolve: { presentByteURL(record, accountId: account) },
+                current: {
+                    current && authorized() &&
+                        receipt.map { BearyEditorPreparedFile.stamp($0.0) == $0.1 } != false
+                })
+        }
+    }
+
+    // The resolver runs only under the original inventory revision. CK and
+    // LAN retain the same verified private copy, never the live pathname.
+    static func stageTransportFile(admission: BearyRestoreAdmission, revision: UUID,
+                                   hash: String, size: Int64, resolve: () -> URL?,
+                                   current: () -> Bool) -> BearyEditorPreparedFile? {
+        guard BearyCloudKitSync.isContentHash(hash), size >= 0,
+              admission.beginAttachmentRead(matching: revision) != nil else { return nil }
+        defer { admission.endAttachmentRead() }
+        guard current(), let source = resolve(), BearyEditorPreparedFile.safeRestorePath(source),
+              let file = BearyEditorPreparedFile.prepare(source: source,
+                  target: BearyPaths.temporary.appendingPathComponent(UUID().uuidString),
+                  allowReplacement: false, isCurrent: current),
+              file.bytes == size, file.hash == hash, file.temporary != nil,
+              file.isUnchanged(), current() else { return nil }
+        return file
+    }
+
+    // Read the primary before resolving any payload. Never seed the store,
+    // quarantine, restore last-good, or use a display/cache result here.
+    static func primaryTransportRows(directory: URL, entryId: String,
+                                     incoming: [BearyAttachmentSyncRecord] = [],
+                                     current: () -> Bool) -> [BearyAttachmentSyncRecord]? {
+        typealias File = BearyEditorPreparedFile
+        let meta = directory.appendingPathComponent("meta.json")
+        guard current(), isValidSyncId(entryId), File.safeRestorePath(directory),
+              let folder = File.stamp(directory), let primary = File.stamp(meta) else { return nil }
+        func valid() -> Bool {
+            current() && File.stamp(directory) == folder && File.stamp(meta) == primary
+        }
+        if primary == .absent {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+                  valid() else { return nil }
+            // Only apply may already have installed the first incoming bytes.
+            // They are not local rows. Never infer an ID from a file name.
+            for name in names {
+                guard isAllowedStoredName(name, in: directory),
+                      let row = incoming.first(where: {
+                          $0.entryId == entryId && $0.deleted == 0 && $0.storedName == name
+                              && isValidSyncRecord($0) && !isOverflowRecord($0)
+                      }) else { return nil }
+                let url = directory.appendingPathComponent(name)
+                guard let before = File.stamp(url),
+                      case .present(_, _, let mode, _, _, _, _, _) = before,
+                      mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+                      File.hashFile(url, isCurrent: valid) == row.contentHash,
+                      File.stamp(url) == before, valid() else { return nil }
+            }
+            return []
+        }
+        guard case .present(_, _, let mode, _, _, _, _, _) = primary,
+              mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+              let raw = try? Data(contentsOf: meta),
+              let items = BearyStoreSchema.decodeArrayForCompleteExport(
+                BearyDiaryAttachment.self, from: raw, decoder: JSONDecoder()), valid(),
+              Set(items.map { $0.id }).count == items.count,
+              Set(items.map { $0.storedName.lowercased() }).count == items.count else { return nil }
+        var result: [BearyAttachmentSyncRecord] = []
+        for item in items {
+            guard valid(), isValidSyncId(item.id), item.size >= 0,
+                  isAllowedStoredName(item.storedName, in: directory) else { return nil }
+            var digest = item.contentHash
+            var version = item.updatedAt
+            if digest == nil || version == nil {
+                let file = directory.appendingPathComponent(item.storedName)
+                guard File.safeRestorePath(file), let stamp = File.stamp(file),
+                      case .present(_, _, let mode, let size, let seconds, let nanos, _, _) = stamp,
+                      mode & UInt16(S_IFMT) == UInt16(S_IFREG), size == Int64(item.size),
+                      let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                      (attrs[.referenceCount] as? NSNumber)?.intValue == 1,
+                      let hash = File.hashFile(file, isCurrent: valid),
+                      digest == nil || digest == hash, File.stamp(file) == stamp, valid() else { return nil }
+                digest = hash
+                if version == nil {
+                    guard seconds > 0, seconds < Int.max / 1000 else { return nil }
+                    version = Int64(seconds * 1000 + nanos / 1_000_000)
                 }
             }
+            guard let digest, let version, version >= 0 else { return nil }
+            let row = BearyAttachmentSyncRecord(attachmentId: item.id, entryId: entryId,
+                contentHash: digest, fileName: item.fileName, storedName: item.storedName,
+                size: Int64(item.size), mimeType: item.mimeType, updatedAt: version, deleted: 0)
+            guard isValidSyncRecord(row), !isOverflowRecord(row) else { return nil }
+            result.append(row)
         }
-        records += attachmentTombstones()
-            .filter { isValidSyncRecord($0) && !excludedEntryIds.contains($0.entryId) }
-        // 超 12 图溢出活记录并入同一附件集（iCloud/LAN 同腿）。
-        records += localOverflowRecords(
-            accountId: accountId, excludedEntryIds: excludedEntryIds)
-        let merged = BearyAttachmentSyncRecord.merge(local: records, remote: [])
-        syncCacheLock.lock()
-        syncCache = (accountId, excludedEntryIds, cacheGeneration,
-                     revision, Date(), merged)
-        syncCacheLock.unlock()
-        return merged
+        guard valid(), (try? Data(contentsOf: meta)) == raw, valid() else { return nil }
+        return result
+    }
+
+    static func transportInventory(accountId: Int, proof: BearyEntrySync.DiaryAdmission) -> TransportInventory? {
+        let admission = BearyPaths.restoreAdmission
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              let revision = admission.beginAttachmentRead() else { return nil }
+        defer { admission.endAttachmentRead() }
+        let generation = syncCacheLock.withLock { syncCacheGeneration }
+        func current() -> Bool {
+            proof.current && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && syncCacheLock.withLock { generation == syncCacheGeneration }
+        }
+        guard current(), let records = primaryRecords(accountId: accountId, excluded: proof.excluded, strict: true,
+            includes: { proof.permits(.attachment, $0) }, current: current), current() else { return nil }
+        let result = TransportInventory(account: accountId, records: records, proof: proof,
+            revision: revision, ticket: ticket, generation: generation)
+        return result.current ? result : nil
+    }
+
+    private static func primaryRecords(accountId: Int?, excluded: Set<String>, strict: Bool = false,
+                                       incoming: [String: [BearyAttachmentSyncRecord]] = [:],
+                                       includes: (String) -> Bool, current: () -> Bool)
+        -> [BearyAttachmentSyncRecord]? {
+        typealias File = BearyEditorPreparedFile
+        guard current(), let root = entryRootDirectory(forAccount: accountId, createDirectory: false),
+              File.safeRestorePath(root), let stamp = File.stamp(root),
+              let deleted = completeExportTombstones() else { return nil }
+        var records: [BearyAttachmentSyncRecord] = []
+        if stamp != .absent {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return nil }
+            for id in names where isValidSyncId(id) && !excluded.contains(id) && includes(id) {
+                guard current(), let rows = primaryTransportRows(
+                    directory: root.appendingPathComponent(id, isDirectory: true),
+                    entryId: id, incoming: incoming[id] ?? [], current: current) else { return nil }
+                records += rows
+            }
+        }
+        guard Set(records.map { $0.attachmentId }).count == records.count,
+              current(), let overflow = localOverflowRecords(accountId: accountId, excludedEntryIds: excluded, strict: strict),
+              File.stamp(root) == stamp, current() else { return nil }
+        records += deleted.filter { isValidSyncRecord($0) && !excluded.contains($0.entryId) && includes($0.entryId) }
+        records += overflow.filter { includes($0.entryId) }
+        return BearyAttachmentSyncRecord.merge(local: records, remote: [])
+    }
+
+    // Compatibility for local callers only. No outbound path accepts this fallback.
+    static func syncRecords(accountId: Int?, excludedEntryIds: Set<String>) -> [BearyAttachmentSyncRecord] {
+        BearyPaths.restoreAdmission.withAttachmentRead { _ in
+            primaryRecords(accountId: accountId, excluded: excludedEntryIds,
+                           includes: { _ in true }, current: { true }) ?? []
+        } ?? []
     }
 
     /// 合并远端全集落本机：活项写 meta（字节由 transport
@@ -1507,15 +1818,32 @@ enum BearyDiaryAttachmentStore {
     @discardableResult
     static func applyRemoteAttachments(
         _ remote: [BearyAttachmentSyncRecord], accountId: Int?,
-        excludedEntryIds: Set<String>) -> [BearyAttachmentSyncRecord]? {
+        excludedEntryIds: Set<String>, inventory: TransportInventory? = nil) -> [BearyAttachmentSyncRecord]? {
         let interval = BearyPerf.begin(BearyPerf.Name.syncAttachmentApply)
         defer { BearyPerf.end(interval) }
+        let admission = BearyPaths.restoreAdmission
+        guard admission.beginAttachmentRead() != nil else { return nil }
+        defer { admission.endAttachmentRead() }
+        if let inventory {
+            guard inventory.account == accountId, inventory.current,
+                  inventory.proof.excluded == excludedEntryIds else { return nil }
+        }
+        func admitted(_ id: String) -> Bool {
+            inventory?.proof.permits(.attachment, id) ?? true
+        }
+        let remote = remote.filter { admitted($0.entryId) }.map { BearyClockClamp.attachment($0) }
+        let generation = syncCacheLock.withLock { syncCacheGeneration }
+        func currentGeneration() -> Bool {
+            inventory?.current != false && syncCacheLock.withLock { generation == syncCacheGeneration }
+        }
+        // Verify the original primary and any first-install files before
+        // taking the writer lock. A conflicting writer invalidates the scan.
+        guard let local = primaryRecords(accountId: accountId, excluded: excludedEntryIds,
+            strict: inventory != nil, incoming: Dictionary(grouping: remote, by: { $0.entryId }),
+            includes: admitted, current: currentGeneration) else { return nil }
         metaLock.lock()
         defer { metaLock.unlock() }
-        // D24：入库前钳未来时间戳（合并算法不动）。
-        let remote = remote.map { BearyClockClamp.attachment($0) }
-        let local = syncRecords(
-            accountId: accountId, excludedEntryIds: excludedEntryIds)
+        guard currentGeneration() else { return nil }
         var merged = BearyAttachmentSyncRecord.merge(
             local: local, remote: remote.filter {
                 isValidSyncRecord($0)
@@ -1575,9 +1903,15 @@ enum BearyDiaryAttachmentStore {
         // 外发但永不清理，删了取消排除后远端附件会复活。
         // 读保留集＋合并＋写回同一把锁，与并发记墓碑不
         // 互相覆盖（同 recordAttachmentTombstone 口径）。
+        let mergedOwners = Set(merged.map { $0.entryId })
         tombstoneLock.lock()
-        let keptExcluded = attachmentTombstonesLocked().filter {
-            excludedEntryIds.contains($0.entryId)
+        guard syncCacheLock.withLock({ syncCacheGeneration == generation }),
+              let existing = completeExportTombstonesLocked() else {
+            tombstoneLock.unlock()
+            return nil
+        }
+        let keptExcluded = existing.filter {
+            excludedEntryIds.contains($0.entryId) || !mergedOwners.contains($0.entryId)
         }
         var ok = saveAttachmentTombstonesLocked(
             BearyAttachmentSyncRecord.merge(
@@ -1590,8 +1924,17 @@ enum BearyDiaryAttachmentStore {
         let byEntry = Dictionary(grouping: metaMerged, by: { $0.entryId })
         for (entryId, entryRecords) in byEntry {
             let live = entryRecords.filter { $0.deleted == 0 }
-            let current = entryAttachments(
-                entryId: entryId, accountId: accountId)
+            guard let dir = entryDirectory(entryId: entryId, accountId: accountId, createRootDirectory: false),
+                  let stamp = BearyEditorPreparedFile.stamp(dir.appendingPathComponent("meta.json"))
+            else { return nil }
+            let current: [BearyDiaryAttachment]
+            if stamp == .absent {
+                current = []
+            } else {
+                guard let original = completeExportAttachments(entryId: entryId, accountId: accountId)
+                else { return nil }
+                current = original
+            }
             for record in entryRecords where record.deleted != 0 {
                 if let item = current.first(where: { $0.id == record.attachmentId }),
                    let url = entryFileURL(
@@ -1843,7 +2186,7 @@ enum BearyDiaryAttachmentStore {
                                   phase: BearyLegacyMediaProof.Phase = .publish) -> Bool {
         let targetId = BearyEntrySyncStore.localBucketAccountId
         if sourceAccountId == targetId { return true }
-        guard let base = BearyPaths.appSupport else { return false }
+        guard let base = BearyPaths.restoredStoreRoot else { return false }
         return BearyLegacyMediaProof.transferChildren(
             from: base.appendingPathComponent("\(entryDirectoryName)_\(sourceAccountId)", isDirectory: true),
             to: base.appendingPathComponent("\(entryDirectoryName)_\(targetId)", isDirectory: true),
@@ -1906,5 +2249,210 @@ enum BearyDiaryAttachmentStore {
     /// （草稿附件目录不在此列，见上）。
     static func clearLocalBucketSource() {
         // 单桶后 -1 即活桶，清源等于删活数据；保留空实现防旧调用误删。
+    }
+}
+
+// A restore has one publication point. Earlier swaps keep both inodes until
+// the final primary is visible. Replay never installs a primary or creates data.
+final class BearyRestoreJournal {
+    typealias File = BearyEditorPreparedFile
+    enum Kind: String, Codable { case day, trash, draft, retry }
+    struct Pair: Codable {
+        let path: String
+        let slot: String?
+        let old: File.Stamp
+        let next: File.Stamp?
+        let previousHash: String?
+        let hash: String
+    }
+    struct Intent: Codable {
+        let owner: Int
+        let epoch: Int
+        let kind: Kind
+        let ids: [String]
+        let pairs: [Pair]
+        let deletionProof: String?
+        let retryTrash: String?
+    }
+    let url: URL
+    let owner: Int
+    let epoch: Int
+    let kind: Kind
+    let ids: [String]
+    var media: [File] = []
+    var deletionProof: String?
+    var retryTrash: String?
+    var indexChecks: [URL: (URL, File.Stamp)] = [:]
+    let admission: BearyRestoreAdmission
+    private let token = UUID()
+    private(set) var publicationToken: UUID?
+    private var evidence: Data?
+    private var terminal: File?
+    private var inputs: [URL] = []
+    func retainInput(_ input: URL) { inputs.append(input) }
+    deinit {
+        if publicationToken != nil { admission.leave(token) }
+        for input in inputs { try? FileManager.default.removeItem(at: input) }
+    }
+
+    static func retireAfterClear(_ url: URL, prior: File.Stamp, failures: Int,
+                                 remove: () -> Bool) -> Bool {
+        guard failures == 0, File.stamp(url) == prior else { return false }
+        if prior == .absent { return true }
+        guard case let .present(_, _, mode, _, _, _, _, _) = prior,
+              mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+              File.safeRestorePath(url), remove() else { return false }
+        return File.stamp(url) == .absent
+    }
+
+    init(url: URL, owner: Int, epoch: Int, kind: Kind, ids: [String]) {
+        admission = url == BearyPaths.restoreIntent ? BearyPaths.restoreAdmission : BearyRestoreAdmission(url: url)
+        self.url = url
+        self.owner = owner
+        self.epoch = epoch
+        self.kind = kind
+        self.ids = ids
+    }
+
+    func begin(_ primary: File, current: () -> Bool,
+               beforeIntentSync: () throws -> Void = {},
+               checkpoint: (Int) -> Bool = { _ in true }) -> Bool {
+        if kind == .retry && !indexChecks.isEmpty {
+            guard let trash = BearyTrashSyncStore.fileURL(accountId: owner),
+                  let digest = File.hashFile(trash, isCurrent: current) else { return false }
+            retryTrash = digest
+        }
+        guard current(), primary.temporary != nil, File.safeRestorePath(url), File.stamp(url) == .absent else { return false }
+        var pairs: [Pair] = []
+        let home = NSHomeDirectory() + "/"
+        for file in media + [primary] {
+            guard file.isUnchanged(), file.target.path.hasPrefix(home) else { return false }
+            let old = file.targetStamp == .absent ? nil : File.hashFile(file.target, isCurrent: current)
+            guard old != nil || file.targetStamp == .absent else { return false }
+            pairs.append(Pair(path: String(file.target.path.dropFirst(home.count)),
+                              slot: file.temporary?.lastPathComponent, old: file.targetStamp,
+                              next: file.temporaryStamp, previousHash: old, hash: file.hash))
+        }
+        guard Set(pairs.map { $0.path.lowercased() }).count == pairs.count,
+              let data = try? JSONEncoder().encode(Intent(owner: owner, epoch: epoch, kind: kind,
+                                                         ids: ids, pairs: pairs, deletionProof: deletionProof,
+                                                         retryTrash: retryTrash)), current() else { return false }
+        guard admission.enter(token) else { return false }
+        publicationToken = token
+        // A failure before the intent link owns no installed files. Allow
+        // an immediate retry even when the caller retains this same plan.
+        defer {
+            if evidence == nil {
+                publicationToken = nil
+                admission.leave(token)
+            }
+        }
+        let tmp = url.appendingPathExtension(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        do {
+            try data.write(to: tmp, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            let handle = try FileHandle(forWritingTo: tmp)
+            defer { try? handle.close() }
+            try beforeIntentSync()
+            try handle.synchronize()
+            guard (try Data(contentsOf: tmp)) == data, current(),
+                  Darwin.link(tmp.path, url.path) == 0 else { return false }
+        } catch { return false }
+        terminal = primary
+        evidence = data
+        guard checkpoint(0) else { return false }
+        for (i, file) in media.enumerated() {
+            if let (meta, prior) = indexChecks[file.target] {
+                guard file.installIndexedRestore(meta: meta, prior: prior, isCurrent: current) else { return false }
+            } else if !file.installRestore(isCurrent: current) { return false }
+            guard checkpoint(i + 1) else { return false }
+        }
+        return media.allSatisfy { $0.restoreIntact } && primary.isUnchanged() && current()
+    }
+
+    // Called under the same writer locks. If the primary could not be
+    // reversed, leave the pairs in place for exact replay.
+    func finish(_ committed: Bool) {
+        guard publicationToken != nil else { return }
+        defer {
+            publicationToken = nil
+            admission.leave(token)
+        }
+        guard let evidence, let terminal else { return }
+        if !terminal.finishRestore(commit: committed) { return }
+        for file in media.reversed() where !file.finishRestore(commit: committed) { return }
+        if (try? Data(contentsOf: url)) == evidence { _ = Darwin.unlink(url.path) }
+    }
+
+    static func replay(url: URL, owner: Int, epoch: Int, current: () -> Bool,
+                       authorize: (Intent) -> Bool) -> Bool {
+        guard current(), File.safeRestorePath(url) else { return false }
+        if File.stamp(url) == .absent { return true }
+        guard let data = try? Data(contentsOf: url),
+              let log = try? JSONDecoder().decode(Intent.self, from: data),
+              log.owner == owner, log.epoch == epoch, !log.ids.isEmpty,
+              let last = log.pairs.last, authorize(log) else { return false }
+        func matches(_ file: URL, _ stamp: File.Stamp?, _ hash: String?) -> Bool {
+            guard current(), File.safeRestorePath(file), let actual = File.stamp(file) else { return false }
+            if stamp == .absent { return actual == .absent }
+            guard case let .present(d,i,m,b,s,n,_,_) = actual,
+                  case let .present(dd,ii,mm,bb,ss,nn,_,_)? = stamp,
+                  m & UInt16(S_IFMT) == UInt16(S_IFREG),
+                  d == dd, i == ii, m == mm, b == bb, s == ss, n == nn,
+                  let hash, File.hashFile(file, isCurrent: current) == hash else { return false }
+            return File.stamp(file) == actual
+        }
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        func target(_ p: Pair) -> URL { home.appendingPathComponent(p.path) }
+        let primary = target(last)
+        let published = last.next != nil && matches(primary, last.next, last.hash)
+        func valid() -> Bool {
+            current() && authorize(log) && (try? Data(contentsOf: url)) == data &&
+                matches(primary, published ? last.next : last.old, published ? last.hash : last.previousHash)
+        }
+        // Reject a changed sibling before touching even an unrelated pair.
+        // A prior replay may already have removed its own slot.
+        guard valid(), Set(log.pairs.map { $0.path.lowercased() }).count == log.pairs.count else { return false }
+        for p in log.pairs {
+            let dst = target(p)
+            guard let name = p.slot else {
+                guard p.next == nil, matches(dst, p.old, p.previousHash) else { return false }
+                continue
+            }
+            guard name.hasPrefix(".restore-"), UUID(uuidString: String(name.dropFirst(9))) != nil else { return false }
+            let tmp = dst.deletingLastPathComponent().appendingPathComponent(name)
+            guard File.safeRestorePath(tmp), p.next != nil else { return false }
+            let moved = matches(dst, p.next, p.hash)
+            guard moved || (!published && matches(dst, p.old, p.previousHash)) else { return false }
+            if File.stamp(tmp) == .absent {
+                guard published || !moved else { return false }
+            } else {
+                let previous = moved && p.old != .absent
+                guard matches(tmp, previous ? p.old : p.next, previous ? p.previousHash : p.hash) else { return false }
+            }
+        }
+        for p in log.pairs.reversed() {
+            guard let name = p.slot else { continue }
+            guard name.hasPrefix(".restore-"), UUID(uuidString: String(name.dropFirst(9))) != nil else { return false }
+            let dst = target(p)
+            let tmp = dst.deletingLastPathComponent().appendingPathComponent(name)
+            guard File.safeRestorePath(tmp), File.safeRestorePath(dst) else { return false }
+            if !published && matches(dst, p.next, p.hash) {
+                guard dst != primary, valid() else { return false }
+                if p.old == .absent {
+                    guard matches(tmp, p.next, p.hash), current(), Darwin.unlink(dst.path) == 0 else { return false }
+                } else {
+                    guard matches(tmp, p.old, p.previousHash), current(),
+                          renamex_np(tmp.path, dst.path, UInt32(RENAME_SWAP)) == 0 else { return false }
+                }
+            }
+            guard matches(dst, published ? p.next : p.old, published ? p.hash : p.previousHash) else { return false }
+            if File.stamp(tmp) != .absent {
+                let previous = published && p.old != .absent
+                guard matches(tmp, previous ? p.old : p.next, previous ? p.previousHash : p.hash),
+                      valid(), Darwin.unlink(tmp.path) == 0 else { return false }
+            }
+        }
+        return valid() && Darwin.unlink(url.path) == 0
     }
 }

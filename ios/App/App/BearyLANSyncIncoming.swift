@@ -520,11 +520,18 @@ extension BearyLANSync {
                 guard let self else { return }
                 switch result {
                 case .success(let outcome):
-                    guard let dicts = BearyLANJSON.array(from: outcome.merged) else {
+                    guard let ticket = message.submission,
+                          let proof = BearyEntrySync.diaryAdmission(accountId: self.accountId),
+                          let receipt = BearyDiaryAttachmentStore.transportInventory(accountId: self.accountId, proof: proof),
+                          receipt.records.sorted(by: { $0.attachmentId < $1.attachmentId }) ==
+                            outcome.merged.sorted(by: { $0.attachmentId < $1.attachmentId }),
+                          let dicts = BearyLANJSON.array(from: outcome.merged) else {
                         self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
                         return
                     }
-                    self.reply(to: message, payload: [
+                    var request = message
+                    request.submission = ticket.binding(receipt)
+                    self.reply(to: request, payload: [
                         "attachments": dicts,
                         "wantHashes": outcome.wantHashes,
                         "offerHashes": outcome.offerHashes,
@@ -550,41 +557,54 @@ extension BearyLANSync {
                       errorCode: "failed", on: connection)
                 return
             }
-            let record = BearyPerf.measure(BearyPerf.Name.syncLanFetchAttachmentLookup) {
-                BearyDiaryAttachmentStore.syncRecords(
-                    accountId: accountId, excludedEntryIds: proof.excluded)
-                    .first { proof.permits(.attachment, $0.entryId) && $0.deleted == 0 && $0.contentHash == hash }
+            guard let inventory = BearyDiaryAttachmentStore.transportInventory(accountId: accountId, proof: proof) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
             }
-            guard let record,
-                  let fileURL = BearyDiaryAttachmentStore
-                    .attachmentFileURL(record, accountId: accountId),
-                  let handle = try? FileHandle(forReadingFrom: fileURL)
-            else {
+            let record = BearyPerf.measure(BearyPerf.Name.syncLanFetchAttachmentLookup) {
+                inventory.records.first { $0.deleted == 0 && $0.contentHash == hash }
+            }
+            guard let record else {
                 reply(to: message, payload: nil, errorCode: "not-found", on: connection)
                 return
             }
-            runMediaSession(submission: message.submission,
+            guard let stage = inventory.stage(record, authorized: { peer.isCurrentLANPeer() }),
+                  let url = stage.temporary, let handle = try? FileHandle(forReadingFrom: url),
+                  stage.isUnchanged(), inventory.current, peer.isCurrentLANPeer() else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            guard let requestTicket = message.submission else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            var boundRequest = message
+            boundRequest.submission = requestTicket.binding(inventory, file: stage)
+            let stagedRequest = boundRequest
+            runMediaSession(submission: stagedRequest.submission,
                 totalSize: Int(record.size),
                 mimeType: record.mimeType ?? "application/octet-stream",
                 width: 0, height: 0,
                 fingerprint: hash, previewData: nil,
                 readChunk: { offset, length in
                     do {
-                        guard peer.isCurrentLANPeer(), proof.current else { return nil }
+                        guard peer.isCurrentLANPeer(), proof.current, inventory.current, stage.isUnchanged() else { return nil }
                         try handle.seek(toOffset: UInt64(offset))
-                        return try handle.read(upToCount: length)
+                        let bytes = try handle.read(upToCount: length)
+                        guard inventory.current, peer.isCurrentLANPeer(), proof.current, stage.isUnchanged() else { return nil }
+                        return bytes
                     } catch {
                         return nil
                     }
                 },
                 resume: BearyMediaResumeState(), progress: nil,
-                onResumeState: nil, isCancelled: { false }
+                onResumeState: nil, isCancelled: { !inventory.current || !peer.isCurrentLANPeer() }
             ) { [weak self] result in
                 try? handle.close()
                 guard let self else { return }
                 switch result {
-                case .success(let uploaded) where uploaded.key == hash:
-                    self.reply(to: message, payload: ["hash": hash],
+                case .success(let uploaded) where uploaded.key == hash && inventory.current && peer.isCurrentLANPeer() && stage.isUnchanged():
+                    self.reply(to: stagedRequest, payload: ["hash": hash],
                                errorCode: nil, on: connection)
                 default:
                     self.reply(to: message, payload: nil,

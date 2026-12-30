@@ -208,6 +208,7 @@ final class SessionManager {
     private var meFlights = BearyMeFlightRegistry<MeWaiter>()
     private var meCredentialObservation = BearyMeCredentialObservation(token: nil)
     private var confirmedMeCredential: BearyMeConfirmedCredential? {
+        didSet { BearyPaths.requestRestoreRetry() }
         willSet {
             // Retire the old /me proof before changing it, even when the
             // visible profile does not change. The original ACK cannot
@@ -219,7 +220,9 @@ final class SessionManager {
     }
     // Historical vault data may restore a local profile but is not a
     // current-process cloud credential proof.
-    private var restoredLocalProfileBinding: (accountId: Int, token: String)?
+    private var restoredLocalProfileBinding: (accountId: Int, token: String)? {
+        didSet { BearyPaths.requestRestoreRetry() }
+    }
 
     /// 账号隔离改造：会话状态写回统一到主线程。本类所有公开入口
     /// （refreshMe/signOutLocally）只在主
@@ -279,6 +282,7 @@ final class SessionManager {
     }
 
     private func notifyUserChanged(_ user: MeUser?) {
+        BearyPaths.requestRestoreRetry()
         DispatchQueue.main.async { [weak self] in self?.onUserChanged?(user) }
     }
 

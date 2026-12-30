@@ -311,7 +311,7 @@ extension BearyDraftStore {
                                                _ body: (Set<String>) -> Void) {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard let base = BearyPaths.appSupport,
+        guard let base = BearyPaths.restoredStoreRoot,
               let drafts = completeExportDrafts(forAccount: SessionManager.localAccountId),
               let referenced = strictPhysicalReferences(in: base, drafts: drafts, forLogicalAccountId: accountId) else { return }
         body(referenced)
