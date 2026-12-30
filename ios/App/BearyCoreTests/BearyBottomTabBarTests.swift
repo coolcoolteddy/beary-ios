@@ -58,6 +58,42 @@ final class BearyBottomTabBarTests: XCTestCase {
         XCTAssertTrue(tabBar.selectedItem === tabBar.items?.first)
     }
 
+    func testThreeTabCanvasAndTouchTargetsAt252x80() {
+        let names = ["today-name", "timeline-name", "review-name"]
+        let icon = dummyIcon()
+        let bar = BearyBottomTabBar.make(items: names.map {
+            BearyBottomTabBar.ItemSpec(outline: icon.withRenderingMode(.alwaysOriginal), filled: icon, name: $0)
+        })
+        let recorder = DelegateRecorder()
+        bar.delegate = recorder
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        bar.frame = CGRect(x: 70, y: 700, width: 252, height: 80)
+        window.addSubview(bar)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        bar.layoutIfNeeded()
+        let frames = uniqueItemFrames(in: bar)
+        XCTAssertEqual(frames.count, 3)
+        guard frames.count == 3, let items = bar.items, items.count == 3 else { return }
+        let rtl = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        for (index, item) in items.enumerated() {
+            XCTAssertEqual(item.tag, index)
+            XCTAssertEqual(item.accessibilityLabel, names[index])
+            XCTAssertEqual(item.image?.size, CGSize(width: 52, height: 24))
+            XCTAssertEqual(item.selectedImage?.size, CGSize(width: 52, height: 24))
+            XCTAssertEqual(item.selectedImage?.renderingMode, .alwaysTemplate)
+            let frame = frames[rtl ? 2 - index : index]
+            let target = frame.intersection(bar.bounds)
+            XCTAssertGreaterThanOrEqual(target.width, 44)
+            XCTAssertGreaterThanOrEqual(target.height, 44)
+            let before = recorder.selectedTags.count
+            tapControls(at: frame, in: bar)
+            XCTAssertGreaterThan(recorder.selectedTags.count, before)
+            XCTAssertEqual(recorder.selectedTags.last, index)
+        }
+        XCTAssertEqual(frames[1].midX, bar.bounds.midX, accuracy: 2)
+    }
+
     /// selectedItem=nil（对应旧 noSegment）可置空、可恢复选中。
     func testSelectedItemNilAndRestore() {
         let tabBar = makeTabBar()

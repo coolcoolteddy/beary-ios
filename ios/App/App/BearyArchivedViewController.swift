@@ -475,7 +475,8 @@ final class BearyArchivedViewController: UIViewController {
     private func makeRowView(entry: Entry) -> UIView? {
         guard let entryId = entry.id, !entryId.isEmpty else { return nil }
         let rowView = BearyArchivedRowView()
-        rowView.backgroundColor = BearyColors.surface1
+        rowView.backgroundColor = .clear
+        BearyPaperFace.install(in: rowView, id: entryId)
         rowView.layer.borderWidth = 0
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
