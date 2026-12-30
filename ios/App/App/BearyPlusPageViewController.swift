@@ -51,7 +51,7 @@ final class BearyPlusPageViewController: UIViewController {
     /// 首期优惠资格（StoreKit isEligibleForIntroOffer 异步查回后填）：
     /// 未查到／不合资格都不显首期价、只显常规价，防不合资格的人
     /// 看到首期价下单才发现按常规价扣（2026-12-19 专家待定第 4 条）。
-    private var introEligibleByPlan: [BearyPlusProduct: Bool] = [:]
+    private lazy var introEligibleByPlan = BearyIntroEligibility<BearyPlusProduct>(owner: pageOwner)
     private var paymentPending = false
     private var isPurchasing = false
     private var isRestoring = false
@@ -209,8 +209,8 @@ final class BearyPlusPageViewController: UIViewController {
     private func preloadProducts() {
         reloadProducts { [weak self] in
             self?.loadingProducts = false
-            self?.applyMainButtonState()
             self?.refreshIntroEligibility()
+            self?.applyMainButtonState()
         }
     }
 
@@ -337,6 +337,7 @@ final class BearyPlusPageViewController: UIViewController {
         let current = BearyRevenueOwner.current
         guard current != pageOwner else { return }
         pageOwner = current
+        refreshIntroEligibility()
         paymentPending = false
         supplementalGrant = false
         isPurchasing = false
@@ -387,7 +388,7 @@ final class BearyPlusPageViewController: UIViewController {
         guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
         // 免费试用不是 ¥0 售价：主价／CTA／日均走试用文案（见
         // freeTrialOffer），这里回常规价，免得任何一处漏出 ¥0/年。
-        if introEligibleByPlan[plan] == true,
+        if pageOwner == .current, introEligibleByPlan[plan] == true,
            let intro = product.subscription?.introductoryOffer,
            intro.paymentMode != .freeTrial {
             return (intro.displayPrice, intro.price)
@@ -396,7 +397,9 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func freeTrialOffer(for plan: BearyPlusProduct) -> Product.SubscriptionOffer? {
-        guard !isPlusValue, !isLifetimeValue, introEligibleByPlan[plan] == true,
+        if pageOwner != .current { return nil }
+        guard membershipState == .none || membershipState == .serverGrant,
+              plan != .lifetime, introEligibleByPlan[plan] == true,
               let intro = BearyRevenueCat.shared.product(for: plan)?.subscription?.introductoryOffer,
               intro.paymentMode == .freeTrial, intro.price == 0,
               regularPrice(for: plan) != nil else { return nil }
@@ -632,6 +635,7 @@ final class BearyPlusPageViewController: UIViewController {
                 guard let self = self else { return }
                 self.reconcileOwner()
                 guard self.pageOwner == origin.owner, origin.owner == .current else { return }
+                self.refreshIntroEligibility()
                 self.isPurchasing = false
                 self.applyMainButtonState()
                 guard self.canDispatch else { return }
@@ -768,14 +772,22 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func refreshIntroEligibility() {
+        let batch = BearyIntroEligibility<BearyPlusProduct>(owner: pageOwner)
+        introEligibleByPlan = batch
+        guard pageOwner == .current else { return }
         for plan in BearyPlusProduct.allCases {
-            guard let subscription = BearyRevenueCat.shared.product(for: plan)?.subscription,
+            guard let product = BearyRevenueCat.shared.product(for: plan),
+                  product.id == plan.productID, let subscription = product.subscription,
                   subscription.introductoryOffer != nil else { continue }
-            Task { [weak self] in
+            Task { [weak self, productID = product.id] in
                 let eligible = await subscription.isEligibleForIntroOffer
                 await MainActor.run {
-                    guard let self, self.introEligibleByPlan[plan] != eligible else { return }
-                    self.introEligibleByPlan[plan] = eligible
+                    guard let self else { return }
+                    self.reconcileOwner()
+                    guard self.introEligibleByPlan.record(
+                        eligible, for: plan, from: batch, pageOwner: self.pageOwner, current: .current,
+                        productID: productID, currentProductID: BearyRevenueCat.shared.product(for: plan)?.id
+                    ) else { return }
                     self.applyMainButtonState()
                 }
             }
