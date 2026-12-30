@@ -564,9 +564,9 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
         let fullyOK = result.unrecoverableDayCount == 0 && !result.archiveIncomplete && indexRebuilt && cacheCleared
         stateView.configure(
             kind: .empty,
-            title: NSLocalizedString("settings.repair.done.title", comment: ""),
+            title: fullyOK ? NSLocalizedString("settings.repair.done.title", comment: "") : NSLocalizedString("settings.repair.done.incomplete_title", comment: ""),
             subtitle: lines.joined(separator: "\n"),
-            iconName: fullyOK ? "icon_check" : "icon_file_check",
+            iconName: fullyOK ? "icon_check" : "icon_alert_circle",
             actionTitle: NSLocalizedString("common.done", comment: ""),
             onAction: { [weak self] in
                 self?.dismiss(animated: BearyMotion.animated(true), completion: nil)

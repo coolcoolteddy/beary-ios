@@ -344,7 +344,7 @@ extension BearySettingsViewController {
         importExportDetailLabel.textColor = BearyColors.gray
         importExportDetailLabel.numberOfLines = 0
         importExportDetailLabel.textAlignment = .right
-        let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), detailLabel: importExportDetailLabel, iconName: "icon_exchange", showChevron: true)
+        let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), detailLabel: importExportDetailLabel, iconName: "icon_import_export", showChevron: true)
         let importExportButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.import_export.title", comment: ""), target: self, action: #selector(openImportExportPage))
         importExportRowButton = importExportButton
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.data_sync_group", comment: ""), rows: [
