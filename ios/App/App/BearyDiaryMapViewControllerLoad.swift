@@ -77,9 +77,16 @@ extension BearyDiaryMapViewController {
         applyDevForcedMap()
     }
 
+    private func resetMapIllustration() {
+        guard mapLoadCompleteForIllustration else { return }
+        mapLoadCompleteForIllustration = false
+        if groups.isEmpty, mapEmptyStateView != nil { configureMapEmptyContent() }
+    }
+
     /// 开发者模式地图强制态（仅内存）：error 亮失败页、empty 走空回包路、
     /// loading 只显“加载中…”；不发请求。
     func applyDevForcedMap() {
+        resetMapIllustration()
         switch BearyDevPreviewState.forcedMap {
         case .none:
             fetchAllEntries()
@@ -120,6 +127,7 @@ extension BearyDiaryMapViewController {
         if !didInitialGeocode {
             regionBeforeFirstGeocode = mapView.region
         }
+        resetMapIllustration()
         beginLoadingIfEmpty()
         fetchCapped = false
         isLoadingMore = false
@@ -242,6 +250,7 @@ extension BearyDiaryMapViewController {
         fetchInterrupted = false
         fetchFailedWithData = false
         fetchCapped = load.isCapped
+        mapLoadCompleteForIllustration = !load.isCapped
         // 触顶时不留行旁入口（审计新一轮 03 的入口已由脚部取代）：有续拉游标
         // 时滑到底自动续拉，无游标（末页满页却无 createdAt/id）则到头。
         allEntries = load.isCapped ? fetchCollected : mapSource.project(load.entries, includeMissingLocal: true)

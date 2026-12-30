@@ -70,18 +70,18 @@ enum BearyConfirmSheet {
     /// 从 presenter 弹出确认底 sheet（presenter 即原 alert 的 present 方）。
     /// - Parameter onDismissWithoutAction: 未点任何按钮就关闭（遮罩/下滑，无 ×）
     ///   时调一次；点过按钮后关闭不调；不传则关闭时什么都不做。
-    static func show(from presenter: UIViewController, title: String, message: String?, actions: [Action], toggle: Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
+    static func show(from presenter: UIViewController, title: String, message: String?, actions: [Action], toggle: Toggle? = nil, illustration: BearyIllustration? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
         // 有在途弹窗时不叠弹：presenter 已 present 另一弹窗时再 present 会被
         // 系统静默丢弃、点按无反应（草稿箱 exitWithUndoGuard 同款口径）；
         // 先到的弹窗为准，只跳过本次弹出，不动已有弹窗的关闭行为。
         let presenter = BearyPlusGate.topPresenter(from: presenter)
         guard presenter.presentedViewController == nil else {
             presenter.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
-                show(from: presenter, title: title, message: message, actions: actions, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
+                show(from: presenter, title: title, message: message, actions: actions, toggle: toggle, illustration: illustration, onDismissWithoutAction: onDismissWithoutAction)
             }
             return
         }
-        let sheet = BearyConfirmSheetViewController(title: title, message: message, actions: actions, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
+        let sheet = BearyConfirmSheetViewController(title: title, message: message, actions: actions, toggle: toggle, illustration: illustration, onDismissWithoutAction: onDismissWithoutAction)
         BearySystemSheet.present(sheet, from: presenter)
     }
 
@@ -117,6 +117,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     /// 防 onDismissWithoutAction 与按钮回调双跑。
     private var resolved = false
 
+    private var illustration: BearyIllustration?
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let heightCache = BearySystemSheet.HeightCache()
@@ -137,10 +138,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     }
 
     /// 旧入口：非取消一组、取消单独一组垫底（确认弹窗两卡口径）。
-    convenience init(title: String, message: String?, actions: [BearyConfirmSheet.Action], toggle: BearyConfirmSheet.Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
+    convenience init(title: String, message: String?, actions: [BearyConfirmSheet.Action], toggle: BearyConfirmSheet.Toggle? = nil, illustration: BearyIllustration? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
         let nonCancel = actions.filter { $0.style != .cancel }
         let cancel = actions.filter { $0.style == .cancel }
         self.init(title: title, message: message, groups: [nonCancel, cancel], toggle: toggle, onDismissWithoutAction: onDismissWithoutAction, forceGroupedCards: false)
+        self.illustration = illustration
     }
 
     init(title: String, message: String?, groups: [[BearyConfirmSheet.Action]], toggle: BearyConfirmSheet.Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil, forceGroupedCards: Bool = true) {
@@ -354,9 +356,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         var aboveButtons: UIView?
         if hasTitle {
             NSLayoutConstraint.activate([
-                // 顶部留白与旧抓手区等高：系统抓手占顶区，标题位置不动；
-                // 一律不要 ×，标题右缘放回内容边 -16。
-                titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: topInset),
+                BearySheetChrome.titleTop(titleLabel, in: scrollContentView, illustration: illustration),
                 titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
                 titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             ])
@@ -773,5 +773,18 @@ extension BearyCenterDialogViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // 卡片内触摸（按钮／滚动）不进背景点按，免得误关。
         !cardView.frame.contains(touch.location(in: view))
+    }
+}
+
+extension BearySheetChrome {
+    /// 连同标题一起参与原滚动区量高。无插图时保留原对齐和抓手间距。
+    @MainActor
+    static func titleTop(_ title: UILabel, in content: UIView, illustration: BearyIllustration?) -> NSLayoutConstraint {
+        guard let art = illustration?.install(in: content) else {
+            return title.topAnchor.constraint(equalTo: content.topAnchor, constant: titleTopInset)
+        }
+        art.topAnchor.constraint(equalTo: content.topAnchor, constant: titleTopInset).isActive = true
+        title.textAlignment = .center
+        return title.topAnchor.constraint(equalTo: art.bottomAnchor, constant: BearySpace.sm)
     }
 }

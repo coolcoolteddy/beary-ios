@@ -365,8 +365,8 @@ extension BearySearchViewController {
 
     func showNoneState(query: String) {
         // 网页 none 态：标题“没有找到「q」”+ 副文案“换个词试试”。
-        // 审查 G16：搜索空态同款统一（熊脸＋标题＋「去写一篇」CTA，走 onCompose 开编辑器）。
-        showState(title: String(format: NSLocalizedString("search.empty.no_results_query.title", comment: ""), query), sub: NSLocalizedString("search.empty.no_results.subtitle", comment: ""), showRetry: false, loading: false, emptyActionTitle: NSLocalizedString("search.empty.action", comment: ""), onEmptyAction: { [weak self] in self?.onCompose?() })
+        // 审查 G16：搜索空态同款统一（放大镜＋标题＋「去写一篇」CTA，走 onCompose 开编辑器）。
+        showState(title: String(format: NSLocalizedString("search.empty.no_results_query.title", comment: ""), query), sub: NSLocalizedString("search.empty.no_results.subtitle", comment: ""), showRetry: false, loading: false, emptyActionTitle: NSLocalizedString("search.empty.action", comment: ""), illustration: BearyIllustration.searchResult(for: query), onEmptyAction: { [weak self] in self?.onCompose?() })
     }
 
     // MARK: - 结果渲染

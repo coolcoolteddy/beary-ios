@@ -232,10 +232,10 @@ extension BearyDraftBoxViewController {
         if drafts.isEmpty {
             updateDraftCountLabel()
             // 整页空态一句定版（2026-12-17）：只留主文案，无副文无按钮；
-            // 图标走统一 BearyStateView，定版 icon_draft_box_28 落暖色圆底＋小物件漂浮。
+            // 图标走统一 BearyStateView，插图缺失时沿用原图标。
             let emptyStateView = BearyStateView()
             emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-            emptyStateView.configure(kind: .empty, title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: nil, iconName: "icon_draft_box_28", actionTitle: nil)
+            emptyStateView.configure(kind: .empty, title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: nil, iconName: "icon_draft_box_28", actionTitle: nil, illustration: .clipnote)
             listStack.addArrangedSubview(emptyStateView)
         } else {
             updateDraftCountLabel()

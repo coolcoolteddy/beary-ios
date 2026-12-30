@@ -300,7 +300,7 @@ final class BearyLocalNotifications: NSObject {
                             }
                         }
                     }
-                ], onDismissWithoutAction: {
+                ], illustration: .reminder, onDismissWithoutAction: {
                     // 下滑误关最多再来一次（D6）：第一次不记已展示，
                     // 下次写完日记再问；第二次记已展示永不再问。
                     let defaults = UserDefaults.standard

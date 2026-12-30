@@ -1322,6 +1322,7 @@ enum BearyLoginBackupReminder {
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .default, handler: finish),
             ],
+            illustration: .backup,
             onDismissWithoutAction: finish
         )
     }

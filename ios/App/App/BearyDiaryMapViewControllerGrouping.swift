@@ -23,9 +23,8 @@ extension BearyDiaryMapViewController {
             return
         }
         statusLabel.text = ""
-        let title = NSLocalizedString(allEntries.isEmpty ? "map.empty.no_entries.title" : "map.empty.no_located.title", comment: "")
         let emptyView = mapEmptyFooterView
-        mapEmptyStateView?.configure(kind: .empty, title: title, subtitle: nil, iconName: "icon_location", actionTitle: nil, mood: .map, onAction: nil)
+        configureMapEmptyContent()
         // 表尾滚动层：高 220 给 sheet 量高与状态居中（原 backgroundView
         // 贴表框，contentSize 为 0 还要 sheet 特判撑高，一并去掉）。
         let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
@@ -33,6 +32,15 @@ extension BearyDiaryMapViewController {
         if tableView.tableFooterView !== emptyView {
             tableView.tableFooterView = emptyView
         }
+    }
+
+    func configureMapEmptyContent() {
+        let title = NSLocalizedString(allEntries.isEmpty ? "map.empty.no_entries.title" : "map.empty.no_located.title", comment: "")
+        let illustration = BearyIllustration.mapResult(
+            complete: mapLoadCompleteForIllustration, loading: isLoadingEntries,
+            hasEntries: !allEntries.isEmpty, hasGroups: !groups.isEmpty
+        )
+        mapEmptyStateView?.configure(kind: .empty, title: title, subtitle: nil, iconName: "icon_location", actionTitle: nil, mood: .map, illustration: illustration, onAction: nil)
     }
 
     func regroupAndGeocode() {

@@ -234,13 +234,20 @@ extension BearySearchViewController {
     /// 栈中心坐 wrap 上三分之一；其余态切回贴顶原样。离开无结果态（结果／失败／
     /// 加载藏起 wrap）必须关掉视口高约束，否则与栈内隐藏塌高打架。
     func setNoneStateCentered(_ centered: Bool) {
+        if !centered { setEmptyIllustration(nil) }
         stateStackTopConstraint?.isActive = !centered
         stateStackBottomConstraint?.isActive = !centered
         stateStackCenterYConstraint?.isActive = centered
         stateWrapViewportHeightConstraint?.isActive = centered
     }
 
-    func showState(title: String?, sub: String?, showRetry: Bool, loading: Bool, emptyActionTitle: String? = nil, onEmptyAction: (() -> Void)? = nil) {
+    private func setEmptyIllustration(_ illustration: BearyIllustration?) {
+        emptyIllustration.update(illustration, in: stateEmptyIconWrap)
+        stateEmptyCircleView.isHidden = emptyIllustration.isInstalled
+        stateEmptyDecorViews.forEach { $0.isHidden = emptyIllustration.isInstalled }
+    }
+
+    func showState(title: String?, sub: String?, showRetry: Bool, loading: Bool, emptyActionTitle: String? = nil, illustration: BearyIllustration? = nil, onEmptyAction: (() -> Void)? = nil) {
         // 8-6：非错误态一律藏起错误 wrap（stack arranged subview，隐藏即塌掉）。
         errorStateWrap.isHidden = true
         errorStateWrap.alpha = 1
@@ -263,13 +270,18 @@ extension BearySearchViewController {
         retryButton.isHidden = !showRetry
         stateIconView.isHidden = loading
         stateRingView.isHidden = !loading
-        // 无结果空态：CTA 在时藏起 56 圆，改亮 72 圆底放大镜＋小物件＋CTA；
+        // 无结果空态：CTA 在时藏起 56 圆，使用原空态槽和 CTA；
         // 其余态 CTA 与空态图恒藏。
         let isNoneState = emptyActionTitle != nil
         setNoneStateCentered(isNoneState)
         stateCircle.isHidden = isNoneState
         stateEmptyIconWrap.isHidden = !isNoneState
-        if isNoneState { startEmptyDecorAnimation() } else { stopEmptyDecorAnimation() }
+        if isNoneState {
+            setEmptyIllustration(illustration)
+            startEmptyDecorAnimation()
+        } else {
+            stopEmptyDecorAnimation()
+        }
         emptyActionButton.isHidden = !isNoneState
         if let emptyActionTitle = emptyActionTitle {
             emptyActionButton.setTitle(emptyActionTitle, for: .normal)
@@ -294,7 +306,7 @@ extension BearySearchViewController {
     /// 搜索保留已定版小物件和构图，只按共享空态规范错相位漂浮。
     /// 中心图标不呼吸、物件透明度恒定；同态重复渲染不重启。
     func startEmptyDecorAnimation() {
-        guard stateEmptyDecorPageActive, viewIfLoaded?.window != nil,
+        guard !emptyIllustration.isInstalled, stateEmptyDecorPageActive, viewIfLoaded?.window != nil,
               !stateWrap.isHidden, !stateEmptyIconWrap.isHidden,
               UIApplication.shared.applicationState == .active,
               BearyMotion.allowsPersistentAnimation else {
