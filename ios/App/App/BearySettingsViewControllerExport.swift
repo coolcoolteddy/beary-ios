@@ -54,7 +54,7 @@ extension BearySettingsViewController {
     /// 同也算变。currentUser 为 nil 时不以 id 判（导出开始时可能尚未
     /// 刷新，epoch 已覆盖切换/退出情形），避免误杀。
     func exportPinChanged(_ pin: BearyExportPin) -> Bool {
-        if BearyAPI.shared.authEpoch != pin.epoch { return true }
+        if !pin.scope.current() || (pin.userId ?? SessionManager.localAccountId) != pin.scope.accountId || BearyAPI.shared.authEpoch != pin.epoch { return true }
         if let pinnedId = pin.userId, let currentId = SessionManager.shared.currentUser?.id, currentId != pinnedId {
             return true
         }
@@ -73,14 +73,9 @@ extension BearySettingsViewController {
         showToast(message: NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
     }
 
-    /// JSON 整库导出门（2026-12-19 Li 定）：明文全量含上锁日记
-    /// （暗格不含），导出前先生物识别验证，验证不过不出文件。
-    /// 走 App 锁同款 evaluate（deviceOwnerAuthentication）：无
-    /// Face ID／识别失败时系统自动回退设备密码。验证期间置
-    /// isExporting 防重复点按；通过后才进原导出链，敏感提示
-    /// 与含上锁不含暗格口径不变。
+    /// Authentication does not authorize protected entries.
     @objc func exportButtonTapped() {
-        guard !isExporting else { return }
+        guard !isExporting, let scope = BearyOrdinaryExportScope() else { return }
         isExporting = true
         importExportRowButton?.isEnabled = false
         BearyAppLockSettings.evaluate(
@@ -89,13 +84,13 @@ extension BearySettingsViewController {
                 guard let self = self else { return }
                 self.isExporting = false
                 self.importExportRowButton?.isEnabled = true
-                guard granted else { return }
-                self.beginJSONExport()
+                guard granted, scope.current() else { return }
+                self.beginJSONExport(scope: scope)
             }
         }
     }
 
-    private func beginJSONExport() {
+    private func beginJSONExport(scope: BearyOrdinaryExportScope) {
         guard !isExporting else { return }
         // 账号隔离改造：导出全程固定导出账号与凭据。旧流程开头用共享
         // cookie 的 /me 拿 user，之后分页全走共享 cookie——中途切号
@@ -108,7 +103,7 @@ extension BearySettingsViewController {
         // 标 truncated；登录态只决定附加拿不拿得到，不挡本地导出。
         if SessionManager.shared.cloudSessionExpired {
             // 会话过期导本地主文件（纯本地批1），附加未获取标 truncated。
-            exportGuestLocal(missingScopes: ["profile", "sessions", "server_entries"])
+            exportGuestLocal(scope: scope, missingScopes: ["profile", "sessions", "server_entries"])
             return
         }
         guard let token = SessionManager.shared.currentSessionToken(), !token.isEmpty else {
@@ -124,7 +119,7 @@ extension BearySettingsViewController {
                 && SessionManager.shared.currentUser == nil
                 && !SessionManager.shared.hasPriorSession
                 && !SessionManager.shared.hasCachedSession
-            exportGuestLocal(missingScopes: confirmedPureGuest
+            exportGuestLocal(scope: scope, missingScopes: confirmedPureGuest
                 ? [] : ["profile", "sessions", "server_entries"])
             return
         }
@@ -148,14 +143,14 @@ extension BearySettingsViewController {
                     return
                 }
                 if case .success(let user) = result, let userValue = user, let userId = userValue.id {
-                    self.exportWithUser(userValue, pin: (userId: userId, token: token, epoch: startEpoch),
+                    self.exportWithUser(userValue, pin: (userId: userId, token: token, epoch: startEpoch, scope: scope),
                                         preload: preload, deadline: deadline)
                 } else {
                     // 本地主文件（批2 B）：/me 回空（会话已失效）或失败
                     // （断网/过期）都不整单失败、不弹登录门，读本地桶
                     // 组装；profile 只带已知 id 不带邮箱等旧缓存资料，
                     // 附加未获取标 truncated 确认后出文件。
-                    let pin: BearyExportPin = (userId: SessionManager.shared.currentUser?.id, token: token, epoch: startEpoch)
+                    let pin: BearyExportPin = (userId: SessionManager.shared.currentUser?.id, token: token, epoch: startEpoch, scope: scope)
                     let user = MeUser(id: pin.userId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
                     self.exportLocalFallback(user: user, pin: pin, missingScopes: ["profile", "sessions", "server_entries"],
                                              preload: preload)
@@ -167,7 +162,7 @@ extension BearySettingsViewController {
     /// 本地 JSON 导出：只读单桶本地篇，不发任何网络请求。完整性
     /// 与登录版同口径——本地存档部分态走部分导出确认、文件标
     /// complete=false；真空才提示没有可导出的日记。
-    func exportGuestLocal(missingScopes: [String] = []) {
+    func exportGuestLocal(scope: BearyOrdinaryExportScope, missingScopes: [String] = []) {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let startEpoch = BearyAPI.shared.authEpoch
         isExporting = true
@@ -175,7 +170,12 @@ extension BearySettingsViewController {
         showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
         setExportProgress(NSLocalizedString("settings.export.exporting", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let local = BearyDiaryBookStore.localExportEntries(accountId: accountId)
+            let source = BearyDiaryBookStore.localExportEntries(accountId: accountId)
+            guard let entries = scope.projection(server: [])?.entries else {
+                DispatchQueue.main.async { [weak self] in self?.finishExportFailed() }
+                return
+            }
+            let local = (entries: entries, complete: source.complete)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 读盘期间登录／切号推了 epoch：游客导出作废，不出文件。
@@ -193,17 +193,17 @@ extension BearySettingsViewController {
                 }
                 let guest = SessionManager.shared.currentUser
                     ?? MeUser(id: SessionManager.localAccountId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
-                let pin: BearyExportPin = (userId: accountId, token: "", epoch: startEpoch)
+                let pin: BearyExportPin = (userId: accountId, token: "", epoch: startEpoch, scope: scope)
                 var scopes = missingScopes
                 if !local.complete { scopes.append("local_entries") }
                 if scopes.isEmpty {
-                    self.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries)
+                    self.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: [])
                 } else {
                     self.isExporting = false
                     self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.presentPartialExportConfirm(totalCount: local.entries.count) { [weak self] in
-                        self?.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: local.complete ? "server_attachments_unavailable" : "local_archive_incomplete")
+                        self?.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: [], sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: local.complete ? "server_attachments_unavailable" : "local_archive_incomplete")
                     }
                 }
             }
@@ -228,8 +228,10 @@ extension BearySettingsViewController {
         }
         effectivePreload.whenReady { [weak self] local in
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let merged = BearyDiaryBookStore.mergedExportEntries(
-                    serverEntries: serverEntries, localEntries: local.entries)
+                guard let merged = pin.scope.projection(server: serverEntries)?.entries else {
+                    DispatchQueue.main.async { [weak self] in self?.finishExportFailed() }
+                    return
+                }
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     if self.exportPinChanged(pin) {
@@ -249,7 +251,7 @@ extension BearySettingsViewController {
                     self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.presentPartialExportConfirm(totalCount: merged.count) { [weak self] in
-                        self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: "server_attachments_unavailable")
+                        self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: serverEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: "server_attachments_unavailable")
                     }
                 }
             }
@@ -287,59 +289,13 @@ extension BearySettingsViewController {
     /// 游客桶（#3096 落地前该桶为空，即“没有可导出的日记”）；导出态与
     /// 失败 toast 沿用 JSON 导出口径，空库单独提示。
     @objc func exportMarkdownButtonTapped() {
-        guard !isMarkdownExporting else { return }
+        guard !isMarkdownExporting, let scope = BearyOrdinaryExportScope() else { return }
         isMarkdownExporting = true
         markdownExportButton.isEnabled = false
-        let accountId = SessionManager.shared.currentUser?.id ?? -1
-        // 导出含上锁篇明文：先在后台数上锁篇数，有则明说篇数并过
-        // Face ID 才打包，取消／验证失败不导出（暗格篇本就排除）。
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let locked = BearyMarkdownExport.lockedCount(accountId: accountId)
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard locked > 0 else {
-                    self.presentMarkdownPhotoChoice(accountId: accountId, lockedVerified: false)
-                    return
-                }
-                // 已有弹窗在途时不叠弹：复位导出态并明说失败可重试，
-                // 不静默吞掉这次点按（用户不知道要再点一次）。
-                guard self.presentedViewController == nil else {
-                    self.finishMarkdownExportGate()
-                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
-                    return
-                }
-                BearyConfirmSheet.show(
-                    from: self,
-                    title: NSLocalizedString("settings.markdown_export.locked_title", comment: ""),
-                    message: String(format: NSLocalizedString("settings.markdown_export.locked_message", comment: ""), locked),
-                    actions: [
-                        BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.locked_confirm", comment: ""), style: .default, handler: { [weak self] in
-                            guard let self = self else { return }
-                            BearyAppLockSettings.evaluate(
-                                reason: NSLocalizedString("settings.markdown_export.locked_reason", comment: "")) { [weak self] granted in
-                                DispatchQueue.main.async {
-                                    guard let self = self else { return }
-                                    if granted {
-                                        self.presentMarkdownPhotoChoice(accountId: accountId, lockedVerified: true)
-                                    } else {
-                                        self.finishMarkdownExportGate()
-                                    }
-                                }
-                            }
-                        }),
-                        BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
-                            self?.finishMarkdownExportGate()
-                        })
-                    ],
-                    onDismissWithoutAction: { [weak self] in
-                        self?.finishMarkdownExportGate()
-                    }
-                )
-            }
-        }
+        presentMarkdownPhotoChoice(accountId: scope.accountId, scope: scope)
     }
 
-    /// 上锁门取消／验证失败：复位导出态，不打包。
+    /// Reset the Markdown chooser after cancellation.
     private func finishMarkdownExportGate() {
         isMarkdownExporting = false
         markdownExportButton.isEnabled = true
@@ -349,7 +305,7 @@ extension BearySettingsViewController {
 
     /// 照片定位选择（2026-12-19 Li 定）：默认剥定位 EXIF 在前，
     /// 原图导出（保留定位）须显式点选；取消不导出。
-    private func presentMarkdownPhotoChoice(accountId: Int, lockedVerified: Bool) {
+    private func presentMarkdownPhotoChoice(accountId: Int, scope: BearyOrdinaryExportScope) {
         guard presentedViewController == nil else {
             finishMarkdownExportGate()
             showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
@@ -361,10 +317,10 @@ extension BearySettingsViewController {
             message: NSLocalizedString("settings.markdown_export.photo_choice_message", comment: ""),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.photo_strip_gps", comment: ""), style: .default, handler: { [weak self] in
-                    self?.startMarkdownExport(accountId: accountId, lockedVerified: lockedVerified, keepOriginalPhotos: false)
+                    self?.startMarkdownExport(accountId: accountId, scope: scope, keepOriginalPhotos: false)
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.photo_keep_original", comment: ""), style: .default, handler: { [weak self] in
-                    self?.startMarkdownExport(accountId: accountId, lockedVerified: lockedVerified, keepOriginalPhotos: true)
+                    self?.startMarkdownExport(accountId: accountId, scope: scope, keepOriginalPhotos: true)
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
                     self?.finishMarkdownExportGate()
@@ -376,11 +332,14 @@ extension BearySettingsViewController {
         )
     }
 
-    private func startMarkdownExport(accountId: Int, lockedVerified: Bool, keepOriginalPhotos: Bool) {
+    private func startMarkdownExport(accountId: Int, scope: BearyOrdinaryExportScope, keepOriginalPhotos: Bool) {
         importExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
         markdownExportButton.accessibilityValue = importExportDetailLabel.text
-        BearyMarkdownExport.exportAll(accountId: accountId, lockedVerified: lockedVerified, keepOriginalPhotos: keepOriginalPhotos) { [weak self] result in
-            guard let self = self else { return }
+        BearyMarkdownExport.exportAll(accountId: accountId, scope: scope, keepOriginalPhotos: keepOriginalPhotos) { [weak self] result in
+            guard let self = self else {
+                if case .success(let report) = result { try? FileManager.default.removeItem(at: report.zipURL) }
+                return
+            }
             self.isMarkdownExporting = false
             self.markdownExportButton.isEnabled = true
             self.importExportDetailLabel.text = ""
@@ -404,7 +363,7 @@ extension BearySettingsViewController {
                     parts.append(NSLocalizedString("settings.markdown_export.collections_missing", comment: ""))
                 }
                 let share: () -> Void = { [weak self] in
-                    guard let self = self else {
+                    guard let self = self, scope.current() else {
                         try? FileManager.default.removeItem(at: report.zipURL)
                         return
                     }
@@ -446,21 +405,21 @@ extension BearySettingsViewController {
         }
     }
 
-    /// 真备份点按（D25）：含上锁篇明文，先过 Face ID 再打包；
+    /// Device authentication is required even for an ordinary unencrypted backup.
     /// 不含暗格。缺媒体数在分享前明说并确认，不静默丢。
     @objc func backupButtonTapped() {
-        guard !isBackingUp else { return }
+        guard !isBackingUp, let scope = BearyOrdinaryExportScope(includeDrafts: true) else { return }
         isBackingUp = true
         importExportDetailLabel.text = NSLocalizedString("settings.backup.exporting", comment: "")
         BearyAppLockSettings.evaluate(
             reason: NSLocalizedString("settings.backup.verify_reason", comment: "")) { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                guard granted else {
+                guard granted, scope.current() else {
                     self.finishBackupGate()
                     return
                 }
-                self.startBackupExport()
+                self.startBackupExport(scope: scope)
             }
         }
     }
@@ -470,9 +429,9 @@ extension BearySettingsViewController {
         importExportDetailLabel.text = ""
     }
 
-    private func startBackupExport() {
+    private func startBackupExport(scope: BearyOrdinaryExportScope) {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        BearyBackup.exportAll(accountId: accountId) { [weak self] result in
+        BearyBackup.exportAll(accountId: accountId, scope: scope) { [weak self] result in
             guard let self = self else {
                 if case .success(let report) = result {
                     try? FileManager.default.removeItem(at: report.zipURL)
@@ -482,7 +441,7 @@ extension BearySettingsViewController {
             self.isBackingUp = false
             self.importExportDetailLabel.text = ""
             // 打包期间切号：删包不分享，设置段可能已是新账号的。
-            if (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) != accountId {
+            if !scope.current() || (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) != accountId {
                 if case .success(let report) = result {
                     try? FileManager.default.removeItem(at: report.zipURL)
                 }
@@ -492,7 +451,7 @@ extension BearySettingsViewController {
             switch result {
             case .success(let report):
                 let share: () -> Void = { [weak self] in
-                    guard let self = self else {
+                    guard let self = self, scope.current() else {
                         try? FileManager.default.removeItem(at: report.zipURL)
                         return
                     }
@@ -637,7 +596,11 @@ extension BearySettingsViewController {
             }
             effectivePreload.whenReady { [weak self] local in
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    let merged = BearyDiaryBookStore.mergedExportEntries(serverEntries: serverEntries, localEntries: local.entries)
+                    guard let snapshot = pin.scope.projection(server: serverEntries) else {
+                        DispatchQueue.main.async { [weak self] in self?.finishExportFailed() }
+                        return
+                    }
+                    let merged = snapshot.entries
                     DispatchQueue.main.async {
                         guard let self = self else { return }
                         if self.exportPinChanged(pin) {
@@ -646,6 +609,10 @@ extension BearySettingsViewController {
                         }
                         var truncated = serverTruncated
                         var scopes = serverScopes
+                        if snapshot.unverifiedRemote {
+                            truncated = true
+                            scopes.append("server_entries")
+                        }
                         var reason = serverReason
                         if !local.complete {
                             truncated = true
@@ -663,11 +630,11 @@ extension BearySettingsViewController {
                             self.importExportRowButton?.isEnabled = true
                             self.setExportProgress(nil)
                             self.presentPartialExportConfirm(totalCount: merged.count) { [weak self] in
-                                self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: reason)
+                                self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: serverEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: reason)
                             }
                             return
                         }
-                        self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged)
+                        self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: serverEntries)
                     }
                 }
             }
@@ -783,13 +750,13 @@ extension BearySettingsViewController {
         setExportProgress(NSLocalizedString("settings.export.generating_file", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            // D25：JSON 降为分享格式——不含暗格（定版口径，旧版
-            // 整库口径含暗格已作废），不含媒体字节／草稿／回收
-            // 站／模板／设置，文件内明示 excludes，恢复请用真
-            // 备份包。上锁篇经导出前 Face ID 后包含。
-            let shareEntries = BearyDiaryBookStore.jsonShareEntries(mineEntries)
-            let vaultIds = Set(mineEntries.filter { $0.isArchived }.compactMap { $0.id })
-            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
+            guard let projection = pin.scope.projection(server: mineEntries),
+                  truncated || !projection.unverifiedRemote else {
+                DispatchQueue.main.async { self.finishExportFailed() }
+                return
+            }
+            let shareEntries = BearyDiaryBookStore.jsonShareEntries(projection.entries)
+            let includedIds = Set(shareEntries.compactMap(\.id))
             // 四类集合随包（评论含墓碑与图字节、快照含星标、
             // 日记本含封面字节与指派、收藏含墓碑），暗格篇的
             // 记录随篇一并排除。收集读盘在本后台队列，与真备份
@@ -799,14 +766,18 @@ extension BearySettingsViewController {
             // truncated_scopes 含 collections 与缺字节计数。
             // Shared collection projection excludes the same reserved IDs
             // and vault before collecting their comment image bytes.
-            let collectionsAccountId = pin.userId ?? SessionManager.localAccountId
+            guard pin.scope.current(), pin.scope.accountId == (pin.userId ?? SessionManager.localAccountId) else {
+                DispatchQueue.main.async { self.cancelExportForAccountChange() }
+                return
+            }
+            let collectionsAccountId = pin.scope.accountId
             let completeCollections = BearyExportCollections.collectExport(
                 accountId: collectionsAccountId,
-                excludingEntryIds: excludedIds, requireComplete: true)
+                entryIds: includedIds, includeAllBooks: true, requireComplete: true)
             var collections = completeCollections
                 ?? BearyExportCollections.collectExport(
                     accountId: collectionsAccountId,
-                    excludingEntryIds: excludedIds, requireComplete: false)
+                    entryIds: includedIds, includeAllBooks: true, requireComplete: false)
                 ?? BearyExportCollections.Payload()
             let liveCommentHashes = Set(
                 collections.comments.filter { !$0.deleted }.compactMap { $0.imageHash })
@@ -880,8 +851,12 @@ extension BearySettingsViewController {
                 }
             }
             data["share_format"] = true
-            data["excludes"] = ["vault", "media_bytes", "drafts", "trash", "templates", "settings"]
+            data["excludes"] = ["vault", "locked", "device_only", "media_bytes", "drafts", "trash", "templates", "settings"]
             counts["diaries"] = shareEntries.count
+            guard pin.scope.current() else {
+                DispatchQueue.main.async { self.cancelExportForAccountChange() }
+                return
+            }
             data["diaries"] = shareEntries.map { self.exportEntryDict(entry: $0, isPrivate: false, accountId: pin.userId) }
             if let collectionsDict {
                 for (key, value) in collectionsDict where key != "entry_files" {
@@ -927,6 +902,7 @@ extension BearySettingsViewController {
                 }
             }()
             guard exportWriteSucceeded else {
+                try? FileManager.default.removeItem(at: fileURL)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.isExporting = false
@@ -937,7 +913,7 @@ extension BearySettingsViewController {
                 return
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self = self else { try? FileManager.default.removeItem(at: fileURL); return }
                 // 生成期间切号：删刚写的文件、不出分享面板（分享面板
                 // 一旦 present 即不在导出进行中，见 cancel 说明）。
                 if self.exportPinChanged(pin) {
@@ -1083,6 +1059,10 @@ extension BearySettingsViewController {
     }
 
     func exportEntryDict(entry: Entry, isPrivate: Bool, accountId: Int?) -> [String: Any] {
+        Self.ordinaryEntryFields(entry: entry, isPrivate: isPrivate, accountId: accountId, readStores: true)
+    }
+
+    static func ordinaryEntryFields(entry: Entry, isPrivate: Bool, accountId: Int?, readStores: Bool) -> [String: Any] {
         var dict: [String: Any] = [:]
         if let value = entry.id { dict["id"] = value }
         if let value = entry.authorId { dict["author_id"] = value }
@@ -1131,7 +1111,7 @@ extension BearySettingsViewController {
             dict["video"] = video
         }
         if let tags = entry.tags, !tags.isEmpty { dict["tags"] = tags }
-        if let entryId = entry.id, !entryId.isEmpty {
+        if readStores, let entryId = entry.id, !entryId.isEmpty {
             // 文件附件只存本地：JSON 带文件名／大小／类型元数据，
             // 原样字节在 Markdown 导出 zip 的 attachments/ 里。
             let attachments = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId)
@@ -1208,7 +1188,7 @@ extension BearySettingsViewController {
         }
         // 这一天的歌随篇走（暗格篇不进分享包，防线再查一次）：
         // 元数据进 JSON，导入认回补缺，不盖已有、不复活已删。
-        if !entry.isArchived, let entryId = entry.id,
+        if readStores, !entry.isArchived, let entryId = entry.id,
            let song = BearyPublishedSongStore.read(entryID: entryId)?.song {
             var songDict: [String: Any] = [
                 "id": song.id, "title": song.title, "artist": song.artist,
@@ -1224,3 +1204,224 @@ extension BearySettingsViewController {
         return dict
     }
 }
+
+/// Authentication permits starting an export. It never widens the content scope.
+struct BearyOrdinaryExportScope {
+    let accountId: Int
+    let current: () -> Bool
+    private let publication: Int
+    private let sequence: Int
+
+    init?(includeDrafts: Bool = false) {
+        let session = SessionManager.shared
+        guard let owner = session.handoffLocalOwner() else { return nil }
+        let generation = session.currentSessionGeneration
+        let auth = session.currentAuthEpoch
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: owner)
+        let epoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              let fence = BearyPeoplePublicationFence.shared.current() else { return nil }
+        let writes = BearyTrashSyncStore.currentWriteSequence()
+        let draftURL = includeDrafts ? BearyDraftStore.fileURL(for: owner, createDirectory: false) : nil
+        let stamp = draftURL.flatMap { BearyEditorPreparedFile.stamp($0) }
+        guard !includeDrafts || stamp != nil else { return nil }
+        accountId = owner
+        publication = fence
+        sequence = writes
+        current = {
+            (!Thread.isMainThread || session.handoffLocalOwner() == owner)
+                && session.currentSessionGeneration == generation && session.currentAuthEpoch == auth
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: owner) == purge
+                && BearyCloudKitCheckpointStore.currentClearEpoch == epoch
+                && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && BearyTrashSyncStore.currentWriteSequence() == writes
+                && BearyPeoplePublicationFence.shared.current() == fence
+                && draftURL.flatMap { BearyEditorPreparedFile.stamp($0) } == stamp
+        }
+        guard current() else { return nil }
+    }
+
+    static func canonical(_ key: String) -> Bool {
+        key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    static func verifiedCopy(_ source: URL, hash: String, directory: URL) -> URL? {
+        guard canonical(hash),
+              let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false else { return nil }
+        let dest = directory.appendingPathComponent(UUID().uuidString)
+        return BearyBackupPackage.stageExportMedia(
+            source: source, destination: dest, expectedHash: hash) ? dest : nil
+    }
+
+    static func stem(_ id: String) -> String {
+        BearyVoiceStore.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    struct Projection {
+        let entries: [Entry]
+        let trash: [TrashItem]
+        let reserved: Set<String>
+        let unverifiedRemote: Bool
+    }
+
+    func projection(server: [Entry]? = nil, includeTrash: Bool = false) -> Projection? {
+        guard current(),
+              let rows = BearyEntrySyncStore.strictPeopleProjectionEntries(
+                accountId: accountId, expectedPublication: publication),
+              let deleted = BearyTrashSyncStore.strictVoiceTrashItems(
+                accountId: accountId, expectedSequence: sequence, expectedPublication: publication),
+              let marks = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+              current() else { return nil }
+        if server == nil {
+            guard BearyDiaryBookStore.completeExportEntries(accountId: accountId) != nil else { return nil }
+        }
+        let result = Self.project(rows: rows, deleted: deleted, marks: marks, accountId: accountId,
+                                  server: server, includeTrash: includeTrash)
+        let checked = Set(result.entries.compactMap(\.id) + result.trash.map(\.id))
+        guard current(), BearyEntrySyncStore.strictBackupVoiceOwners(
+            accountId: accountId, matching: checked) != nil, current() else { return nil }
+        return result
+    }
+
+    static func project(rows: [Entry], deleted: [TrashItem], marks: [String: BearyTombstoneStore.Kind],
+                        accountId: Int, server: [Entry]?, includeTrash: Bool) -> Projection {
+        let local = Set(rows.compactMap(\.id) + deleted.map(\.id))
+        // Local wins ties. Never substitute old local text for a newer or
+        // unverifiable remote revision. Surface omitted overlaps as partial.
+        let localRows = Dictionary(grouping: rows, by: { $0.id ?? "" })
+        let incoming = Dictionary(grouping: server ?? [], by: { $0.id ?? "" })
+        var blocked = Set<String>()
+        for (id, group) in incoming where local.contains(id) {
+            guard let candidates = localRows[id], candidates.count == 1,
+                  let here = candidates.first, group.count == 1, let there = group.first,
+                  there.authorId == accountId, there.isMine != false,
+                  there.faceLocked == 0, there.archived == 0,
+                  BearyDiaryBookStore.ordinaryExportAllows(there),
+                  let remoteRevision = there.updatedAt, let localRevision = here.updatedAt,
+                  remoteRevision > 0, remoteRevision <= localRevision
+            else { blocked.insert(id); continue }
+        }
+        let unresolvedOverlap = !blocked.isEmpty
+        let remote = (server ?? []).filter { !local.contains($0.id ?? "") }
+        let names = rows.compactMap(\.id) + deleted.map(\.id) + remote.compactMap(\.id)
+        let counts = Dictionary(grouping: names, by: Self.stem)
+        func unique(_ id: String) -> Bool { counts[Self.stem(id)]?.count == 1 }
+        func owned(_ entry: Entry) -> Bool {
+            entry.authorId == accountId && entry.isMine != false
+        }
+        let confirmed = remote.filter {
+            $0.authorId == accountId && $0.archived == 0 && $0.faceLocked == 0
+                && marks[$0.id ?? ""] == nil
+        }
+        let live = (rows + confirmed).filter {
+            guard owned($0), BearyDiaryBookStore.ordinaryExportAllows($0),
+                  let id = $0.id, unique(id), !blocked.contains(id) else { return false }
+            return marks[id] != .delete && marks[id] != .purge
+        }
+        let allowed = Set(live.compactMap(\.id))
+        func clean(_ entry: Entry) -> Entry {
+            var result = entry
+            result.quote = nil
+            if !allowed.contains(entry.quoteId ?? "") { result.quoteId = nil }
+            return result
+        }
+        let trash: [TrashItem] = includeTrash ? deleted.compactMap { item in
+            guard item.isContentVisible, !item.isDeviceOnly, !item.isSample, unique(item.id),
+                  marks[item.id] != .purge, marks[item.id] != .restore,
+                  let row = item.entrySnapshot, owned(row), row.id == item.id, BearyDiaryBookStore.ordinaryExportAllows(row) else { return nil }
+            var result = item
+            result.entrySnapshot = clean(row)
+            result.content = row.content
+            result.title = row.title
+            result.imageKeys = row.images
+            return result
+        } : []
+        return Projection(entries: live.map(clean).sorted {
+            ($0.createdAt ?? 0, $0.id ?? "") > ($1.createdAt ?? 0, $1.id ?? "")
+        }, trash: trash, reserved: Set(counts.keys).union(marks.keys.map(Self.stem)),
+           unverifiedRemote: unresolvedOverlap || remote.contains { !allowed.contains($0.id ?? "") })
+    }
+}
+
+#if DEBUG
+// Run from an app-hosted test. No session, account store, downloader or share UI.
+extension BearyOrdinaryExportScope {
+    @MainActor static func runSyntheticExportCanary() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shared = Data("shared-photo-bytes".utf8)
+        let hash = BearyCrypto.sha256Hex(shared)
+        let secret = Data("hidden-photo-bytes".utf8)
+        let hiddenHash = BearyCrypto.sha256Hex(secret)
+        let source = dir.appendingPathComponent("source")
+        try secret.write(to: source)
+        precondition(verifiedCopy(source, hash: hash, directory: dir) == nil)
+        try shared.write(to: source)
+        var row = try JSONDecoder().decode(Entry.self, from: Data("{}".utf8))
+        row.id = "visible"
+        row.authorId = 42
+        row.content = "ordinary-body"
+        row.images = [hash]
+        row.faceLocked = 0
+        row.archived = 0
+        row.updatedAt = 1735689600000
+        row.createdAt = row.updatedAt
+        row.localOrigin = true
+        var locked = row
+        locked.id = "hidden-lock"
+        locked.faceLocked = 1
+        locked.images = [hash, hiddenHash]
+        locked.content = "hidden-body"
+        locked.title = "hidden-title"
+        locked.tags = ["hidden-tag"]
+        var vault = locked
+        vault.id = "hidden-vault"
+        vault.faceLocked = 0
+        vault.archived = 1
+        var unknown = row
+        unknown.id = "hidden-owner"
+        unknown.authorId = nil
+        var device = row
+        device.id = "hidden-local"
+        device.deviceOnly = true
+        func selection(_ server: [Entry]) -> Projection {
+            project(rows: [row, locked, vault, unknown, device], deleted: [], marks: [:],
+                    accountId: 42, server: server, includeTrash: false)
+        }
+        var newer = row
+        newer.updatedAt = 1735689600001
+        precondition(selection([newer]).unverifiedRemote && selection([newer]).entries.isEmpty)
+        newer.updatedAt = row.updatedAt
+        newer.faceLocked = 1
+        precondition(selection([newer]).entries.isEmpty)
+        let entries = selection([row]).entries
+        precondition(entries.compactMap(\.id) == ["visible"])
+        let json = try JSONSerialization.data(withJSONObject: entries.map {
+            BearySettingsViewController.ordinaryEntryFields(entry: $0, isPrivate: false, accountId: 42, readStores: false)
+        })
+        let md = Data(entries.map {
+            BearyMarkdownExport.syntheticDocument($0, photos: [hash: "shared.jpg"])
+        }.joined().utf8)
+        precondition(md.range(of: Data("shared.jpg".utf8)) != nil)
+        var payload = BearyBackupPackage.Payload()
+        payload.diaries = entries
+        let media = "media/1"
+        payload.media = [.init(key: hash, path: media)]
+        guard let copy = verifiedCopy(source, hash: hash, directory: dir) else { preconditionFailure() }
+        let meta = try BearyBackupPackage.writeMetadataFile(payload, to: dir.appendingPathComponent("meta"))
+        let zip = dir.appendingPathComponent("test.zip")
+        precondition(BearyBackupPackage.writeZip(files: [
+            (BearyBackupPackage.dataFileName, .verifiedMetadata(meta)), (media, .file(copy))
+        ], to: zip))
+        let archive = try Data(contentsOf: zip)
+        precondition(archive.range(of: shared) != nil)
+        for data in [json, md, archive] {
+            precondition(data.range(of: Data("ordinary-body".utf8)) != nil)
+            precondition(data.range(of: Data("hidden-".utf8)) == nil)
+            precondition(data.range(of: Data(hiddenHash.utf8)) == nil)
+        }
+    }
+}
+#endif

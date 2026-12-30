@@ -360,6 +360,50 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([sample, genuine]).compactMap { $0.id }, [genuine.id].compactMap { $0 })
     }
 
+    func testOrdinaryExportRejectsProtectedAndAmbiguousRows() {
+        var normal = BearySyncTestHelpers.makeEntry(id: "ordinary", createdAtMs: 1735689600000)
+        normal.localOrigin = true
+        var locked = normal
+        locked.faceLocked = 1
+        var vault = normal
+        vault.archived = 1
+        var device = normal
+        device.deviceOnly = true
+        var invalid = normal
+        invalid.faceLocked = 2
+        var ambiguous = normal
+        ambiguous.faceLockedAt = 123
+        var missing = normal
+        missing.id = nil
+        var stale = normal
+        stale.updatedAt = 0
+        let excluded = [locked, vault, device, invalid, ambiguous, missing, stale]
+        XCTAssertTrue(BearyDiaryBookStore.jsonShareEntries(excluded).isEmpty)
+        XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([normal]).first?.id, normal.id)
+    }
+
+    func testOrdinaryArchiveRejectsSwappedPhotoAndKeepsSharedBytes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("source")
+        let dest = dir.appendingPathComponent("staged")
+        let shared = Data("ordinary-shared".utf8)
+        let hidden = Data("private-only".utf8)
+        try shared.write(to: src)
+        let hash = try XCTUnwrap(BearyBackupPackage.sha256(fileURL: src)?.hex)
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash) {
+            _, output in try hidden.write(to: output)
+        })
+        XCTAssertEqual(try Data(contentsOf: src), shared)
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash))
+        let zip = dir.appendingPathComponent("out.zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: [("media/1", .file(dest))], to: zip))
+        let result = try Data(contentsOf: zip)
+        XCTAssertNotNil(result.range(of: shared))
+        XCTAssertNil(result.range(of: hidden))
+    }
+
     func testLocalExportEntriesEmptyBucketIsComplete() {
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         defer { BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId) }

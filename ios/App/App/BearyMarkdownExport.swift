@@ -30,16 +30,15 @@ enum BearyMarkdownExport {
     /// 导出全部本地日记，打成一个 zip；完成时在主线程回调结果报告。
     /// 图片逐张经 BearyImageLoader 取原图（内存→磁盘→网络），失败的图跳过、
     /// 正文里不留它的引用并计入 missingImages；图片全失败也不影响正文导出。
-    /// lockedVerified：调用方本次已过 Face ID 才传 true；默认 false 时
-    /// 上锁篇在入口即剔除，任一调用点忘验也不会把上锁篇打包明文。
-    static func exportAll(accountId: Int, lockedVerified: Bool = false, keepOriginalPhotos: Bool = false, completion: @escaping (Result<ExportReport, Error>) -> Void) {
+    /// Only current, unprotected entries can contribute media or sidecars.
+    static func exportAll(accountId: Int, scope: BearyOrdinaryExportScope, keepOriginalPhotos: Bool = false, completion: @escaping (Result<ExportReport, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
-            guard let allEntries = BearyDiaryBookStore.completeExportEntries(accountId: accountId) else {
+            guard scope.accountId == accountId, let projection = scope.projection() else {
                 DispatchQueue.main.async { completion(.failure(ExportError.buildFailed)) }
                 return
             }
-            let entries = allEntries.filter { !$0.isSample && (lockedVerified ? !$0.isArchived : $0.isContentVisible) }
+            let entries = projection.entries
             guard !entries.isEmpty else {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
@@ -83,7 +82,7 @@ enum BearyMarkdownExport {
                 // Preflight and Builder use the same reference-aware
                 // source order; synchronized voice bytes may only be cached.
                 let voice = exportVoiceSources(entry: entry, accountId: accountId, entryId: entryId)
-                if let source = voice.candidates.first(where: {
+                if BearyOrdinaryExportScope.canonical(voice.hash ?? ""), let source = voice.candidates.first(where: {
                     BearyBackupPackage.verifiedExportMediaSize(at: $0.url, expectedHash: voice.hash) != nil
                 }) {
                     addEstimate(url: source.url, copies: 2)
@@ -109,7 +108,11 @@ enum BearyMarkdownExport {
                     }
                 }
             }
-            Builder(entries: entries, accountId: accountId, keepOriginalPhotos: keepOriginalPhotos).run { result in
+            guard scope.current() else {
+                DispatchQueue.main.async { completion(.failure(ExportError.buildFailed)) }
+                return
+            }
+            Builder(scope: scope, entries: entries, accountId: accountId, keepOriginalPhotos: keepOriginalPhotos).run { result in
                 DispatchQueue.main.async { completion(result) }
             }
         }
@@ -165,18 +168,20 @@ enum BearyMarkdownExport {
         return (candidates, hash, true)
     }
 
-    /// 本次导出会包含的上锁篇数（与 exportAll 同一过滤口径：暗格排除、
-    /// 上锁包含）。调用方据此在导出前走 Face ID 并明说篇数，导出不得
-    /// 绕过上锁。同步读盘，调用方须在后台队列调。
-    static func lockedCount(accountId: Int) -> Int {
-        BearyDiaryBookStore.localEntries(accountId: accountId)
-            .filter { !$0.isArchived && !$0.isSample && $0.isFaceLocked }.count
-    }
 
     /// 一次导出的构建状态机：图片下载（异步）→ 写 .md → 打包 → 清暂存。
     /// 图片先落暂存盘再读回打包，不常驻内存；.md 只在内存里拼。
+    #if DEBUG
+    static func syntheticDocument(_ row: Entry, photos: [String: String]) -> String {
+        Builder.markdownDocument(for: row, date: Date(timeIntervalSince1970: 0), title: row.title ?? "",
+                                 dateTimeFormatter: DateFormatter(), imageFileByKey: photos,
+                                 videoFileByKey: [:], attachmentRefs: [], voiceRef: nil)
+    }
+    #endif
+
     private final class Builder {
         let entries: [Entry]
+        let scope: BearyOrdinaryExportScope
         let accountId: Int
         let keepOriginalPhotos: Bool
         let stagingDir: URL
@@ -192,7 +197,8 @@ enum BearyMarkdownExport {
         var videoFileByKey: [String: (relativePath: String, fileURL: URL)] = [:]
         var videoCounter = 0
 
-        init(entries: [Entry], accountId: Int, keepOriginalPhotos: Bool) {
+        init(scope: BearyOrdinaryExportScope, entries: [Entry], accountId: Int, keepOriginalPhotos: Bool) {
+            self.scope = scope
             self.entries = entries
             self.accountId = accountId
             self.keepOriginalPhotos = keepOriginalPhotos
@@ -226,13 +232,14 @@ enum BearyMarkdownExport {
             // 大库导出不再全部原图同时驻内存等写盘。
             let mediaSlots = DispatchSemaphore(value: 4)
             for key in keys {
-                guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
+                guard BearyOrdinaryExportScope.canonical(key), let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
                 mediaSlots.wait()
+                guard scope.current() else { mediaSlots.signal(); break }
                 group.enter()
                 // 回调持有 self 直至收尾跑完，不存在中途释放导致 completion 丢包。
                 BearyImageLoader.shared.loadImageData(url: url) { result in
                     self.ioQueue.async {
-                        if case .success(let data) = result {
+                        if case .success(let data) = result, self.scope.current(), BearyCrypto.sha256Hex(data) == key {
                             // 默认剥照片定位 EXIF；剥失败不进包（计缺图），
                             // 绝不把带定位的原字节发出去。原图导出才原样。
                             let exportData = self.keepOriginalPhotos ? data : BearyImagePrep.strippedGPSData(data)
@@ -266,23 +273,17 @@ enum BearyMarkdownExport {
                     videoJobs.append((key: liveKey, remoteURL: BearyImageURLs.imageURL(key: liveKey, thumb: false)))
                 }
             }
-            for job in videoJobs {
+            for job in videoJobs where BearyOrdinaryExportScope.canonical(job.key) {
                 mediaSlots.wait()
+                guard scope.current() else { mediaSlots.signal(); break }
                 group.enter()
                 Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
                     self.ioQueue.async {
-                        if let fileURL = fileURL {
+                        if let fileURL = fileURL, self.scope.current(),
+                           let sourceURL = BearyOrdinaryExportScope.verifiedCopy(fileURL, hash: job.key, directory: self.videosDir) {
                             self.videoCounter += 1
                             let ext = Self.fileExtension(forVideoFile: fileURL, key: job.key)
                             let name = String(format: "%03d.%@", self.videoCounter, ext)
-                            // 下载暂存文件改名到编号名；本地原文件只引用不搬动。
-                            var sourceURL = fileURL
-                            if fileURL.deletingLastPathComponent() == self.videosDir {
-                                let renamed = self.videosDir.appendingPathComponent(name)
-                                if (try? FileManager.default.moveItem(at: fileURL, to: renamed)) != nil {
-                                    sourceURL = renamed
-                                }
-                            }
                             self.videoFileByKey[job.key] = (relativePath: "videos/" + name, fileURL: sourceURL)
                         }
                         mediaSlots.signal()
@@ -301,6 +302,7 @@ enum BearyMarkdownExport {
         /// zip 流式写出（逐文件读块算 CRC 再写块），原图／原视频再大
         /// 也不整份进内存。
         private func finish() -> Result<ExportReport, Error> {
+            guard scope.current() else { cleanup(); return .failure(ExportError.buildFailed) }
             var files: [(name: String, source: ZipSource)] = []
             var availableImageFileByKey: [String: String] = [:]
             for (key, relativePath) in imageFileByKey {
@@ -374,7 +376,7 @@ enum BearyMarkdownExport {
                     var included = false
                     if (try? FileManager.ensureDirectory(at: audioDir)) != nil {
                         let stem = BearyVoiceStore.sanitizedId(String(entryId.prefix(8)))
-                        for source in voice.candidates {
+                        for source in voice.candidates where BearyOrdinaryExportScope.canonical(voice.hash ?? "") {
                             let name = String(format: "%03d-%@.%@", voiceCounter,
                                               stem.isEmpty ? "voice" : stem, source.fileExtension)
                             let dest = audioDir.appendingPathComponent(name)
@@ -404,7 +406,7 @@ enum BearyMarkdownExport {
                 dateTimeFormatter.timeZone = entry.diaryTimeZone
                 dayFormatter.timeZone = entry.diaryTimeZone
                 let dayString = dayFormatter.string(from: date)
-                let title = convertInlineTokens(in: entry.title ?? "", entry: entry, imageFileByKey: availableImageFileByKey)
+                let title = Self.convertInlineTokens(in: entry.title ?? "", entry: entry, imageFileByKey: availableImageFileByKey)
                     .trimmed
                 var baseName = dayString
                 if !title.isEmpty {
@@ -419,7 +421,7 @@ enum BearyMarkdownExport {
                     suffix += 1
                 }
                 usedNames.insert(fileName)
-                let text = markdownDocument(for: entry, date: date, title: title,
+                let text = Self.markdownDocument(for: entry, date: date, title: title,
                                             dateTimeFormatter: dateTimeFormatter,
                                             imageFileByKey: availableImageFileByKey,
                                             videoFileByKey: availableVideoFileByKey,
@@ -435,12 +437,7 @@ enum BearyMarkdownExport {
                         entryId: entryId, fileName: fileName))
                 }
             }
-            // 四类集合侧车（Li 2026-12-19 导出所有东西都含）：只收
-            // 本包已含篇目的评论／快照／收藏／指派（暗格篇已排除、
-            // 上锁篇经 Face ID 才在本包，其记录随篇走），日记本只
-            // 收被已含篇指派的本；entry_files 把 .md 文件名对回原
-            // entryId，导入据此把集合挂到实际落盘 id。侧车写不出
-            // 不拦整单（.md 本体照常出），与语音拷贝失败同口径。
+            // Sidecars are restricted to the same positive set as the rendered files.
             let includedIds = Set(entries.compactMap { $0.id }.filter { !$0.isEmpty })
             let completeCollections = BearyExportCollections.collectExport(
                 accountId: accountId, entryIds: includedIds, entryFiles: entryFiles, requireComplete: true)
@@ -606,7 +603,7 @@ enum BearyMarkdownExport {
 
         /// 一篇的 .md 全文：标题、日期、正文、图片、视频／实况、语音、
         /// 附件、标签，空段不留空行。媒体引用一律相对路径指 zip 内原文件。
-        private func markdownDocument(for entry: Entry, date: Date, title: String,
+        static func markdownDocument(for entry: Entry, date: Date, title: String,
                                       dateTimeFormatter: DateFormatter,
                                       imageFileByKey: [String: String],
                                       videoFileByKey: [String: String],
@@ -623,7 +620,7 @@ enum BearyMarkdownExport {
             if !title.isEmpty {
                 blocks.append(dateLine)
             }
-            let body = convertInlineTokens(in: entry.content ?? "", entry: entry, imageFileByKey: imageFileByKey)
+            let body = Self.convertInlineTokens(in: entry.content ?? "", entry: entry, imageFileByKey: imageFileByKey)
                 .trimmed
             if !body.isEmpty {
                 blocks.append(body)
@@ -660,7 +657,7 @@ enum BearyMarkdownExport {
         /// 正文／标题里的记号转可读文字：[mood:key] → key 本身（40 只内置表情的
         /// key 就是英文名，如 happy）；[gif:rand] → 对应图片的引用，没对应的
         /// 记号留“自定义表情”占位，不留记号原文、不丢内容。末尾手打残段去掉。
-        private func convertInlineTokens(in text: String, entry: Entry,
+        private static func convertInlineTokens(in text: String, entry: Entry,
                                          imageFileByKey: [String: String]) -> String {
             var result = text
             if let regex = try? NSRegularExpression(pattern: "\\[gif:([a-z0-9]+)\\]") {

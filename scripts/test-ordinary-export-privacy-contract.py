@@ -1,0 +1,76 @@
+"""Static wiring. No native execution or user data."""
+from pathlib import Path
+import unittest
+
+APP = Path(__file__).resolve().parents[1] / "ios/App/App"
+
+
+def source(name):
+    return (APP / ("Beary" + name + ".swift")).read_text(encoding="utf-8")
+
+
+class OrdinaryPrivacy(unittest.TestCase):
+    def test_inputs_and_handoffs(self):
+        ui = source("SettingsViewControllerExport")
+        for proof in ("currentSessionGeneration", "currentAuthEpoch", "currentClearEpoch",
+                      "purgeGeneration", "acceptsLocalMutation", "currentWriteSequence",
+                      "strictPeopleProjectionEntries", "strictVoiceTrashItems", "strictBackupVoiceTombstones",
+                      "strictBackupVoiceOwners", "BearyEditorPreparedFile.stamp", "result.quote = nil",
+                      "entry.isMine != false", "marks[id] != .delete", "marks[item.id] != .purge",
+                      "result.imageKeys = row.images", "owned(row)", "unique(item.id)"):
+            self.assertIn(proof, ui)
+        self.assertEqual(ui.count("guard let self = self, scope.current() else"), 2)
+        self.assertIn("if !pin.scope.current()", ui)
+        self.assertNotIn("lockedVerified", ui + source("MarkdownExport"))
+        self.assertLess(ui.index("projection(server: mineEntries)"), ui.index("self.exportEntryDict("))
+        self.assertIn("pin.scope.accountId == (pin.userId ?? SessionManager.localAccountId)", ui)
+
+    def test_backup_derivatives(self):
+        b = source("Backup").split("private func collectRecords()", 1)[1].split("private func mediaKeys", 1)[0]
+        for proof in ("requireOwnedFile: true", "!draft.deviceOnly", "!draft.sourcePublished",
+                      "draft.committedReceipt == nil", "draft.quoteReferenceOnly", "clean.quoteId = nil",
+                      "owners[$0]?.count == 1", "paths[$0]?.count == 1", "projection.reserved",
+                      "includedIds.contains($0.entryId)", "draftIDs: Set(payload.drafts"):
+            self.assertIn(proof, b)
+        self.assertLess(b.index("scope.projection("), b.index("collectExport("))
+        self.assertLess(b.index("payload.drafts = drafts.compactMap"), b.index("collectMediaKeys("))
+
+    def test_strict_receipts(self):
+        ui = source("SettingsViewControllerExport")
+        backup = source("Backup").split("private func finish()")[0]
+        self.assertIn("guard let owner = session.handoffLocalOwner()", ui)
+        self.assertNotIn("entry.authorId == nil", ui)
+        self.assertIn("unresolvedOverlap", ui)
+        self.assertIn("verifiedCopy", backup)
+        self.assertIn("BearyTranscriptStore.snapshot", backup)
+        self.assertNotIn("existingSidecarURL", backup)
+        self.assertIn("receiptIsCurrent", backup)
+
+
+    # Legacy Python model only. Never evidence of native export behavior.
+    def test_synthetic_files(self):
+        import io, json, zipfile
+        rows = [dict(id="ordinary", text="VISIBLE", quote="SECRET", localOrigin=True)]
+        for key in ("locked", "vault", "device", "sample", "deleted", "wrongOwner", "badVersion"):
+            rows.append(dict(id="SECRET_" + key, text="SECRET", **{key: True}))
+        eligible = [dict(id=x["id"], text=x["text"]) for x in rows if not any(
+            x.get(k) for k in ("locked", "vault", "device", "sample", "deleted", "wrongOwner", "badVersion"))]
+        ids = {x["id"] for x in eligible}
+        sidecars = {x["id"]: x["text"] for x in rows if x["id"] in ids}
+        raw = json.dumps([eligible, sidecars]).encode()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("payload.json", raw)
+            for name, text in sidecars.items():
+                for ext in (".md", ".jpg", ".m4a", ".comment", ".snapshot"):
+                    z.writestr(name + ext, text)
+        with zipfile.ZipFile(buf) as z:
+            self.assertEqual(len(z.namelist()), 6)
+            for name in z.namelist():
+                self.assertNotIn("SECRET", name)
+                self.assertNotIn(b"SECRET", z.read(name))
+                self.assertIn(b"VISIBLE", z.read(name))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2301,7 +2301,7 @@ enum BearyExportCollections {
 
     static func collectExport(
         accountId: Int, entryIds: Set<String>? = nil, entryFiles: [EntryFile] = [],
-        excludingEntryIds: Set<String> = [], requireComplete: Bool
+        excludingEntryIds: Set<String> = [], includeAllBooks: Bool = false, requireComplete: Bool
     ) -> Payload? {
         let assets: BearyProfileAssetsSet
         let bookState: BearyDiaryBookStore.State
@@ -2373,7 +2373,7 @@ enum BearyExportCollections {
                 updatedAt: bookState.assignmentUpdatedAt[entryId] ?? 0))
         }
         payload.bookAssignments = assignments.sorted { $0.entryId < $1.entryId }
-        if entryIds != nil {
+        if entryIds != nil && !includeAllBooks {
             let usedBookIds = Set(assignments.compactMap { $0.bookId })
             payload.books = bookState.books.filter { usedBookIds.contains($0.id) }
         } else {
