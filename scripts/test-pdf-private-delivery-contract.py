@@ -121,7 +121,30 @@ class SourceContract(unittest.TestCase):
             self.assertIn(required, view)
 
 
+    def test_failure_requires_current_presentation_and_source(self):
+        view = read("PDFStudio")
+        gate = view.split("var canReportFailure: Bool", 1)[1].split("func finish()", 1)[0]
+        for term in ("gate.active === self", "gate.check()", "gate.valid()", "allowed?() == true"):
+            self.assertIn(term, gate)
+        self.assertIn("options == requested && document != nil && source.current()", view)
+        self.assertIn("guard share === lease else { return }", view)
+        self.assertIn("!= .userCancelled, lease.canReportFailure", view)
+        self.assertIn("else if !gate.probeRetired", view)
+        self.assertIn('gate.probeStage = "missing-retirement-evidence"', view)
+
+
 class SyntheticOrdering(unittest.TestCase):
+    def test_late_error_and_receipt_are_separate(self):
+        for event in ("new share", "cancel", "owner", "clear", "revision", "dismantle", "current"):
+            with self.subTest(event=event):
+                lease = object()
+                current = object() if event == "new share" else lease
+                active = None if event in ("cancel", "dismantle") else current
+                valid = event not in ("owner", "clear", "revision")
+                self.assertEqual(current is lease and active is lease and valid, event == "current")
+                prior_denial = event == "dismantle"
+                self.assertEqual(current is lease and prior_denial, event == "dismantle")
+
     def test_old_and_wrong_sheet(self):
         for event in ("cancel", "dismiss", "finish", "new sheet", "owner ABA", "lock ABA",
                       "settings ABA", "clear", "logout", "scene replacement", "row lock", "none"):

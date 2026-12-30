@@ -159,6 +159,13 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor var probeStage = ""
     @MainActor var probePending: (before: Int, digest: SHA256.Digest)?
 
+    @MainActor func invalidateProbe() {
+        probeID = UUID()
+        probePending = nil
+        probeRetired = false
+        probeStage = ""
+    }
+
     @MainActor func probeReadCopy() {
         guard let pending = probePending, check(), valid() else { return }
         let board = UIPasteboard.general
@@ -197,6 +204,9 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor func retire() {
         lock.withLock { retired = true }
         active?.finish()
+        #if DEBUG && targetEnvironment(simulator)
+        invalidateProbe()
+        #endif
         valid = { false }
     }
 }
@@ -247,6 +257,14 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
         sheet = activity
     }
 
+    // The sheet may be gone before UIKit completes. A receipt can outlive
+    // the presentation, but permission to change Studio UI cannot.
+    var canReportFailure: Bool {
+        guard let gate, gate.active === self, gate.check(), gate.valid(),
+              allowed?() == true else { return false }
+        return gate.active === self && gate.check()
+    }
+
     func finish() {
         delivery.revoke()
         if gate?.active === self { gate?.active = nil }
@@ -258,15 +276,21 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
     private let probeID = UUID()
     private var probeReturnedDigest: SHA256.Digest?
     private var probePasteboardBefore: Int?
-    func probeFinished(_ activity: UIActivityViewController, completed: Bool? = nil,
+    func probeFinished(_ activity: UIActivityViewController?, completed: Bool? = nil,
                        destination: UIActivity.ActivityType? = nil) {
         guard BearyScreenshotSeed.isPDFNativeProbe, let gate, gate.probeID == probeID else { return }
         // Dismantling proves denial only. UIKit alone reports the destination.
-        guard self.activityViewController(activity, itemForActivityType: .copyToPasteboard) == nil else {
-            gate.probeStage = "denial-failed"
+        if let activity {
+            guard self.activityViewController(activity, itemForActivityType: .copyToPasteboard) == nil else {
+                gate.probeStage = "denial-failed"
+                return
+            }
+            gate.probeRetired = true
+        } else if !gate.probeRetired {
+            // Only a prior denial on this exact lease can replace a live recheck.
+            gate.probeStage = "missing-retirement-evidence"
             return
         }
-        gate.probeRetired = true
         guard let completed else { return }
         guard completed else { gate.probeStage = "cancel-or-error"; return }
         guard destination == .copyToPasteboard else { gate.probeStage = "other-destination"; return }
@@ -334,11 +358,13 @@ private struct Activity62: UIViewControllerRepresentable {
         activity.completionWithItemsHandler = { [lease, weak activity, failed] destination,completed,_,error in
             lease.delivery.revoke()
             Task { @MainActor [activity] in
+                if let error, (error as? CocoaError)?.code != .userCancelled, lease.canReportFailure {
+                    failed()
+                }
                 lease.finish()
                 #if DEBUG && targetEnvironment(simulator)
-                if let activity { lease.probeFinished(activity, completed: completed && error == nil, destination: destination) }
+                lease.probeFinished(activity, completed: completed && error == nil, destination: destination)
                 #endif
-                if let error, (error as? CocoaError)?.code != .userCancelled { failed() }
             }
         }
         return activity
@@ -741,6 +767,7 @@ private struct Studio62: View {
                             nativeShareProof = ""
                         }
                         #endif
+                        deliveryFailed = false
                         share = PDFLease(bytes:result.bytes,gate:gate) {
                             options == requested && document != nil && source.current()
                         }
@@ -760,10 +787,16 @@ private struct Studio62: View {
             if next == nil { share?.finish() }
             share = next
         })) { lease in
-            Activity62(lease:lease,failed:{ deliveryFailed = true })
+            Activity62(lease:lease,failed:{
+                guard share === lease else { return }
+                deliveryFailed = true
+            })
                 .onDisappear { lease.finish() }
         }
         .onChange(of:options) { _,_ in
+            #if DEBUG && targetEnvironment(simulator)
+            gate.invalidateProbe()
+            #endif
             share?.finish()
             share = nil
         }
