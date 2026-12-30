@@ -424,6 +424,170 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([sample, genuine]).compactMap { $0.id }, [genuine.id].compactMap { $0 })
     }
 
+    func testOrdinaryExportRejectsProtectedAndAmbiguousRows() {
+        var normal = BearySyncTestHelpers.makeEntry(id: "ordinary", createdAtMs: 1735689600000)
+        normal.localOrigin = true
+        var locked = normal
+        locked.faceLocked = 1
+        var vault = normal
+        vault.archived = 1
+        var device = normal
+        device.deviceOnly = true
+        var invalid = normal
+        invalid.faceLocked = 2
+        var ambiguous = normal
+        ambiguous.faceLockedAt = 123
+        var missing = normal
+        missing.id = nil
+        var stale = normal
+        stale.updatedAt = 0
+        let excluded = [locked, vault, device, invalid, ambiguous, missing, stale]
+        XCTAssertTrue(BearyDiaryBookStore.jsonShareEntries(excluded).isEmpty)
+        XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([normal]).first?.id, normal.id)
+    }
+
+    func testOrdinaryExportSeparatesLocalArchiveAndServerOwnership() throws {
+        var original = BearySyncTestHelpers.makeEntry(id: "ordinary-owner", createdAtMs: 1735689600000)
+        original.authorId = 42
+        original.faceLocked = 0
+        original.archived = 0
+        original.images = [String(repeating: "a", count: 64)]
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(for: original))
+        let local = try XCTUnwrap(BearyCloudKitRecord.entry(from: record))
+        XCTAssertNil(local.authorId)
+        XCTAssertEqual(local.images, original.images)
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(local))
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(local, accountId: 42))
+
+        var former = original
+        former.authorId = 77
+        var guest = original
+        guest.authorId = -1
+        for row in [former, guest] {
+            let decoded = try JSONDecoder().decode(Entry.self, from: JSONEncoder().encode(row))
+            XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(decoded))
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(decoded, accountId: 42))
+        }
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportServerAllows(original, accountId: 42))
+        var otherViewer = original
+        otherViewer.isMine = false
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(otherViewer, accountId: 42))
+
+        let trash = TrashItem(id: "ordinary-owner", content: original.content,
+                              createdAt: original.createdAt, publishAt: nil, deletedAt: 1735689600001,
+                              daysLeft: nil, entrySnapshot: original)
+        let trashRecord = try XCTUnwrap(BearyCloudKitRecord.record(forTrash: trash))
+        let snapshot = try XCTUnwrap(BearyCloudKitRecord.trashItem(from: trashRecord)?.entrySnapshot)
+        XCTAssertNil(snapshot.authorId)
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportAllows(snapshot))
+
+        var locked = local
+        locked.faceLocked = 1
+        var vaulted = local
+        vaulted.archived = 1
+        var deviceOnly = local
+        deviceOnly.deviceOnly = true
+        for row in [locked, vaulted, deviceOnly] {
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportAllows(row))
+            XCTAssertFalse(BearyDiaryBookStore.ordinaryExportServerAllows(row, accountId: 42))
+        }
+        XCTAssertTrue(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: nil) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: []) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local, local], complete: [local, local]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) { false })
+        var newer = local
+        newer.updatedAt = (local.updatedAt ?? 1735689600000) + 1
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [newer]) { true })
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [locked]) { true })
+        var checks = 0
+        XCTAssertFalse(BearyDiaryBookStore.ordinaryExportLocalProofAllows(primary: [local], complete: [local]) {
+            checks += 1
+            return checks == 1
+        })
+    }
+
+    func testCommentExportChecksActualBytesWithoutRepairingSource() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let good = root.appendingPathComponent("ordinary")
+        let corrupt = root.appendingPathComponent("swapped")
+        let visible = Data("visible-comment".utf8)
+        let secret = Data("excluded-image".utf8)
+        try visible.write(to: good)
+        try secret.write(to: corrupt)
+        let hash = BearyBackupPackage.sha256(data: visible)
+        let row = BearyCommentSyncRecord(uuid: "fixture", entryId: "normal", content: "note",
+                                         imageHash: hash, createdAt: 1, deleted: false)
+        var legacy = row
+        legacy.imageHash = "unverified"
+        var deleted = row
+        deleted.deleted = true
+        XCTAssertTrue(BearyExportCollections.verifiedCommentImages([legacy, deleted]) { _ in
+            XCTFail("Untrusted references must not request bytes")
+            return [good]
+        }.isEmpty)
+        XCTAssertTrue(BearyExportCollections.verifiedCommentImages([row]) { _ in [corrupt] }.isEmpty)
+        let images = BearyExportCollections.verifiedCommentImages([row, row]) { _ in [corrupt, good] }
+        XCTAssertEqual(images, [hash: visible.base64EncodedString()])
+        XCTAssertEqual(try Data(contentsOf: corrupt), secret)
+        XCTAssertEqual(try Data(contentsOf: good), visible)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
+    func testOrdinaryArchiveRejectsSwappedPhotoAndKeepsSharedBytes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("source")
+        let dest = dir.appendingPathComponent("staged")
+        let shared = Data("ordinary-shared".utf8)
+        let hidden = Data("private-only".utf8)
+        try shared.write(to: src)
+        let hash = try XCTUnwrap(BearyBackupPackage.sha256(fileURL: src)?.hex)
+        var attempted = false
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash) {
+            _, output in
+            attempted = true
+            try hidden.write(to: output)
+            XCTAssertEqual(try Data(contentsOf: output), hidden)
+        })
+        XCTAssertTrue(attempted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertEqual(try Data(contentsOf: src), shared)
+        // Retry with the very same URL, after a rejected file of a different length.
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash))
+        XCTAssertEqual(try Data(contentsOf: dest), shared)
+        XCTAssertEqual(try Data(contentsOf: src), shared)
+        XCTAssertEqual(BearyBackupPackage.sha256(fileURL: dest)?.hex, hash)
+        let zip = dir.appendingPathComponent("out.zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: [("media/1", .file(dest))], to: zip))
+        let result = try Data(contentsOf: zip)
+        XCTAssertNotNil(result.range(of: shared))
+        XCTAssertNil(result.range(of: hidden))
+    }
+
+    func testOrdinaryMediaVerificationReadsCurrentFileAtReusedURL() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("reused")
+        let bytes = Data("ordinary-shared".utf8)
+        let hash = BearyBackupPackage.sha256(data: bytes)
+        try Data("private-only".utf8).write(to: url)
+        let old = try url.resourceValues(forKeys: [.fileSizeKey])
+        XCTAssertEqual(old.fileSize, 12)
+        try bytes.write(to: url, options: .atomic)
+        XCTAssertEqual(BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: hash), Int64(bytes.count))
+        try Data(repeating: 0x78, count: bytes.count).write(to: url, options: .atomic)
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: hash))
+        let link = dir.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: url)
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: link, expectedHash: nil))
+    }
+
     func testLocalExportEntriesEmptyBucketIsComplete() {
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         defer { BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId) }

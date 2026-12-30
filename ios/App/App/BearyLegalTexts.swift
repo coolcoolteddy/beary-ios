@@ -26,7 +26,7 @@ Beary 是本地优先的个人日记应用。不登录也可以写日记。通�
 
 暗格和上锁只在本设备上控制查看，相关标记随你选择的同步方式一同同步。生物识别锁与隐私遮罩只在本设备生效，不上传服务器。
 
-缓存保存在本设备；草稿随你选择的同步方式同步（标为“只留在这台手机”的草稿不参与）。删除日记后进入回收站，免费保留 30 天、Plus 保留 90 天，期满清除，附件副本随之一并清除；删除记录按上一段长期保留。编辑文字快照保留近 30 天，星标快照长期保留，均只保存在本设备，不参与同步。导出不包含暗格日记。
+缓存保存在本设备；草稿随你选择的同步方式同步（标为“只留在这台手机”的草稿不参与）。删除日记后进入回收站，免费保留 30 天、Plus 保留 90 天，期满清除，附件副本随之一并清除；删除记录按上一段长期保留。编辑文字快照保留近 30 天，星标快照长期保留，均只保存在本设备，不参与同步。普通导出和普通备份不包含暗格、上锁或只留在这台手机的日记。
 
 三、账号与会员信息
 
@@ -285,7 +285,7 @@ After you turn on sync, the following are synced in the way you choose: diary te
 
 The vault and locking control viewing only on this device, and the related markers are synced together with the sync method you choose. The biometric lock and privacy shield take effect only on this device and are not uploaded to a server.
 
-Cache is stored on this device; drafts are synced by the sync method you choose (drafts marked "Only on this phone" do not take part). A deleted diary goes to the trash, where it is kept for 30 days on the free plan and 90 days with Plus, and is then cleared together with its attachment copies; deletion records are retained long-term as described above. Text-edit snapshots are kept for the most recent 30 days, and starred snapshots are kept long-term; both are stored only on this device and do not take part in sync. Exports do not include vault diaries.
+Cache is stored on this device; drafts are synced by the sync method you choose (drafts marked "Only on this phone" do not take part). A deleted diary goes to the trash, where it is kept for 30 days on the free plan and 90 days with Plus, and is then cleared together with its attachment copies; deletion records are retained long-term as described above. Text-edit snapshots are kept for the most recent 30 days, and starred snapshots are kept long-term; both are stored only on this device and do not take part in sync. Ordinary exports and backups exclude vault, locked and device-only entries.
 
 3. Account and membership information
 
