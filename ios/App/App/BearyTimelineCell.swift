@@ -915,7 +915,7 @@ final class BearyTimelineCell: UITableViewCell {
             stopWeatherLottie()
             return
         }
-        BearyWeatherLottie.play(weatherKey: currentEntry?.weather, iconView: iconView, overlay: &weatherEmoteView)
+        BearyWeatherLottie.play(weatherKey: currentEntry.flatMap { entry in entry.weather.map { BearyText.weatherArtwork($0, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone) } }, iconView: iconView, overlay: &weatherEmoteView)
     }
 
     /// E3：停播天气 Lottie 并摘掉覆盖层。复用、重配、滑出可视区
@@ -1341,7 +1341,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 显隐以归一化后的图标／天气名为准；只有气温（无天气 key 或
             // 图标取不到）时气温单独显，图标藏起不占宽。
             let weatherImage = geometry.weatherKey.flatMap {
-                BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: $0))", pointSize: 14)
+                BearyWeatherLottie.image(BearyText.weatherArtwork($0, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone), pointSize: 14)
             }
             weatherLabel.text = geometry.weatherText
             weatherLabel.isHidden = weatherLabel.text == nil

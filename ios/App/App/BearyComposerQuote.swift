@@ -957,7 +957,7 @@ extension BearyComposerViewController {
             headerStack.addArrangedSubview(dateLabel)
             if let weather = entry.weather {
                 let weatherView = BearyIconImageView.make(
-                    image: BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15))
+                    image: BearyWeatherLottie.image(BearyText.weatherArtwork(weather, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone), pointSize: 15))
                 weatherView.setContentCompressionResistancePriority(.required, for: .horizontal)
                 headerStack.addArrangedSubview(weatherView)
                 NSLayoutConstraint.activate([
@@ -967,8 +967,9 @@ extension BearyComposerViewController {
                 // 引用行天气图标贴动态 Lottie（底层静态图作 fallback；面板关闭／
                 // 行重渲染时由 clearQuoteWeatherEmotes 统一停播摘掉）。
                 if let staticImage = weatherView.image {
-                    let overlay = BearyEmoteView(key: BearyText.weatherLottieKey(for: weather), animated: true, fallbackImage: staticImage, pausesForPowerState: true)
+                    let overlay = BearyEmoteView(key: BearyText.weatherLottieKey(for: BearyText.weatherArtwork(weather, createdAt: entry.createdAt, timeZone: entry.diaryTimeZone)), animated: true, fallbackImage: staticImage, pausesForPowerState: true)
                     overlay.translatesAutoresizingMaskIntoConstraints = false
+                    weatherView.image = nil
                     weatherView.addSubview(overlay)
                     NSLayoutConstraint.activate([
                         overlay.topAnchor.constraint(equalTo: weatherView.topAnchor),
@@ -1217,8 +1218,8 @@ extension BearyComposerViewController {
         remaining.reserveCapacity(quoteWeatherEmoteViews.count)
         for overlay in quoteWeatherEmoteViews {
             if overlay.isDescendant(of: rowButton) {
-                overlay.stop()
-                overlay.removeFromSuperview()
+                var weatherOverlay: BearyEmoteView? = overlay
+                BearyWeatherLottie.stop(overlay: &weatherOverlay)
             } else {
                 remaining.append(overlay)
             }

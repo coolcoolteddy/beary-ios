@@ -1079,8 +1079,13 @@ enum BearyText {
         weatherKey == "night" ? "moon" : weatherKey
     }
 
-    /// 天气 key → 就近静态图 key：drizzle→rain、hail→snow、overcast→cloudy；
-    /// 其余直通。三种只有 Lottie、没有 icon_wx_* 静态图，静态回退用就近图。
+    // Only a recorded clear sky has a time-dependent appearance.
+    static func weatherArtwork(_ key: String, createdAt: Int?, timeZone: TimeZone) -> String {
+        guard key == "sun", let ms = createdAt else { return key }
+        let hour = BearyBeijingDay.calendar(timeZone: timeZone).component(.hour, from: Date(millisecondsSince1970: ms))
+        return (6..<18).contains(hour) ? key : "night"
+    }
+
     /// 合法天气 key：九键 + 三别名（drizzle/hail/overcast）。
     static func isValidWeatherKey(_ key: String?) -> Bool {
         guard let key = key?.nonBlank else { return false }
@@ -1114,6 +1119,23 @@ enum BearyText {
 /// 时停静态帧、恢复自动续播（播放器内口径，减动效优先）；时间线逐行、卡片、
 /// 详情、编辑器天气选择器共用此入口，一并生效，不提示。
 enum BearyWeatherLottie {
+    @MainActor private static var assets: [String: UIImageAsset] = [:]
+
+    @MainActor static func image(_ key: String, pointSize: CGFloat) -> UIImage? {
+        guard BearyText.isValidWeatherKey(key), pointSize > 0 else { return nil }
+        let id = "\(key)-\(pointSize)"
+        if let asset = assets[id] { return asset.image(with: .current) }
+        let asset = UIImageAsset()
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            guard let cg = UIImage(named: "icon_wx_\(key)", in: nil, compatibleWith: traits)?.cgImage else { return nil }
+            let image = UIImage(cgImage: cg, scale: CGFloat(cg.width) / pointSize, orientation: .up)
+            asset.register(image.withRenderingMode(.alwaysOriginal), with: traits)
+        }
+        assets[id] = asset
+        return asset.image(with: .current)
+    }
+
     /// 播：天气 key 非空且图标可见时建／重播覆盖层；否则停旧层。
     static func play(weatherKey: String?, iconView: UIImageView, overlay: inout BearyEmoteView?) {
         guard let weatherKey = weatherKey, !weatherKey.isEmpty, iconView.isHidden == false else {
@@ -1122,6 +1144,7 @@ enum BearyWeatherLottie {
         }
         let lottieKey = BearyText.weatherLottieKey(for: weatherKey)
         if let existing = overlay, existing.superview === iconView, existing.emoteKey == lottieKey {
+            iconView.image = nil
             existing.play()
             return
         }
@@ -1130,6 +1153,7 @@ enum BearyWeatherLottie {
         let view = BearyEmoteView(key: lottieKey, animated: true, fallbackImage: fallback, pausesForPowerState: true)
         view.isUserInteractionEnabled = false
         view.translatesAutoresizingMaskIntoConstraints = false
+        iconView.image = nil
         iconView.addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: iconView.leadingAnchor),
@@ -1142,6 +1166,9 @@ enum BearyWeatherLottie {
 
     /// 停：停播并摘掉覆盖层，底层 wx 静态图即恢复。
     static func stop(overlay: inout BearyEmoteView?) {
+        if let view = overlay, let host = view.superview as? UIImageView, host.image == nil {
+            host.image = view.fallbackImageOverride
+        }
         overlay?.stop()
         overlay?.removeFromSuperview()
         overlay = nil
