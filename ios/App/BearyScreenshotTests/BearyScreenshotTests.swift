@@ -207,18 +207,32 @@ final class BearyScreenshotTests: XCTestCase {
         let settings = app.buttons["Settings"]
         waitForHittable(app, settings, name: "pdf-native-drawer-settings")
         settings.tap()
-        let transfer = app.buttons["Import & Export"]
-        // Settings can scroll; the actual existing row is the only entry.
-        for _ in 0..<8 where !transfer.isHittable {
-            app.swipeUp()
+        // Match the actual button accessibility labels, not the visually
+        // drawn title alone. BearySheetCardView.makeActionRow combines a
+        // subtitle with the title using U+FF0C. Assert the correct sheet
+        // through its unique sibling before touching its intended action.
+        func exactButton(_ title: String, subtitle: String? = nil, name: String) -> XCUIElement {
+            let label = subtitle.map { title + "\u{FF0C}" + $0 } ?? title
+            let matches = app.buttons.matching(NSPredicate(format: "label == %@", label))
+            let element = matches.firstMatch
+            waitForHittable(app, element, name: name)
+            XCTAssertEqual(matches.count, 1, "Expected a unique actual button: " + label)
+            return element
         }
-        waitForHittable(app, transfer, name: "pdf-native-transfer")
+        // The fresh simulator opens Settings at its top. The real Settings
+        // AX hierarchy from the previous run shows this row in the viewport.
+        let transfer = exactButton("Import & Export", name: "pdf-native-transfer")
         transfer.tap()
-        let export = app.buttons["Export"]
-        waitForHittable(app, export, name: "pdf-native-export")
+        let importChoice = exactButton("Import", subtitle: "Import diaries, or restore a backup",
+                                       name: "pdf-native-entry-choice-sheet")
+        let export = exactButton("Export", name: "pdf-native-export")
         export.tap()
-        let pdf = app.buttons["Export PDF"]
-        waitForHittable(app, pdf, name: "pdf-native-format")
+        _ = exactButton("Backup (restorable)", subtitle: "Diaries, media, drafts, trash, templates and settings",
+                        name: "pdf-native-format-choice-sheet")
+        XCTAssertFalse(importChoice.exists, "The first transfer choice sheet must have retired")
+        XCTAssertFalse(export.exists, "The first Export action must have retired")
+        let pdf = exactButton("Export PDF", subtitle: "Ordinary only · No locked or vault entries",
+                              name: "pdf-native-format")
         pdf.tap()
         let page = app.descendants(matching: .any).matching(identifier: "pdf62.page").firstMatch
         func proof(_ value: String, _ name: String) {
