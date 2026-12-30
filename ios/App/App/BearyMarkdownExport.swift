@@ -229,10 +229,21 @@ enum BearyMarkdownExport {
                 guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
                 mediaSlots.wait()
                 group.enter()
-                // 回调持有 self 直至收尾跑完，不存在中途释放导致 completion 丢包。
-                BearyImageLoader.shared.loadImageData(url: url) { result in
+                // 与真备份共用同一回执件（27-2）：图片会话只有无数据
+                // 间隔超时、没有资源总时限，慢滴网络下回调可永不到达，
+                // 裸等会让导出永久挂起。回执带总时限封口，时限与备份
+                // 对齐（resourceTimeout），不另定更短的数——原图可大、
+                // 完整优先，超时后计入 missingImages 继续打包、不静默；
+                // 迟到回调 resolve 被丢弃，不写暂存、不重复放槽位。
+                // 回执完成闭包持有 self 直至收尾跑完，不中途释放丢包。
+                let receipt = BearyBackupPackage.MediaFetchCompletion<Data>(
+                    timeout: BearyExportVideoDownloader.resourceTimeout) { data in
                     self.ioQueue.async {
-                        if case .success(let data) = result {
+                        defer {
+                            mediaSlots.signal()
+                            group.leave()
+                        }
+                        if let data {
                             // 默认剥照片定位 EXIF；剥失败不进包（计缺图），
                             // 绝不把带定位的原字节发出去。原图导出才原样。
                             let exportData = self.keepOriginalPhotos ? data : BearyImagePrep.strippedGPSData(data)
@@ -245,8 +256,13 @@ enum BearyMarkdownExport {
                                 }
                             }
                         }
-                        mediaSlots.signal()
-                        group.leave()
+                    }
+                }
+                BearyImageLoader.shared.loadImageData(url: url) { result in
+                    if case .success(let data) = result {
+                        receipt.resolve(data)
+                    } else {
+                        receipt.resolve(nil)
                     }
                 }
             }
@@ -269,8 +285,19 @@ enum BearyMarkdownExport {
             for job in videoJobs {
                 mediaSlots.wait()
                 group.enter()
-                Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
+                // 视频同走回执封口（27-2）：本地文件同步返回、下载器
+                // 自带资源总时限，但取字节这一层统一由回执判定终态，
+                // 时限与备份/下载器对齐；超时计入 videosNotIncluded
+                // 继续打包。迟到回调只丢弃：下载暂存文件删掉，本地
+                // 原文件不在 videosDir 内、discard 不会碰它。
+                let downloadDirectory = videosDir
+                let receipt = BearyBackupPackage.MediaFetchCompletion<URL>(
+                    timeout: BearyExportVideoDownloader.resourceTimeout) { fileURL in
                     self.ioQueue.async {
+                        defer {
+                            mediaSlots.signal()
+                            group.leave()
+                        }
                         if let fileURL = fileURL {
                             self.videoCounter += 1
                             let ext = Self.fileExtension(forVideoFile: fileURL, key: job.key)
@@ -285,8 +312,12 @@ enum BearyMarkdownExport {
                             }
                             self.videoFileByKey[job.key] = (relativePath: "videos/" + name, fileURL: sourceURL)
                         }
-                        mediaSlots.signal()
-                        group.leave()
+                    }
+                }
+                Self.fetchVideoFile(key: job.key, remoteURL: job.remoteURL, stagingDir: videosDir) { fileURL in
+                    if receipt.resolve(fileURL) == .lateAfterMissing, let fileURL {
+                        BearyBackupPackage.discardLateExportVideo(
+                            at: fileURL, within: downloadDirectory)
                     }
                 }
             }
