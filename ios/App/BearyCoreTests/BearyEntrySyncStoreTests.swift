@@ -1299,6 +1299,67 @@ final class BearyEntrySyncStoreTests: XCTestCase {
                        "synthetic source")
     }
 
+    func testMCPReadRejectsCorruptProtectedPrimaryDespiteOrdinaryBackup() throws {
+        typealias Proof = BearyEntrySyncStore.MCPResultProof
+        let day = "2025-01-01"
+        var row = BearySyncTestHelpers.makeEntry(id: "mcp-out", createdAtMs: 1735689600000, content: "synthetic")
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [day: [row]]))
+        let first = try XCTUnwrap(Proof.capture(accountId: testAccountId))
+        XCTAssertEqual(try XCTUnwrap(first.entries()).count, 1)
+        row.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [day: [row]]))
+        XCTAssertFalse(first.submit { XCTFail("Stale aggregate started"); return true })
+        XCTAssertEqual(Proof.capture(accountId: testAccountId)?.entries()?.count, 0)
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        let bytes = try Data(contentsOf: backup.appendingPathComponent(day + ".json"))
+        let old = try XCTUnwrap(BearyStoreSchema.decodeArrayForCompleteExport(
+            Entry.self, from: bytes, decoder: BearyJSON.decoder))
+        XCTAssertEqual(Proof.eligible(old, excluding: []).count, 1)
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: day))
+        let corrupt = Data("corrupt".utf8)
+        try corrupt.writeAtomically(to: primary)
+        let retry = try XCTUnwrap(Proof.capture(accountId: testAccountId))
+        XCTAssertNil(retry.entries())
+        XCTAssertEqual(try Data(contentsOf: primary), corrupt)
+    }
+
+    func testMCPResultStartRechecksCountAndBodyOnRetry() throws {
+        typealias Proof = BearyEntrySyncStore.MCPResultProof
+        let row = BearySyncTestHelpers.makeEntry(id: "ordinary", createdAtMs: 1735689600000)
+        var vault = row
+        vault.id = "vault"
+        vault.archived = 1
+        var local = row
+        local.id = "device"
+        local.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId,
+            grouped: ["2025-01-01": [row, vault, local]]))
+        var sends = [Int]()
+        func attempt(_ beforeStart: () -> Void, authorized: Bool = true) throws -> Bool {
+            let proof = try XCTUnwrap(Proof.capture(accountId: testAccountId))
+            let rows = try XCTUnwrap(proof.entries())
+            XCTAssertEqual(rows.compactMap { $0.id }, ["ordinary"])
+            beforeStart()
+            let dispatch: BearyAPI.MCPSubmission = { token, resume in
+                proof.submit {
+                    guard authorized, token == "fixture" else { return false }
+                    resume()
+                    return true
+                }
+            }
+            return dispatch("fixture") { sends.append(rows.count) }
+        }
+        XCTAssertFalse(try attempt({}, authorized: false))
+        XCTAssertFalse(try attempt { BearyPeoplePublicationFence.shared.retirePreparedRow() })
+        XCTAssertFalse(try attempt { BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true) })
+        XCTAssertTrue(try attempt {})
+        XCTAssertFalse(try attempt {
+            BearyTombstoneStore.record(.delete, entryId: "ordinary", accountId: testAccountId)
+        })
+        XCTAssertEqual(sends, [1])
+        XCTAssertEqual(Proof.capture(accountId: testAccountId)?.entries()?.count, 0)
+    }
+
     func testOrdinaryExportRequiresStablePhysicalCompletionMarker() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
