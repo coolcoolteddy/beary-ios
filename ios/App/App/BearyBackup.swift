@@ -183,7 +183,9 @@ enum BearyBackup {
         /// 同步收集全部记录与本机文件引用（后台队列）。
         private func collectRecords() -> Bool {
             guard scope.accountId == accountId, let projection = scope.projection(includeTrash: true),
-                  let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId, requireOwnedFile: true),
+                  scope.current(), let base = BearyPaths.appSupport,
+                  let inventory = BearyDraftStore.physicalExportInventory(in: base, accountId: accountId),
+                  scope.current(), let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId, requireOwnedFile: true),
                   let templates = BearyDiaryTemplateStore.completeExportState(accountId: accountId),
                   let tombstones = BearyDiaryAttachmentStore.completeExportTombstones(),
                   let assets = BearyProfileAssetsStore.completeExportSet(accountId: accountId)
@@ -209,9 +211,11 @@ enum BearyBackup {
             payload.collections = collections
             missingMedia += BearyExportCollections.missingMediaCount(collections)
 
-            guard projectDrafts(drafts, reserved: projection.reserved, includedIds: includedIds) else { return false }
+            publishedVoiceIDs = Set(drafts.compactMap { $0.voice?.voiceId })
+            guard projectDrafts(drafts, reserved: projection.reserved, includedIds: includedIds,
+                                inventory: inventory) else { return false }
             collectDraftFiles()
-            guard scope.current() else { return false }
+            guard scope.current(), inventory.isCurrent() else { return false }
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
             payload.attachmentTombstones = tombstones
                 .filter { includedIds.contains($0.entryId) }
@@ -252,10 +256,16 @@ enum BearyBackup {
             return true
         }
 
+        private var publishedVoiceIDs = Set<String>()
+        private var physicalInventory: BearyDraftStore.PhysicalExportInventory?
         private var draftLease: BearyDraftMediaLeaseRegistry.Lease?
         private var draftProofs: [String: BearyEditorPreparedFile] = [:]
 
-        private func projectDrafts(_ drafts: [BearyDraft], reserved: Set<String>, includedIds: Set<String>) -> Bool {
+        private func projectDrafts(_ drafts: [BearyDraft], reserved published: Set<String>, includedIds: Set<String>,
+                                   inventory: BearyDraftStore.PhysicalExportInventory) -> Bool {
+            guard scope.current(), inventory.isCurrent() else { return false }
+            physicalInventory = inventory
+            let reserved = published.union(inventory.reserved)
             let stem = BearyOrdinaryExportScope.stem
             func identities(_ draft: BearyDraft) -> Set<String> {
                 var keys = [draft.draftId, draft.clientReq]
@@ -270,8 +280,7 @@ enum BearyBackup {
                 let attachments = (draft.attachments ?? []).map { "attachment/" + $0.storedName.lowercased() }
                 return Set(names.compactMap { name -> String? in
                     guard let name else { return nil }
-                    let base = (name.lowercased() as NSString).deletingPathExtension
-                    return base.hasSuffix("_poster") ? String(base.dropLast(7)) : base
+                    return BearyDraftStore.PhysicalExportInventory.family(name)
                 }).union(attachments)
             }
             // Draft and published voice sidecars share a filename namespace.
@@ -286,7 +295,7 @@ enum BearyBackup {
                       draft.draftId.nonBlank != nil, draft.clientReq.nonBlank != nil,
                       !draft.deviceOnly, !draft.sourcePublished, draft.committedReceipt == nil,
                       identities(draft).allSatisfy({ !reserved.contains($0) && owners[$0]?.count == 1 }),
-                      files(draft).allSatisfy({ paths[$0]?.count == 1 }) else { return nil }
+                      files(draft).allSatisfy({ paths[$0]?.count == 1 && !inventory.excludedFiles.contains($0) }) else { return nil }
                 var clean = draft.quoteReferenceOnly
                 if !includedIds.contains(clean.quoteId ?? "") { clean.quoteId = nil }
                 return clean
@@ -297,7 +306,7 @@ enum BearyBackup {
                     + [draft.video?.localFile, draft.video?.posterFile]
             }
             draftLease = BearyDraftImageStore.mediaLeases.acquire(Set(names.compactMap { $0 }))
-            return scope.current()
+            return draftSnapshotCurrent()
         }
 
         private func mediaKeys(entries: [Entry], trash: [TrashItem]) -> [String] {
@@ -691,7 +700,13 @@ enum BearyBackup {
         }
 
         private func draftSnapshotCurrent() -> Bool {
-            scope.current() && draftProofs.values.allSatisfy { $0.isUnchanged() }
+            guard scope.current() else { return false }
+            if !publishedVoiceIDs.isEmpty {
+                guard let live = BearyEntrySyncStore.strictBackupVoiceOwners(
+                    accountId: accountId, matching: publishedVoiceIDs), live.isEmpty else { return false }
+            }
+            return physicalInventory?.isCurrent() == true
+                && draftProofs.values.allSatisfy { $0.isUnchanged() } && scope.current()
         }
 
         private func finish() -> Result<ExportReport, Error> {
@@ -851,8 +866,45 @@ enum BearyBackup {
             other.voice = nil
             other.attachments = nil
             other.video = nil
+            let history = directory.appendingPathComponent("beary_draft_v3_77.json")
+            let checkpoint = directory.appendingPathComponent("beary_edit_checkpoint_77_protected.json")
+            func scan() -> BearyDraftStore.PhysicalExportInventory? {
+                BearyDraftStore.physicalExportInventory(in: directory, accountId: scope.accountId)
+            }
+            let originalInventory = scan()!
+            try JSONEncoder().encode([other]).write(to: history)
+            precondition(!originalInventory.isCurrent())
+            let historical = scan()!
+            let denied = Builder(accountId: scope.accountId, scope: scope)
+            precondition(denied.projectDrafts([draft], reserved: [], includedIds: [], inventory: historical))
+            precondition(denied.payload.drafts.isEmpty)
+            let edit = BearyDraftStore.BearyEditCheckpoint(entryId: "protected", accountId: 77,
+                content: "hidden-edit", images: draft.images, voice: draft.voice, updatedAt: draft.updatedAt)
+            try JSONEncoder().encode(edit).write(to: checkpoint)
+            precondition(!historical.isCurrent())
+            try JSONEncoder().encode([BearyDraft]()).write(to: history, options: .atomic)
+            let editing = scan()!
+            precondition(editing.excludedFiles.contains(stem.lowercased()))
+            precondition(!denied.projectDrafts([draft], reserved: [], includedIds: [], inventory: editing))
+            try bad.write(to: checkpoint, options: .atomic)
+            precondition(scan() == nil && !editing.isCurrent())
+            try FileManager.default.removeItem(at: checkpoint)
+            let revisionProbe = Builder(accountId: scope.accountId, scope: scope)
+            var pending = draft
+            pending.attachments = nil
+            precondition(revisionProbe.projectDrafts([pending], reserved: [], includedIds: [], inventory: scan()!))
+            revisionProbe.collectDraftFiles(resolveLocal: local)
+            precondition(revisionProbe.draftSnapshotCurrent())
+            try JSONEncoder().encode([other]).write(to: history, options: .atomic)
+            precondition(!revisionProbe.draftSnapshotCurrent())
+            if case .success = revisionProbe.finish() { preconditionFailure() }
+            try JSONEncoder().encode([BearyDraft]()).write(to: history, options: .atomic)
+            let inventory = scan()!
+            let published = Builder(accountId: scope.accountId, scope: scope)
+            precondition(!published.projectDrafts([draft], reserved: [voice.lowercased()],
+                                                  includedIds: [], inventory: inventory))
             let conflict = Builder(accountId: scope.accountId, scope: scope)
-            precondition(conflict.projectDrafts([draft, other], reserved: [], includedIds: []))
+            precondition(conflict.projectDrafts([draft, other], reserved: [], includedIds: [], inventory: inventory))
             precondition(conflict.payload.drafts.isEmpty)
             conflict.collectDraftFiles(resolveLocal: { _, _, _ in preconditionFailure() })
 
@@ -861,14 +913,14 @@ enum BearyBackup {
             var authorized = true
             let lease = BearyOrdinaryExportScope.syntheticLease { authorized }
             let probe = Builder(accountId: lease.accountId, scope: lease)
-            precondition(probe.projectDrafts([ordinary], reserved: [], includedIds: []))
+            precondition(probe.projectDrafts([ordinary], reserved: [], includedIds: [], inventory: inventory))
             probe.collectDraftFiles(resolveLocal: local)
             precondition(probe.draftProofs.count == names.count && probe.draftSnapshotCurrent())
             authorized = false
             precondition(!probe.draftSnapshotCurrent())
             if case .success = probe.finish() { preconditionFailure() }
             let swapped = Builder(accountId: scope.accountId, scope: scope)
-            precondition(swapped.projectDrafts([ordinary], reserved: [], includedIds: []))
+            precondition(swapped.projectDrafts([ordinary], reserved: [], includedIds: [], inventory: inventory))
             swapped.collectDraftFiles(resolveLocal: local)
             precondition(swapped.draftSnapshotCurrent())
             let original = directory.appendingPathComponent(names[2])
@@ -877,12 +929,12 @@ enum BearyBackup {
             if case .success = swapped.finish() { preconditionFailure() }
             ordinary.updatedAt = 1
             let stale = Builder(accountId: scope.accountId, scope: scope)
-            precondition(stale.projectDrafts([ordinary], reserved: [], includedIds: []))
+            precondition(stale.projectDrafts([ordinary], reserved: [], includedIds: [], inventory: inventory))
             stale.collectDraftFiles(resolveLocal: local)
             precondition(stale.payload.draftFiles.isEmpty && stale.missingMedia == names.count)
             try samples[2].write(to: original, options: .atomic)
             draft.updatedAt = Date().timeIntervalSince1970
-            precondition(builder.projectDrafts([draft], reserved: [], includedIds: []))
+            precondition(builder.projectDrafts([draft], reserved: [], includedIds: [], inventory: inventory))
             builder.collectDraftFiles(resolveLocal: local, resolveAttachment: { record, _ in
                 precondition(record.id != "draft-legacy")
                 return record.id == "draft-good" ? goodURL : badURL

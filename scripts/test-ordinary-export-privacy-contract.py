@@ -10,6 +10,19 @@ def source(name):
 
 
 class OrdinaryPrivacy(unittest.TestCase):
+    def test_shared_physical_draft_inventory(self):
+        b, store = source("Backup"), source("DraftStoreCRUD")
+        for proof in ("strictPhysicalReferences(in: base, drafts: []", "editing?(checkpoint)",
+                      "historical?(draft)", "image.originalFile, image.liveVideoFile",
+                      "checkpoint.voice", "PhysicalExportInventory.revisions(in: base) == before"):
+            self.assertIn(proof, store)
+        for proof in ("published.union(inventory.reserved)", "!inventory.excludedFiles.contains",
+                      "physicalInventory?.isCurrent() == true", "matching: publishedVoiceIDs",
+                      "revisionProbe.finish()", "precondition(!historical.isCurrent())",
+                      "precondition(scan() == nil", "precondition(denied.payload.drafts.isEmpty)"):
+            self.assertIn(proof, b)
+        self.assertLess(b.index("physicalExportInventory(in:"), b.index("collectDraftFiles()"))
+
     def test_local_draft_snapshot(self):
         b = source("Backup")
         for proof in ("mediaLeases.acquire", "proof.sourceStamp == stamp", "proof.isUnchanged()",
