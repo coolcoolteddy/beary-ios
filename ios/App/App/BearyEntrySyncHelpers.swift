@@ -328,6 +328,9 @@ extension BearyEntrySync {
         // LAN piece 2: a manual round finished — complete its background
         // task (success = synced). Only when the state leaves .syncing;
         // 外腿在途时状态仍是 syncing，后台任务等整轮收尾。
+        if state != .syncing, manualFallback?.accountId == accountId {
+            retireManualFallback()
+        }
         if state != .syncing, let task = manualBackgroundTask {
             manualBackgroundTask = nil
             let success = state == .synced
@@ -418,13 +421,6 @@ extension BearyEntrySync {
         }.map { $0.title }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            // LAN piece 2: manual sync fallback task — the round is over,
-            // release the background time (before the account guard: the
-            // task belongs to the finished round, not to the current user).
-            if self.manualFallbackTaskId != .invalid {
-                UIApplication.shared.endBackgroundTask(self.manualFallbackTaskId)
-                self.manualFallbackTaskId = .invalid
-            }
             // 组合态发布广播先于 currentUser 守卫发出（带账号，页面自行
             // 过滤）：游客轮次 accountId 为 -1，守卫会把旧广播与快照更新
             // 一并挡下。守卫后的副作用（currentFailedLegTitles /

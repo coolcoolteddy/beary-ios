@@ -108,6 +108,9 @@ enum BearySyncRouter {
         epochLock.lock()
         _lanEpoch += 1
         epochLock.unlock()
+        BearyEntrySync.shared.queue.async {
+            BearyEntrySync.shared.retireInvalidManualFallback()
+        }
     }
 
     static func matchesRefetchOwner(accountId: Int, epoch: Int) -> Bool {
