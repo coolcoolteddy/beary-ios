@@ -35,7 +35,8 @@ class SourceContract(unittest.TestCase):
         self.assertIn("key.utf8.count == 64", cloud)
 
     def test_real_offline_fixture_owner(self):
-        seed = read("ScreenshotSeed").split("static func seedAll()", 1)[1]
+        screenshot = read("ScreenshotSeed")
+        seed = screenshot.split("static func seedAll()", 1)[1]
         api = read("APIAccount")
         session = (app / "SessionManager.swift").read_text(encoding="utf8")
         request = read("APIRequest")
@@ -49,9 +50,24 @@ class SourceContract(unittest.TestCase):
         # Dedicated fixture must retain an actual preexisting restored local
         # binding; it cannot use a successful in-memory /me as authority.
         self.assertRegex(seed, r"if isPDFNativeProbe \{\s*BearyDevPreviewState.screenshotSeedMeJSON = nil\s*\} else \{")
-        self.assertLess(seed.index("restoreCachedUserFromVault()"), seed.index("handoffLocalOwner() == seedUserId"))
-        self.assertLess(seed.index("handoffLocalOwner() == seedUserId"), seed.index("BearyTimelineCache.save("))
-        self.assertIn("BearyEntrySyncStore.saveDay", seed)
+        # Root initialization restores the vault; the later dedicated
+        # physical install requires the actual owner and must complete a
+        # primary receipt before the native test can touch the menu.
+        primary = screenshot.split("private static func installPDFNativePrimary(", 1)[1].split("static func seedAll()", 1)[0]
+        self.assertIn("restoreCachedUserFromVault()", seed)
+        self.assertIn("installPDFNativePrimary(chrome: chrome)", screenshot)
+        self.assertLess(primary.index("handoffLocalOwner() == seedUserId"), primary.index("runDiaryDiskWriteResult"))
+        self.assertLess(primary.index("saveDay(accountId:"), primary.index("strictReceiptEntries"))
+        self.assertLess(primary.index("strictReceiptEntries"), primary.index('return "ready"'))
+        for required in ("marker.entryCount >= ids.count", "faceLocked == 1", "archived == 1",
+                         "deviceOnly == true", "authorId == peerUserId",
+                         "privateVerifiedLocalMediaData", "owner.active", "target-not-fixture"):
+            self.assertIn(required, primary)
+        self.assertNotIn("BearyTimelineCache.save(", primary)
+        self.assertRegex(seed, r"if isPDFNativeProbe \{\s*//[^\n]+\s*return\s*\}")
+        ui = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
+        test = ui.split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[1]
+        self.assertLess(test.index("pdf62.native.seed.ready"), test.index('menu.tap()'))
         # Production real handoff remains the token-bound owner, never the fixture flag.
         handoff = session.split("func handoffLocalOwner()", 1)[1].split("private func expireCloudSession", 1)[0]
         self.assertIn("restoredLocalProfileBinding?.token == token", handoff)

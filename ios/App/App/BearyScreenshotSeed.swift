@@ -250,11 +250,11 @@ enum BearyScreenshotSeed {
         // 种子写盘是异步串行队列：留 1.5 秒让写盘落定，再导航；各页读缓存
         // 时写操作已入队在前，同队列 FIFO 保证读到种子。
         if isPDFNativeProbe {
-            // SceneDelegate already installed the root window. This probe
-            // uses the real drawer from the seeded timeline; its primary day
-            // write is synchronous. Do not wait for the obsolete UID-named
-            // cache or schedule any later navigation that could race a tap.
-            chrome.screenshotNavigate(to: .timeline)
+            // Root construction has finished its real legacy migration and
+            // startup local-store recovery. Install and read back the physical
+            // fixture now, before opening the real drawer; never infer primary
+            // persistence from the earlier display cache or a sample row.
+            installPDFNativePrimary(chrome: chrome)
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak chrome] in
@@ -653,6 +653,72 @@ enum BearyScreenshotSeed {
 
     // MARK: - 写种子
 
+    private static func installPDFNativePrimary(chrome: BearyChromeViewController) {
+        guard isPDFNativeProbe, SessionManager.shared.handoffLocalOwner() == seedUserId,
+              let owner = BearyDiaryLock.MutationIdentity(), owner.accountId == seedUserId else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.owner-denied"
+            return
+        }
+        let entries = makeEntries()
+        let ids = Set(entries.compactMap { $0.id })
+        guard entries.count == 6, ids.count == 6,
+              ids.allSatisfy({ $0.hasPrefix("seed-pdf-") }),
+              let first = entries.first, let firstDate = first.createdAt,
+              let key = BearyBeijingDay.dayKey(ofMs: firstDate, tzName: first.tzName),
+              let url = BearyEntrySyncStore.dayFileURL(accountId: seedUserId, dayKey: key),
+              let photo = pdfProbePNG, first.images == [BearyCrypto.sha256Hex(photo)] else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.invalid-fixture"
+            return
+        }
+        let hash = BearyCrypto.sha256Hex(photo)
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId, work: { () -> String in
+            BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+                guard owner.active else { return "retired" }
+                // Only accept a genuinely absent target or exactly these
+                // synthetic IDs; never replace sample/user/unknown rows.
+                do {
+                    let existing = try Data(contentsOf: url)
+                    guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: existing, decoder: BearyJSON.decoder),
+                          Set(rows.compactMap { $0.id }) == ids, rows.count == ids.count else { return "target-not-fixture" }
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                    // A new synthetic day is safe.
+                } catch { return "target-unreadable" }
+                guard BearyProfileAssetsStore.storeAssetData(photo) == hash else { return "media-write-failed" }
+                guard owner.active, BearyEntrySyncStore.saveDay(accountId: owner.accountId, dayKey: key, entries: entries)
+                else { return "primary-write-failed" }
+                guard let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: owner.accountId, matching: ids),
+                      rows.count == ids.count, Set(rows.compactMap { $0.id }) == ids,
+                      let marker = BearyEntrySyncStore.loadStrictLocalCompletionMarker(accountId: owner.accountId),
+                      marker.entryCount >= ids.count else { return "primary-receipt-failed" }
+                // The true persisted owner and all four exclusion flags are
+                // checked from the physical receipt, not the in-memory seed.
+                let byID = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.id.map { ($0, row) } })
+                guard byID["seed-pdf-first"]?.authorId == owner.accountId,
+                      byID["seed-pdf-second"]?.authorId == owner.accountId,
+                      byID["seed-pdf-first"]?.images == [hash], byID["seed-pdf-second"]?.images == [hash],
+                      byID["seed-pdf-first"]?.isMine == true, byID["seed-pdf-second"]?.isMine == true,
+                      byID["seed-pdf-locked"]?.faceLocked == 1,
+                      byID["seed-pdf-vault"]?.archived == 1,
+                      byID["seed-pdf-device"]?.deviceOnly == true,
+                      byID["seed-pdf-foreign"]?.authorId == peerUserId,
+                      byID["seed-pdf-foreign"]?.isMine == false,
+                      BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: { owner.active }) == photo,
+                      owner.active else { return "receipt-content-mismatch" }
+                return "ready"
+            } ?? "clear-denied"
+        }, completion: { [weak chrome] result in
+            DispatchQueue.main.async {
+                guard let chrome else { return }
+                let status = owner.active ? (result ?? "discarded") : "retired"
+                chrome.view.accessibilityIdentifier = "pdf62.native.seed." + status
+                guard status == "ready" else { return }
+                // Only after physical receipt, make the real timeline read.
+                chrome.screenshotNavigate(to: .timeline)
+                chrome.ensureTimelineVC().reloadTimeline()
+            }
+        })
+    }
+
     static func seedAll() {
         guard let user = makeSeedUser() else { return }
         // 会话：保管库存假账号＋恢复进内存（与冷启动同路），再把桶提示钉住。
@@ -690,13 +756,11 @@ enum BearyScreenshotSeed {
         seedDiagnosis = "save=\(saved) restored=\(restored?.id ?? -1) current=\(SessionManager.shared.currentUser?.id ?? -1) cookie=\(SessionManager.shared.hasCachedSession)"
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
         UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
-        let entries = makeEntries()
         if isPDFNativeProbe {
-            guard SessionManager.shared.handoffLocalOwner() == seedUserId else {
-                seedDiagnosis += " pdfLocalOwnerDenied"
-                return
-            }
+            // Dedicated primary fixture is admitted after real root recovery.
+            return
         }
+        let entries = makeEntries()
         if let first = entries.first, let id = first.id, paperFault("-PaperRecovery", first),
            SessionManager.shared.currentUser?.id == seedUserId {
             let checkpoint = BearyDraftStore.BearyEditCheckpoint(
@@ -712,27 +776,7 @@ enum BearyScreenshotSeed {
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
                                 counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
-        if isPDFNativeProbe {
-            // This only uses the explicit disposable offline simulator seed.
-            // Refuse to overwrite even an existing non-PDF fixture or unreadable day.
-            guard SessionManager.shared.currentUser?.id == seedUserId,
-                  entries.count == 6,
-                  entries.allSatisfy({ $0.id?.hasPrefix("seed-pdf-") == true }),
-                  let firstDate = entries.first?.createdAt,
-                  let key = BearyBeijingDay.dayKey(ofMs: firstDate, tzName: entries.first?.tzName),
-                  let url = BearyEntrySyncStore.dayFileURL(accountId: seedUserId, dayKey: key),
-                  let photo = pdfProbePNG,
-                  entries.first?.images == [BearyCrypto.sha256Hex(photo)] else { return }
-            do {
-                let existing = try Data(contentsOf: url)
-                guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: existing, decoder: BearyJSON.decoder),
-                      rows.allSatisfy({ $0.id?.hasPrefix("seed-pdf-") == true }) else { return }
-            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-                // A new synthetic day is safe to create.
-            } catch { return }
-            guard BearyProfileAssetsStore.storeAssetData(photo) == BearyCrypto.sha256Hex(photo),
-                  BearyEntrySyncStore.saveDay(accountId: seedUserId, dayKey: key, entries: entries) else { return }
-        } else if isHeatmapTraceProbe, SessionManager.shared.currentUser?.id == seedUserId,
+        if isHeatmapTraceProbe, SessionManager.shared.currentUser?.id == seedUserId,
            entries.allSatisfy({ $0.id?.hasPrefix("seed-heatmap-") == true }) {
             let rows = Dictionary(grouping: entries) { entry in
                 entry.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: entry.tzName) } ?? ""

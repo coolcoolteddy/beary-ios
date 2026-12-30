@@ -198,6 +198,9 @@ final class BearyScreenshotTests: XCTestCase {
                          extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"],
                          extraEnvironment: ["BEARY_PDF_NATIVE_ACCEPTANCE": dedicatedDevice])
         defer { app.terminate() }
+        // No menu operation until the actual post-root physical seed receipt.
+        let primary = app.descendants(matching: .any).matching(identifier: "pdf62.native.seed.ready").firstMatch
+        waitFor(app, primary, name: "pdf-native-primary-receipt", timeout: 60)
         // The dedicated fixture leaves the real timeline visible. Navigate
         // the production drawer instead of waiting for a DEBUG cache-driven
         // automatic route (the current physical bucket is "local").
