@@ -88,6 +88,11 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private let back = UIButton(type: .system)
     private let done = UIButton(type: .system)
     private let picker = UIScrollView()
+    private let grid = UIStackView()
+    private let profileID = UISheetPresentationController.Detent.Identifier("settings.profile")
+    private var profileHeight: CGFloat = 0
+    private var invalidationPending = false
+    private var savedOffset: CGPoint?
     private var choices = [UIButton]()
     private var originalName = ""
     private var initialAsset: String?
@@ -224,8 +229,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private func buildGrid(_ controller: BearySettingsViewController) {
         picker.translatesAutoresizingMaskIntoConstraints = false
         picker.keyboardDismissMode = .interactive
+        picker.contentInsetAdjustmentBehavior = .never
         controller.view.addSubview(picker)
-        let grid = UIStackView()
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.axis = .vertical
         grid.spacing = BearySpace.md
@@ -259,7 +264,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
                 button.addSubview(image)
                 row.addArrangedSubview(button)
                 let square = button.heightAnchor.constraint(equalTo: button.widthAnchor)
-                square.priority = .defaultHigh
+                square.priority = UILayoutPriority(999)
                 NSLayoutConstraint.activate([
                     square, button.heightAnchor.constraint(lessThanOrEqualToConstant: 80),
                     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -291,8 +296,59 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     }
 
 
+    // Measure the actual content, independent of the current detent and keyboard.
+    // UIKit adds the bottom safe area to a custom detent on edge-attached sheets.
+    func updateProfileHeight() {
+        guard editing, let host, grid.superview != nil, bounds.width > 0 else { return }
+        picker.layoutIfNeeded()
+        guard grid.bounds.height > 0 else { return }
+        let height = ceil(frame.maxY + BearySpace.md + grid.bounds.height + BearySpace.lg)
+        guard profileHeight != height else { return }
+        profileHeight = height
+        guard let sheet = host.sheetPresentationController,
+              sheet.selectedDetentIdentifier == profileID, !invalidationPending else { return }
+        // Avoid re-entering layout while rotating or changing Dynamic Type.
+        invalidationPending = true
+        DispatchQueue.main.async { [weak self, weak sheet] in
+            guard let self else { return }
+            self.invalidationPending = false
+            guard self.editing, let sheet, sheet.selectedDetentIdentifier == self.profileID else { return }
+            sheet.invalidateDetents()
+        }
+    }
+
+    private func resizeSheet(_ host: BearySettingsViewController, editing active: Bool) {
+        guard let sheet = host.sheetPresentationController else { return }
+        if active {
+            host.view.layoutIfNeeded()
+            updateProfileHeight()
+        }
+        let apply = {
+            if active {
+                let fit = UISheetPresentationController.Detent.custom(identifier: self.profileID) { [weak self] context in
+                    let limit = context.maximumDetentValue
+                    guard let height = self?.profileHeight, height > 0 else { return limit }
+                    return min(height, limit)
+                }
+                sheet.detents = [fit]
+                sheet.selectedDetentIdentifier = self.profileID
+            } else {
+                sheet.detents = [.large()]
+                sheet.selectedDetentIdentifier = .large
+            }
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.performWithoutAnimation(apply)
+        } else {
+            sheet.animateChanges(apply)
+        }
+    }
+
     private func setMode(_ active: Bool) {
         guard let host else { return }
+        if active {
+            savedOffset = host.scrollView.contentOffset
+        }
         host.isModalInPresentation = active
         done.accessibilityIdentifier = active ? "profile.localSave" : "settings.identity.done"
         edit.isHidden = active
@@ -306,6 +362,11 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         host.failureStateView.isUserInteractionEnabled = !active
         host.failureStateView.alpha = active ? 0 : 1
         if window != nil {
+            resizeSheet(host, editing: active)
+            if !active, let savedOffset {
+                host.scrollView.setContentOffset(savedOffset, animated: false)
+                self.savedOffset = nil
+            }
             let incoming = active ? picker : host.scrollView
             incoming.alpha = 0
             UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.micro,

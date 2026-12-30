@@ -24,3 +24,8 @@ for guard in ["currentSessionGeneration == generation", "currentAuthEpoch == epo
     assert guard in settings, guard
 assert "current.avatar == expected" in read("BearyProfileAssetsSync")
 print("Settings sheet, group order, routes and edit guards OK")
+
+for token in ["grid.bounds.height", "context.maximumDetentValue", "sheet.animateChanges",
+              "sheet.invalidateDetents()", "sheet.detents = [.large()]", "updateProfileHeight()"]:
+    assert token in settings, token
+print("Adaptive identity sheet wiring OK")

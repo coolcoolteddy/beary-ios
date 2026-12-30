@@ -69,6 +69,35 @@ final class BearyScreenshotTests: XCTestCase {
         #endif
     }
 
+    func testLocalIdentityAdaptiveSheet() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false)
+        let entry = app.buttons["settings.identity"]
+        let last = app.buttons["settings.avatar.19"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        let screen = app.windows.firstMatch.frame
+        try XCTSkipUnless(screen.height >= 800 && screen.width < 500)
+        let top = entry.frame.minY
+        for _ in 0..<2 {
+            entry.tap()
+            waitForHittable(app, last, name: "identity-last")
+            let compact = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                last.frame.maxY > screen.maxY - 90 && last.frame.maxY <= screen.maxY
+                    && app.buttons["settings.identity.back"].frame.minY > top + 80
+            }, object: nil)
+            wait(for: [compact], timeout: 5)
+            app.buttons["settings.identity.back"].tap()
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                entry.exists && abs(entry.frame.minY - top) < 2 && !last.exists
+            }, object: nil)
+            wait(for: [restored], timeout: 5)
+        }
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     func testSettingsAvatarDiscardSaveAndReopen() throws {
         #if targetEnvironment(simulator)
         try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")

@@ -291,6 +291,7 @@ final class BearySettingsViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateColumnWidth()
+        identityHeader.updateProfileHeight()
     }
 
     /// 视觉批：设置页渐进披露的一组折叠（规范 §3：点按展开，展开动效走
