@@ -30,7 +30,11 @@ struct BearyLANMessage {
     /// Request/response correlation. Media-part acks reuse
     /// "<uploadId>:<partNumber>" as the id.
     // Local only. Never decoded from the peer or included in dictionary encoding.
-    typealias Submission = (() -> Void) -> Bool
+    struct Submission {
+        let attempt: (() -> Void, () -> Void) -> Bool
+
+        func callAsFunction(_ send: () -> Void) -> Bool { attempt(send, {}) }
+    }
     var submission: Submission? = nil
     var id: String
     var kind: String
