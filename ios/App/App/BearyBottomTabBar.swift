@@ -28,21 +28,21 @@ enum BearyPhoneDock {
 
 enum BearyBottomTabBar {
 
-    /// 图标画布宽：24pt 图标居中垫透明边到 64。iOS 26 独立
+    /// 两项画布宽 64，今天／日记／回顾三项画布宽 52。iOS 26 独立
     /// tab bar 胶囊按内容定宽，itemWidth/itemSpacing/imageInsets
     /// 实测全被忽略（2026-12-19 探针），只有栏框宽与图标画布宽
     /// 能撑：栏框 252＋画布 64 时两钮各 104、图标中心距正好 96
     /// （与分段器时代同距），胶囊约 200 宽（旧 192，每侧多 4）；
     /// 栏框 192 时胶囊只剩约 142、间距 67。图标本体仍 24 不放大。
-    static let iconCanvasWidth: CGFloat = 52
+    static func iconCanvasWidth(itemCount: Int) -> CGFloat { itemCount == 2 ? 64 : 52 }
 
     /// 把 24pt 图标居中垫进 iconCanvasWidth 宽透明画布；
     /// 渲染模式原样保留（未选烘灰 alwaysOriginal、选中 template）。
     /// 画布高不垫：垫高实测被系统忽略、胶囊高不变（2026-12-19
     /// 垫到 46 截图像素与不垫逐点相同），胶囊高改由栏框高撑，
     /// 见 BearyChromeMetrics.bottomBarHeight。
-    static func paddedIcon(_ image: UIImage) -> UIImage {
-        let size = CGSize(width: iconCanvasWidth, height: image.size.height)
+    static func paddedIcon(_ image: UIImage, itemCount: Int) -> UIImage {
+        let size = CGSize(width: iconCanvasWidth(itemCount: itemCount), height: image.size.height)
         let format = UIGraphicsImageRendererFormat()
         format.opaque = false
         format.scale = max(image.scale, 1)
@@ -69,13 +69,14 @@ enum BearyBottomTabBar {
 
     static func make(items specs: [ItemSpec]) -> UITabBar {
         let tabBar = UITabBar()
-        // 两 item 等分；不用 automatic——iPad 上 automatic 会居中
+        // 所有 item 等分；不用 automatic——iPad 上 automatic 会居中
         // 收窄、排布不可控。尺寸撑法见 iconCanvasWidth。
         tabBar.itemPositioning = .fill
         tabBar.items = specs.enumerated().map { index, spec in
             let item = UITabBarItem(title: nil,
-                                    image: paddedIcon(spec.outline),
-                                    selectedImage: paddedIcon(spec.filled.withRenderingMode(.alwaysTemplate)))
+                                    image: paddedIcon(spec.outline, itemCount: specs.count),
+                                    selectedImage: paddedIcon(spec.filled.withRenderingMode(.alwaysTemplate),
+                                                              itemCount: specs.count))
             item.tag = index
             item.accessibilityLabel = spec.name
             return item

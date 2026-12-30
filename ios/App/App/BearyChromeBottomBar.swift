@@ -45,7 +45,7 @@ extension BearyChromeViewController {
     func refreshBottomTabIcons() {
         guard let items = bottomTabBar?.items else { return }
         for (index, item) in items.enumerated() where index < tabOutlineIcons.count {
-            item.image = BearyBottomTabBar.paddedIcon(outlineIcon(index: index))
+            item.image = BearyBottomTabBar.paddedIcon(outlineIcon(index: index), itemCount: items.count)
         }
     }
 
