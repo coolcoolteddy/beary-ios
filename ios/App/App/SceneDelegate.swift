@@ -1822,9 +1822,8 @@ extension BearyChromeViewController {
     /// 游客可用、不走 Plus 门；锁未解时深链排队等解锁。
     func presentCapture(mode: String) {
         if mode == "prefill" {
-            BearyCaptureDraft.drainPrefill { [weak self] draft in
-                guard let self = self, let draft = draft else { return }
-                self.presentComposer(openingDraft: draft)
+            BearyCaptureDraft.drain { [weak self] draft, target, version in
+                self?.presentComposer(openingDraft: draft, handoffTarget: target, handoffVersion: version)
             }
             return
         }
