@@ -685,10 +685,10 @@ final class BearyCloudKitMappingTests: XCTestCase {
         let remote = [BearyPurgeSyncRecord(
             entryId: "remote-1", purgedAt: 555, deviceId: "dev-b")]
         XCTAssertEqual(
-            BearyTombstoneStore.applyRemotePurges(remote, accountId: accountId),
+            BearyTombstoneStore.applyRemotePurges(remote, accountId: accountId, authorized: { true }),
             ["remote-1"])
         XCTAssertTrue(
-            BearyTombstoneStore.applyRemotePurges(remote, accountId: accountId)
+            BearyTombstoneStore.applyRemotePurges(remote, accountId: accountId, authorized: { true })
                 .isEmpty)
         // purge 不被 delete/restore 覆盖、clear 不清 purge。
         BearyTombstoneStore.record(.delete, entryId: "remote-1", accountId: accountId)
@@ -744,7 +744,7 @@ final class BearyCloudKitMappingTests: XCTestCase {
         _ = BearyTombstoneStore.applyRemotePurges(
             [BearyPurgeSyncRecord(
                 entryId: "no-device-1", purgedAt: 777, deviceId: "")],
-            accountId: accountId)
+            accountId: accountId, authorized: { true })
         let records = BearyTombstoneStore.purgeRecords(accountId: accountId)
         XCTAssertEqual(records.count, 1)
         XCTAssertEqual(records.first?.entryId, "no-device-1")
@@ -769,12 +769,14 @@ final class BearyCloudKitMappingTests: XCTestCase {
         // 墓碑先在册，活篇＋回收站残留副本后到。
         BearyTombstoneStore.record(
             .purge, entryId: "residual-1", accountId: accountId)
-        let entry = makeEntry([
+        var entry = makeEntry([
             "id": "residual-1",
             "content": "offline edit",
             "createdAt": 1735689600000,
             "updatedAt": 1735689600000,
         ])
+        entry.authorId = accountId
+        entry.isMine = true
         XCTAssertTrue(BearyEntrySyncStore.upsertEntry(
             accountId: accountId, entry: entry))
         XCTAssertTrue(BearyTrashSyncStore.saveAll(
@@ -786,7 +788,7 @@ final class BearyCloudKitMappingTests: XCTestCase {
                 published: 0, visibility: nil, title: nil,
                 imageKeys: nil, tzName: nil,
                 isVaulted: false, isFaceLocked: false,
-                entrySnapshot: nil)]))
+                entrySnapshot: entry)]))
         let remote = [BearyPurgeSyncRecord(
             entryId: "residual-1", purgedAt: 555, deviceId: "dev-b")]
         XCTAssertTrue(BearyTombstonePropagation.applyRemotePurges(
@@ -821,12 +823,18 @@ final class BearyCloudKitMappingTests: XCTestCase {
             "updatedAt": 1735689600000
         ])
         local.deviceOnly = true
-        let regular = makeEntry([
+        local.authorId = accountId
+        local.isMine = true
+        var regular = makeEntry([
             "id": "regular-remote", "content": "regular replica",
             "createdAt": 1735689600000, "updatedAt": 1735689600000
         ])
+        regular.authorId = accountId
+        regular.isMine = true
         var localTrash = BearySyncTestHelpers.makeTrashItem(id: "local-trash-origin", deletedAtMs: 1735689600000)
         localTrash.isDeviceOnly = true
+        localTrash.entrySnapshot = local
+        localTrash.entrySnapshot?.id = localTrash.id
         XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: local))
         XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: regular))
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: [localTrash]))

@@ -269,6 +269,7 @@ final class BearyPlaceholderIdMap {
                 return item
             }
             var resolved = item
+            if resolved.entrySnapshot?.id == item.id { resolved.entrySnapshot?.id = cloudId }
             resolved.id = cloudId
             return resolved
         }

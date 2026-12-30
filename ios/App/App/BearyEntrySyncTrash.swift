@@ -14,6 +14,9 @@ extension BearyEntrySync {
     /// 记失败态，不再把异常回包当成“回收站为空”覆写本地快照；服务端恒下发
     /// 两字段（worker GET /beary/api/trash），缺失只会是回包形状异常。
     func fetchTrashPage(run: TrashSyncRun) {
+        let session = SessionManager.shared.currentSessionGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         fetchTrashPageEntries(run: run) { [weak self] result in
             guard let self = self else { return }
             self.queue.async {
@@ -23,6 +26,9 @@ extension BearyEntrySync {
                 // 腿永远卡在同步中、状态永远到不了已同步。
                 guard self.trashRuns[run.accountId] === run,
                       self.trashSyncIdentity[run.accountId] == run.identity,
+                      session == SessionManager.shared.currentSessionGeneration,
+                      auth == SessionManager.shared.currentAuthEpoch,
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket),
                       self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                     BearyLog.debug(tag: "BearyEntrySync", message: "trash page reply discarded, stale run identity, abandoning sync")
                     self.abandonTrashRun(run, failed: false)

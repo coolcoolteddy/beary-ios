@@ -88,6 +88,19 @@ final class BearyAccountVault {
 
     private init() {}
 
+    // Metadata only. loadSingle() also prunes accounts and collapses errors into nil.
+    func confirmsNoStoredOwner() -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+            kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return true }
+        guard status == errSecSuccess, let rows = result as? [[String: Any]], !rows.isEmpty else { return false }
+        return rows.allSatisfy { ($0[kSecAttrAccount as String] as? String) == "beary.pending-logout" }
+    }
+
     private func accountName(for userId: Int) -> String {
         return prefix + String(userId)
     }

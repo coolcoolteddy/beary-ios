@@ -1,3 +1,5 @@
+import CryptoKit
+import Security
 import Foundation
 
 // ===== LAN sync piece 1: transport abstraction =====
@@ -1263,9 +1265,122 @@ enum BearyTombstoneStore {
     }
 
     enum PurgeRemovalOutcome {
+        case registered
         case removed
         case unchanged
         case uncertain
+    }
+
+    // Local companion to the terminal table. Never accepted from a replica.
+    // Under the same lock, stage before publishing either copy of the barrier.
+    private static func receiptKey(_ account: Int) -> String {
+        key(accountId: account) + ".cleanup.v1"
+    }
+
+    private static func signingKey(create: Bool) -> SymmetricKey? {
+        #if BEARY_HOSTLESS_RECEIPTS
+        return HostlessReceiptKey.load(create: create)
+        #else
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "beary.terminal.cleanup.v1",
+            kSecAttrAccount as String: "local",
+            kSecAttrSynchronizable as String: false
+        ]
+        var read = query
+        read[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(read as CFDictionary, &value)
+        if status == errSecSuccess, let data = value as? Data, data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        guard status == errSecItemNotFound, create else { return nil }
+        var add = query
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        add[kSecValueData as String] = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
+        return signingKey(create: false)
+        #endif
+    }
+
+    private static func proof(_ account: Int, _ id: String, _ barrier: String) -> Data {
+        Data("cleanup-v1|\(account)|\(id.utf8.count)|\(id)|\(barrier)".utf8)
+    }
+
+    private static func receipts(_ account: Int) -> [String: Data]? {
+        guard let raw = UserDefaults.standard.object(forKey: receiptKey(account)) else { return [:] }
+        return raw as? [String: Data]
+    }
+
+    // Under the tombstone lock. Never synthesize a second witness from a fallback.
+    private static func originals(_ account: Int) -> [String: String]? {
+        let defaults = UserDefaults.standard
+        let primaryKey = key(accountId: account)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: primaryKey)
+        let first = defaults.object(forKey: primaryKey)
+        let second = defaults.object(forKey: backupKey)
+        guard !defaults.dictionaryRepresentation().keys.contains(where: {
+            $0.hasPrefix(primaryKey + ".corrupt-") || $0.hasPrefix(backupKey + ".corrupt-")
+        }) else { return nil }
+        if first == nil && second == nil {
+            return receipts(account)?.isEmpty == true ? [:] : nil
+        }
+        guard let primary = first as? [String: String], let copy = second as? [String: String],
+              primary == copy, primary.allSatisfy({ !$0.key.isEmpty && kind(of: $0.value) != nil })
+        else { return nil }
+        return primary
+    }
+
+    private static func stage(_ ids: Set<String>, account: Int, records: [String: String], authorized: () -> Bool) -> Bool {
+        guard !ids.isEmpty else { return true }
+        guard let original = originals(account), var table = receipts(account), let secret = signingKey(create: table.isEmpty) else { return false }
+        for id in ids {
+            guard let raw = records[id], let parsed = parsePurge(raw),
+                  parsed.purgedAt > 0, !parsed.deviceId.isEmpty else { return false }
+            let bytes = proof(account, id, raw)
+            if let old = table[id] {
+                guard original[id] == raw, HMAC<SHA256>.isValidAuthenticationCode(old, authenticating: bytes, using: secret) else { return false }
+            }
+            table[id] = Data(HMAC<SHA256>.authenticationCode(for: bytes, using: secret))
+        }
+        guard authorized() else { return false }
+        UserDefaults.standard.set(table, forKey: receiptKey(account))
+        return receipts(account) == table
+    }
+
+    private static func verifiedLocked(_ account: Int) -> Set<String>? {
+        guard let table = receipts(account) else { return nil }
+        if table.isEmpty { return [] }
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key(accountId: account))
+        guard let secret = signingKey(create: false), let primary = originals(account),
+              let copy = UserDefaults.standard.object(forKey: backup) as? [String: String] else { return nil }
+        var result = Set<String>()
+        for (id, mac) in table {
+            guard let raw = primary[id], raw == copy[id], parsePurge(raw) != nil,
+                  HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: proof(account, id, raw),
+                                                        using: secret) else { continue }
+            result.insert(id)
+        }
+        return result
+    }
+
+    static func pendingCleanup(_ account: Int) -> Set<String>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return verifiedLocked(account)
+    }
+
+    static func acknowledgeCleanup(_ id: String, account: Int, authorized: () -> Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard verifiedLocked(account)?.contains(id) == true, var table = receipts(account),
+              let prior = table.removeValue(forKey: id), authorized() else { return false }
+        let defaults = UserDefaults.standard
+        defaults.set(table, forKey: receiptKey(account))
+        if defaults.synchronize(), receipts(account) == table { return true }
+        table[id] = prior
+        defaults.set(table, forKey: receiptKey(account))
+        return false
     }
 
     /// Called with the trash write lock held (trash -> tombstone lock order).
@@ -1273,7 +1388,7 @@ enum BearyTombstoneStore {
     /// its trash record can be removed. Never recover or overwrite a damaged
     /// table in this destructive path.
     static func withVerifiedPurge(accountId: Int, entryId: String, localOnly: Bool,
-                                  allowLocalOnlyUpgrade: Bool = true,
+                                  allowLocalOnlyUpgrade: Bool = true, retainCleanup: Bool = false, authorized: () -> Bool = { false },
                                   defaults: UserDefaults = .standard,
                                   confirmPersistence: (UserDefaults) -> Bool = { $0.synchronize() },
                                   removeTrash: () -> PurgeRemovalOutcome) -> Bool {
@@ -1316,12 +1431,22 @@ enum BearyTombstoneStore {
             records[entryId] = purgeValue(purgedAt: Int64(Date.nowMs),
                                          deviceId: deviceId(), localOnly: localOnly)
         }
+        let oldProof = defaults.object(forKey: receiptKey(accountId))
+        if retainCleanup {
+            guard defaults === UserDefaults.standard,
+                  stage([entryId], account: accountId, records: records, authorized: authorized) else { return false }
+        }
         func restorePrior() {
+            if retainCleanup { defaults.set(oldProof, forKey: receiptKey(accountId)) }
             if let priorPrimary { defaults.set(priorPrimary, forKey: storeKey) }
             else { defaults.removeObject(forKey: storeKey) }
             if let priorBackup { defaults.set(priorBackup, forKey: backupKey) }
             else { defaults.removeObject(forKey: backupKey) }
             _ = defaults.synchronize()
+        }
+        if retainCleanup && !authorized() {
+            defaults.set(oldProof, forKey: receiptKey(accountId))
+            return false
         }
         defaults.set(records, forKey: storeKey)
         defaults.set(records, forKey: backupKey)
@@ -1333,7 +1458,7 @@ enum BearyTombstoneStore {
             return false
         }
         switch removeTrash() {
-        case .removed:
+        case .registered, .removed:
             return true
         case .unchanged:
             // Exact raw values, including old local-only timestamps and device IDs.
@@ -1384,12 +1509,12 @@ enum BearyTombstoneStore {
     /// (the entry is already gone locally).
     @discardableResult
     static func applyRemotePurges(_ remote: [BearyPurgeSyncRecord],
-                                  accountId: Int) -> Set<String> {
+                                  accountId: Int, retaining: Set<String> = [], authorized: () -> Bool = { false }) -> Set<String> {
         // D24：入库前钳未来时间戳（合并算法不动）。
         let remote = remote.map { BearyClockClamp.purge($0) }
         lock.lock()
         defer { lock.unlock() }
-        var records = load(accountId: accountId)
+        guard let issued = receipts(accountId), var records = originals(accountId) else { return [] }
         var newIds = Set<String>()
         for record in remote where !record.entryId.isEmpty {
             if let value = records[record.entryId],
@@ -1400,6 +1525,7 @@ enum BearyTombstoneStore {
                 // 会整条消失。
                 let localAt = parsed.purgedAt > 0 ? parsed.purgedAt : Int64.max
                 let remoteAt = record.purgedAt > 0 ? record.purgedAt : Int64.max
+                if issued[record.entryId] != nil { continue }
                 if remoteAt < localAt || parsed.localOnly {
                     let device = !record.deviceId.isEmpty
                         ? record.deviceId
@@ -1420,7 +1546,16 @@ enum BearyTombstoneStore {
                 localOnly: false)
             newIds.insert(record.entryId)
         }
-        save(accountId: accountId, records)
+        guard stage(retaining, account: accountId, records: records, authorized: authorized) else { return [] }
+        let defaults = UserDefaults.standard
+        let primary = key(accountId: accountId)
+        guard authorized() else {
+            defaults.set(issued, forKey: receiptKey(accountId))
+            return []
+        }
+        defaults.set(records, forKey: primary)
+        defaults.set(records, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: primary))
+        notePeopleExposureChange()
         return newIds
     }
 
@@ -1521,6 +1656,7 @@ enum BearyTombstoneStore {
     static func clearAll(accountId: Int) {
         lock.lock()
         defer { lock.unlock() }
+        UserDefaults.standard.removeObject(forKey: receiptKey(accountId))
         UserDefaults.standard.removeObject(forKey: key(accountId: accountId))
         BearyAuxStoreGuard.clearDefaultsGuard(forKey: key(accountId: accountId))
         notePeopleExposureChange()

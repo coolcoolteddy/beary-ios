@@ -899,6 +899,8 @@ enum BearyTombstonePropagation {
     /// 调用方据 false 回滚界面——界面与落盘永远一致。
     static func writeDeleteTombstone(accountId: Int, entry: Entry, retentionDays: Int) -> Bool {
         guard let entryId = entry.id, !entryId.isEmpty,
+              let barriers = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+              barriers[entryId] != .purge,
               BearyTrashSyncStore.completeExportItems(accountId: accountId) != nil else { return false }
         let rollback = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
             .first(where: { $0.id == entryId }) ?? entry
@@ -920,6 +922,8 @@ enum BearyTombstonePropagation {
     /// 回滚（摘篇、条目留桶），不留「活篇＋回收站条目」双份态。
     static func writeRestore(accountId: Int, entry: Entry, didWrite: () -> Void = {}) -> Bool {
         guard let entryId = entry.id, !entryId.isEmpty,
+              let barriers = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+              barriers[entryId] != .purge,
               BearyTrashSyncStore.completeExportItems(accountId: accountId) != nil else { return false }
         guard let existing = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
         else { return false }
@@ -937,13 +941,154 @@ enum BearyTombstonePropagation {
         return true
     }
 
-    /// 彻底删除：先记 purge 墓碑（拦复活＋各路推阶段删远端副本），
-    /// 再清回收站条目。先回读墓碑确认写入；清桶失败且原桶完整时
-    /// 回滚原值，结果不确定时保留墓碑和媒体，避免复活。
-    /// 落盘即按回收站记录定传播权限，不由单篇／批量／自动清理
-    /// 各自推断，更不先外发后改标。待同步篇照常传播防复活。
-    static func writePurge(accountId: Int, item: TrashItem) -> Bool {
-        BearyTrashSyncStore.purgeItem(accountId: accountId, expected: item)
+    // On the diary write queue. The existing permanent purge is the
+    // recovery record. Absence of the trash row alone is never a receipt.
+    enum CleanupScope {
+        case local, transport
+
+        // Only a network failure on the already bound request can preserve local authority.
+        static func boundNetworkFailure(_ error: APIError, owner: Int?, requestToken: String?,
+                                        confirmed: BearyMeConfirmedCredential?,
+                                        restored: (accountId: Int, token: String)?) -> Bool {
+            guard case .network = error, let owner, owner > 0, let requestToken,
+                  !requestToken.isEmpty else { return false }
+            if let confirmed { return confirmed.matches(accountId: owner, token: requestToken) }
+            return restored?.accountId == owner && restored?.token == requestToken
+        }
+
+        func accepts(_ id: Int, installed: String?, confirmed: BearyMeConfirmedCredential?,
+                     restored: (accountId: Int, token: String)?, resolved: Bool,
+                     unknown: Bool, expired: Bool, networkOnly: Bool = false) -> Bool {
+            guard id > 0, !unknown || (self == .local && networkOnly), !expired, let installed, !installed.isEmpty else { return false }
+            if let confirmed {
+                return resolved && confirmed.matches(accountId: id, token: installed)
+            }
+            guard self == .local, let restored else { return false }
+            return restored.accountId == id && restored.token == installed
+        }
+    }
+
+    struct CleanupAdmission {
+        let scope: CleanupScope
+        let account: Int
+        let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        private let check: () -> Bool
+
+        private init(_ account: Int, _ scope: CleanupScope, _ ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                     _ check: @escaping () -> Bool) {
+            self.scope = scope
+            self.account = account
+            self.ticket = ticket
+            self.check = check
+        }
+
+        func valid(_ id: Int) -> Bool {
+            id == account && BearyLocalClearDurableState.acceptsLocalMutation(ticket) &&
+                !BearyLocalClearDurableState.hasUnresolved && check()
+        }
+
+        static func captureCurrent() -> Self? {
+            if let id = SessionManager.shared.currentUser?.id { return capture(id) }
+            // Only the explicit, checked empty-vault local authority can succeed.
+            return capture(SessionManager.localAccountId)
+        }
+
+        static func capture(_ id: Int, scope: CleanupScope = .local) -> Self? {
+            let session = SessionManager.shared
+            guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+            let revision = session.mcpSessionRevision
+            let generation = session.currentSessionGeneration
+            let epoch = session.currentAuthEpoch
+            let owner = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+            let bucket = BearyEntrySyncStore.localBucketAccountId
+            let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: bucket)
+            let result = Self(id, scope, ticket) {
+                session.confirmsCleanupOwner(id, revision: revision, scope: scope) &&
+                    session.currentAuthEpoch == epoch && session.currentSessionGeneration == generation &&
+                    BearyEntrySync.shared.purgeGeneration(forAccountId: bucket) == purge &&
+                    BearyPeoplePublicationFence.shared.rowOwnerGeneration == owner
+            }
+            return result.valid(id) ? result : nil
+        }
+
+        #if DEBUG
+        static func fixture(_ id: Int, scope: CleanupScope = .local, check: @escaping () -> Bool) -> Self? {
+            guard NSClassFromString("XCTestCase") != nil,
+                  let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+            return Self(id, scope, ticket, check)
+        }
+        #endif
+    }
+
+    @discardableResult
+    static func writePurge(accountId: Int, admission: CleanupAdmission?, item: TrashItem) -> Bool {
+        writePurges(accountId: accountId, admission: admission, items: [item]).count == 1
+    }
+
+    static func writePurges(accountId: Int, admission: CleanupAdmission?, items: [TrashItem]) -> [TrashItem] {
+        guard let admission, admission.scope == .local, admission.valid(accountId) else { return [] }
+        let ids = Set(items.map { $0.id })
+        guard !ids.isEmpty, ids.count == items.count,
+              ids.allSatisfy({ BearyDiaryAttachmentStore.isValidSyncId($0) }),
+              let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: ids),
+              let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return [] }
+        guard let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId) else { return [] }
+        let live = Set(owners.rows.compactMap { $0.id }).union(media.foreign)
+        let present = Set(trash.map { $0.id })
+        return items.filter { item in
+            guard !live.contains(item.id), present.contains(item.id),
+                  BearyLocalClearDurableState.withLocalMutation(admission.ticket, {
+                      BearyTrashSyncStore.registerTerminalPurge(accountId: accountId, expected: item,
+                          authorized: { admission.valid(accountId) })
+                  }) == true else { return false }
+            return finishTerminalPurge(item.id,accountId: accountId, ticket: admission.ticket, current: { admission.valid(accountId) })
+        }
+    }
+
+    // Only after strict owner absence on the same serialized write.
+    private static func finishTerminalPurge(_ id: String,accountId: Int, peer: Bool = false,
+                                            ticket: BearyLocalClearDurableState.LocalMutationTicket, current: () -> Bool) -> Bool {
+        guard current(), BearyTombstoneStore.pendingCleanup(accountId)?.contains(id) == true,
+              BearyDiaryAttachmentStore.isValidSyncId(id),
+              let raw = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+              raw.allSatisfy({ $0.id != id || BearyTrashSyncStore.ownsPurgeItem($0, account: accountId, peer: peer) }),
+              BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+              BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId)?[id] == .purge else { return false }
+        func authorized() -> Bool {
+            current() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) &&
+                BearyTombstoneStore.pendingCleanup(accountId)?.contains(id) == true && current()
+        }
+        return BearyLocalClearDurableState.withLocalMutation(ticket) {
+            guard BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
+                entryId: id,accountId: accountId,mayRemove: {
+                    authorized()
+                }), current(), BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                BearyTrashSyncStore.removeItem(accountId: accountId,entryId: id, purgePeer: peer, authorized: authorized),
+                let rows = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return false }
+            return !rows.contains(where: { $0.id == id }) && current() &&
+                BearyTombstoneStore.acknowledgeCleanup(id, account: accountId, authorized: { current() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) })
+        } ?? false
+    }
+
+    @discardableResult
+    static func resumeTerminalPurges(accountId: Int, admission: CleanupAdmission?) -> Bool {
+        guard let admission, admission.scope == .local, admission.valid(accountId) else { return false }
+        guard let records = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId) else { return false }
+        let terminal = Set(records.filter { $0.value == .purge }.keys)
+        guard !terminal.isEmpty else { return true }
+        guard let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId),
+              let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return false }
+        guard let proven = BearyTombstoneStore.pendingCleanup(accountId) else { return false }
+        let pending = terminal.intersection(media.residual.union(trash.map { $0.id }).union(proven))
+        guard !pending.isEmpty else { return true }
+        guard let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: pending) else { return false }
+        let live = Set(owners.rows.compactMap { $0.id })
+        let unproven = media.unproven(known: proven).intersection(pending).union(pending.subtracting(proven))
+        var ok = live.isEmpty && unproven.isEmpty
+        for id in pending.subtracting(live.union(unproven)) {
+            if !finishTerminalPurge(id,accountId: accountId, ticket: admission.ticket, current: { admission.valid(accountId) }) { ok = false }
+        }
+        return ok
     }
 
     /// 回收站到期清理共享收尾（2026-12-20 严重1）：与手动
@@ -955,6 +1100,7 @@ enum BearyTombstonePropagation {
     /// 回 nil，确认不存在按空桶。传播触发归调用方（有 syncable 篇才触发，
     /// 与一键清空同口径）。
     static func purgeExpiredTrash(
+        admission: CleanupAdmission?,
         accountId: Int, retentionDays: Int, deviceOnlyOnly: Bool,
         nowMs: Int, protectedIds: Set<String> = []
     ) -> (kept: [TrashItem], purged: [TrashItem])? {
@@ -967,13 +1113,7 @@ enum BearyTombstonePropagation {
                 protectedIds: protectedIds)
         }
         guard !expired.isEmpty else { return (items, []) }
-        var purged: [TrashItem] = []
-        for item in expired {
-            guard writePurge(accountId: accountId, item: item) else { continue }
-            BearyDiaryAttachmentStore.deleteEntryAttachments(
-                entryId: item.id, accountId: accountId)
-            purged.append(item)
-        }
+        let purged = writePurges(accountId: accountId, admission: admission, items: expired)
         let kept = BearyTrashSyncStore.completeExportItems(accountId: accountId)
             ?? items.filter { item in !purged.contains { $0.id == item.id } }
         return (kept, purged)
@@ -1013,21 +1153,30 @@ enum BearyTombstonePropagation {
     /// Nil means the local scope is unreadable: do not perform destructive
     /// remote work based on an assumed empty store.
     static func nonRevocableReplicaIds(accountId: Int, entryIds: Set<String>) -> Set<String>? {
-        guard let live = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: entryIds) else {
-            return nil
+        guard let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: entryIds),
+              let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+              let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId) else { return nil }
+        return protectedReplicas(owners.rows, trash, entryIds, account: accountId, media: media)
+    }
+
+    static func protectedReplicas(_ live: [Entry], _ trash: [TrashItem], _ ids: Set<String>,
+                                  account: Int, media: BearyDiaryAttachmentStore.PurgeMedia) -> Set<String> {
+        guard let proofs = BearyTombstoneStore.pendingCleanup(account) else { return ids }
+        let known = Set(live.compactMap { $0.id }).union(trash.map { $0.id }).union(proofs)
+        var blocked = media.unproven(known: known).intersection(ids)
+        for row in live {
+            guard let id = row.id else { return ids }
+            if !row.isSyncable || !BearyEntrySyncStore.ownsPurgeRow(row, id: id, account: account) {
+                blocked.insert(id)
+            }
         }
-        let trash = BearyTrashSyncStore.loadAll(accountId: accountId)
-        if trash == nil {
-            let hasTrashFiles = [BearyTrashSyncStore.fileURL(accountId: accountId),
-                                 BearyTrashSyncStore.backupFileURL(accountId: accountId)]
-                .compactMap { $0 }.contains { FileManager.default.fileExists(atPath: $0.path) }
-            guard !hasTrashFiles else { return nil }
+        var seen = Set<String>()
+        for item in trash where ids.contains(item.id) {
+            if !seen.insert(item.id).inserted || !BearyTrashSyncStore.ownsPurgeItem(item, account: account, peer: true) {
+                blocked.insert(item.id)
+            }
         }
-        return Set(live.filter { !$0.isSyncable }.compactMap { $0.id })
-            .union((trash ?? []).filter {
-                entryIds.contains($0.id)
-                    && (!$0.isSyncable || $0.entrySnapshot?.isDeviceOnly == true)
-            }.map { $0.id })
+        return blocked
     }
 
     /// 收到远端 purge 墓碑：并入本机墓碑表（永不清理），
@@ -1038,30 +1187,71 @@ enum BearyTombstonePropagation {
     /// 删除幂等（篇不在即无操作）。调用方须在推阶段
     /// 之前调（推前先拉墓碑），且在同步串行队列上
     /// 执行（与日记写盘互斥）。返回值仍是新入册 id 集。
+    #if DEBUG
     @discardableResult
     static func applyRemotePurges(_ remote: [BearyPurgeSyncRecord],
                                   accountId: Int) -> Set<String> {
-        let candidateIds = Set(remote.map { $0.entryId }.filter { !$0.isEmpty })
-        guard !candidateIds.isEmpty,
-              let retainedIds = nonRevocableReplicaIds(accountId: accountId, entryIds: candidateIds) else {
-            return []
-        }
+        applyRemotePurgesConfirmed(remote, accountId: accountId, admission: .fixture(accountId, scope: .transport, check: { true }), current: { true }) ?? []
+    }
+    #endif
+
+    static func applyRemotePurgesConfirmed(_ remote: [BearyPurgeSyncRecord],
+                                            accountId: Int, admission: CleanupAdmission?,
+                                            willInvalidateDiary: () -> Void = {},
+                                            current transportCurrent: () -> Bool) -> Set<String>? {
+        guard let admission, admission.scope == .transport else { return nil }
+        let ticket = admission.ticket
+        func current() -> Bool { transportCurrent() && admission.valid(accountId) }
+        guard current() else { return nil }
+        guard !remote.isEmpty else { return [] }
+        let candidateIds = Set(remote.map { $0.entryId })
+        guard let snapshot = BearyEntrySyncStore.RowSnapshot.capture(),
+              candidateIds.allSatisfy({ BearyDiaryAttachmentStore.isValidSyncId($0) }),
+              let prior = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+              let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: candidateIds),
+              let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+              let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId) else { return nil }
+        let retainedIds = protectedReplicas(owners.rows, trash, candidateIds, account: accountId, media: media)
         // Mixed-version peers may still send the old replica-purge tombstone.
         // Filter before recording, not merely before removing the diary.
         let accepted = remote.filter { !retainedIds.contains($0.entryId) }
-        let newIds = BearyTombstoneStore.applyRemotePurges(
-            accepted, accountId: accountId)
+        guard !accepted.isEmpty else { return [] }
+        let targets = Set(accepted.map { $0.entryId })
+        let expected = Set(trash.map { $0.id }).intersection(targets)
+        func stillOwned() -> Bool {
+            guard current(), let rows = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return false }
+            let selected = rows.filter { targets.contains($0.id) }
+            return selected.count == expected.count && Set(selected.map { $0.id }) == expected &&
+                selected.allSatisfy { BearyTrashSyncStore.ownsPurgeItem($0, account: accountId, peer: true) }
+        }
+        guard stillOwned(), owners.unchanged(), current(), snapshot.current() else { return nil }
+        let pending = targets.intersection(media.residual.union(expected).union(owners.rows.compactMap { $0.id }))
+        // Fence new exclusions and residual cleanup even if a later write fails.
+        // Settled echoes still go through the full receipt and ownership checks.
+        if !pending.isEmpty || targets.contains(where: { prior[$0] != .purge }) {
+            willInvalidateDiary()
+        }
+        guard let newIds = BearyLocalClearDurableState.withLocalMutation(ticket, { BearyTombstoneStore.applyRemotePurges(
+            accepted, accountId: accountId, retaining: pending, authorized: current) }) else { return nil }
         let mergedIds = Set(accepted.map { $0.entryId }
             .filter { !$0.isEmpty }).union(newIds)
-        for entryId in mergedIds {
-            _ = BearyEntrySyncStore.removeEntry(
-                accountId: accountId, entryId: entryId)
-            _ = BearyTrashSyncStore.removeItem(
-                accountId: accountId, entryId: entryId)
-            BearyDiaryAttachmentStore.deleteEntryAttachments(
-                entryId: entryId, accountId: accountId)
+        guard UserDefaults.standard.synchronize(),
+              let durable = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+              let proofs = BearyTombstoneStore.pendingCleanup(accountId), pending.isSubset(of: proofs),
+              mergedIds.allSatisfy({ durable[$0] == .purge }),
+              stillOwned(), BearyLocalClearDurableState.withLocalMutation(ticket, {
+                  owners.removeSyncable(mergedIds, current: {
+                      current() && BearyTrashSyncStore.currentWriteSequence() == snapshot.trash
+                  })
+              }) == true else { return nil }
+        var completed = Set<String>()
+        for entryId in pending {
+            guard BearyDiaryAttachmentStore.isValidSyncId(entryId),
+                  finishTerminalPurge(entryId,accountId: accountId, peer: true, ticket: ticket, current: current) else { continue }
+            completed.insert(entryId)
         }
-        return newIds
+        guard current() else { return nil }
+        return completed == pending ? newIds : nil
     }
 
     /// 传播一轮：强制同步轮次（iCloud／WebDAV 推阶段从本地墓碑
@@ -1113,6 +1303,7 @@ enum BearyTombstonePropagation {
         // 不做本启动跳过：对端有没有新墓碑只有交换了才知道，
         // 按本机墓碑数算的跳过键必然漏掉对端新增。本机记录
         // 为空也照样交换（收对端墓碑）。
+        let admission = CleanupAdmission.capture(accountId, scope: .transport)
         let purgeSet = BearyTombstoneStore.purgeRecords(accountId: accountId)
         let finish = {
             flightLock.lock()
@@ -1129,10 +1320,11 @@ enum BearyTombstonePropagation {
             attemptLANNext(Array(pending), accountId: accountId,
                            transport: transport, completion: finish)
         }
+        let identity = BearyTransportCommitIdentity(accountId: accountId, transport: transport)
         transport.syncPurges(purgeSet) { result in
             if case .success(let merged) = result {
                 BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                    _ = applyRemotePurges(merged, accountId: accountId)
+                    guard applyRemotePurgesConfirmed(merged, accountId: accountId, admission: admission, current: { identity.isCurrent(transport: transport) }) != nil else { finish(); return }
                     pushPending()
                 }
             } else {

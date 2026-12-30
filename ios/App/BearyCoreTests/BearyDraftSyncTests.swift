@@ -7,6 +7,33 @@ import CloudKit
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
 // 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
 final class BearyDraftSyncTests: XCTestCase {
+    func testStickerGestureReflow() {
+        var flow = StampReflow()
+        flow.suspended = true
+        for _ in 0..<120 { // simultaneous pan, pinch and rotation
+            XCTAssertFalse(flow.take(ready: true))
+        }
+        flow.suspended = false
+        XCTAssertFalse(flow.take(ready: true)) // plain cancel
+        let stale = flow.enqueue()
+        flow.suspended = true
+        for _ in 0..<3 { // queued text, late image, refreshAttachmentRow
+            flow.pending = true
+            XCTAssertFalse(flow.take(ready: true))
+        }
+        flow.suspended = false
+        XCTAssertFalse(flow.take(ready: false)) // marked text
+        XCTAssertTrue(flow.take(ready: true))
+        XCTAssertNotEqual(flow.ticket, stale)
+        XCTAssertFalse(flow.take(ready: true))
+        flow.suspended = true
+        flow.pending = true // late image followed by cancellation
+        XCTAssertNil(flow.enqueue())
+        flow.suspended = false
+        XCTAssertTrue(flow.take(ready: true))
+        XCTAssertFalse(flow.take(ready: true))
+    }
+
     private let testAccountId = 987654
 
     func testQueuedDraftClearAdmissionRejectsOldSaveAndDeleteButAllowsNewLocalWrite() {
@@ -2658,5 +2685,223 @@ final class BearyRecordingRecoveryTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: media.url.path))
         XCTAssertTrue(fm.fileExists(atPath: media.audio.path))
         try checkOutbound(try XCTUnwrap(read()), audio: media.audio)
+    }
+}
+
+extension BearyDraftSyncTests {
+    func testStickerAttachmentRoundTripAndPoseAdmission() throws {
+        let pose = DiaryStamp(x: 0.35,y: 1.4,width: 0.31,angle: -0.23,z: 1)
+        let old = BearyDiaryAttachment(id: "fixture",fileName: pose.name,storedName: "fixture.pdf",
+            size: 12,mimeType: "application/pdf",contentHash: String(repeating: "a",count: 64),updatedAt: 7)
+        let restored = try JSONDecoder().decode(BearyDiaryAttachment.self,from: JSONEncoder().encode(old))
+        XCTAssertEqual(restored.diaryStamp,pose)
+        var moved = restored
+        moved.fileName = DiaryStamp(x: 0.7,y: 0.5,width: 0.25,angle: 1,z: 2).name
+        XCTAssertFalse(moved.isPoseUpdate(from: old))
+        moved.updatedAt = 8
+        XCTAssertTrue(moved.isPoseUpdate(from: old))
+        moved.storedName = "other.pdf"
+        XCTAssertFalse(moved.isPoseUpdate(from: old))
+        XCTAssertNil(DiaryStamp.decode("BearySticker2_100_200_3000_0_1.pdf"))
+        XCTAssertNil(DiaryStamp.decode("BearySticker1_100_200_3000_0_9999999999999999999999.pdf"))
+    }
+}
+
+extension BearyDraftSyncTests {
+    func testStickerLibraryRequiresExactOwnerAndPartition() {
+        var row = Entry()
+        row.id = "sticker-test"
+        row.authorId = testAccountId
+        row.updatedAt = 1
+        func count(_ rows: [Entry],_ partition: DiaryStamp.Partition,blocked: Set<String> = []) -> Int {
+            DiaryStamp.sources(rows,account: testAccountId,blocked: blocked,partition: partition).count
+        }
+        XCTAssertEqual(count([row],.ordinary),1)
+        XCTAssertEqual(count([row],.ordinary,blocked: ["sticker-test"]),0)
+        XCTAssertEqual(count([row,row],.ordinary),0)
+        var locked = row
+        locked.updatedAt = 2
+        locked.faceLocked = 1
+        XCTAssertEqual(count([row,locked],.ordinary),0)
+        XCTAssertEqual(count([row,locked],.locked),1)
+        locked.archived = 1
+        XCTAssertEqual(count([locked],.locked),0)
+        XCTAssertEqual(count([locked],.vault),1)
+        locked.isMine = false
+        XCTAssertEqual(count([locked],.vault),0)
+        row.authorId = testAccountId + 1
+        row.isMine = true
+        XCTAssertEqual(count([row],.ordinary),0)
+    }
+
+    func testStickerRevokedBeforePublication() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("%PDF-1.4 fixture".utf8).write(to: url)
+        let staged = try XCTUnwrap(Store.prepareDraftFile(sourceURL: url,
+            fileName: DiaryStamp(x: 0.3,y: 0.4,width: 0.32,angle: 0,z: 1).name))
+        let proof = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let target = try XCTUnwrap(Store.draftFileURL(for: staged.item,accountId: testAccountId))
+        XCTAssertNil(staged.publish(accountId: testAccountId,clearTicket: ticket,source: proof,authorized: { false }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
+
+    func testStickerLastRemovalRequiresReceipt() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let entry = UUID().uuidString
+        let dir = try XCTUnwrap(Store.entryDirectory(entryId: entry,accountId: testAccountId))
+        try FileManager.default.createDirectory(at: dir,withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data("%PDF-1.4 synthetic fixture".utf8)
+        let url = dir.appendingPathComponent(UUID().uuidString + ".pdf")
+        try bytes.write(to: url)
+        let original = BearyDiaryAttachment(id: UUID().uuidString,
+            fileName: DiaryStamp(x: 0.3,y: 0.4,width: 0.32,angle: 0,z: 1).name,
+            storedName: url.lastPathComponent,size: bytes.count,mimeType: "application/pdf",
+            contentHash: try XCTUnwrap(Store.fileHash(at: url)),updatedAt: 7)
+        let shelf = try XCTUnwrap(Store.shelfRoot(testAccountId)).appendingPathComponent(entry)
+        defer { try? FileManager.default.removeItem(at: shelf) }
+        let hash = try XCTUnwrap(original.contentHash)
+        let destination = shelf.appendingPathComponent(hash + ".pdf")
+        let key = "beary.attachment.tombstones.-1"
+        let saved = [key,BearyAuxStoreGuard.lastGoodKey(forKey: key)].map { ($0,UserDefaults.standard.object(forKey: $0)) }
+        defer {
+            for (name,value) in saved { UserDefaults.standard.set(value,forKey: name) }
+            Thread.current.threadDictionary.removeObject(forKey: "BearyShelfFullPath")
+        }
+        let remote = BearyAttachmentSyncRecord(attachmentId: original.id,entryId: entry,contentHash: hash,
+            fileName: original.fileName,storedName: original.storedName,size: Int64(bytes.count),
+            mimeType: original.mimeType,updatedAt: 9,deleted: 1)
+        #if DEBUG
+        Thread.current.threadDictionary["BearyShelfFullPath"] = destination.path
+        Store.saveEntryAttachments([original],entryId: entry,accountId: testAccountId)
+        XCTAssertFalse(Store.restoreAttachmentTombstone(original,entry: entry,account: testAccountId))
+        XCTAssertFalse(Store.preflightRemoteRemovals([remote],accountId: testAccountId))
+        Store.removeDisplayedAttachment(original,entryId: entry,accountId: testAccountId)
+        Store.saveEntryAttachments([],entryId: entry,accountId: testAccountId)
+        XCTAssertEqual(Store.completeExportAttachments(entryId: entry,accountId: testAccountId),[original])
+        XCTAssertFalse(Store.attachmentTombstones().contains { $0.attachmentId == original.id })
+        XCTAssertEqual(try Data(contentsOf: url),bytes)
+        Thread.current.threadDictionary.removeObject(forKey: "BearyShelfFullPath")
+        // Simulate interruption after copy, before membership publication.
+        try bytes.write(to: destination)
+        XCTAssertTrue(Store.preflightRemoteRemovals([remote],accountId: testAccountId))
+        Store.removeDisplayedAttachment(original,entryId: entry,accountId: testAccountId)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try Data(contentsOf: destination),bytes)
+        XCTAssertEqual(Store.shelfItems(entry,testAccountId)?.count,1)
+        #endif
+    }
+
+    func testStickerLegacyAttachmentExchange() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let entry = UUID().uuidString
+        let hash = String(repeating: "a",count: 64)
+        let placement = BearyAttachmentSyncRecord(attachmentId: UUID().uuidString,entryId: entry,contentHash: hash,
+            fileName: DiaryStamp(x: 0.3,y: 0.4,width: 0.32,angle: 0,z: 1).name,
+            storedName: UUID().uuidString + ".pdf",size: 64,mimeType: "application/pdf",updatedAt: 7,deleted: 0)
+        var shared = placement
+        shared.attachmentId = UUID().uuidString
+        shared.storedName = UUID().uuidString + ".pdf"
+        shared.fileName = "Shared.pdf"
+        var library = placement
+        library.attachmentId = Store.shelfID(entry,testAccountId,hash)
+        library.storedName = "stlib1.\(testAccountId).1.pdf"
+        let all = [placement,shared,library]
+        XCTAssertEqual(Store.transportRows(all,format: Store.shelfFormat),all)
+        XCTAssertEqual(Store.transportRows(all,format: "unknown"),[placement,shared])
+        let wire = try JSONEncoder().encode(Store.transportRows(all,format: nil))
+        var edited = try JSONDecoder().decode([BearyAttachmentSyncRecord].self,from: wire)
+        XCTAssertEqual(edited,[placement,shared])
+        XCTAssertTrue(edited.allSatisfy { Store.isValidStoredNameShape($0.storedName) })
+        edited[0].updatedAt += 1
+        let merged = BearyAttachmentSyncRecord.merge(local: all,remote: edited)
+        XCTAssertTrue(merged.contains(library) && merged.contains(shared) && merged.contains(edited[0]))
+    }
+
+    func testStickerShelfRetentionAndRemoval() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let entry = UUID().uuidString
+        let dir = try XCTUnwrap(Store.entryDirectory(entryId: entry,accountId: testAccountId))
+        try FileManager.default.createDirectory(at: dir,withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data("%PDF-1.4 synthetic fixture".utf8)
+        let url = dir.appendingPathComponent(UUID().uuidString + ".pdf")
+        try bytes.write(to: url)
+        let original = BearyDiaryAttachment(id: UUID().uuidString,
+            fileName: DiaryStamp(x: 0.3,y: 0.4,width: 0.32,angle: 0,z: 1).name,
+            storedName: url.lastPathComponent,size: bytes.count,mimeType: "application/pdf",
+            contentHash: try XCTUnwrap(Store.fileHash(at: url)),updatedAt: 7)
+        let shelf = try XCTUnwrap(Store.shelfRoot(testAccountId)).appendingPathComponent(entry)
+        defer { try? FileManager.default.removeItem(at: shelf) }
+        Store.saveEntryAttachments([original],entryId: entry,accountId: testAccountId)
+        for _ in 0..<2 {
+            XCTAssertTrue(Store.retainStickers([original],entry: entry,account: testAccountId))
+        }
+        let rows = try XCTUnwrap(Store.shelfItems(entry,testAccountId))
+        XCTAssertEqual(rows.count,1)
+        let copy = try XCTUnwrap(rows.first)
+        XCTAssertFalse(Store.isValidStoredNameShape(copy.storedName))
+        XCTAssertTrue(Store.isValidStoredNameShape(original.storedName))
+        XCTAssertNil(Store.shelfURL(copy,entry: entry,account: testAccountId+1))
+        let retained = try XCTUnwrap(Store.shelfURL(copy,entry: entry,account: testAccountId))
+        let proof = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        func hide(_ item: BearyDiaryAttachment,_ hidden: Bool,_ allowed: Bool) -> Bool {
+            Store.setShelfHidden(hidden,item: item,entry: entry,account: testAccountId,ticket: ticket,source: proof) { allowed }
+        }
+        XCTAssertFalse(hide(copy,true,false))
+        let meta = shelf.appendingPathComponent("meta.json")
+        let prior = try Data(contentsOf: meta)
+        XCTAssertTrue(hide(copy,true,true))
+        XCTAssertEqual(try Data(contentsOf: url),bytes)
+        XCTAssertTrue(Store.retainStickers([original],entry: entry,account: testAccountId))
+        let hidden = try XCTUnwrap(Store.shelfItems(entry,testAccountId)?.first)
+        XCTAssertTrue(hidden.storedName.hasSuffix(".1.pdf"))
+        XCTAssertFalse(hide(copy,false,true))
+        if DiaryStamp.enabled {
+            XCTAssertTrue(Store.restoreShelf(copy,from: url,entry: entry,account: testAccountId))
+            XCTAssertEqual(Store.shelfItems(entry,testAccountId),[hidden])
+        }
+        XCTAssertTrue(hide(hidden,false,true))
+        XCTAssertEqual(Store.shelfItems(entry,testAccountId)?.first?.storedName,copy.storedName)
+        try FileManager.default.removeItem(at: dir)
+        XCTAssertEqual(try Data(contentsOf: retained),bytes)
+        try prior.write(to: BearyAuxStoreGuard.lastGoodURL(for: meta))
+        XCTAssertNotEqual(try Data(contentsOf: meta),prior)
+        XCTAssertTrue(Store.revokeEntryAttachmentReplica(entryId: entry,accountId: testAccountId))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.path))
+    }
+
+    func testStickerPreparedWriterReopenAndStaleEdit() throws {
+        typealias Store = BearyDiaryAttachmentStore
+        let entry = UUID().uuidString
+        let dir = try XCTUnwrap(Store.entryDirectory(entryId: entry,accountId: testAccountId))
+        try FileManager.default.createDirectory(at: dir,withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data("%PDF-1.4 synthetic fixture".utf8)
+        let url = dir.appendingPathComponent(UUID().uuidString + ".pdf")
+        try bytes.write(to: url)
+        let original = BearyDiaryAttachment(id: UUID().uuidString,
+            fileName: DiaryStamp(x: 0.3,y: 0.4,width: 0.32,angle: 0,z: 1).name,
+            storedName: url.lastPathComponent,size: bytes.count,mimeType: "application/pdf",
+            contentHash: try XCTUnwrap(Store.fileHash(at: url)),updatedAt: 7)
+        Store.saveEntryAttachments([original],entryId: entry,accountId: testAccountId)
+        var moved = original
+        moved.fileName = DiaryStamp(x: 0.6,y: 0.8,width: 0.35,angle: -0.2,z: 2).name
+        moved.updatedAt = 8
+        let effects = Store.EditAttachmentEffects()
+        let snapshot = try XCTUnwrap(effects.snapshot(entryId: entry,original: [original]))
+        func prepare() -> Store.PreparedEditAttachments? {
+            Store.prepareEditAttachments(current: [moved],original: [original],entryId: entry,
+                accountId: testAccountId,priorRemoved: [],effects: effects,effectSnapshot: snapshot,isCurrent: { true })
+        }
+        let plan = try XCTUnwrap(prepare())
+        XCTAssertTrue(Store.withPreparedEditAttachments(plan) { Store.commitPreparedEditAttachments(plan) } == true)
+        XCTAssertEqual(Store.entryAttachments(entryId: entry,accountId: testAccountId),[moved])
+        XCTAssertEqual(try Data(contentsOf: url),bytes)
+        XCTAssertNil(prepare())
     }
 }

@@ -1169,6 +1169,40 @@ final class BearyBackupSongSegmentTests: XCTestCase {
         return decoder
     }
 
+    func testOptionalLibraryLeavesV1PlacedPDFReadable() throws {
+        struct OldReader: Decodable { let attachments: [BearyBackupPackage.AttachmentRef] }
+        var payload = BearyBackupPackage.Payload()
+        let pdf = BearyDiaryAttachment(id: "placed", fileName: "cutout.pdf", storedName: "placed.pdf",
+            size: 4, mimeType: "application/pdf", contentHash: "fixture", updatedAt: 123)
+        payload.attachments = [.init(entryId: "entry", item: pdf, path: "attachments/01")]
+        let old = try snakeEncoder().encode(payload)
+        XCTAssertNil(try snakeDecoder().decode(BearyBackupPackage.Payload.self, from: old).stickerLibrary)
+        payload.stickerLibrary = .init()
+        let hash = String(repeating: "a", count: 64)
+        let stamp = DiaryStamp(x: 0.5, y: 1, width: 0.3, angle: 0, z: 1)
+        let member = BearyDiaryAttachment(id: BearyDiaryAttachmentStore.shelfID("entry", 41, hash),
+            fileName: stamp.name, storedName: "stlib1.41.0.pdf", size: 4,
+            mimeType: "application/pdf", contentHash: hash, updatedAt: 123)
+        var ref = BearyBackupPackage.AttachmentRef(entryId: "entry", item: member, path: "sticker-library/02")
+        XCTAssertTrue(ref.permitsLibraryRestore(account: 41, enabled: true))
+        XCTAssertFalse(ref.permitsLibraryRestore(account: 42, enabled: true))
+        XCTAssertFalse(ref.permitsLibraryRestore(account: 41, enabled: false))
+        payload.stickerLibrary?.refs = [ref]
+        ref.entryId = "other"
+        XCTAssertFalse(ref.permitsLibraryRestore(account: 41, enabled: true))
+        let data = try snakeEncoder().encode(payload)
+        XCTAssertEqual(try snakeDecoder().decode(OldReader.self, from: data).attachments, payload.attachments)
+        XCTAssertEqual(try snakeDecoder().decode(BearyBackupPackage.Payload.self, from: data)
+            .stickerLibrary?.refs, payload.stickerLibrary?.refs)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json["sticker_library"] = ["unexpected": true]
+        let damaged = try snakeDecoder().decode(BearyBackupPackage.Payload.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(damaged.attachments, payload.attachments)
+        XCTAssertNotNil(damaged.stickerLibrary)
+        XCTAssertNil(damaged.stickerLibrary?.refs)
+    }
+
     func testPayloadSongSegmentRoundTripsIncludingTombstone() throws {
         var payload = BearyBackupPackage.Payload()
         payload.songs = [

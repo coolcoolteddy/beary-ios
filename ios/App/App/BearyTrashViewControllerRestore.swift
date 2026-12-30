@@ -159,6 +159,8 @@ extension BearyTrashViewController {
         if identifier.isEmpty || trashBusyIdentifiers.contains(identifier) {
             return
         }
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(
+            SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId)
         let summary = trashSummary(trashValue)
         let shortSummary = summary.truncated(to: 60)
         // 审计 r16 第 16 项：改走共享确认底 sheet（原系统 UIAlertController
@@ -203,12 +205,6 @@ extension BearyTrashViewController {
                         //（trashValue.imageKeys 为服务端透传的原篇图片 keys；
                         // 此前只靠 24 小时 TTL 自然过期）。只清本机缓存。
                         BearyImageLoader.shared.evictEntryImages(keys: trashValue.imageKeys ?? [])
-                        // 文件附件：彻底删除成功即清该篇的附件 sidecar 整目录
-                        //（恢复不删，只清彻底删除；账号用草稿桶的当前账号，与附件落盘桶一致）。
-                        // 附件桶用 purge 桶 uid（游客 -1）：传当前账号
-                        // id 时游客为 nil、附件目录函数无操作，游客
-                        // 彻底删除附件实际不删（2026-12-20 严重1）。
-                        BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: identifier, accountId: requestAccountId ?? SessionManager.localAccountId)
                         // 彻底删除成功反馈与日记删除同口径（2026-12-20
                         // 分档定版）：墓碑落盘成功才给 swoosh + light，
                         // 失败分支只摇头 + toast。双开关门控在内部。
@@ -242,7 +238,7 @@ extension BearyTrashViewController {
             let purgeAccountId = requestAccountId ?? SessionManager.localAccountId
             let propagatePurge = trashValue.isSyncable
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: purgeAccountId) {
-                let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, item: trashValue)
+                let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, admission: admission, item: trashValue)
                 DispatchQueue.main.async {
                     if ok {
                         BearyTombstonePropagation.notePurged(entryId: identifier, accountId: purgeAccountId, propagate: propagatePurge)
@@ -275,6 +271,7 @@ extension BearyTrashViewController {
         let requestAccountId = SessionManager.shared.currentUser?.id
         let requestAuthEpoch = BearyAPI.shared.authEpoch
         let accountId = requestAccountId ?? SessionManager.localAccountId
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(accountId)
         let finishGather: ([TrashItem], [TrashItem]) -> Void = { [weak self] serverItems, localItems in
             guard let self = self else { return }
             guard self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
@@ -300,7 +297,7 @@ extension BearyTrashViewController {
                 self.renderStateViews()
                 return
             }
-            self.confirmEmptyAll(items: gathered, accountId: accountId,
+            self.confirmEmptyAll(admission: admission, items: gathered, accountId: accountId,
                                  requestAccountId: requestAccountId,
                                  requestAuthEpoch: requestAuthEpoch)
         }
@@ -362,7 +359,7 @@ extension BearyTrashViewController {
 
     /// 清空确认：暗格／上锁篇在内时先 Face ID 一次（批量彻底删除同口径），
     /// 再弹确认框写清篇数与不可恢复后果。
-    func confirmEmptyAll(items: [TrashItem], accountId: Int, requestAccountId: Int?, requestAuthEpoch: Int) {
+    func confirmEmptyAll(admission: BearyTombstonePropagation.CleanupAdmission?, items: [TrashItem], accountId: Int, requestAccountId: Int?, requestAuthEpoch: Int) {
         guard trashBusyIdentifiers.isEmpty else {
             trashEmptying = false
             renderStateViews()
@@ -379,7 +376,7 @@ extension BearyTrashViewController {
                         title: NSString.localizedStringWithFormat(NSLocalizedString("trash.empty_all_action_format", comment: "") as NSString, items.count) as String,
                         style: .destructive,
                         handler: { [weak self] in
-                            self?.executeEmptyAll(items: items, accountId: accountId,
+                            self?.executeEmptyAll(admission: admission, items: items, accountId: accountId,
                                                   requestAccountId: requestAccountId,
                                                   requestAuthEpoch: requestAuthEpoch)
                         },
@@ -414,7 +411,7 @@ extension BearyTrashViewController {
     /// purge 墓碑永久拦复活：服务端残留列表与 #3666 并集合并刷新
     /// 都过滤墓碑 id（见 Load 过滤与 saveAll 过滤），清掉的篇
     /// 不会被刷新捞回来。媒体随篇清理（图片缓存逐出＋附件目录删除）。
-    func executeEmptyAll(items: [TrashItem], accountId: Int, requestAccountId: Int?, requestAuthEpoch: Int) {
+    func executeEmptyAll(admission: BearyTombstonePropagation.CleanupAdmission?, items: [TrashItem], accountId: Int, requestAccountId: Int?, requestAuthEpoch: Int) {
         guard isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
             trashEmptying = false
             renderStateViews()
@@ -427,26 +424,14 @@ extension BearyTrashViewController {
         }
         // 附件桶用回收站桶 uid（游客 -1），不用当前账号 id：
         // 游客时后者为 nil、附件实际删不掉（严重1）。
-        let attachmentAccountId = accountId
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
-            var succeeded: [TrashItem] = []
-            var failedCount = 0
-            for item in realItems {
-                // 逐篇统一按回收站记录定性，只有只留本机墓碑不外发。
-                if BearyTombstonePropagation.writePurge(
-                    accountId: accountId, item: item) {
-                    succeeded.append(item)
-                } else {
-                    failedCount += 1
-                }
-            }
+            let succeeded = BearyTombstonePropagation.writePurges(accountId: accountId, admission: admission, items: realItems)
+            let failedCount = realItems.count - succeeded.count
             DispatchQueue.main.async {
                 // 媒体清理不依赖页面存活与当前账号：关页／切号也不留孤儿。
                 for item in succeeded {
                     BearyImageLoader.shared.evictEntryImages(
                         keys: (item.imageKeys ?? []) + (item.entrySnapshot?.images ?? []))
-                    BearyDiaryAttachmentStore.deleteEntryAttachments(
-                        entryId: item.id, accountId: attachmentAccountId)
                 }
                 guard let self = self else { return }
                 self.trashEmptying = false

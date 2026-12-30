@@ -266,7 +266,9 @@ enum BearyCloudKitCheckpointStore {
         var savedAtMs: Int
     }
 
-    static let currentVersion = 1
+    // A v1 checkpoint can have advanced past unknown library records.
+    // Rebuild mirror and change token together on reader capability change.
+    static let currentVersion = DiaryStamp.enabled ? 2 : 1
     private static let mirrorFileName = "icloud-engine-mirror.json"
     private static let stateFileName = "icloud-engine-state.json"
     private static let lock = NSLock()
@@ -1989,8 +1991,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     private func attachmentId(from recordID: CKRecord.ID) -> String? {
         let name = recordID.recordName
+        let prefix = BearyCloudKitRecord.shelfNamespace
+        if name.hasPrefix(prefix) {
+            let id = String(name.dropFirst(prefix.count))
+            guard DiaryStamp.enabled, id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix),
+                  BearyDiaryAttachmentStore.isValidSyncId(id) else { return nil }
+            return id
+        }
         guard name.hasPrefix("attach-") else { return nil }
-        return String(name.dropFirst("attach-".count))
+        let id = String(name.dropFirst("attach-".count))
+        return id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) ? nil : id
     }
 
     // MARK: - 已删功能 iCloud 存量清理（永久保留）
@@ -2093,7 +2103,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                                        message: Self.noICloudError().localizedDescription)
         }
         let container = CKContainer(identifier: Self.containerIdentifier)
-        let fingerprint = try await verifyAccountGate(container: container)
+        let cloudOwner = try await verifyAccountGate(container: container)
+        // A token advanced while filtering B cannot bootstrap B after A signs out.
+        let fingerprint = DiaryStamp.enabled
+            ? BearyCrypto.sha256Hex(Data("\(cloudOwner):library-v1:\(accountId)".utf8))
+            : cloudOwner
         try requireLifecycle()
         let database = container.privateCloudDatabase
         // 检查点恢复：指纹＋zone 对得上、镜像归档全解得开才
@@ -2653,6 +2667,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return dir
     }
 
+    static func stagingKind(_ row: BearyAttachmentSyncRecord, account: Int) -> String {
+        row.attachmentId.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) ? "library-\(account)" : "attach"
+    }
+
     static func stagedMirrorAssetURL(kind: String, hash: String) -> URL {
         mirrorAssetStagingDirectory()
             .appendingPathComponent("\(kind)-\(hash)")
@@ -2759,10 +2777,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if name.hasPrefix("trash-") {
             return maySendDiaryDeletion(entryId: String(name.dropFirst("trash-".count)), trashRecord: true)
         }
-        if name.hasPrefix("attach-") {
-            let attachmentId = String(name.dropFirst("attach-".count))
+        if name.hasPrefix(BearyCloudKitRecord.shelfNamespace), attachmentId(from: recordID) == nil { return false }
+        if let attachmentId = attachmentId(from: recordID) {
             guard let record = stateLock.withLock({ attachmentMirror[attachmentId] }),
-                  let item = BearyCloudKitRecord.attachment(from: record) else { return false }
+                  let item = BearyCloudKitRecord.attachment(from: record),
+                  BearyCloudKitRecord.acceptsLibraryRow(item, account: accountId) else { return false }
             let verified: Bool
             if let cached = privateProofs[item.entryId] { verified = cached }
             else {
@@ -3209,8 +3228,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if excluded == nil { complete = false }
         var referencedStaged: Set<String> = []
         for record in stateLock.withLock({ Array(attachmentMirror.values) }) {
-            guard let decoded = BearyCloudKitRecord.attachment(from: record)
-            else {
+            let decoded: BearyAttachmentSyncRecord
+            do {
+                guard let current = try BearyCloudKitRecord.scopedAttachment(record, account: accountId)
+                else { continue }
+                decoded = current
+            } catch {
                 complete = false
                 continue
             }
@@ -3218,7 +3241,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                   !(excluded?.contains(decoded.entryId) ?? true)
             else { continue }
             let staged = Self.stagedMirrorAssetURL(
-                kind: "attach", hash: decoded.contentHash)
+                kind: Self.stagingKind(decoded, account: accountId), hash: decoded.contentHash)
             referencedStaged.insert(staged.lastPathComponent)
             let tag = record.recordChangeTag ?? ""
             if stateLock.withLock({ securedAssetTags[record.recordID.recordName] }) == tag {
@@ -3302,6 +3325,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             let names = (try? FileManager.default.contentsOfDirectory(
                 atPath: dir.path)) ?? []
             for name in names where !referencedStaged.contains(name) {
+                if name.hasPrefix("library-") && (!DiaryStamp.enabled || !name.hasPrefix("library-\(accountId)-")) { continue }
                 try? FileManager.default.removeItem(
                     at: dir.appendingPathComponent(name))
             }
@@ -3311,7 +3335,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 全部镜像记录快照（D21 对账扫描用）。
     private func allMirrorRecords() -> [CKRecord] {
-        stateLock.withLock {
+        let snapshot = stateLock.withLock {
             var records: [CKRecord] = []
             records += mirror.values
             records += bookmarkMirror.values
@@ -3327,6 +3351,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             if let profileAssetsMirror { records.append(profileAssetsMirror) }
             if let avatarMirror { records.append(avatarMirror) }
             return records
+        }
+        return snapshot.filter { record in
+            guard record.recordID.recordName.hasPrefix(BearyCloudKitRecord.shelfNamespace) else { return true }
+            return (try? BearyCloudKitRecord.scopedAttachment(record, account: accountId)) != nil
         }
     }
 
@@ -3612,14 +3640,14 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return complete
     }
 
-    private func mirrorEntries() throws -> [Entry] {
+    private func mirrorEntries(admitting: Bool = false) throws -> [Entry] {
         let records = stateLock.withLock { Array(mirror.values) }
         var localById: [String: Entry] = [:]
         for entry in BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [] {
             if let id = entry.id { localById[id] = entry }
         }
         let entries = try Self.validatedEntries(records: records, localById: localById,
-                                         accountId: accountId)
+                                         accountId: accountId, admitting: admitting)
         // purge 恒胜纵深防御：墓碑在册的篇不进拉回集
         // （zone 旧副本删掉前也不复活）。
         let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
@@ -3635,7 +3663,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 隔离——本机副本（如有）作保留篇并入，其余照常返回。坏记录
     /// 不删不覆盖，指纹取 recordChangeTag，每轮复检。
     static func validatedEntries(records: [CKRecord], localById: [String: Entry],
-                                 accountId: Int) throws -> [Entry] {
+                                 accountId: Int, admitting: Bool = false) throws -> [Entry] {
         let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
         func expectedId(of record: CKRecord) -> String {
             let name = record.recordID.recordName
@@ -3662,7 +3690,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             }
             BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
                                             leg: "diary", id: id)
-            entries.append(entry)
+            entries.append(admitting ? try BearyEntrySyncStore.admittedReplica(entry, account: accountId) : entry)
         }
         return entries.sorted {
             let leftCreated = $0.createdAt ?? 0
@@ -3999,6 +4027,7 @@ extension BearyCloudKitSync {
         // scope / since / vis / forceRefresh 在 iCloud 路无意义（zone 里
         // 只有本人的日记；since 的增量由引擎的 fetchChanges 承担），
         // 与 LAN 忽略 since/vis/forceRefresh 同口径。
+        let admission = DiaryBatchOwner(self)
         Task {
             do {
                 // 分页后续页只切已拉完整的镜像：此前每页都整轮
@@ -4009,7 +4038,8 @@ extension BearyCloudKitSync {
                 if before == nil || !stateLock.withLock({ didPullOnce }) {
                     try await pushThenPull()
                 }
-                let all = try mirrorEntries()
+                guard admission.current(self) else { throw URLError(.cancelled) }
+                let all = try mirrorEntries(admitting: true)
                 let clamped = max(1, min(BearySyncTransportDefaults.pageLimit, limit))
                 let page: [Entry]
                 if let before, let beforeId {
@@ -4020,6 +4050,7 @@ extension BearyCloudKitSync {
                 } else {
                     page = Array(all.prefix(clamped))
                 }
+                guard admission.current(self) else { throw URLError(.cancelled) }
                 completion(.success(EntryList(entries: page, mailboxCount: nil, trashCount: nil,
                                              tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
             } catch {
@@ -4029,6 +4060,7 @@ extension BearyCloudKitSync {
     }
 
     func fetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
+        let admission = DiaryBatchOwner(self)
         Task {
             do {
                 try await pullLatest()
@@ -4042,7 +4074,8 @@ extension BearyCloudKitSync {
                         road: "icloud", leg: "diary", id: id)))
                     return
                 }
-                completion(.success(entry))
+                guard admission.current(self) else { throw URLError(.cancelled) }
+                completion(.success(try BearyEntrySyncStore.admittedReplica(entry, account: accountId)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
@@ -4055,6 +4088,7 @@ extension BearyCloudKitSync {
         // 篇的旧回收站记录删掉，再拉镜像回全集分页。任一步失败
         // 整轮失败，绝不回不完整集合（finishTrashRun 以拉取
         // 全集为准写盘，不完整会清本机回收站）。
+        let admission = DiaryBatchOwner(self)
         Task {
             do {
                 let items: [TrashItem]
@@ -4066,7 +4100,7 @@ extension BearyCloudKitSync {
                     let records = stateLock.withLock { Array(trashMirror.values) }
                     var mirrored: [TrashItem] = []
                     for record in records {
-                        guard let item = BearyCloudKitRecord.trashItem(from: record) else {
+                        guard let item = BearyCloudKitRecord.trashItem(from: record, verifyingIdentity: true) else {
                             throw APIError.network(NSError(
                                 domain: "BearyCloudKitSync", code: 2,
                                 userInfo: [NSLocalizedDescriptionKey: "trash record undecodable"]))
@@ -4084,7 +4118,8 @@ extension BearyCloudKitSync {
                         ($0.deletedAt ?? 0, $0.id) < (beforeMs, beforeId)
                     }
                 }
-                completion(.success(TrashPage(items: Array(page.prefix(50)),
+                guard admission.current(self) else { throw URLError(.cancelled) }
+                completion(.success(TrashPage(items: try page.prefix(50).map { try BearyEntrySyncStore.admittedTrash($0, account: accountId) },
                                               hasMore: page.count > 50)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
@@ -4095,7 +4130,7 @@ extension BearyCloudKitSync {
     private func pushThenPullTrash() async throws -> [TrashItem] {
         try await ensureEngine()
         try await pullLatest()
-        applyAndEnqueuePurges()
+        try applyAndEnqueuePurges()
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         let localIds = Set(localTrash.map { $0.id })
         // 本地回收站推上云：仅只留本机不推；待同步篇同样可能
@@ -4135,7 +4170,7 @@ extension BearyCloudKitSync {
         let records = stateLock.withLock { Array(trashMirror.values) }
         var items: [TrashItem] = []
         for record in records {
-            guard let item = BearyCloudKitRecord.trashItem(from: record) else {
+            guard let item = BearyCloudKitRecord.trashItem(from: record, verifyingIdentity: true) else {
                 // 坏记录整轮失败，不回不完整集合清本机回收站。
                 throw APIError.network(NSError(
                     domain: "BearyCloudKitSync", code: 2,
@@ -4222,6 +4257,7 @@ extension BearyCloudKitSync {
         var ids: [CKRecord.ID] = []
         for record in records {
             guard let decoded = BearyCloudKitRecord.attachment(from: record),
+                  BearyCloudKitRecord.acceptsLibraryRow(decoded, account: accountId),
                   entryIds.contains(decoded.entryId),
                   mayRemoveAttachmentReplica(decoded, purged: purged,
                                              verifiedPrivate: verified.contains(decoded.entryId)) else { continue }
@@ -4249,12 +4285,20 @@ extension BearyCloudKitSync {
     /// 本机墓碑再推 EntryPurge 记录并删 zone 里的 entry/
     /// trash 旧副本。调用方已 pullLatest 建镜像；本方法只
     /// 入队不发送，发送归调用方的 sendPending。
-    private func applyAndEnqueuePurges() {
-        let remote = mirrorPurges()
-        if !remote.isEmpty {
-            _ = BearyTombstonePropagation.applyRemotePurges(
-                remote, accountId: accountId)
+    private func commitPeerPurges(_ records: [BearyPurgeSyncRecord]) throws {
+        guard !records.isEmpty else { return }
+        let admission = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport)
+        let owner = DiaryBatchOwner(self)
+        let ok = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+            BearyLocalClearDurableState.withLocalMutation(owner.mutation) {
+                owner.current(self) && BearyTombstonePropagation.applyRemotePurgesConfirmed(records, accountId: accountId, admission: admission, current: { owner.current(self) }) != nil
+            } ?? false
         }
+        guard ok else { throw URLError(.cannotWriteToFile) }
+    }
+
+    private func applyAndEnqueuePurges() throws {
+        try commitPeerPurges(mirrorPurges())
         for purge in BearyTombstoneStore.purgeRecords(accountId: accountId) {
             if let existing = stateLock.withLock({ purgeMirror[purge.entryId] }) {
                 // 只本地更新（或镜像解不出）才更新推上去；
@@ -4292,9 +4336,8 @@ extension BearyCloudKitSync {
                 // 入参可能是局域网对端墓碑全集：走传播版，
                 // 记墓碑的同时删本地活篇／回收站／附件，
                 // 只记不删会留副本日后推回复活。
-                _ = BearyTombstonePropagation.applyRemotePurges(
-                    local, accountId: accountId)
-                applyAndEnqueuePurges()
+                try commitPeerPurges(local)
+                try applyAndEnqueuePurges()
                 try await sendPending()
                 try await pullLatest()
                 completion(.success(BearyPurgeSyncRecord.merge(
@@ -4313,6 +4356,8 @@ extension BearyCloudKitSync {
     /// 期间组合态停同步中，大附件只同步条显进度。
     func syncAttachments(_ inventory: BearyDiaryAttachmentStore.TransportInventory,
                          completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
+        let publishable = BearyDiaryAttachmentStore.transportRows(inventory.records,
+            format: DiaryStamp.enabled ? BearyDiaryAttachmentStore.shelfFormat : nil)
         Task {
             do {
                 guard inventory.account == accountId, inventory.current else { throw URLError(.cancelled) }
@@ -4320,8 +4365,10 @@ extension BearyCloudKitSync {
                 try await ensureEngine()
                 try await pullLatest()
                 guard inventory.current else { throw URLError(.cancelled) }
-                let remote = stateLock.withLock { Array(attachmentMirror.values) }
-                    .compactMap { BearyCloudKitRecord.attachment(from: $0) }
+                let remote = try stateLock.withLock { Array(attachmentMirror.values) }
+                    .compactMap { try BearyCloudKitRecord.scopedAttachment($0, account: accountId) }
+                guard (publishable + remote).allSatisfy({ BearyCloudKitRecord.acceptsLibraryRow($0, account: accountId) })
+                else { throw URLError(.cannotOpenFile) }
                 // 拉完现算排除集：kick 后改只留本机的篇不装
                 // 字节、不推记录；算不出失败关闭整腿。
                 guard let excluded = BearyEntrySync
@@ -4330,7 +4377,7 @@ extension BearyCloudKitSync {
                     throw URLError(.cannotWriteToFile)
                 }
                 let merged = BearyAttachmentSyncRecord.merge(
-                    local: local.filter {
+                    local: publishable.filter {
                         !excluded.contains($0.entryId)
                     },
                     remote: remote.filter {
@@ -4356,7 +4403,7 @@ extension BearyCloudKitSync {
                     // 冷启动恢复镜像的 asset 临时文件已死时读
                     // pullLatest 暂存的字节（检查点推进前落稳）。
                     let stagedURL = Self.stagedMirrorAssetURL(
-                        kind: "attach", hash: record.contentHash)
+                        kind: Self.stagingKind(record, account: accountId), hash: record.contentHash)
                     guard let fileURL = (ckRecord["asset"] as? CKAsset)?
                             .fileURL.flatMap({
                                 FileManager.default.fileExists(
@@ -4484,10 +4531,12 @@ extension BearyCloudKitSync {
                 guard inventory.current else { throw URLError(.cancelled) }
                 try await sendPending()
                 try await pullLatest()
-                let finalRemote = stateLock.withLock {
+                let finalRemote = try stateLock.withLock {
                     Array(attachmentMirror.values)
-                }.compactMap { BearyCloudKitRecord.attachment(from: $0) }
+                }.compactMap { try BearyCloudKitRecord.scopedAttachment($0, account: accountId) }
                     .filter { !excludedBeforeSend.contains($0.entryId) }
+                guard finalRemote.allSatisfy({ BearyCloudKitRecord.acceptsLibraryRow($0, account: accountId) })
+                else { throw URLError(.cannotOpenFile) }
                 let finalMerged = BearyAttachmentSyncRecord.merge(
                     local: merged.filter {
                         !excludedBeforeSend.contains($0.entryId)
@@ -4526,7 +4575,7 @@ extension BearyCloudKitSync {
         try await ensureEngine()
         try await pullLatest()
         // 推前先拉墓碑：离线编辑遇墓碑先删本地，不进待推集。
-        applyAndEnqueuePurges()
+        try applyAndEnqueuePurges()
         // 推阶段读可读快照不用全量完整性口径（140 止血）：待同步篇
         // 使总数与标记对不上时 loadAllEntries 恒 nil，推阶段失明、
         // 本机新版（历史迁移哈希版）推不出去，随后拉回旧版盖回。
@@ -5466,7 +5515,7 @@ extension BearyCloudKitSync {
                 try await pullLatest()
                 // purge 恒胜：先落镜像墓碑删本地副本，离线编辑
                 // 遇墓碑直接 notFound，不推回。
-                applyAndEnqueuePurges()
+                try applyAndEnqueuePurges()
                 guard !BearyTombstoneStore.ids(.purge, accountId: accountId).contains(id) else {
                     completion(.failure(.notFound))
                     return
@@ -5946,9 +5995,18 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         case .fetchedRecordZoneChanges(let changes):
             // 真实进度计数：本批已落镜像的记录数（下载总数
             // 引擎不报，只数已处理，不编百分比）。
-            let downloadedIds = Set(
-                changes.modifications.map { $0.record.recordID.recordName })
-                .union(changes.deletions.map { $0.recordID.recordName })
+            // Decode before taking stateLock. Keep malformed rows for the strict
+            // hydration failure, but never mirror a verified foreign library.
+            let incoming = changes.modifications.filter { change in
+                guard change.record.recordID.recordName.hasPrefix(BearyCloudKitRecord.shelfNamespace)
+                else { return true }
+                guard DiaryStamp.enabled else { return false }
+                do { return try BearyCloudKitRecord.scopedAttachment(change.record, account: accountId) != nil }
+                catch { return true }
+            }
+            let downloadedIds = Set(incoming.map { $0.record.recordID.recordName })
+                .union(changes.deletions.map { $0.recordID.recordName }
+                    .filter { !$0.hasPrefix(BearyCloudKitRecord.shelfNamespace) })
             if !downloadedIds.isEmpty {
                 BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
                     $0.noteDownloaded(ids: downloadedIds)
@@ -5956,7 +6014,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }
             stateLock.withLock {
                 guard engine === syncEngine else { return }
-                for modification in changes.modifications {
+                for modification in incoming {
                     if Self.isLegacyPurgeRecordName(
                         modification.record.recordID.recordName) {
                         Self.noteLegacyPurgeRecordNames(

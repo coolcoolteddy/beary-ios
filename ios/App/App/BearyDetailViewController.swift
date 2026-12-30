@@ -824,6 +824,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if DiaryStamp.enabled, !bodyStack.isHidden, !entry.isPlaceholder { renderAttachments() }
         registerCommentDraftPresentation()
         updateCommentSendButton()
         if let editPaper, !editPaper.finishReturn() { return }
@@ -842,6 +843,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if DiaryStamp.enabled { stampBoard.reset() }
         BearyShareImageOptionsViewController.hostDidDisappear(self)
         // 内联 GIF：离页即停（其上弹灯箱／picker 回页时 viewDidAppear 再起播）。
         bodyGIFOverlay.setVisible(false)
@@ -892,6 +894,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if DiaryStamp.enabled { stampBoard.layout() }
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
         // 仅 iPad 且栏宽 ≥632 用 600 居中，其余用安全区宽−32；切换时重算一次。
         // 宽窄切换排在轮播同步之前：切换这一遍条框还是旧宽，轮播
@@ -954,6 +957,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 附件区标题（「附件」，灰色小字；无附件时随整区隐藏）。
     let detailAttachmentsTitleLabel = UILabel()
     /// 附件区当前列（renderAttachments 从 sidecar 读回的单源事实；预览数据源同读这里）。
+    let stampBoard = StampBoard()
     var detailAttachments: [BearyDiaryAttachment] = []
     var attachmentReadRevision: UUID?
 
