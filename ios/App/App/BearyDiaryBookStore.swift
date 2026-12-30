@@ -124,7 +124,16 @@ enum BearyDiaryBookStore {
     }
 
     enum EditorCover {
+        static func acceptsPhotoResult(_ request: UUID, active: UUID?,
+                                       ownerIsCurrent: Bool, hasPlus: Bool) -> Bool {
+            request == active && permitsPhotoWrite(ownerIsCurrent: ownerIsCurrent, hasPlus: hasPlus)
+        }
+
         case preserve, theme, color(String), image(Data)
+
+        static func permitsPhotoWrite(ownerIsCurrent: Bool, hasPlus: @autoclosure () -> Bool) -> Bool {
+            ownerIsCurrent && hasPlus()
+        }
     }
 
     /// Image dirtiness belongs to the editor presentation, not one nested
