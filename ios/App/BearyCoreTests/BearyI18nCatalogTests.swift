@@ -750,4 +750,31 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         XCTAssertTrue(layout.contains("case .account: return SessionManager.shared.currentUser?.id != nil"),
                       "游客过滤被删，登录专属行会漏给游客搜")
     }
+
+    /// 专家 F16-3：五个 AppShortcut 语音短语的抽取键在 catalog
+    /// 都有 zh-Hans 译文且含 ${applicationName} 占位，中文 Siri
+    /// 才喊得醒；短语源串在 SceneDelegate，键形如抽取格式。
+    func testAppShortcutPhrasesHaveChineseLocalization() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        let phraseKeys = [
+            "Write a diary in ${applicationName}",
+            "Write an entry with ${applicationName}",
+            "Capture a note in ${applicationName}",
+            "Voice capture in ${applicationName}",
+            "Photo capture in ${applicationName}",
+        ]
+        for key in phraseKeys {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any],
+                                      "missing shortcut phrase key: \(key)")
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any], key)
+            let zh = try XCTUnwrap(localizations["zh-Hans"] as? [String: Any],
+                                   "missing zh-Hans for shortcut phrase: \(key)")
+            let value = try XCTUnwrap((zh["stringUnit"] as? [String: Any])?["value"] as? String)
+            XCTAssertTrue(value.contains("${applicationName}"),
+                          "zh phrase must keep applicationName placeholder: \(key)")
+            XCTAssertTrue(value.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FFF },
+                          "zh phrase must contain Chinese: \(key)")
+        }
+    }
 }

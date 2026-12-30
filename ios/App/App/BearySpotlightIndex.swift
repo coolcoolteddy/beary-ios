@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 /// 系统搜索（Spotlight）索引（2026-12-20 专家分诊 D11，Li 定）：
 /// opt-in、默认关；只进标题与日期，正文/图片/标签/地点一律不进；
-/// 暗格（archived）、上锁（faceLocked）、仅本机（deviceOnly /
-/// localOrigin）永不进（谓词 `Entry.isSpotlightIndexable`，单测覆盖）；
+/// 暗格（archived）、上锁（faceLocked）、只留本机（deviceOnly）
+/// 永不进；localOrigin 本地新篇可进（谓词
+/// `Entry.isSpotlightIndexable`，单测覆盖）；
 /// 关掉开关即删全部索引。
 ///
 /// 隐私撤回与普通重建分离：权限、账号、活盘及删除来源变化先撤旧域，
