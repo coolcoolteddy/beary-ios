@@ -16,6 +16,39 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     private let lifeName = NSLocalizedString("books.default.life", comment: "")
     private let workName = NSLocalizedString("books.default.work", comment: "")
 
+    func testMCPBookReceiptRejectsRenameReassignmentAndClearBeforeStart() throws {
+        typealias Store = BearyDiaryBookStore
+        typealias Proof = BearyEntrySyncStore.MCPResultProof
+        var state = Store.State()
+        state.books = [BearyDiaryBook(id: "a", name: "synthetic", coverTheme: "sky", createdAt: 1)]
+        state.assignments["row"] = "a"
+        XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        var sent = [String]()
+        func attempt(_ command: String, change: () -> Void) throws -> Bool {
+            let proof = try XCTUnwrap(Proof.capture(accountId: testAccountId, command: command))
+            let snapshot = try XCTUnwrap(Store.completeExportState(accountId: testAccountId))
+            let name = try XCTUnwrap(snapshot.books.first?.name)
+            change()
+            let dispatch: BearyAPI.MCPSubmission = { _, resume in proof.submit { resume(); return true } }
+            return dispatch("fixture") { sent.append(name) }
+        }
+        XCTAssertFalse(try attempt("get") {
+            state.books[0].name = "renamed"
+            XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        })
+        XCTAssertFalse(try attempt("search") {
+            state.assignments.removeValue(forKey: "row")
+            XCTAssertTrue(Store.saveState(accountId: testAccountId, state: state))
+        })
+        XCTAssertFalse(try attempt("stats") {
+            Store.beginEditorClear()
+            defer { Store.endEditorClear() }
+            XCTAssertNil(Proof.capture(accountId: testAccountId, command: "list_books"))
+        })
+        XCTAssertTrue(try attempt("list_books") {})
+        XCTAssertEqual(sent, ["renamed"])
+    }
+
     override func setUp() {
         super.setUp()
         purgeBooksFile()
