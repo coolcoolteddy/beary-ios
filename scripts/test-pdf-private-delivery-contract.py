@@ -146,6 +146,14 @@ class SourceContract(unittest.TestCase):
             self.assertNotIn(term, probe)
         self.assertEqual(probe.count('probeStage = "delivered"'), 1)
 
+    def test_delivery_rechecks_authority_after_all_copy_verification(self):
+        probe = read("PDFStudio").split("guard self.verifyCopy(", 1)[1]
+        before_delivery = probe.split('self.probeStage = "delivered"', 1)[0]
+        self.assertEqual(before_delivery.strip().splitlines()[-2:], [
+            "            guard self.probeID == operation, self.probeRetired, self.check(), self.valid() else { return }",
+            '            guard board.changeCount == revision else { self.probeStage = "copy-replaced"; return }',
+        ])
+
     def test_failure_requires_current_presentation_and_source(self):
         view = read("PDFStudio")
         gate = view.split("var canReportFailure: Bool", 1)[1].split("func finish()", 1)[0]

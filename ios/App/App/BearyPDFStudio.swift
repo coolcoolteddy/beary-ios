@@ -231,6 +231,7 @@ private final class PDFGate: @unchecked Sendable {
                 guard self.verifyCopy(bytes, operation: operation, revision: revision,
                                       digest: digest, expectedSize: expectedSize) else { return }
             }
+            guard self.probeID == operation, self.probeRetired, self.check(), self.valid() else { return }
             guard board.changeCount == revision else { self.probeStage = "copy-replaced"; return }
             self.probeStage = "delivered"
         }
