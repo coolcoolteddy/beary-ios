@@ -349,14 +349,17 @@ enum BearyBackupPackage {
     /// An export staging source must be actual, nonempty regular bytes.
     /// A content-addressed reference additionally requires the exact SHA.
     static func verifiedExportMediaSize(at url: URL, expectedHash: String?) -> Int64? {
-        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true,
-              let size = values.fileSize, size > 0 else { return nil }
+        // A rejected staging file can be removed and recreated at the same URL.
+        // URL resource values may still describe the previous file on retry.
+        var info = stat()
+        guard url.isFileURL, Darwin.lstat(url.path, &info) == 0,
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_size > 0 else { return nil }
         if let expectedHash {
-            guard let measured = sha256(fileURL: url), measured.bytes == Int64(size),
+            guard let measured = sha256(fileURL: url), measured.bytes == info.st_size,
                   measured.hex == expectedHash.lowercased() else { return nil }
         }
-        return Int64(size)
+        return info.st_size
     }
 
     /// Exact basename identity, not a prefix scan. Only existing supported

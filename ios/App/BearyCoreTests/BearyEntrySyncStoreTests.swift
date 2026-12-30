@@ -1299,6 +1299,44 @@ final class BearyEntrySyncStoreTests: XCTestCase {
                        "synthetic source")
     }
 
+    func testOrdinaryExportRequiresStablePhysicalCompletionMarker() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let markerURL = dir.appendingPathComponent("complete.marker")
+        func read(empty: Bool = false, current: () -> Bool = { true }) -> [Entry]? {
+            BearyEntrySyncStore.strictOrdinaryExportOwners(in: dir, markerURL: markerURL,
+                                                          genuinelyEmpty: { empty }, isCurrent: current)
+        }
+        XCTAssertEqual(read(empty: true)?.count, 0)
+        XCTAssertNil(read(empty: false))
+        let row = BearySyncTestHelpers.makeEntry(id: "marker-owner", createdAtMs: 1735689600000)
+        try JSONEncoder().encode([row]).write(to: dir.appendingPathComponent("2025-01-01.json"))
+        XCTAssertNil(read(empty: true))
+        let foreign = BearyEntrySyncStore.EntrySyncCompletion(accountId: 42, entryCount: 1, syncedAtMs: 1735689600000)
+        try JSONEncoder().encode(foreign).write(to: markerURL, options: .atomic)
+        XCTAssertNil(read(empty: true))
+        let local = BearyEntrySyncStore.EntrySyncCompletion(accountId: -1, entryCount: 1, syncedAtMs: 1735689600000)
+        let localBytes = try JSONEncoder().encode(local)
+        try localBytes.write(to: markerURL, options: .atomic)
+        XCTAssertEqual(read()?.compactMap(\.id), ["marker-owner"])
+        var checks = 0
+        XCTAssertNil(read {
+            checks += 1
+            if checks == 2 {
+                do { try localBytes.write(to: markerURL, options: .atomic) }
+                catch { XCTFail("Fixture replacement failed") }
+            }
+            return true
+        })
+        XCTAssertGreaterThanOrEqual(checks, 2)
+        XCTAssertEqual(read()?.compactMap(\.id), ["marker-owner"])
+        XCTAssertNil(read(current: { false }))
+        // The real local empty-bucket path uses the same no-marker proof.
+        XCTAssertEqual(BearyEntrySyncStore.strictOrdinaryExportOwners(accountId: testAccountId, isCurrent: { true })?.count, 0)
+    }
+
     func testCompleteExportRefusesPartiallyReadableArchive() throws {
         XCTAssertEqual(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId)?.count, 0)
         let first = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)
