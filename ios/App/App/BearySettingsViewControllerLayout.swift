@@ -414,7 +414,13 @@ extension BearySettingsViewController {
     private func transferMenuAction(_ scope: TransferMenuScope,
                                     _ operation: @escaping (BearySettingsViewController) -> Void) -> () -> Void {
         { [weak self] in
-            guard let self, self.canPresentTransferMenu(scope) else { return }
+            guard let self else { return }
+            guard self.canPresentTransferMenu(scope) else {
+                #if DEBUG && targetEnvironment(simulator)
+                BearyPDFStudio.nativeTrace(self, "transfer-action-rejected")
+                #endif
+                return
+            }
             operation(self)
         }
     }
@@ -457,6 +463,9 @@ extension BearySettingsViewController {
                 $0.exportMarkdownButtonTapped()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary", comment: ""), style: .default, handler: transferMenuAction(scope) { host in
+                #if DEBUG && targetEnvironment(simulator)
+                BearyPDFStudio.nativeTrace(host, "transfer-pdf-action")
+                #endif
                 BearyPDFStudio.present(from: host, account: scope.accountId ?? BearyEntrySyncStore.localBucketAccountId,
                                        isCurrent: { scope == .current })
             }),

@@ -238,6 +238,16 @@ final class BearyScreenshotTests: XCTestCase {
         func proof(_ value: String, _ name: String) {
             let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", value), object: page)
             if XCTWaiter.wait(for: [expected], timeout: 60) != .completed {
+                // Only the disposable PDF fixture reaches here. The generic
+                // hierarchy logger prints its first 8K, which can omit the
+                // actual presented controller after the Settings content.
+                let hierarchy = app.debugDescription
+                let relevant = hierarchy.split(separator: "\n").filter {
+                    $0.contains("pdf62") || $0.contains("Export PDF") || $0.contains("Share PDF")
+                }.joined(separator: "\n")
+                print("[PDFNative] expected=\(value) pageExists=\(page.exists) pageValue=\(page.exists ? String(describing: page.value) : "absent")")
+                print("[PDFNative] relevant hierarchy:\n" + relevant)
+                print("[PDFNative] trailing hierarchy:\n" + String(hierarchy.suffix(12000)))
                 diagnose(app, name: name)
                 XCTFail("Actual PDF/lease proof missing: " + value)
             }

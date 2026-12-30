@@ -52,14 +52,39 @@ private enum Copy62 {
 
 @MainActor
 enum BearyPDFStudio {
+    // The native test can still see the stage on the original Settings host
+    // when Studio fails closed and dismisses. Never include any diary bytes,
+    // IDs, account values, paths, or error descriptions.
+    static func nativeTrace(_ host: UIViewController?, _ stage: String) {
+        #if DEBUG && targetEnvironment(simulator)
+        guard BearyScreenshotSeed.isPDFNativeProbe else { return }
+        host?.viewIfLoaded?.accessibilityIdentifier = "pdf62.native.trace." + stage
+        NSLog("[PDFNative] %@", stage)
+        #endif
+    }
+
+    private static func check(_ condition: Bool, host: UIViewController?, failure: String) -> Bool {
+        if !condition { nativeTrace(host, failure) }
+        return condition
+    }
+
+    private static func checked<T>(_ value: T?, host: UIViewController?, failure: String) -> T? {
+        if value == nil { nativeTrace(host, failure) }
+        return value
+    }
+
     static func present(from host: UIViewController, account: Int, isCurrent: @escaping @MainActor () -> Bool) {
         let ticket = BearyProfilePhotoSource()
         let owner = BearyAppLockOwner(id:account,generation:ticket.owner.sessionGeneration)
-        guard let window = host.viewIfLoaded?.window, ticket.isCurrent, ticket.owner.accountId == account,
-              SessionManager.shared.handoffLocalOwner() == account,
-              let permit = BearyAppLockManager.shared.capturePrivateRead(on:window,owner:owner),
-              let initial = BearyPeoplePublicationFence.shared.voiceClaim(),
-              let clear = BearyLocalClearDurableState.captureLocalMutation() else {
+        nativeTrace(host, "present-enter")
+        guard let window = checked(host.viewIfLoaded?.window, host:host, failure:"present-no-window"),
+              check(ticket.isCurrent, host:host, failure:"present-ticket-stale"),
+              check(ticket.owner.accountId == account, host:host, failure:"present-owner-mismatch"),
+              check(SessionManager.shared.handoffLocalOwner() == account, host:host, failure:"present-handoff-denied"),
+              let permit = checked(BearyAppLockManager.shared.capturePrivateRead(on:window,owner:owner),
+                                   host:host, failure:"present-permit-denied"),
+              let initial = checked(BearyPeoplePublicationFence.shared.voiceClaim(), host:host, failure:"present-claim-denied"),
+              let clear = checked(BearyLocalClearDurableState.captureLocalMutation(), host:host, failure:"present-clear-denied") else {
             let alert = UIAlertController(title:Copy62.failure,message:nil,preferredStyle:.alert)
             alert.addAction(UIAlertAction(title:Copy62.cancel,style:.cancel))
             host.present(alert,animated:true)
@@ -67,24 +92,36 @@ enum BearyPDFStudio {
         }
         let gate = PDFGate(ticket:ticket,permit:permit)
         gate.window = window
+        #if DEBUG && targetEnvironment(simulator)
+        gate.nativeTrace = { [weak host] stage in BearyPDFStudio.nativeTrace(host, stage) }
+        #endif
         let studio = UIHostingController(rootView:Studio62(account:account,gate:gate))
         studio.modalPresentationStyle = .overFullScreen
         gate.valid = { [weak host, weak studio, weak window] in
-            guard let host, let studio, let window, isCurrent(), !host.isBeingDismissed,
-                  SessionManager.shared.handoffLocalOwner() == account,
-                  permit.isCurrent, ticket.isCurrent, window.windowScene?.activationState == .foregroundActive,
-                  BearyAppLockManager.shared.capturePrivateRead(on:window,owner:owner) != nil,
-                  initial == BearyPeoplePublicationFence.shared.voiceClaim(),
-                  BearyLocalClearDurableState.acceptsLocalMutation(clear),
-                  !host.isMovingFromParent, host.viewIfLoaded?.window === window,
-                  !studio.isBeingDismissed, studio.presentingViewController != nil,
-                  UIApplication.shared.applicationState == .active else { return false }
+            guard let host, let studio, let window else { nativeTrace(host, "gate-host-lost"); return false }
+            guard check(isCurrent(), host:host, failure:"gate-transfer-scope"),
+                  check(!host.isBeingDismissed, host:host, failure:"gate-host-dismissing"),
+                  check(SessionManager.shared.handoffLocalOwner() == account, host:host, failure:"gate-handoff"),
+                  check(permit.isCurrent, host:host, failure:"gate-permit"),
+                  check(ticket.isCurrent, host:host, failure:"gate-ticket"),
+                  check(window.windowScene?.activationState == .foregroundActive, host:host, failure:"gate-scene"),
+                  check(BearyAppLockManager.shared.capturePrivateRead(on:window,owner:owner) != nil,
+                        host:host, failure:"gate-permit-live"),
+                  check(initial == BearyPeoplePublicationFence.shared.voiceClaim(), host:host, failure:"gate-claim"),
+                  check(BearyLocalClearDurableState.acceptsLocalMutation(clear), host:host, failure:"gate-clear"),
+                  check(!host.isMovingFromParent, host:host, failure:"gate-host-moving"),
+                  check(host.viewIfLoaded?.window === window, host:host, failure:"gate-host-window"),
+                  check(!studio.isBeingDismissed, host:host, failure:"gate-studio-dismissing"),
+                  check(studio.presentingViewController != nil, host:host, failure:"gate-studio-not-presented"),
+                  check(UIApplication.shared.applicationState == .active, host:host, failure:"gate-application") else { return false }
             var node: UIViewController? = host
             while let current = node {
-                guard !current.isBeingDismissed, !current.isMovingFromParent else { return false }
+                guard check(!current.isBeingDismissed, host:host, failure:"gate-ancestor-dismissing"),
+                      check(!current.isMovingFromParent, host:host, failure:"gate-ancestor-moving") else { return false }
                 if let nav = current.navigationController, nav.topViewController !== current,
-                   current.parent === nav { return false }
+                   current.parent === nav { nativeTrace(host, "gate-nav"); return false }
                 if let tabs = current.parent as? UITabBarController, tabs.selectedViewController !== current {
+                    nativeTrace(host, "gate-tab")
                     return false
                 }
                 node = current.parent
@@ -95,6 +132,7 @@ enum BearyPDFStudio {
             studio?.viewIfLoaded?.isHidden = true
             studio?.presentingViewController?.dismiss(animated:false)
         }
+        nativeTrace(host, "present-request")
         host.present(studio,animated:true)
     }
 }
@@ -109,6 +147,13 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor weak var window: UIWindow?
     @MainActor weak var active: PDFLease?
     #if DEBUG && targetEnvironment(simulator)
+    @MainActor var nativeTrace: @MainActor (String) -> Void = { _ in }
+    private let nativeStageLock = NSLock()
+    private var nativeStage = ""
+    func setNativeWorkerStage(_ stage: String) {
+        nativeStageLock.withLock { nativeStage = stage }
+    }
+    func getNativeWorkerStage() -> String { nativeStageLock.withLock { nativeStage } }
     @MainActor var probeRetired = false
     @MainActor var probeDelivered = false
     #endif
@@ -479,6 +524,7 @@ private struct Studio62: View {
                 }.count > 100
             }
         }
+        gate.nativeTrace("pdfkit-rows-\(source.rows.count)-skipped-\(source.skipped)-pages-\(pages.count)-first-\(first)-second-\(second)-excluded-\(excluded)-red-\(red)")
         guard source.rows.count == 2, source.skipped >= 4, excluded, second, red else { return "pdf62.native.failed" }
         if options.collection { return first && pages.count > 2 ? "pdf62.native.collection" : "pdf62.native.failed" }
         return !first && pages.count > 1 ? "pdf62.native.single" : "pdf62.native.failed"
@@ -690,14 +736,35 @@ private struct Studio62: View {
             share = nil
         }
         .onReceive(NotificationCenter.default.publisher(for:BearyAppLockManager.privateReadsRetired,
-                                                         object:BearyAppLockManager.shared)) { _ in cancel() }
+                                                         object:BearyAppLockManager.shared)) { _ in
+            #if DEBUG && targetEnvironment(simulator)
+            gate.nativeTrace("notification-private-reads-retired")
+            #endif
+            cancel()
+        }
         .onDisappear {
             if share == nil || !gate.valid() { gate.retire() }
         }
         .alert(Copy62.deliveryFailure,isPresented:$deliveryFailed) {}
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in cancel() }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in
+            #if DEBUG && targetEnvironment(simulator)
+            gate.nativeTrace("notification-resign-active")
+            #endif
+            cancel()
+        }
         .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()) { _ in
-            if !gate.valid() || !gate.check() || source?.current() == false { cancel() }
+            if !gate.valid() { cancel() }
+            else if !gate.check() {
+                #if DEBUG && targetEnvironment(simulator)
+                gate.nativeTrace("timer-read-ticket")
+                #endif
+                cancel()
+            } else if source?.current() == false {
+                #if DEBUG && targetEnvironment(simulator)
+                gate.nativeTrace("timer-source-stale")
+                #endif
+                cancel()
+            }
             #if DEBUG && targetEnvironment(simulator)
             if BearyScreenshotSeed.isPDFNativeProbe {
                 nativeShareProof = gate.probeDelivered ? "delivered" : gate.probeRetired ? "retired" : ""
@@ -715,7 +782,16 @@ private struct Studio62: View {
     }
 
     private func render() async {
-        guard gate.valid(), gate.check() else { cancel(); return }
+        guard gate.valid() else { cancel(); return }
+        guard gate.check() else {
+            #if DEBUG && targetEnvironment(simulator)
+            gate.nativeTrace("render-read-ticket")
+            #endif
+            cancel(); return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        gate.nativeTrace("render-enter")
+        #endif
         document = nil
         result = nil
         failure = nil
@@ -726,20 +802,47 @@ private struct Studio62: View {
         let existing = source
         let work = Task.detached(priority:.userInitiated) { [account,gate] in
             try await Task.sleep(for:.milliseconds(120))
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe {
+                gate.setNativeWorkerStage("source-open")
+            }
+            #endif
             let store = try existing ?? BearyEntrySyncStore.PDFSource.open(account:account,valid:gate.check)
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe {
+                gate.setNativeWorkerStage("source-rows-\(store.rows.count)-skipped-\(store.skipped)")
+            }
+            #endif
             guard requested.selected != nil else { return (store,Optional<BearyPDFOutput>.none) }
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe {
+                gate.setNativeWorkerStage("engine-render")
+            }
+            #endif
             return (store,Optional(try BearyPDFEngine.render(requested,source:store)))
         }
         do {
             let (store,built) = try await withTaskCancellationHandler(operation:{ try await work.value },
                                                                        onCancel:{ work.cancel() })
-            guard !Task.isCancelled, gate.valid(), options == requested, store.current() else { return }
+            guard !Task.isCancelled, gate.valid(), options == requested else { return }
+            guard store.current() else {
+                #if DEBUG && targetEnvironment(simulator)
+                gate.nativeTrace("render-final-source-stale")
+                #endif
+                return
+            }
             source = store
+            #if DEBUG && targetEnvironment(simulator)
+            gate.nativeTrace(gate.getNativeWorkerStage())
+            #endif
             guard let built else {
                 if let last = store.rows.last { options.selected = last.id }
                 else { failure = NSLocalizedString("pdf.r62.empty",comment:"PDF") }
                 return
             }
+            #if DEBUG && targetEnvironment(simulator)
+            gate.nativeTrace("engine-output")
+            #endif
             guard let pdf = PDFDocument(data:built.bytes), pdf.pageCount > 0,
                   pdf.pageCount == built.summaries.count, gate.valid(), store.current() else { throw PDFIssue.unavailable }
             #if DEBUG && targetEnvironment(simulator)
@@ -750,6 +853,16 @@ private struct Studio62: View {
             go(0)
         } catch {
             guard !Task.isCancelled else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe {
+                gate.nativeTrace("failure-" + gate.getNativeWorkerStage())
+                switch error {
+                case PDFIssue.photo: nativePDFProof = "pdf62.native.failure-photo"
+                case PDFIssue.size: nativePDFProof = "pdf62.native.failure-size"
+                default: nativePDFProof = "pdf62.native.failure-source-or-render"
+                }
+            }
+            #endif
             switch error {
             case PDFIssue.photo: failure = NSLocalizedString("pdf.r62.missing",comment:"PDF")
             case PDFIssue.size: failure = NSLocalizedString("pdf.r62.largeFile",comment:"PDF")
