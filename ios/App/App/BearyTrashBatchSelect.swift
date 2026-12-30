@@ -51,11 +51,12 @@ extension BearyTrashViewController {
     }
 
     private func batchRestore(items: [TrashItem], done: @escaping (Bool) -> Void) {
+        let current = batchScope()
         verifyVaultIfNeeded(items: items) { [weak self] granted in
-            guard let self = self, granted else { done(false); return }
-            self.runTrashSequential(items: items, step: { item, completion in
+            guard let self = self, granted, current() else { done(false); return }
+            BearyTrashExpiryBatch.run(items: items, current: current, step: { item, completion in
                 self.restoreTrashItem(item, completion: completion)
-            }) { [weak self] ok in
+            }, refresh: Self.refreshBatchReminders) { [weak self] ok in
                 guard let self = self else { done(false); return }
                 if ok {
                     self.loadFirstPage()
@@ -71,9 +72,9 @@ extension BearyTrashViewController {
                                                     items.count) as String,
                                     actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
                         guard let self = self else { return }
-                        self.runTrashSequential(items: items, step: { item, completion in
+                        BearyTrashExpiryBatch.run(items: items, current: current, step: { item, completion in
                             self.deleteRestoredItem(item, completion: completion)
-                        }) { [weak self] _ in self?.loadFirstPage(); BearyWidgetSnapshotWriter.refresh() }
+                        }, refresh: Self.refreshBatchReminders) { [weak self] _ in self?.loadFirstPage(); BearyWidgetSnapshotWriter.refresh() }
                     }
                     done(true)
                 } else {
@@ -85,8 +86,9 @@ extension BearyTrashViewController {
     }
 
     private func batchPurge(items: [TrashItem], done: @escaping (Bool) -> Void) {
+        let current = batchScope()
         verifyVaultIfNeeded(items: items) { [weak self] granted in
-            guard let self = self, granted else { done(false); return }
+            guard let self = self, granted, current() else { done(false); return }
             let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.purge_confirm_format", comment: "") as NSString,
                                  items.count) as String
             BearyConfirmSheet.show(from: self,
@@ -96,9 +98,9 @@ extension BearyTrashViewController {
                                          style: .destructive,
                                          handler: { [weak self] in
                     guard let self = self else { done(false); return }
-                    self.runTrashSequential(items: items, step: { item, completion in
+                    BearyTrashExpiryBatch.run(items: items, current: current, step: { item, completion in
                         self.purgeTrashItem(item, completion: completion)
-                    }) { [weak self] ok in
+                    }, refresh: Self.refreshBatchReminders) { [weak self] ok in
                         guard let self = self else { done(false); return }
                         if ok {
                             self.loadFirstPage()
@@ -124,16 +126,18 @@ extension BearyTrashViewController {
         }
     }
 
-    private func runTrashSequential(items: [TrashItem],
-                                    step: @escaping (TrashItem, @escaping (Bool) -> Void) -> Void,
-                                    completion: @escaping (Bool) -> Void) {
-        func next(_ index: Int) {
-            if index >= items.count { completion(true); return }
-            step(items[index]) { ok in
-                if ok { next(index + 1) } else { completion(false) }
-            }
+    // Capture before the vault/confirmation sheets. Undo belongs to the same owner.
+    private func batchScope() -> () -> Bool {
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
+        return {
+            owner == BearyLocalNotifications.currentReminderRouteOwner()
+                && clear == BearyCloudKitCheckpointStore.currentClearEpoch
         }
-        next(0)
+    }
+
+    private static func refreshBatchReminders() {
+        BearyLocalNotifications.shared.refreshAll(force: true)
     }
 
     private func restoreTrashItem(_ item: TrashItem, completion: @escaping (Bool) -> Void) {
