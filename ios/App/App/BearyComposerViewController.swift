@@ -556,7 +556,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 天气顺序：与 BearyText.weatherNames 字面顺序一致（勿用字典 keys 排序，会打乱顺序）。
     let weatherOrder: [String] = [
-        "sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind", "night",
+        "sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind",
     ]
 
     /// 引用 lite 卡状态：展示用字段（作者/头像/图片/是否公开供 lite 卡用），不存整条 Entry。
