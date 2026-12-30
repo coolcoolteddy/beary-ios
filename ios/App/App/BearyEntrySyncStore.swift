@@ -647,6 +647,15 @@ final class BearyPeoplePublicationFence {
         }
     }
 
+    // Stage and verify outside the lock. Auth/owner/clear retirement and
+    // this single same-volume rename must have an unambiguous order.
+    func installHistoricalMedia(staged: URL, destination: URL, expectedRetirement: UInt64) -> Bool {
+        lock.withLock {
+            guard retirement == expectedRetirement else { return false }
+            return Darwin.rename(staged.path, destination.path) == 0
+        }
+    }
+
     func installVoiceRecovery(_ claim: VoiceClaim, staged: URL?, destination: URL,
                               pending: (URL, URL)?) -> Bool {
         lock.withLock {
@@ -3576,7 +3585,7 @@ enum BearyEntrySyncStore {
     /// 返回恢复篇数。同步读盘，调用方须在后台队列调，且写盘须与
     /// 同步轮次串行（迁移扫经 runDiaryDiskWrite 调本函数）。
     @discardableResult
-    static func recoverHashMediaFromBackup(accountId: Int) -> Int {
+    static func recoverHashMediaFromBackup(accountId: Int, authorized: () -> Bool = { true }) -> Int {
         guard let backup = backupDir(accountId: accountId),
               let live = accountDir(accountId: accountId) else { return 0 }
         var restored = 0
@@ -3605,6 +3614,7 @@ enum BearyEntrySyncStore {
                 restored += 1
             }
             if changed {
+                guard authorized() else { break }
                 _ = saveDay(accountId: accountId, dayKey: dayKey, entries: liveEntries)
             }
         }
@@ -3626,7 +3636,7 @@ enum BearyEntrySyncStore {
     /// 须与同步轮次串行（迁移扫经 runDiaryDiskWrite 调本函数）。
     @discardableResult
     static func rescueOrphanHashMedia(
-        accountId: Int, cacheHashDims: [String: [Int]]
+        accountId: Int, cacheHashDims: [String: [Int]], authorized: () -> Bool = { true }
     ) -> (reattached: Int, broken: Int, orphans: Int) {
         guard let live = accountDir(accountId: accountId) else { return (0, 0, 0) }
         // 仍被引用的哈希（活盘 + .bak 全日）：不是孤儿。
@@ -3705,6 +3715,7 @@ enum BearyEntrySyncStore {
             reattached += 1
         }
         for dayKey in changedDays {
+            guard authorized() else { break }
             _ = saveDay(accountId: accountId, dayKey: dayKey, entries: liveByDay[dayKey] ?? [])
         }
         return (reattached, broken.count, orphanDims.count)

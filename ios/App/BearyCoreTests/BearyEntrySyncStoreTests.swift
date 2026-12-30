@@ -4140,6 +4140,74 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
         return result?.entry
     }
 
+    func testHistoricalBlockedFetchCannotInstallAfterClearOrRevocation() throws {
+        let bytes = Data("synthetic-media".utf8)
+        // No-host test process only. Exercise actual runtime ticket retirement,
+        // never invoke the app clear worker or touch any media directory.
+        typealias Clear = BearyLocalClearDurableState
+        let saved = UserDefaults.standard.object(forKey: Clear.inflightKey)
+        defer {
+            Clear.markCompleted()
+            if let saved { UserDefaults.standard.set(saved, forKey: Clear.inflightKey) }
+        }
+        let dest = root.appendingPathComponent("synthetic-cache")
+        for event in ["clear", "owner", "revoke", "valid"] {
+            let started = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            var owner = 77
+            var allowed = true
+            let scope = BearyCloudKitSync.HistoricalMediaScope(
+                accountId: owner, ticket: try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation()),
+                authorized: { owner == 77 && allowed })
+            let staged = root.appendingPathComponent(event)
+            try bytes.write(to: staged)
+            let worker = DispatchWorkItem {
+                guard let payload = scope.fetch({
+                    started.signal()
+                    guard release.wait(timeout: .now() + 5) == .success else { return nil as URL? }
+                    return staged
+                }) else { return }
+                _ = scope.install(staged: payload, destination: dest)
+            }
+            DispatchQueue.global().async(execute: worker)
+            guard started.wait(timeout: .now() + 5) == .success else {
+                XCTFail("fetch did not start")
+                return
+            }
+            switch event {
+            case "clear":
+                Clear.markUnresolved()
+                Clear.markCompleted()
+                XCTAssertNotNil(Clear.captureLocalMutation())
+                XCTAssertFalse(scope.install(staged: staged, destination: dest))
+            case "owner": owner = 88
+            case "revoke": allowed = false
+            default: break
+            }
+            release.signal()
+            XCTAssertEqual(worker.wait(timeout: .now() + 5), .success)
+            if event == "valid" {
+                XCTAssertEqual(try Data(contentsOf: dest), bytes)
+            } else {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+            }
+        }
+    }
+
+    func testHistoricalRevocationAfterFetchRejectsFinalInstall() throws {
+        var allowed = true
+        let scope = BearyCloudKitSync.HistoricalMediaScope(
+            accountId: 77, ticket: try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation()),
+            authorized: { allowed })
+        let bytes = try XCTUnwrap(scope.fetch { Data("synthetic".utf8) })
+        let staged = root.appendingPathComponent("staged")
+        try bytes.write(to: staged)
+        allowed = false
+        XCTAssertFalse(scope.install(staged: staged, destination: file))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(scope.fetch { XCTFail("unexpected fetch"); return bytes })
+    }
+
     func testBlockedConversionDoesNotOverwriteEditLockOrSameVersionMedia() throws {
         for change in 0..<5 {
             var current = original

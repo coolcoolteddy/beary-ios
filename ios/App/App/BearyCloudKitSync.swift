@@ -1399,14 +1399,58 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return localMediaData(forKey: key)
     }
 
+    // Created before the first fetch. Never acquire mediaFileLock from current()
+    // or install(): the final cache rename already holds that lock.
+    struct HistoricalMediaScope {
+        let accountId: Int
+        let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        private let authorized: () -> Bool
+        fileprivate let purge: Int
+        private let retirement: UInt64
+
+        init(accountId: Int, ticket: BearyLocalClearDurableState.LocalMutationTicket,
+             retirement: UInt64 = BearyEntrySyncStore.RowSnapshot.exportRetirement,
+             authorized: @escaping () -> Bool) {
+            self.retirement = retirement
+            self.accountId = accountId
+            self.ticket = ticket
+            self.authorized = authorized
+            purge = BearyCloudKitSync.currentMediaPurgeGeneration()
+        }
+
+        func current() -> Bool {
+            accountId > 0 && BearyLocalClearDurableState.acceptsLocalMutation(ticket) &&
+                BearyEntrySyncStore.RowSnapshot.exportRetirement == retirement && authorized()
+        }
+
+        func fetch<T>(_ load: () -> T?, discard: (T) -> Void = { _ in }) -> T? {
+            guard current(), let value = load() else { return nil }
+            guard current() else { discard(value); return nil }
+            return value
+        }
+
+        func install(staged: URL, destination: URL) -> Bool {
+            BearyLocalClearDurableState.withLocalMutation(ticket) {
+                guard current() else { return false }
+                do { try FileManager.ensureDirectory(at: destination.deletingLastPathComponent()) }
+                catch { return false }
+                guard current() else { return false }
+                return BearyPeoplePublicationFence.shared.installHistoricalMedia(
+                    staged: staged, destination: destination, expectedRetirement: retirement)
+            } == true
+        }
+    }
+
     /// 字节写入持久媒体目录（已存在且校验通过即去重），返回内容
     /// 哈希 key。写后回读校验大小＋哈希；失败删掉目标坏文件，
     /// 调用方凭 localMediaFileURL／ensurePersistentMedia 存在性
     /// 判定把关、保留草稿原文件，不假成功。
     @discardableResult
     static func cacheMediaData(_ data: Data,
-                               editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil) -> String {
-        let generation = currentMediaPurgeGeneration()
+                               editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil,
+                               historical: HistoricalMediaScope? = nil) -> String {
+        let editorClearTicket = historical?.ticket ?? editorClearTicket
+        let generation = historical?.purge ?? currentMediaPurgeGeneration()
         let hash = BearyCrypto.sha256Hex(data)
         let scoped = editorClearTicket != nil
         if scoped, !BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket) { return hash }
@@ -1433,11 +1477,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 整清跨过本次写入即放弃提交，不把已清字节写回来；
             // 调用方 ensurePersistentMedia 校验不过、保留草稿。
             if generation == mediaPurgeGeneration {
-                let install = {
+                let install: () -> Void = {
                     try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
                     try? replaceMediaFile(at: url, with: temp)
                 }
-                if scoped { _ = BearyLocalClearDurableState.withLocalMutation(editorClearTicket, install) }
+                if let historical { _ = historical.install(staged: temp, destination: url) }
+                else if scoped { _ = BearyLocalClearDurableState.withLocalMutation(editorClearTicket, install) }
                 else { install() }
             }
             try? FileManager.default.removeItem(at: temp)
@@ -1456,9 +1501,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         progress: ((Int64, Int64) -> Void)?,
         isCancelled: () -> Bool,
         editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil,
-        expectedEditorHash: String? = nil
+        expectedEditorHash: String? = nil,
+        historical: HistoricalMediaScope? = nil
     ) throws -> String {
-        let generation = currentMediaPurgeGeneration()
+        let editorClearTicket = historical?.ticket ?? editorClearTicket
+        let generation = historical?.purge ?? currentMediaPurgeGeneration()
         let scoped = editorClearTicket != nil
         if scoped, !BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket) { throw APIError.cancelled }
         var recoveryTargetStamp: RecoveryDestinationStamp?
@@ -1510,7 +1557,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
             }
             do {
-                if scoped {
+                if let historical {
+                    guard expectedEditorHash == nil, !isCancelled(),
+                          historical.install(staged: tempURL, destination: dest) else { throw APIError.cancelled }
+                } else if scoped {
                     guard !isCancelled() else { throw APIError.cancelled }
                     // Keep expensive file streaming and hashing outside this final claim.
                     guard BearyLocalClearDurableState.withLocalMutation(editorClearTicket, {

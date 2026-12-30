@@ -1279,7 +1279,7 @@ final class BearyImageLoader {
     /// B4：原始字节入库前的轻量可解码探针（64px 缩略图）：只确认字节是
     /// 可解码的图片，避免损坏数据写盘后 24 小时内反复解码失败；各尺寸
     /// 的正式解码仍由调用方按需做（见 loadDetailed 原始回包处）。
-    private static func isDecodableImageData(_ data: Data) -> Bool {
+    static func isDecodableImageData(_ data: Data) -> Bool {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
@@ -1287,6 +1287,17 @@ final class BearyImageLoader {
             kCGImageSourceThumbnailMaxPixelSize: 64,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil
+    }
+
+    // Historical conversion owns the only cache installation. A shared raw
+    // subscription would independently enqueue three unscoped disk writes.
+    func historicalImageBytes(url: URL, accountId: Int) -> Data? {
+        guard accountId > 0, currentAccountId == accountId else { return nil }
+        if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: accountId),
+           Self.isDecodableImageData(own) { return own }
+        guard let disk = diskData(for: url, bucket: accountId),
+              Self.isDecodableImageData(disk.data) else { return nil }
+        return disk.data
     }
 
     /// B4：原始字节共享加载。同一账号桶 + 完整 URL 的多次调用合并为
