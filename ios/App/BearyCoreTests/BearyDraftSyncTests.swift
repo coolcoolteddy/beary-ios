@@ -2297,6 +2297,41 @@ final class BearyRecordingRecoveryTests: XCTestCase {
             files: files, expectedVersion: files.version())
     }
 
+    func testDeleteRejectsUncommittedLegacyDraftUntilMigrationSucceeds() throws {
+        let recording = try syncableRecording(UUID().uuidString)
+        let row = recording.draft
+        try write([row])
+        let legacy = root.appendingPathComponent("legacy.json")
+        try fm.moveItem(at: store, to: legacy)
+        let original = try Data(contentsOf: legacy)
+        let proof = try Data(contentsOf: recording.url)
+        var commits = 0
+        var deletes = 0
+        var cleanups = 0
+        let files = DraftFiles(destination: { self.store }, voiceDirectory: library, load: {
+            if self.fm.fileExists(atPath: self.store.path) { return self.read() }
+            guard self.fm.fileExists(atPath: legacy.path) else { return [] }
+            guard let data = try? Data(contentsOf: legacy) else { return nil }
+            return BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: data, decoder: JSONDecoder())
+        }, version: { UInt64(commits) }, committed: { commits += 1 }, localSave: { _ in XCTFail() })
+        func delete() -> Bool {
+            BearyDraftStore.delete(draftId: row.draftId, matchingFingerprint: nil, files: files,
+                                   onDelete: { deletes += 1 }, removeAttachments: { _ in cleanups += 1 })
+        }
+        XCTAssertFalse(delete())
+        XCTAssertEqual([commits, deletes, cleanups], [0, 0, 0])
+        XCTAssertEqual(try Data(contentsOf: legacy), original)
+        XCTAssertEqual(try Data(contentsOf: recording.url), proof)
+        XCTAssertEqual(files.load()?.first?.draftId, row.draftId)
+        try fm.moveItem(at: legacy, to: store)
+        XCTAssertTrue(delete())
+        XCTAssertEqual([commits, deletes, cleanups], [1, 1, 1])
+        XCTAssertFalse(fm.fileExists(atPath: store.path))
+        XCTAssertEqual(files.load()?.count, 0)
+        XCTAssertTrue(delete())
+        XCTAssertEqual([commits, deletes, cleanups], [2, 1, 1])
+    }
+
     func testSaveWithFailedProofUnlinkThenRemoteDeleteAndRestart() throws {
         let source = try syncableRecording("first")
         let bytes = try Data(contentsOf: source.audio)
