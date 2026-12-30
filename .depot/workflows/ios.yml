@@ -16,6 +16,8 @@ jobs:
     runs-on: depot-macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       # ci-setup 内联（Depot CI 把本地 action 路径重写到 .depot/actions/，
       # 找不到 .github/actions/ci-setup；步骤与该 composite action 一致）。
@@ -72,3 +74,17 @@ jobs:
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
+
+      # Only PDF changes need the real app-hosted synthetic acceptance, using
+      # the existing ScreenshotTests target and the already-built simulator app.
+      - name: Run targeted PDF native acceptance
+        if: github.event_name == 'pull_request'
+        run: |
+          git rev-parse --verify HEAD^1 >/dev/null
+          if ! git diff --name-only HEAD^1 HEAD | grep -Eq '(^ios/App/App/BearyPDF(Engine|Source|Studio)\.swift$|^scripts/test-pdf-private-delivery-contract\.py$)'; then
+            echo "No PDF source changes in this pull request"
+            exit 0
+          fi
+          DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
+          test -n "$DEVICE"
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -only-testing:BearyScreenshotTests/BearyScreenshotTests/testPDFNativeOrdinaryRenderAndShareRetirement CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test -derivedDataPath build

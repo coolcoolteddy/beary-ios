@@ -84,6 +84,26 @@ enum BearyScreenshotSeed {
         ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed")
     }
 
+    static var isPDFNativeProbe: Bool {
+        #if targetEnvironment(simulator)
+        return requestedPage == .settings && isSeedEnabled
+            && ProcessInfo.processInfo.arguments.contains("-BearyPDFNativeProbe")
+        #else
+        return false
+        #endif
+    }
+
+    // Synthetic, deterministic fully opaque red photo. The native test
+    // checks pixels from the resulting PDF, not the source UIImage.
+    static var pdfProbePNG: Data? {
+        #if targetEnvironment(simulator)
+        guard isPDFNativeProbe else { return nil }
+        return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAMgAAACgCAIAAADGnbT+AAAB+klEQVR4nO3OAQkAMBDEsPNvejPxUCiFCMjelpzjB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1H69x2KRQwRowQAAAAASUVORK5CYII=")
+        #else
+        return nil
+        #endif
+    }
+
     static var isReviewForegroundProbe: Bool {
         #if targetEnvironment(simulator)
         return requestedPage == .timeline && isSeedEnabled
@@ -158,6 +178,7 @@ enum BearyScreenshotSeed {
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
     static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
+        if isPDFNativeProbe { BearyImportOnboarding.markSeen() }
         if isReviewForegroundProbe {
             BearyImportOnboarding.markSeen()
             if ProcessInfo.processInfo.arguments.contains("-BearyReviewMaskOff") {
@@ -536,6 +557,35 @@ enum BearyScreenshotSeed {
         e3.isPublic = true
         e3.visibility = "public"
         e3.tzName = "Asia/Shanghai"
+        if isPDFNativeProbe, let photo = pdfProbePNG {
+            let hash = BearyCrypto.sha256Hex(photo)
+            func row(_ suffix: String, _ body: String, _ age: Int) -> Entry {
+                var entry = Entry()
+                entry.id = "seed-pdf-" + suffix
+                entry.authorId = seedUserId
+                entry.isMine = true
+                entry.content = body
+                entry.createdAt = 1_705_708_800_000 + age
+                entry.tzName = "UTC"
+                return entry
+            }
+            var first = row("first", "PDFNATIVEFIRST", 1)
+            first.images = [hash]
+            var second = row("second", "PDFNATIVESECOND " + String(repeating: "Synthetic selectable text paragraph. ", count: 160), 2)
+            second.images = [hash]
+            var locked = row("locked", "PDFSECRETLOCKED", 0)
+            locked.faceLocked = 1
+            locked.images = ["protected-missing-photo"]
+            var vault = row("vault", "PDFSECRETVAULT", 0)
+            vault.archived = 1
+            vault.images = ["protected-missing-photo"]
+            var device = row("device", "PDFSECRETDEVICE", 0)
+            device.deviceOnly = true
+            var foreign = row("foreign", "PDFSECRETFOREIGN", 0)
+            foreign.authorId = peerUserId
+            foreign.isMine = false
+            return [first, second, locked, vault, device, foreign]
+        }
         if isHeatmapTraceProbe {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .current
@@ -636,7 +686,27 @@ enum BearyScreenshotSeed {
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
                                 counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
-        if isHeatmapTraceProbe, SessionManager.shared.currentUser?.id == seedUserId,
+        if isPDFNativeProbe {
+            // This only uses the explicit disposable offline simulator seed.
+            // Refuse to overwrite even an existing non-PDF fixture or unreadable day.
+            guard SessionManager.shared.currentUser?.id == seedUserId,
+                  entries.count == 6,
+                  entries.allSatisfy({ $0.id?.hasPrefix("seed-pdf-") == true }),
+                  let firstDate = entries.first?.createdAt,
+                  let key = BearyBeijingDay.dayKey(ofMs: firstDate, tzName: entries.first?.tzName),
+                  let url = BearyEntrySyncStore.dayFileURL(accountId: seedUserId, dayKey: key),
+                  let photo = pdfProbePNG,
+                  entries.first?.images == [BearyCrypto.sha256Hex(photo)] else { return }
+            do {
+                let existing = try Data(contentsOf: url)
+                guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: existing, decoder: BearyJSON.decoder),
+                      rows.allSatisfy({ $0.id?.hasPrefix("seed-pdf-") == true }) else { return }
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                // A new synthetic day is safe to create.
+            } catch { return }
+            guard BearyProfileAssetsStore.storeAssetData(photo) == BearyCrypto.sha256Hex(photo),
+                  BearyEntrySyncStore.saveDay(accountId: seedUserId, dayKey: key, entries: entries) else { return }
+        } else if isHeatmapTraceProbe, SessionManager.shared.currentUser?.id == seedUserId,
            entries.allSatisfy({ $0.id?.hasPrefix("seed-heatmap-") == true }) {
             let rows = Dictionary(grouping: entries) { entry in
                 entry.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: entry.tzName) } ?? ""

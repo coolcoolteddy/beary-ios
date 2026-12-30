@@ -105,6 +105,11 @@ private final class PDFGate: @unchecked Sendable {
     private var retired = false
     @MainActor weak var window: UIWindow?
     @MainActor weak var active: PDFLease?
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor var probeRetired = false
+    @MainActor var probeDelivered = false
+    #endif
+
 
     init(ticket: BearyProfilePhotoSource, permit: BearyAppLockReadAuthority.Permit) {
         self.ticket = ticket
@@ -169,6 +174,18 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
         sheet = nil
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private var probeReturnedBytes = false
+    func probeFinished(_ activity: UIActivityViewController, completed: Bool) {
+        guard BearyScreenshotSeed.isPDFNativeProbe else { return }
+        // Attempt to use the exact old activity after the real lease retired.
+        // The ordinary item-source method itself must deny it.
+        let denied = self.activityViewController(activity, itemForActivityType: .copyToPasteboard) == nil
+        gate?.probeRetired = denied
+        if completed { gate?.probeDelivered = denied && probeReturnedBytes }
+    }
+    #endif
+
     nonisolated func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
         NSData()
     }
@@ -199,6 +216,9 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
                   gate.valid(), self.allowed?() == true, gate.check(),
                   let bytes = self.delivery.take(), gate.active === self,
                   gate.valid(), self.allowed?() == true, gate.check() else { return nil }
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe { self.probeReturnedBytes = !bytes.isEmpty }
+            #endif
             return bytes
         }
         return data.map { $0 as NSData }
@@ -213,10 +233,13 @@ private struct Activity62: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let activity = UIActivityViewController(activityItems:[lease],applicationActivities:nil)
         lease.bind(activity)
-        activity.completionWithItemsHandler = { [weak lease, failed] _,_,_,error in
+        activity.completionWithItemsHandler = { [weak lease, weak activity, failed] _,completed,_,error in
             lease?.delivery.revoke()
             Task { @MainActor in
                 lease?.finish()
+                #if DEBUG && targetEnvironment(simulator)
+                if let activity { lease?.probeFinished(activity, completed: completed && error == nil) }
+                #endif
                 if let error, (error as? CocoaError)?.code != .userCancelled { failed() }
             }
         }
@@ -224,6 +247,9 @@ private struct Activity62: UIViewControllerRepresentable {
     }
     static func dismantleUIViewController(_ controller: UIActivityViewController, coordinator: PDFLease) {
         coordinator.finish()
+        #if DEBUG && targetEnvironment(simulator)
+        coordinator.probeFinished(controller, completed: false)
+        #endif
         controller.completionWithItemsHandler = nil
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
@@ -366,6 +392,11 @@ private struct Studio62: View {
     @State private var index = 0
     @State private var zoom = false
     @State private var deliveryFailed = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var nativePDFProof = ""
+    @State private var nativeShareProof = ""
+    #endif
+
     private let titles = [Copy62.poster,Copy62.collage,Copy62.margin,Copy62.reading]
     private let captions = [Copy62.poster_hint,Copy62.collage_hint,Copy62.margin_hint,Copy62.reading_hint]
     private let paper = Color(uiColor: BearyColors.sheetBackground)
@@ -399,6 +430,40 @@ private struct Studio62: View {
         .accessibilityLabel(Text(advance ? Copy62.next : Copy62.previous))
         .disabled(count == 0 || (advance ? index+1>=count : index<=0))
     }
+    #if DEBUG && targetEnvironment(simulator)
+    // Observe actual PDFKit output only for the explicit offline fixture.
+    private func nativeProbe(document: PDFDocument, source: BearyEntrySyncStore.PDFSource,
+                             options: BearyPDFOptions) -> String {
+        guard BearyScreenshotSeed.isPDFNativeProbe else { return "" }
+        let pages = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        let text = pages.compactMap { $0.selection(for: $0.bounds(for: .mediaBox))?.string }.joined(separator: " ")
+        let first = text.contains("PDFNATIVEFIRST")
+        let second = text.contains("PDFNATIVESECOND")
+        let excluded = !["PDFSECRETLOCKED", "PDFSECRETVAULT", "PDFSECRETDEVICE", "PDFSECRETFOREIGN"]
+            .contains(where: { text.contains($0) })
+        let red = pages.contains { page in
+            let thumbnail = page.thumbnail(of: CGSize(width: 96, height: 136), for: .mediaBox)
+            guard let image = thumbnail.cgImage else { return false }
+            var pixels = [UInt8](repeating: 0, count: 96*136*4)
+            return pixels.withUnsafeMutableBytes { buffer in
+                guard let context = CGContext(data: buffer.baseAddress, width: 96, height: 136,
+                                              bitsPerComponent: 8, bytesPerRow: 96*4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 96, height: 136))
+                let bytes = buffer.bindMemory(to: UInt8.self)
+                return stride(from: 0, to: bytes.count, by: 4).filter {
+                    bytes[$0] > 180 && bytes[$0+1] < 60 && bytes[$0+2] < 60
+                }.count > 100
+            }
+        }
+        guard source.rows.count == 2, source.skipped >= 4, excluded, second, red else { return "pdf62.native.failed" }
+        if options.collection { return first && pages.count > 2 ? "pdf62.native.collection" : "pdf62.native.failed" }
+        return !first && pages.count > 1 ? "pdf62.native.single" : "pdf62.native.failed"
+    }
+    #endif
+
     private var header: some View {
         HStack(spacing:4) {
             if !typeSize.isAccessibilitySize {
@@ -414,6 +479,11 @@ private struct Studio62: View {
                 .accessibilityValue(Text(result?.summaries.indices.contains(index) == true ? result?.summaries[index] ?? "" : ""))
                 .accessibilityHint(Text(Copy62.hint))
                 .accessibilityIdentifier("pdf62.page")
+                #if DEBUG && targetEnvironment(simulator)
+                .accessibilityValue(Text(verbatim: BearyScreenshotSeed.isPDFNativeProbe ? nativePDFProof + "|" + nativeShareProof :
+                    (result?.summaries.indices.contains(index) == true ? result?.summaries[index] ?? "" : "")))
+                #endif
+
                 .accessibilityAction(named: Text(zoom ? Copy62.reset : Copy62.zoom)) {
                     guard count > 0 else { return }
                     command = Viewer62.Command(index: index, toggleZoom: true)
@@ -565,6 +635,13 @@ private struct Studio62: View {
                         guard gate.valid(), let source, source.current(), let result, result.options == options,
                               document != nil else { cancel(); return }
                         let requested = result.options
+                        #if DEBUG && targetEnvironment(simulator)
+                        if BearyScreenshotSeed.isPDFNativeProbe {
+                            gate.probeRetired = false
+                            gate.probeDelivered = false
+                            nativeShareProof = ""
+                        }
+                        #endif
                         share = PDFLease(bytes:result.bytes,gate:gate) {
                             options == requested && document != nil && source.current()
                         }
@@ -600,6 +677,11 @@ private struct Studio62: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in cancel() }
         .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()) { _ in
             if !gate.valid() || !gate.check() || source?.current() == false { cancel() }
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe {
+                nativeShareProof = gate.probeDelivered ? "delivered" : gate.probeRetired ? "retired" : ""
+            }
+            #endif
         }
         .task(id:Request(options:options,retry:retry)) {
             await render()
@@ -616,6 +698,9 @@ private struct Studio62: View {
         document = nil
         result = nil
         failure = nil
+        #if DEBUG && targetEnvironment(simulator)
+        nativePDFProof = ""
+        #endif
         let requested = options
         let existing = source
         let work = Task.detached(priority:.userInitiated) { [account,gate] in
@@ -636,6 +721,9 @@ private struct Studio62: View {
             }
             guard let pdf = PDFDocument(data:built.bytes), pdf.pageCount > 0,
                   pdf.pageCount == built.summaries.count, gate.valid(), store.current() else { throw PDFIssue.unavailable }
+            #if DEBUG && targetEnvironment(simulator)
+            nativePDFProof = nativeProbe(document: pdf, source: store, options: requested)
+            #endif
             document = pdf
             result = built
             go(0)

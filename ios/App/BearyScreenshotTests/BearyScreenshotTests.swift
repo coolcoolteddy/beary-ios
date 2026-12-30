@@ -185,6 +185,65 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "12-search")
     }
 
+    // Real app/PDFKit on an offline synthetic simulator. The same method
+    // runs on iPhone and iPad. It does not claim to exercise physical printing.
+    func testPDFNativeOrdinaryRenderAndShareRetirement() throws {
+        let app = launch(page: "settings", seeded: true, language: "en",
+                         extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"])
+        defer { app.terminate() }
+        waitFor(app, textContaining(app, "Settings"), name: "pdf-native-settings", timeout: 60)
+        let transfer = app.buttons["Import & Export"]
+        // Settings can scroll; the actual existing row is the only entry.
+        for _ in 0..<8 where !transfer.isHittable {
+            app.swipeUp()
+        }
+        waitForHittable(app, transfer, name: "pdf-native-transfer")
+        transfer.tap()
+        let export = app.buttons["Export"]
+        waitForHittable(app, export, name: "pdf-native-export")
+        export.tap()
+        let pdf = app.buttons["Export PDF"]
+        waitForHittable(app, pdf, name: "pdf-native-format")
+        pdf.tap()
+        let page = app.descendants(matching: .any).matching(identifier: "pdf62.page").firstMatch
+        func proof(_ value: String, _ name: String) {
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", value), object: page)
+            if XCTWaiter.wait(for: [expected], timeout: 60) != .completed {
+                diagnose(app, name: name)
+                XCTFail("Actual PDF/lease proof missing: " + value)
+            }
+        }
+        proof("pdf62.native.single", "pdf-native-single")
+        let collection = app.buttons["Collection"]
+        waitForHittable(app, collection, name: "pdf-native-collection-option")
+        collection.tap()
+        proof("pdf62.native.collection", "pdf-native-multipage")
+        let share = app.buttons["Share PDF"]
+        waitForHittable(app, share, name: "pdf-native-share")
+        XCTAssertTrue(app.frame.contains(share.frame))
+        XCTAssertTrue(app.frame.contains(page.frame))
+        XCTAssertLessThan(page.frame.midY, share.frame.midY)
+        share.tap()
+        let copy = app.buttons["Copy"]
+        waitForHittable(app, copy, name: "pdf-native-system-sheet")
+        // Dismiss the actual system sheet, rather than substituting a fake
+        // activity. The old item-source callback must subsequently deny bytes.
+        let close = app.buttons.matching(identifier: "Close").firstMatch
+        let cancel = app.buttons.matching(identifier: "Cancel").firstMatch
+        if close.exists && close.isHittable { close.tap() }
+        else if cancel.exists && cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap() }
+        proof("|retired", "pdf-native-retired")
+        waitForHittable(app, share, name: "pdf-native-share-again")
+        share.tap()
+        waitForHittable(app, copy, name: "pdf-native-copy-destination")
+        // An actual local native destination, not a synthetic completion.
+        // The PDFLease probe requires bytes returned by the real item-source
+        // callback plus successful activity completion. No private data.
+        copy.tap()
+        proof("|delivered", "pdf-native-selected-destination")
+    }
+
     func test13Settings() {
         let app = launch(page: "settings", seeded: true)
         waitFor(app, textContaining(app, "设置"), name: "13-settings", timeout: 60)
