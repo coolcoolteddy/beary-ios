@@ -29,14 +29,14 @@ assert "detailTextView.delegate = self" in form and "delegate: self" in section(
 assert "startButton.addTarget(self, action: #selector(startTapped)" in vc
 assert "config.httpCookieStorage = nil" in api and "config.httpShouldSetCookies = false" in api
 assert "anonymousSession.dataTask(with: request)" in api
-assert vc.count("BearyWishWallAPI.createWish(") == vc.count("formView.reset()") == 1
+assert vc.count("api.createWish(") == vc.count("formView.reset()") == 1
 assert "titleField.markedTextRange == nil, detailTextView.markedTextRange == nil" in form
 assert "self.pendingWish == .posting(request.id)" in vc and "pendingWish == .checking(request.id)" in vc
 assert "pageID == request.pageID && isFormOpen" in vc and vc.count("guard request.session.isCurrent") == 2
 assert "formID == request.formID" in vc and "formView.input == request.input" in vc
 assert "BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)" in vc
 assert "rows: try? result.get()" in vc and "request.matches($0, rowID: rowID)" in vc
-assert "result.request.input == input" in vc and "row.blockKey == nil || row.isMine" in vc
+assert "result.request.input == input" in vc and '(row.authorKey ?? "").isEmpty || row.isMine' in vc
 
 
 # Lift the production input, delegates, lifecycle, callbacks, POST and GET.
@@ -73,11 +73,16 @@ enum BearyWishWallDeviceID { static let shared = "synthetic" }
     api, "private struct BearyWishErrorBody", "/// 许愿墙原生客户端") + r'''
 enum BearyWishWallModeration {
     static let ownAuthorKey = "synthetic-mine"
-    static func isVisible(_ row: BearyWish) -> Bool { true }
+    static let revision: UInt64 = 0
+    static func visibleWishes(in rows: [BearyWish]) -> [BearyWish] { rows }
 }
 enum BearyToast { static func show(in view: Field, message: String) {} }
-enum BearyWishWallAPI {
+final class BearyWishWallAPI {
     typealias Reply = (Data?, Int, Error?) -> Void
+    let deviceID = BearyWishWallDeviceID.shared
+    var isCurrentDevice: Bool { deviceID == BearyWishWallDeviceID.shared }
+    var isClosed = false
+    func close() { isClosed = true }
     static var lists: [Reply] = []
     static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -86,17 +91,17 @@ enum BearyWishWallAPI {
     }()
     static var sent: [URLRequest] = []
     static var replies: [Reply] = []
-    static func perform(_ request: URLRequest, completion: @escaping Reply) {
+    func perform(_ request: URLRequest, completion: @escaping Reply) {
         precondition(request.url?.host == "synthetic.invalid")
         if request.httpMethod == "GET" {
             precondition(request.value(forHTTPHeaderField: "X-Beary-Device-Id") == "synthetic")
-            lists.append(completion)
+            Self.lists.append(completion)
             return
         }
-        sent.append(request)
-        replies.append(completion)
+        Self.sent.append(request)
+        Self.replies.append(completion)
     }
-''' + section(api, "    static func fetchWishes(", "    /// 投票／改投") + section(
+''' + section(api, "    func fetchWishes(", "    /// 投票／改投") + section(
     api, "    private static func mapErrorBody(", "\n}\n") + r'''
 }
 protocol UITextFieldDelegate {}
@@ -130,10 +135,16 @@ final class BearyWishWallFormView {
     form.index("    @objc private func titleChanged"):].replace("@objc private func", "func") + r'''
 class Screen {
     let view = Field()
+    var isBeingDismissed = false
+    func viewDidDisappear(_ animated: Bool) {}
     func viewWillAppear(_ animated: Bool) {}
     func viewWillDisappear(_ animated: Bool) {}
 }
 final class Wall: Screen {
+    let api = BearyWishWallAPI()
+    var appliedRevision: UInt64?
+    var visibleWishes: [BearyWish] { wishes }
+    var blocking: [Int: BearyWishBlockTarget] = [:]
     let formView = BearyWishWallFormView()
     let loadingIndicator = Field(), tableView = Field()
     var open: Bool { isFormOpen }
@@ -146,7 +157,8 @@ final class Wall: Screen {
     vc, "    override func viewWillAppear", "    override func viewDidLayoutSubviews") + section(
     vc, "    @objc private func startTapped", "        startButton.setTitle(").replace("@objc private func", "func") + "\n    }\n" + section(
     vc, "    private func loadWishes(", "    private func refreshEmptyState") + section(
-    vc, "    private func submitWish(", "    /// 投票：") + r'''
+    vc, "    private func submitWish(", "    /// 投票：") + section(
+    vc, "    private func reconcileModeration(", "    /// 停靠键盘") + r'''
 }
 typealias API = BearyWishWallAPI
 let session = SessionManager.shared
@@ -282,6 +294,15 @@ func preserves(_ cases: [(String, Change)], invalidatesSession: Bool) {
 }
 preserves(edits, invalidatesSession: false)
 preserves(invalidations, invalidatesSession: true)
+do {
+    let wall = fixture()
+    submit(wall)
+    wall.isBeingDismissed = true
+    wall.viewWillDisappear(false)
+    wall.viewDidDisappear(false)
+    reply()
+    precondition(wall.api.isClosed && API.lists.isEmpty && wall.formView.titleField.text == " A ")
+}
 
 for title in [true, false] {
     let t = String(repeating: "t", count: 100), d = String(repeating: "d", count: 2000)
@@ -353,7 +374,7 @@ do {
     precondition(API.sent.count == 5 && !wall.open)
 }
 let mismatches: [[[String: Any]]] = [[], [row(id: 0)], [row(id: 4)], [row(), row()], [row(key: "someone-else")],
-             [row(author: 1)], [row(key: nil, author: 7)], [row(title: "B")], [row(detail: "other")]]
+             [row(key: "u123")], [row(author: 1)], [row(key: nil, author: 7)], [row(title: "B")], [row(detail: "other")]]
 for rows in mismatches {
     let wall = fixture()
     submit(wall)

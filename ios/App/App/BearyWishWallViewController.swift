@@ -58,7 +58,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             guard rowID > 0 else { return false }
             let candidates = rows.filter { $0.id == rowID }
             guard candidates.count == 1, let row = candidates.first,
-                  (row.authorId ?? 0) == 0, row.blockKey == nil || row.isMine else { return false }
+                  (row.authorId ?? 0) == 0, (row.authorKey ?? "").isEmpty || row.isMine else { return false }
             return row.title.utf8.elementsEqual(input.rawTitle.trimmed.utf8)
                 && (row.detail ?? "").utf8.elementsEqual(input.detail.utf8)
         }
@@ -66,8 +66,19 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private var expandedWishIds = Set<Int>()
     private var voteBusyWishIds = Set<Int>()
-    /// 拉黑服务端记账在途的愿望 id，防进墙重试与手动拉黑同条并发。
-    private var blockSyncInFlightWishIds = Set<Int>()
+    private let api = BearyWishWallAPI()
+    private var moderationObservers: [NSObjectProtocol] = []
+    private var appliedRevision: UInt64?
+    private var reporting = Set<Int>()
+    // 临时隐藏与已确认记录分开，避免失败回滚覆盖刷新、投票或其他举报。
+    private var blocking: [Int: BearyWishBlockTarget] = [:]
+    private var visibleWishes: [BearyWish] {
+        guard !blocking.isEmpty else { return wishes }
+        let keys = Set(blocking.values.map(\.key))
+        return wishes.filter { wish in
+            blocking[wish.id] == nil && !(wish.blockKey.map(keys.contains) ?? false)
+        }
+    }
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let headerView = UIView()
@@ -98,18 +109,35 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, _ in
             self?.adjustForKeyboard(keyboardTop)
         }
+        // 旧页面退出后仍可能收到真实回执。两种入口共用本页的观察与过滤。
+        for name in [BearyWishWallModeration.didConfirm, UIApplication.didBecomeActiveNotification] {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.reconcileModeration()
+            }
+            moderationObservers.append(observer)
+        }
         loadWishes()
-        retryPendingBlockSyncs()
+    }
+
+    deinit {
+        for observer in moderationObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         pageID = UUID()
+        reconcileModeration()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         pageID = nil
         super.viewWillDisappear(animated)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 确认退出才取消，避免下滑后回弹或弹出菜单误伤本页。
+        if isBeingDismissed { api.close() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -156,7 +184,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     }
 
     private func currentRowHeight() -> CGFloat {
-        if loadFailed || wishes.isEmpty {
+        if loadFailed || visibleWishes.isEmpty {
             // 行区高取下限与空态实测高＋上下留白的较大者（快照列表
             // 同款）：写死高在大字号标题换行时会溢出压表头副标题。
             // refreshEmptyState 已 configure 到目标态后才量。
@@ -355,12 +383,20 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             loadingIndicator.startAnimating()
             refreshEmptyState()
         }
-        BearyWishWallAPI.fetchWishes { [weak self] result in
+        api.fetchWishes { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, !self.api.isClosed else { return }
                 if let submission, self.pendingWish != .checking(submission.request.id) { return }
                 self.isLoading = false
                 if presents { self.loadingIndicator.stopAnimating() }
+                guard self.api.isCurrentDevice else {
+                    if submission != nil { self.finishSubmission() }
+                    self.wishes = []
+                    self.loadFailed = true
+                    self.refreshEmptyState()
+                    self.tableView.reloadData()
+                    return
+                }
                 defer {
                     if let submission {
                         self.verifySubmission(submission.request, rowID: submission.rowID, rows: try? result.get())
@@ -374,17 +410,18 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 switch result {
                 case .success(let wishes):
                     self.loadFailed = false
-                    // 本地治理过滤：已举报隐藏／已拉黑作者的愿望不再出现
-                    // （服务端同口径排除，双保险；服务端未部署时本地先行）。
-                    self.wishes = wishes.filter { BearyWishWallModeration.isVisible($0) }
+                    for target in self.blocking.values { target.checkRefresh(wishes) }
+                    // 按本设备已有的本地保护过滤。列表缺席不能补造成功回执。
+                    self.wishes = BearyWishWallModeration.visibleWishes(in: wishes)
+                    self.appliedRevision = BearyWishWallModeration.revision
                 case .failure(let error):
                     // 断网降级：已有列表不清空（发愿后重拉失败不
                     // 把整墙抹掉），保留＋toast 明示已过期；首次
                     // 无列表才走失败空态＋重试。关停显维护文案。
                     if error.isDisabled {
-                        self.loadFailed = self.wishes.isEmpty
+                        self.loadFailed = self.visibleWishes.isEmpty
                         BearyToast.show(in: self.view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
-                    } else if self.wishes.isEmpty {
+                    } else if self.visibleWishes.isEmpty {
                         self.loadFailed = true
                     } else {
                         self.loadFailed = false
@@ -413,7 +450,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 onAction: { [weak self] in self?.retryTapped() }
             )
             emptyStateView.isHidden = false
-        } else if wishes.isEmpty {
+        } else if visibleWishes.isEmpty {
             emptyStateView.configure(
                 kind: .empty,
                 title: NSLocalizedString("wishwall.empty", comment: ""),
@@ -454,9 +491,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         pendingWish = .posting(request.id)
         formView.hideError()
         formView.setSubmitting(true)
-        BearyWishWallAPI.createWish(title: title, detail: detail) { [weak self] result in
+        api.createWish(title: title, detail: detail) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, self.pendingWish == .posting(request.id) else { return }
+                guard let self = self, !self.api.isClosed, self.pendingWish == .posting(request.id) else { return }
                 guard request.session.isCurrent else {
                     self.finishSubmission()
                     return
@@ -523,7 +560,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     /// 投票：网页版逻辑——再点同票取消、点按即改数、失败回滚、每条同时只一个请求在途。
     private func vote(wish: BearyWish, target: Int) {
-        guard !voteBusyWishIds.contains(wish.id) else { return }
+        guard let visibleRow = currentRow(for: wish), !voteBusyWishIds.contains(wish.id) else { return }
         guard let row = wishes.firstIndex(where: { $0.id == wish.id }) else { return }
         let next = (wishes[row].myVote == target) ? 0 : target
         let prevVote = wishes[row].myVote
@@ -531,10 +568,10 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         let prevDown = wishes[row].downCount
         applyVoteState(row: row, next: next)
         voteBusyWishIds.insert(wish.id)
-        tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
-        BearyWishWallAPI.vote(wishId: wish.id, vote: next) { [weak self] result in
+        tableView.reloadRows(at: [IndexPath(row: visibleRow, section: 0)], with: .none)
+        api.vote(wishId: wish.id, vote: next) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, !self.api.isClosed else { return }
                 self.voteBusyWishIds.remove(wish.id)
                 guard let row = self.wishes.firstIndex(where: { $0.id == wish.id }) else { return }
                 switch result {
@@ -563,7 +600,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                         BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_vote_failed", comment: ""))
                     }
                 }
-                self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+                guard let visibleRow = self.visibleWishes.firstIndex(where: { $0.id == wish.id }) else { return }
+                self.tableView.reloadRows(at: [IndexPath(row: visibleRow, section: 0)], with: .none)
             }
         }
     }
@@ -603,7 +641,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         )
     }
 
-    /// 举报理由：界面文案走 catalog，wire 值是英文枚举码（服务端新表自有枚举）。
+    /// 举报理由沿用客户端四个枚举码，服务端映射待核。
     private func presentReportReasons(for wish: BearyWish) {
         let reasons: [(key: String, code: String)] = [
             ("wishwall.report_reason_violation", "violation"),
@@ -629,20 +667,22 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     /// 举报成功才本地隐藏（失败保留可见、可重试，不假装已举报）。
     private func report(wish: BearyWish, reason: String) {
-        BearyWishWallAPI.reportWish(wishId: wish.id, reason: reason) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success:
-                    BearyWishWallModeration.hideWish(id: wish.id)
-                    self.removeWishes { $0.id == wish.id }
-                    BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_reported", comment: ""))
-                case .failure(let error):
-                    if case .cannotReportOwn = error {
-                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_own_wish", comment: ""))
-                    } else {
-                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_report_failed", comment: ""))
-                    }
+        guard currentRow(for: wish) != nil, !wish.isMine,
+              reporting.insert(wish.id).inserted else { return }
+        api.reportWish(wishId: wish.id, reason: reason) { [weak self] result in
+            guard let self, !self.api.isClosed, self.reporting.remove(wish.id) != nil,
+                  self.api.isCurrentDevice else { return }
+            switch result {
+            case .success:
+                self.reconcileModeration()
+                BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_reported", comment: ""))
+            case .failure(let error):
+                if case .rateLimited = error {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
+                } else if case .cannotReportOwn = error {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_own_wish", comment: ""))
+                } else {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_report_failed", comment: ""))
                 }
             }
         }
@@ -663,67 +703,57 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         )
     }
 
-    /// 拉黑本地先行生效（过滤该作者全部愿望），服务端记账随后；
-    /// 无作者键（服务端未部署的匿名愿望）退化为只隐藏这一条，文案如实区分。
     private func blockAuthor(of wish: BearyWish) {
-        if let key = wish.blockKey {
-            BearyWishWallModeration.blockAuthor(key: key)
-            removeWishes { $0.blockKey == key }
-            BearyToast.show(in: view, message: NSLocalizedString("wishwall.toast_blocked", comment: ""))
-        } else {
-            BearyWishWallModeration.hideWish(id: wish.id)
-            removeWishes { $0.id == wish.id }
-            BearyToast.show(in: view, message: NSLocalizedString("wishwall.toast_hidden", comment: ""))
+        guard currentRow(for: wish) != nil, !wish.isMine else { return }
+        // 缺失或无效的 author_key 无法核对目标。旧部署兼容性待核，不猜测、不发送。
+        guard let target = BearyWishBlockTarget(wish) else {
+            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
         }
-        syncBlockToServer(wishId: wish.id, showFailureToast: true)
-    }
-
-    /// B1：拉黑服务端记账。发请求前先落待重试标记、成功才清，
-    /// 失败保留本地过滤并提示未同步（手动拉黑才提示；进墙重试
-    /// 失败不重复打扰，标记留着下次再试）。
-    private func syncBlockToServer(wishId: Int, showFailureToast: Bool) {
-        BearyWishWallModeration.markPendingBlock(wishId: wishId)
-        guard !blockSyncInFlightWishIds.contains(wishId) else { return }
-        blockSyncInFlightWishIds.insert(wishId)
-        BearyWishWallAPI.blockAuthor(wishId: wishId) { [weak self] result in
-            DispatchQueue.main.async {
-                // 标记与作者键先落盘，不依赖页面还在不在：页面已关时
-                // 成功清标记、失败留标记，都不靠下次进墙才发现。
-                switch result {
-                case .success(let key):
-                    BearyWishWallModeration.clearPendingBlock(wishId: wishId)
-                    if let key = key {
-                        BearyWishWallModeration.blockAuthor(key: key)
-                    }
-                case .failure:
-                    BearyWishWallModeration.markPendingBlock(wishId: wishId)
-                }
-                guard let self = self else { return }
-                self.blockSyncInFlightWishIds.remove(wishId)
-                switch result {
-                case .success(let key):
-                    // 服务端回了作者键：本地再过滤一遍（匿名作者全量拉黑）。
-                    if let key = key, self.wishes.contains(where: { $0.blockKey == key }) {
-                        self.removeWishes { $0.blockKey == key }
-                    }
-                case .failure:
-                    if showFailureToast {
-                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_block_not_synced", comment: ""))
-                    }
-                }
+        blocking[wish.id] = target
+        refreshModeration()
+        api.blockAuthor(target) { [weak self] result in
+            guard let self, !self.api.isClosed, self.blocking.removeValue(forKey: wish.id) === target else { return }
+            guard self.api.isCurrentDevice else {
+                self.refreshModeration()
+                return
             }
+            let message: String
+            switch result {
+            case .success:
+                self.reconcileModeration()
+                message = NSLocalizedString("wishwall.toast_blocked", comment: "")
+            case .failure(.rateLimited):
+                message = NSLocalizedString("repeated.too_frequent_retry_later", comment: "")
+            default:
+                message = NSLocalizedString("common.operation_failed_retry", comment: "")
+            }
+            if case .failure = result { self.refreshModeration() }
+            BearyToast.show(in: self.view, message: message)
         }
     }
 
-    /// 进墙重试上次没同步成功的拉黑记账（B1）。
-    private func retryPendingBlockSyncs() {
-        for wishId in BearyWishWallModeration.pendingBlockWishIds {
-            syncBlockToServer(wishId: wishId, showFailureToast: false)
-        }
+    private func reconcileModeration() {
+        guard !api.isClosed, api.isCurrentDevice else { return }
+        let revision = BearyWishWallModeration.revision
+        guard appliedRevision != revision else { return }
+        appliedRevision = revision
+        guard !wishes.isEmpty else { return }
+        let filtered = BearyWishWallModeration.visibleWishes(in: wishes)
+        guard filtered.count != wishes.count else { return }
+        wishes = filtered
+        refreshModeration()
     }
 
-    private func removeWishes(where predicate: (BearyWish) -> Bool) {
-        wishes.removeAll(where: predicate)
+    // 菜单、确认按钮和旧 cell 闭包可能持有旧行。操作前核对当前设备和可见目标。
+    private func currentRow(for wish: BearyWish) -> Int? {
+        guard !api.isClosed, api.isCurrentDevice else { return nil }
+        reconcileModeration()
+        return visibleWishes.firstIndex { $0.id == wish.id && $0.authorKey == wish.authorKey }
+    }
+
+    private func refreshModeration() {
+        if !visibleWishes.isEmpty { loadFailed = false }
         refreshEmptyState()
         tableView.reloadData()
         tableView.layoutIfNeeded()
@@ -757,14 +787,14 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
 extension BearyWishWallViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        wishes.count
+        visibleWishes.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         guard let cell = tableView.dequeueReusableCell(withIdentifier: "BearyWishWallCell", for: indexPath) as? BearyWishWallCell else {
             return UITableViewCell()
         }
-        let wish = wishes[indexPath.row]
+        let wish = visibleWishes[indexPath.row]
         cell.configure(
             with: wish,
             isExpanded: expandedWishIds.contains(wish.id),
@@ -772,7 +802,7 @@ extension BearyWishWallViewController: UITableViewDataSource, UITableViewDelegat
             tableWidth: tableView.bounds.width
         )
         cell.onMore = { [weak self] in
-            guard let self else { return }
+            guard let self, self.currentRow(for: wish) != nil else { return }
             self.presentWishMenu(for: wish)
         }
         cell.onVote = { [weak self] target in
@@ -780,13 +810,13 @@ extension BearyWishWallViewController: UITableViewDataSource, UITableViewDelegat
             self.vote(wish: wish, target: target)
         }
         cell.onToggleExpand = { [weak self] in
-            guard let self else { return }
+            guard let self, let row = self.currentRow(for: wish) else { return }
             if self.expandedWishIds.contains(wish.id) {
                 self.expandedWishIds.remove(wish.id)
             } else {
                 self.expandedWishIds.insert(wish.id)
             }
-            self.tableView.reloadRows(at: [indexPath], with: .none)
+            self.tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
             self.tableView.layoutIfNeeded()
             self.updatePreferredContentSize()
         }
