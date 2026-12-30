@@ -24,11 +24,12 @@ def titles(section):
 
 assert titles(entry) == ["settings.import.confirm", "settings.import_export.export"]
 assert titles(formats) == ["settings.backup.title", "settings.markdown_export.title",
-                           "settings.json_export.title", "topbar.back"]
+                           "pdf.r62.title", "settings.json_export.title", "topbar.back"]
 assert 'message: nil' in entry
 assert 'settings.markdown_export.scope_note' in formats
 assert entry.count("transferMenuAction(scope)") == 2
-assert formats.count("transferMenuAction(scope)") == 4
+assert formats.count("transferMenuAction(scope)") == 5
+assert "BearyPDFStudio.present(from: host" in formats
 assert "$0.importDiaryButtonTapped()" in entry and "$0.showExportFormats(scope: scope)" in entry
 assert "$0.backupButtonTapped()" in formats and "$0.exportMarkdownButtonTapped()" in formats
 assert "$0.exportButtonTapped()" in formats and "$0.showImportExportChoices(scope: scope)" in formats
@@ -47,7 +48,7 @@ assert "guard !resolved" in confirm_tap and confirm_tap.index("dismiss(animated:
 assert "onDismissWithoutAction" not in entry and "onDismissWithoutAction" not in formats
 assert 'titleKey: "settings.import_export.export"' in index and "#selector(openExportFormats)" in index
 assert 'titleKey: "settings.import.title"' in index and "#selector(openImportPickerFromSearch)" in index
-for format_key in ("settings.backup.title", "settings.markdown_export.title", "settings.json_export.title"):
+for format_key in ("settings.backup.title", "settings.markdown_export.title", "pdf.r62.title", "settings.json_export.title"):
     assert f'titleKey: "{format_key}"' not in index
     assert f'"{format_key}"' in index
 for terminal in ("backupButtonTapped", "exportMarkdownButtonTapped", "exportButtonTapped"):
@@ -96,7 +97,7 @@ class Menu:
             self.stage, self.pin = "formats", pin
         elif stage == "formats" and choice == "back":
             self.stage, self.pin = "entry", pin
-        elif (stage, choice) == ("entry", "import") or stage == "formats" and choice in {"backup", "markdown", "json"}:
+        elif (stage, choice) == ("entry", "import") or stage == "formats" and choice in {"backup", "markdown", "pdf", "json"}:
             self.started.append(choice)
             self.busy.add(choice)
 
@@ -118,7 +119,7 @@ class TestMenu(unittest.TestCase):
         self.assertEqual(menu.started, ["markdown"])
 
     def test_three_formats_and_import_dispatch_once(self):
-        for choice in ("backup", "markdown", "json", "import"):
+        for choice in ("backup", "markdown", "pdf", "json", "import"):
             menu = Menu()
             menu.open("entry")
             if choice != "import": menu.select("export")

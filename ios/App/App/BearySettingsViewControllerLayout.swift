@@ -456,6 +456,10 @@ extension BearySettingsViewController {
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), subtitle: NSLocalizedString("settings.markdown_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.exportMarkdownButtonTapped()
             }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("pdf.r62.title", comment: ""), style: .default, handler: transferMenuAction(scope) { host in
+                BearyPDFStudio.present(from: host, account: scope.accountId ?? BearyEntrySyncStore.localBucketAccountId,
+                                       isCurrent: { scope == .current })
+            }),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.json_export.title", comment: ""), subtitle: NSLocalizedString("settings.json_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.exportButtonTapped()
             }),
@@ -645,7 +649,7 @@ extension BearySettingsViewController {
             .init(titleKey: "settings.sync_prefs.wifi_only", groupKey: "settings.data_sync_group", keywordKeys: ["settings.sync_prefs.wifi_only_detail"], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.storage.clear_all_title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openStorageSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.repair.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.repair.subtitle"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
-            .init(titleKey: "settings.import_export.export", groupKey: "settings.data_sync_group", keywordKeys: ["settings.backup.title", "settings.backup.subtitle", "settings.markdown_export.title", "settings.markdown_export.subtitle", "settings.json_export.title", "settings.json_export.subtitle"], action: #selector(openExportFormats), scrollTarget: nil),
+            .init(titleKey: "settings.import_export.export", groupKey: "settings.data_sync_group", keywordKeys: ["settings.backup.title", "settings.backup.subtitle", "settings.markdown_export.title", "settings.markdown_export.subtitle", "pdf.r62.title", "settings.json_export.title", "settings.json_export.subtitle"], action: #selector(openExportFormats), scrollTarget: nil),
             .init(titleKey: "settings.import.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.import.subtitle"], action: #selector(openImportPickerFromSearch), scrollTarget: nil),
             .init(titleKey: "settings.upload_quality.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.upload_quality.original", "settings.upload_quality.compressed"], action: #selector(uploadQualityRowTapped), scrollTarget: nil, recentKey: "beary_upload_quality"),
             .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap, recentKey: "beary_live_photo_autoplay_enabled"),

@@ -1,0 +1,556 @@
+import SwiftUI
+import UIKit
+import Combine
+import PDFKit
+import UniformTypeIdentifiers
+
+private enum Copy62 {
+    static let title = NSLocalizedString("pdf.r62.title", comment: "PDF Studio")
+    static let preview = NSLocalizedString("pdf.r62.preview", comment: "PDF Studio")
+    static let content = NSLocalizedString("pdf.r62.content", comment: "PDF Studio")
+    static let single = NSLocalizedString("pdf.r62.single", comment: "PDF Studio")
+    static let collection = NSLocalizedString("pdf.r62.collection", comment: "PDF Studio")
+    static let style = NSLocalizedString("pdf.r62.style", comment: "PDF Studio")
+    static let poster = NSLocalizedString("pdf.r62.poster", comment: "PDF Studio")
+    static let collage = NSLocalizedString("pdf.r62.collage", comment: "PDF Studio")
+    static let margin = NSLocalizedString("pdf.r62.margin", comment: "PDF Studio")
+    static let reading = NSLocalizedString("pdf.r62.reading", comment: "PDF Studio")
+    static let poster_hint = NSLocalizedString("pdf.r62.poster_hint", comment: "PDF Studio")
+    static let collage_hint = NSLocalizedString("pdf.r62.collage_hint", comment: "PDF Studio")
+    static let margin_hint = NSLocalizedString("pdf.r62.margin_hint", comment: "PDF Studio")
+    static let reading_hint = NSLocalizedString("pdf.r62.reading_hint", comment: "PDF Studio")
+    static let advanced = NSLocalizedString("pdf.r62.advanced", comment: "PDF Studio")
+    static let paper = NSLocalizedString("pdf.r62.paper", comment: "PDF Studio")
+    static let type = NSLocalizedString("pdf.r62.type", comment: "PDF Studio")
+    static let small = NSLocalizedString("pdf.r62.small", comment: "PDF Studio")
+    static let normal = NSLocalizedString("pdf.r62.normal", comment: "PDF Studio")
+    static let large = NSLocalizedString("pdf.r62.large", comment: "PDF Studio")
+    static let photos = NSLocalizedString("pdf.r62.photos", comment: "PDF Studio")
+    static let full = NSLocalizedString("pdf.r62.full", comment: "PDF Studio")
+    static let compact = NSLocalizedString("pdf.r62.compact", comment: "PDF Studio")
+    static let cover = NSLocalizedString("pdf.r62.cover", comment: "PDF Studio")
+    static let metadata = NSLocalizedString("pdf.r62.metadata", comment: "PDF Studio")
+    static let numbers = NSLocalizedString("pdf.r62.numbers", comment: "PDF Studio")
+    static let notice = NSLocalizedString("pdf.r62.notice", comment: "PDF Studio")
+    static let previous = NSLocalizedString("pdf.r62.previous", comment: "PDF Studio")
+    static let next = NSLocalizedString("pdf.r62.next", comment: "PDF Studio")
+    static let reset = NSLocalizedString("pdf.r62.reset", comment: "PDF Studio")
+    static let failure = NSLocalizedString("pdf.r62.failure", comment: "PDF Studio")
+    static let retry = NSLocalizedString("pdf.r62.retry", comment: "PDF Studio")
+    static let cancel = NSLocalizedString("pdf.r62.cancel", comment: "PDF Studio")
+    static let page = NSLocalizedString("pdf.r62.page", comment: "PDF Studio")
+    static let hint = NSLocalizedString("pdf.r62.hint", comment: "PDF Studio")
+    static let zoom = NSLocalizedString("pdf.r62.zoom", comment: "PDF Studio")
+    static let share = NSLocalizedString("pdf.r62.share", comment: "PDF Studio")
+    static let deliveryFailure = NSLocalizedString("pdf.r62.deliveryFailure", comment: "PDF Studio")
+    static let pages = NSLocalizedString("pdf.r62.pages", comment: "PDF Studio")
+}
+
+
+@MainActor
+enum BearyPDFStudio {
+    static func present(from host: UIViewController, account: Int, isCurrent: @escaping @MainActor () -> Bool) {
+        guard let initial = BearyPeoplePublicationFence.shared.voiceClaim(),
+              let clear = BearyLocalClearDurableState.captureLocalMutation() else {
+            let alert = UIAlertController(title:Copy62.failure,message:nil,preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:Copy62.cancel,style:.cancel))
+            host.present(alert,animated:true)
+            return
+        }
+        let gate = PDFGate()
+        let studio = UIHostingController(rootView:Studio62(account:account,gate:gate))
+        studio.modalPresentationStyle = .overFullScreen
+        gate.valid = { [weak host, weak studio] in
+            guard let host, let studio, isCurrent(), !host.isBeingDismissed,
+                  initial == BearyPeoplePublicationFence.shared.voiceClaim(),
+                  BearyLocalClearDurableState.acceptsLocalMutation(clear),
+                  !host.isMovingFromParent, host.viewIfLoaded?.window != nil,
+                  !studio.isBeingDismissed, studio.presentingViewController != nil,
+                  UIApplication.shared.applicationState == .active else { return false }
+            var node: UIViewController? = host
+            while let current = node {
+                guard !current.isBeingDismissed, !current.isMovingFromParent else { return false }
+                if let nav = current.navigationController, nav.topViewController !== current,
+                   current.parent === nav { return false }
+                if let tabs = current.parent as? UITabBarController, tabs.selectedViewController !== current {
+                    return false
+                }
+                node = current.parent
+            }
+            return true
+        }
+        gate.close = { [weak studio] in
+            studio?.viewIfLoaded?.isHidden = true
+            studio?.presentingViewController?.dismiss(animated:false)
+        }
+        host.present(studio,animated:true)
+    }
+}
+
+private final class PDFGate: @unchecked Sendable {
+    @MainActor var valid: @MainActor () -> Bool = { false }
+    @MainActor var close: @MainActor () -> Void = {}
+    func check() -> Bool {
+        if Thread.isMainThread { return MainActor.assumeIsolated { self.valid() } }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated { self.valid() } }
+    }
+}
+
+private struct Activity62: UIViewControllerRepresentable, Identifiable {
+    let id = UUID()
+    let bytes: Data
+    let current: () -> Bool
+    let failed: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let item = NSItemProvider()
+        item.suggestedName = "Beary-\(id.uuidString.prefix(8)).pdf"
+        item.registerDataRepresentation(forTypeIdentifier:UTType.pdf.identifier,visibility:.all) { [current,bytes] finish in
+            if current() { finish(bytes,nil) }
+            else { finish(nil,PDFIssue.unavailable) }
+            return nil
+        }
+        let config = UIActivityItemsConfiguration(itemProviders:[item])
+        let activity = UIActivityViewController(activityItemsConfiguration:config)
+        activity.completionWithItemsHandler = { _,_,_,error in
+            if let error, (error as? CocoaError)?.code != .userCancelled { DispatchQueue.main.async { failed() } }
+        }
+        return activity
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+// Leave paging, pinch and pan to PDFKit. Only the single tap is ours.
+// Commands and observations are separate so a pinch never forces a new page layout.
+@MainActor
+struct Viewer62: UIViewRepresentable {
+    struct Command: Equatable {
+        let index: Int
+        var toggleZoom = false
+        let id = UUID()
+    }
+    let document: PDFDocument
+    let command: Command
+    @Binding var index: Int
+    @Binding var magnified: Bool
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: Viewer62
+        weak var pdf: PDFView?
+        var last: UUID?
+        init(_ value: Viewer62) { parent = value }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other is UITapGestureRecognizer
+        }
+
+        @objc func tapped(_ tap: UITapGestureRecognizer) {
+            guard tap.state == .ended, let pdf, pdf.document === parent.document else { return }
+            toggle(at: tap.location(in: pdf))
+        }
+
+        func toggle(at point: CGPoint) {
+            guard let pdf, let page = pdf.currentPage, pdf.document === parent.document,
+                  pdf.page(for: point, nearest: false) === page else { return }
+            let fit = pdf.scaleFactorForSizeToFit
+            guard fit.isFinite, fit > 0 else { return }
+            if pdf.scaleFactor > fit.nextUp {
+                pdf.scaleFactor = fit
+                pdf.autoScales = true
+                return
+            }
+            let anchor = pdf.convert(point, to: page)
+            pdf.autoScales = false
+            pdf.maxScaleFactor = max(pdf.maxScaleFactor, fit * 5)
+            pdf.scaleFactor = fit * 2.6
+            pdf.layoutIfNeeded()
+            // Preserve the page point under the finger, clamped at the paper edges.
+            let after = pdf.convert(point, to: page)
+            let visible = pdf.convert(pdf.bounds, to: page)
+            let target = visible.offsetBy(dx: anchor.x - after.x, dy: anchor.y - after.y)
+                .intersection(page.bounds(for: pdf.displayBox))
+            if !target.isEmpty { pdf.go(to: target, on: page) }
+        }
+
+        @objc func changed(_ note: Notification) {
+            let commandID = parent.command.id
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.parent.command.id == commandID, let pdf = self.pdf, pdf.window != nil,
+                      let doc = pdf.document, doc === self.parent.document,
+                      let page = pdf.currentPage else { return }
+                let value = doc.index(for: page)
+                guard value >= 0, value < doc.pageCount else { return }
+                self.parent.index = value
+                self.parent.magnified = pdf.scaleFactor > pdf.scaleFactorForSizeToFit.nextUp
+            }
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> PDFView {
+        let pdf = PDFView()
+        pdf.displayMode = .singlePage
+        pdf.displayDirection = .horizontal
+        pdf.displaysAsBook = false
+        pdf.backgroundColor = .clear
+        pdf.usePageViewController(true, withViewOptions: nil)
+        pdf.autoScales = true
+        pdf.accessibilityIdentifier = "pdf62.paper"
+        let observer = context.coordinator
+        observer.pdf = pdf
+        let tap = UITapGestureRecognizer(target: observer, action: #selector(Coordinator.tapped(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.numberOfTouchesRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delegate = observer
+        pdf.addGestureRecognizer(tap)
+        for event in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged] {
+            NotificationCenter.default.addObserver(observer, selector: #selector(Coordinator.changed(_:)),
+                                                  name: event, object: pdf)
+        }
+        return pdf
+    }
+    func updateUIView(_ pdf: PDFView, context: Context) {
+        let observer = context.coordinator
+        observer.parent = self
+        let replaced = pdf.document !== document
+        if replaced { pdf.document = document }
+        guard replaced || observer.last != command.id else { return }
+        observer.last = command.id
+        if !replaced && command.toggleZoom {
+            observer.toggle(at: CGPoint(x: pdf.bounds.midX, y: pdf.bounds.midY))
+            return
+        }
+        if let page = document.page(at: min(command.index,document.pageCount-1)) {
+            pdf.go(to: page)
+        }
+        pdf.autoScales = true
+        let factor = pdf.scaleFactorForSizeToFit
+        if factor > 0 { pdf.scaleFactor = factor; pdf.autoScales = true }
+    }
+    static func dismantleUIView(_ pdf: PDFView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator)
+        coordinator.pdf = nil
+        pdf.document = nil
+    }
+}
+
+@MainActor
+private struct Studio62: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let account: Int
+    fileprivate let gate: PDFGate
+    init(account: Int, gate: PDFGate) {
+        self.account = account
+        self.gate = gate
+    }
+    @State private var source: BearyEntrySyncStore.PDFSource?
+    @State private var options = BearyPDFOptions()
+    @State private var result: BearyPDFOutput?
+    @State private var document: PDFDocument?
+    @State private var failure: String?
+    @State private var retry = UUID()
+    @State private var share: Activity62?
+    @State private var expanded = false
+    @State private var command = Viewer62.Command(index:0)
+    @State private var index = 0
+    @State private var zoom = false
+    @State private var deliveryFailed = false
+    private let titles = [Copy62.poster,Copy62.collage,Copy62.margin,Copy62.reading]
+    private let captions = [Copy62.poster_hint,Copy62.collage_hint,Copy62.margin_hint,Copy62.reading_hint]
+    private let paper = Color(uiColor: BearyColors.sheetBackground)
+    private let card = Color(uiColor: BearyColors.sheetCard)
+    private let ink = Color(uiColor: BearyColors.ink)
+    private let gray = Color(uiColor: BearyColors.gray)
+    private var count: Int { document?.pageCount ?? 0 }
+    private func cancel() {
+        gate.valid = { false }
+        share = nil
+        document = nil
+        result = nil
+        source = nil
+        gate.close()
+    }
+    private func go(_ page: Int) {
+        guard (0..<count).contains(page) else { return }
+        index = page
+        zoom = false
+        command = Viewer62.Command(index:page)
+    }
+    private func close() {
+        if zoom { go(index) } else { cancel() }
+    }
+    private func arrow(_ advance: Bool) -> some View {
+        Button { go(index+(advance ? 1 : -1)) } label: {
+            Image(advance ? "icon_arrow_right" : "icon_arrow_left")
+                .renderingMode(.template).resizable().frame(width:17,height:17)
+                .frame(width:44,height:44).background(paper,in:Circle())
+        }
+        .accessibilityLabel(Text(advance ? Copy62.next : Copy62.previous))
+        .disabled(count == 0 || (advance ? index+1>=count : index<=0))
+    }
+    private var header: some View {
+        HStack(spacing:4) {
+            if !typeSize.isAccessibilitySize {
+                VStack(alignment:.leading,spacing:1) {
+                    Text(Copy62.preview).font(.headline)
+                    Text(((result?.options.letter ?? options.letter) ? "Letter" : "A4")).font(.caption).foregroundStyle(gray)
+                }
+            }
+            Spacer(minLength:0)
+            arrow(false)
+            Text(verbatim: "\(count == 0 ? 0 : index+1) / \(count)").font(.caption.monospacedDigit())
+                .accessibilityLabel(Text(String(format:Copy62.page,count == 0 ? 0 : index+1,count)))
+                .accessibilityValue(Text(result?.summaries.indices.contains(index) == true ? result?.summaries[index] ?? "" : ""))
+                .accessibilityHint(Text(Copy62.hint))
+                .accessibilityIdentifier("pdf62.page")
+                .accessibilityAction(named: Text(zoom ? Copy62.reset : Copy62.zoom)) {
+                    guard count > 0 else { return }
+                    command = Viewer62.Command(index: index, toggleZoom: true)
+                }
+            arrow(true)
+        }.padding(.horizontal,12)
+    }
+    private var preview: some View {
+        VStack(spacing:4) {
+            header
+            if let document, let result {
+                HStack(spacing:4) {
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            LazyVStack(spacing:6) {
+                                ForEach(0..<document.pageCount,id:\.self) { n in
+                                    Button { go(n) } label: {
+                                        Thumb62(bytes:result.bytes,number:n)
+                                            .padding(2).frame(minWidth:44,minHeight:54)
+                                            .overlay(RoundedRectangle(cornerRadius:4).stroke(
+                                                n == index ? Color(uiColor:BearyColors.orange) : .clear,lineWidth:1.5))
+                                    }.id(n).accessibilityLabel(Text(String(format:Copy62.page,n+1,count)))
+                                        .accessibilityAddTraits(n == index ? .isSelected : [])
+                                }
+                            }.padding(2)
+                        }.id(ObjectIdentifier(document)).frame(width:52).accessibilityLabel(Text(Copy62.pages))
+                            .onChange(of:index) { _,n in reader.scrollTo(n,anchor:.center) }
+                    }
+                    Viewer62(document:document,command:command,index:$index,magnified:$zoom)
+                        .overlay(alignment:.bottomTrailing) {
+                            if zoom {
+                                Button(Copy62.reset) { go(index) }.padding(.horizontal,12)
+                                    .frame(minHeight:44).background(paper,in:Capsule())
+                            }
+                        }
+                }.padding(.horizontal,10).padding(.bottom,8)
+            } else if let failure {
+                VStack {
+                    Text(failure)
+                    Button(Copy62.retry) { retry = UUID() }.frame(minHeight:44)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            } else {
+                ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }
+    }
+    private func group<Content:View>(_ name:String,@ViewBuilder content:()->Content) -> some View {
+        VStack(alignment:.leading,spacing:7) {
+            Text(name).font(.footnote).foregroundStyle(gray).accessibilityAddTraits(.isHeader)
+            content().background(card,in:RoundedRectangle(cornerRadius:16))
+        }
+    }
+    private func segments(_ values:[String], value:Binding<Int>) -> some View {
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:4)) : AnyLayout(HStackLayout(spacing:4))
+        return row {
+            ForEach(values.indices,id:\.self) { n in
+                Button { value.wrappedValue = n } label: {
+                    Text(values[n]).font(.subheadline).fontWeight(value.wrappedValue == n ? .semibold : .regular)
+                        .fixedSize(horizontal:false,vertical:true)
+                        .frame(maxWidth:.infinity,minHeight:44)
+                        .background(value.wrappedValue == n ? paper : .clear,in:RoundedRectangle(cornerRadius:12))
+                }.accessibilityAddTraits(value.wrappedValue == n ? .isSelected : [])
+            }
+        }.padding(4)
+    }
+    private func integer(_ flag:Binding<Bool>) -> Binding<Int> {
+        Binding(get:{ flag.wrappedValue ? 1 : 0 },set:{ flag.wrappedValue = $0 == 1 })
+    }
+    private var layouts: some View {
+        VStack(spacing:0) {
+            ForEach(BearyPDFOptions.Layout.allCases,id:\.rawValue) { layout in
+                let n = layout.rawValue
+                Button { options.layout = layout } label: {
+                    HStack(spacing:11) {
+                        Image(systemName:["photo","square.grid.2x2","sidebar.left","text.alignleft"][n]).frame(width:29,height:42)
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(titles[n]).font(.subheadline)
+                            Text(captions[n]).font(.caption).foregroundStyle(gray)
+                        }.multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+                        Spacer()
+                        if options.layout == layout {
+                            Image("icon_check").renderingMode(.template).resizable()
+                                .frame(width:15,height:15).accessibilityHidden(true)
+                        }
+                    }.padding(.horizontal,13).padding(.vertical,8).frame(minHeight:61).contentShape(Rectangle())
+                }.accessibilityAddTraits(options.layout == layout ? .isSelected : [])
+                if n<3 { Divider().padding(.leading,53) }
+            }
+        }
+    }
+    private var settings: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:20) {
+                group(Copy62.content) {
+                    segments([Copy62.single,Copy62.collection],value:Binding(
+                        get:{ options.collection ? 1 : 0 },
+                        set:{ n in
+                            guard (n == 1) != options.collection else { return }
+                            options.collection = n == 1
+                            options.layout = n == 1 ? .collage : .poster
+                        }))
+                    if let source, !options.collection {
+                        Picker(Copy62.single,selection:$options.selected) {
+                            ForEach(Array(source.rows.enumerated()),id:\.element.id) { offset,row in
+                                Text("\(offset+1) · \(row.date)").tag(Optional(row.id))
+                            }
+                        }.pickerStyle(.menu)
+                    }
+                    if let source {
+                        Text(String(format:NSLocalizedString("pdf.r62.scope",comment:"PDF"),
+                                    source.rows.count,source.skipped)).font(.caption)
+                    }
+                }
+                group(Copy62.style) { layouts }
+                DisclosureGroup(isExpanded:$expanded) {
+                    VStack(spacing:16) {
+                        group(Copy62.paper) { segments(["A4","Letter"],value:integer($options.letter)) }
+                        group(Copy62.type) { segments([Copy62.small,Copy62.normal,Copy62.large],value:$options.size) }
+                        group(Copy62.photos) { segments([Copy62.full,Copy62.compact],value:integer($options.compact)) }
+                        VStack(spacing:0) {
+                            Toggle(Copy62.cover,isOn:$options.cover).disabled(!options.collection).frame(minHeight:48)
+                            Divider()
+                            Toggle(Copy62.metadata,isOn:$options.metadata).frame(minHeight:48)
+                            Divider()
+                            Toggle(Copy62.numbers,isOn:$options.numbers).frame(minHeight:48)
+                        }.padding(.horizontal,14).background(card,in:RoundedRectangle(cornerRadius:16))
+                    }.padding(.top,12)
+                } label: {
+                    Text(Copy62.advanced).frame(minHeight:44)
+                }.padding(.horizontal,4).font(.subheadline)
+                Text(Copy62.notice).font(.caption).foregroundStyle(gray)
+            }.padding(.vertical,6)
+        }.scrollIndicators(.hidden)
+    }
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing:0) {
+                preview.frame(height:geo.size.height*(geo.size.height<470 ? 0.38 : 0.45))
+                VStack(spacing:6) {
+                    HStack {
+                        Button(Copy62.cancel) { cancel() }.frame(minHeight:44)
+                        Spacer()
+                        Text(Copy62.title).font(.headline)
+                        Spacer()
+                        Text(Copy62.cancel).hidden().accessibilityHidden(true)
+                    }.font(.subheadline)
+                    settings
+                    Button(Copy62.share) {
+                        guard let source, source.current(), let result, result.options == options,
+                              document != nil else { cancel(); return }
+                        share = Activity62(bytes:result.bytes,current:source.current,failed:{ deliveryFailed = true })
+                    }.buttonStyle(.borderedProminent).disabled(document == nil || result?.options != options)
+                        .padding(.bottom,8)
+                }.padding(.horizontal,16).background(paper,in:UnevenRoundedRectangle(topLeadingRadius:28,topTrailingRadius:28))
+            }
+        }
+        .foregroundStyle(ink).tint(ink).buttonStyle(.plain)
+        .background(Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? BearyColors.bg.resolvedColor(with:traits)
+                : UIColor(red:235/255,green:233/255,blue:227/255,alpha:1)
+        }).ignoresSafeArea())
+        .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .accessibilityAction(.escape) { close() }
+        .sheet(item:$share) { $0 }
+        .alert(Copy62.deliveryFailure,isPresented:$deliveryFailed) {}
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in cancel() }
+        .onReceive(Timer.publish(every:0.25,on:.main,in:.common).autoconnect()) { _ in
+            if !gate.check() || source?.current() == false { cancel() }
+        }
+        .task(id:Request(options:options,retry:retry)) {
+            await render()
+        }
+    }
+
+    private struct Request: Equatable {
+        let options: BearyPDFOptions
+        let retry: UUID
+    }
+
+    private func render() async {
+        document = nil
+        result = nil
+        failure = nil
+        let requested = options
+        let existing = source
+        let work = Task.detached(priority:.userInitiated) { [account,gate] in
+            try await Task.sleep(for:.milliseconds(120))
+            let store = try existing ?? BearyEntrySyncStore.PDFSource.open(account:account,valid:gate.check)
+            guard requested.selected != nil else { return (store,Optional<BearyPDFOutput>.none) }
+            return (store,Optional(try BearyPDFEngine.render(requested,source:store)))
+        }
+        do {
+            let (store,built) = try await withTaskCancellationHandler(operation:{ try await work.value },
+                                                                       onCancel:{ work.cancel() })
+            guard !Task.isCancelled, options == requested, store.current() else { return }
+            source = store
+            guard let built else {
+                if let last = store.rows.last { options.selected = last.id }
+                else { failure = NSLocalizedString("pdf.r62.empty",comment:"PDF") }
+                return
+            }
+            guard let pdf = PDFDocument(data:built.bytes), pdf.pageCount > 0,
+                  pdf.pageCount == built.summaries.count, store.current() else { throw PDFIssue.unavailable }
+            document = pdf
+            result = built
+            go(0)
+        } catch {
+            guard !Task.isCancelled else { return }
+            switch error {
+            case PDFIssue.photo: failure = NSLocalizedString("pdf.r62.missing",comment:"PDF")
+            case PDFIssue.size: failure = NSLocalizedString("pdf.r62.largeFile",comment:"PDF")
+            default: failure = Copy62.failure
+            }
+        }
+    }
+}
+
+
+private struct Thumb62: View {
+    let bytes: Data
+    let number: Int
+    @State private var image: UIImage?
+    var body: some View {
+        Image(uiImage:image ?? UIImage()).resizable().scaledToFit().frame(width:38,height:54)
+            .accessibilityHidden(true).task {
+                // Never share PDFKit objects between the UI and background threads.
+                let source = bytes
+                let pageNumber = number
+                let work = Task.detached(priority:.utility) { () -> CGImage? in
+                    guard !Task.isCancelled,
+                          let provider = CGDataProvider(data:source as CFData),
+                          let file = CGPDFDocument(provider), let page = file.page(at:pageNumber+1),
+                          let ctx = CGContext(data:nil,width:96,height:136,bitsPerComponent:8,
+                                              bytesPerRow:384,space:CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+                    else { return nil }
+                    let rect = CGRect(x:0,y:0,width:96,height:136)
+                    ctx.setFillColor(CGColor(gray:1,alpha:1))
+                    ctx.fill(rect)
+                    ctx.concatenate(page.getDrawingTransform(.mediaBox,rect:rect,rotate:0,preserveAspectRatio:true))
+                    ctx.drawPDFPage(page)
+                    return ctx.makeImage()
+                }
+                let rendered = await withTaskCancellationHandler(operation:{ await work.value },
+                                                                  onCancel:{ work.cancel() })
+                if !Task.isCancelled, let rendered { image = UIImage(cgImage:rendered) }
+            }
+    }
+}

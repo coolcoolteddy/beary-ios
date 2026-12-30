@@ -583,6 +583,9 @@
 		3904308A5CFB5F10AD577BF9 /* BearySettingsViewControllerGeneral.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2F35AC0EA5EB4B98CA76E44 /* BearySettingsViewControllerGeneral.swift */; };
 		7D22C8F1348BFBE657E0E486 /* BearySettingsViewControllerFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96208DF5236390BF5D4B9FF6 /* BearySettingsViewControllerFeedback.swift */; };
 		7BCC5E4A10AE4BD081EC635A /* BearyMarkdownExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DB22074D6CA23EA69711A09 /* BearyMarkdownExport.swift */; };
+		64D1223B3EBD42C9BA50DC8D /* BearyPDFEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 407C027823FC4F5AB1C7B645 /* BearyPDFEngine.swift */; };
+		9B93DB1B6CF4451E8094AA55 /* BearyPDFStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F83199F42F174E049154267D /* BearyPDFStudio.swift */; };
+		65D44FEEB04C4EEABC76A5A4 /* BearyPDFSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41190B94CB6E409C827A235E /* BearyPDFSource.swift */; };
 		2BE6C7E4B8448804D4B24D46 /* BearyBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD27838A50D454954095D95C /* BearyBackup.swift */; };
 		1BA887A5A389DAB66E06F218 /* BearyBackupPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31665DC7FFC4355E23AE59F8 /* BearyBackupPackage.swift */; };
 		C1B27E9C6813E2C2966B879E /* BearyBackupPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31665DC7FFC4355E23AE59F8 /* BearyBackupPackage.swift */; };
@@ -2124,6 +2127,9 @@
 		F2F35AC0EA5EB4B98CA76E44 /* BearySettingsViewControllerGeneral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsViewControllerGeneral.swift; sourceTree = "<group>"; };
 		96208DF5236390BF5D4B9FF6 /* BearySettingsViewControllerFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsViewControllerFeedback.swift; sourceTree = "<group>"; };
 		2DB22074D6CA23EA69711A09 /* BearyMarkdownExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMarkdownExport.swift; sourceTree = "<group>"; };
+		407C027823FC4F5AB1C7B645 /* BearyPDFEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPDFEngine.swift; sourceTree = "<group>"; };
+		F83199F42F174E049154267D /* BearyPDFStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPDFStudio.swift; sourceTree = "<group>"; };
+		41190B94CB6E409C827A235E /* BearyPDFSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPDFSource.swift; sourceTree = "<group>"; };
 		BD27838A50D454954095D95C /* BearyBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBackup.swift; sourceTree = "<group>"; };
 		31665DC7FFC4355E23AE59F8 /* BearyBackupPackage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBackupPackage.swift; sourceTree = "<group>"; };
 		D91519DB92409F1AAB48ECF9 /* BearyBackupPackageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBackupPackageTests.swift; sourceTree = "<group>"; };
@@ -3577,6 +3583,9 @@
 				F2F35AC0EA5EB4B98CA76E44 /* BearySettingsViewControllerGeneral.swift */,
 				96208DF5236390BF5D4B9FF6 /* BearySettingsViewControllerFeedback.swift */,
 				2DB22074D6CA23EA69711A09 /* BearyMarkdownExport.swift */,
+				407C027823FC4F5AB1C7B645 /* BearyPDFEngine.swift */,
+				F83199F42F174E049154267D /* BearyPDFStudio.swift */,
+				41190B94CB6E409C827A235E /* BearyPDFSource.swift */,
 				BD27838A50D454954095D95C /* BearyBackup.swift */,
 				31665DC7FFC4355E23AE59F8 /* BearyBackupPackage.swift */,
 				61F2FB691AFE4FDDA925719B /* BearyDiaryImport.swift */,
@@ -6113,6 +6122,9 @@
 				3904308A5CFB5F10AD577BF9 /* BearySettingsViewControllerGeneral.swift in Sources */,
 				7D22C8F1348BFBE657E0E486 /* BearySettingsViewControllerFeedback.swift in Sources */,
 				7BCC5E4A10AE4BD081EC635A /* BearyMarkdownExport.swift in Sources */,
+				64D1223B3EBD42C9BA50DC8D /* BearyPDFEngine.swift in Sources */,
+				9B93DB1B6CF4451E8094AA55 /* BearyPDFStudio.swift in Sources */,
+				65D44FEEB04C4EEABC76A5A4 /* BearyPDFSource.swift in Sources */,
 				2BE6C7E4B8448804D4B24D46 /* BearyBackup.swift in Sources */,
 				1BA887A5A389DAB66E06F218 /* BearyBackupPackage.swift in Sources */,
 				B171E4CAF9F448A3B163345D /* BearyDiaryImport.swift in Sources */,

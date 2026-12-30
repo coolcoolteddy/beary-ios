@@ -4185,7 +4185,7 @@ enum BearyEntrySyncStore {
     }
 
     /// 文件名是不是 YYYY-MM-DD 形的日文件。
-    private static func isDayKey(_ key: String) -> Bool {
+    static func isDayKey(_ key: String) -> Bool {
         guard key.count == 10 else { return false }
         let chars = Array(key)
         return chars[4] == "-" && chars[7] == "-"
