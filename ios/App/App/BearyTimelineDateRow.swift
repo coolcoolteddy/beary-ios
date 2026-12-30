@@ -150,6 +150,7 @@ final class BearyTimelineDateRow: UIView {
         stamp.accessibilityHint = nil
     }
 
+    var dayInMargin = false
     private func rebuildText() {
         let result = NSMutableAttributedString(string: "")
         func append(_ value: String?, font: UIFont) {
@@ -163,7 +164,7 @@ final class BearyTimelineDateRow: UIView {
         append(date, font: BearyDynamicType.secondarySemiboldFont())
         append(weekday, font: regular)
         dateHeader.attributedText = NSAttributedString(attributedString: result)
-        dateHeader.isHidden = result.length == 0
+        dateHeader.isHidden = dayInMargin || result.length == 0
         let dayNatural = dateHeader.isHidden ? CGSize.zero : dateHeader.intrinsicContentSize
         dateSize = CGSize(width: dayNatural.width, height: ceil(dayNatural.height))
         stamp.attributedText = NSAttributedString(

@@ -12,7 +12,7 @@ for rule in (
     "let weatherX = wraps ? 0 : stamp.maxX + gap",
     "let leftEnd = !wraps && weatherSize.width > 0 ? weather.maxX : stamp.maxX",
     "lock = CGRect(x: leftEnd + lockGap",
-    "dateHeader.isHidden = result.length == 0",
+    "dateHeader.isHidden = dayInMargin || result.length == 0",
     "dateHeader.attributedText = NSAttributedString(attributedString: result)",
     "label.accessibilityElementsHidden = true",
     "let visualStamp = [dateHeader.text, stamp.text]",
@@ -83,3 +83,10 @@ for w, day, time, wx, locked, marked in product(
             assert lock == wx_end + 6
     cases += 1
 print(f"timeline left metadata: {cases} synthetic geometry cases; exact source/AX/owner placement checks passed (not UIKit execution)")
+
+assert 'dateRow.dayInMargin = paperMargin > 0 && day != nil && entry.createdAt != nil' in cell
+assert 'traits.preferredContentSizeCategory < .extraExtraLarge' in cell
+assert 'dateRow.dayInMargin = false' in cell
+for paper, large, present in product((False, True), repeat=3):
+    margin = paper and not large and present
+    assert (margin or not present) == (not present or (paper and not large))

@@ -197,9 +197,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     // No offscreen cells, media I/O, attributed-text cache or extra layout pass.
     // Inline attachments and unavailable media remain estimates until actual fitting.
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat,
-                                     position: BearyTimelineCell.DatePosition = .timeOnly) -> CGFloat {
+                                     position: BearyTimelineCell.DatePosition = .timeOnly, paper: Bool = true) -> CGFloat {
         typealias Geometry = BearyTimelineCell.Geometry
-        let width = max(1, tableWidth - 2 * Geometry.inset)
+        let margin = paper ? Geometry.margin(position, traits: traitCollection) : 0
+        let width = max(1, tableWidth - 2 * Geometry.inset - margin)
         let sealed = BearyDiaryLock.isLockedUnrevealed(entry: entry)
         let secondary = BearyDynamicType.secondaryFont()
         let showsDay: Bool
@@ -213,7 +214,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let clock = BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular))
         let stamp = entry.createdAt == nil ? CGSize.zero : ("00:00" as NSString).size(withAttributes: [.font: clock])
         let insets = position.topInset + BearySpace.sm + BearySpace.tightGap + Geometry.bottom
-        let day = CGSize(width: width, height: showsDay ? dayHeight : 0)
+        let day = CGSize(width: width, height: showsDay && margin == 0 ? dayHeight : 0)
         let time = CGSize(width: stamp.width, height: ceil(stamp.height))
         if sealed {
             // configureSealedCard only installs the date, its spacing and the public seal slot.
@@ -272,8 +273,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         if geometry.grid {
             height += BearyInlineImageGridView.height(forWidth: width, count: geometry.imageKeys.count) + BearySpace.md
         } else if !geometry.imageKeys.isEmpty {
-            let page = geometry.carousel || geometry.bleedSingle ? tableWidth : width
-            height += geometry.stripHeight(pageWidth: page) + BearySpace.md
+            let page = !paper && (geometry.carousel || geometry.bleedSingle) ? tableWidth : width
+            height += (paper && geometry.paperPair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: page)) + BearySpace.md
             if geometry.carousel {
                 height += BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight
             }
@@ -315,7 +316,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         if timelineHeights.contains(indexPath), let token = heightRevision(for: entry, table: tableView),
            let measured = timelineHeights.height(at: indexPath, revision: token) { return measured }
         return estimatedTimelineRowHeight(for: entry, tableWidth: estimationTableWidth(using: tableView),
-                                          position: datePosition(section: indexPath.section, row: entryRow, in: sections))
+                                          position: datePosition(section: indexPath.section, row: entryRow, in: sections),
+                                          paper: !isDayPanelSection(indexPath.section, in: sections))
     }
 
     // MARK: - E-P1-9·离屏 300px 预加载（与 BearyFeedViewController :3356 同口径）
@@ -361,7 +363,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let recorder = heightRecorder(at: indexPath, entry: configured, table: tableView)
         cell.configure(entry: configured,
                        datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
-                       footerSourceOwner: footerCorpusOwner(for: configured))
+                       paper: !isDayPanelSection(indexPath.section, in: sections), footerSourceOwner: footerCorpusOwner(for: configured))
         cell.onMeasuredHeight = recorder
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry

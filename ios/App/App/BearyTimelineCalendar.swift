@@ -1,5 +1,28 @@
 import UIKit
 
+/// Preserve label sizing, accessibility, color and festival suppression.
+@MainActor final class TimelineInkNumber: UILabel {
+    weak var flight: WeekInkFlight? { didSet { setNeedsDisplay() } }
+    func fittedInkHeight(in rect: CGRect) -> CGFloat? {
+        guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+              let text, !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }),
+              rect.width > 0, rect.height > 0 else { return nil }
+        let height = min(font.pointSize + 1, rect.height - 2,
+                         (rect.width - 1) * 42 / (28 * CGFloat(text.count)))
+        return height >= 12 ? height : nil
+    }
+    override func drawText(in rect: CGRect) {
+        if flight != nil { return }
+        guard let text, let height = fittedInkHeight(in: rect),
+              let context = UIGraphicsGetCurrentContext(), let color = textColor else {
+            super.drawText(in: rect)
+            return
+        }
+        BearyReviewInk.digits(text, center: CGPoint(x: rect.midX, y: rect.midY),
+                              height: height, angle: 0, color: color, in: context)
+    }
+}
+
 // O-2 拆分：时间线日历模型与日历卡（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
 
 // MARK: - 日历接口模型（BearyAPI.request + convertFromSnakeCase 解码）
@@ -383,7 +406,7 @@ enum BearyCalendarFestivalBadge {
 // MARK: - 日历格子按钮（数字圆 30 + 标记行 13，格高 44；320pt 宽下格宽仍是既有例外）
 
 final class BearyCalendarDayButton: UIButton {
-    private let numberLabel = UILabel()
+    private let numberLabel = TimelineInkNumber()
     private let markView = BearyCalendarMarkView()
     /// 节日态：动态表情居中占数字圆，不再叠右下小日期（Li 2026-12-22
     /// 改定，推翻 12-21 C 版小日期）；表情本体按 key 复用时整只替换，
@@ -396,6 +419,7 @@ final class BearyCalendarDayButton: UIButton {
     // 主网格用独立描边；横滑预览仍由各格自己画圈。
     var drawsOwnSelectionRing = true
 
+    fileprivate var sharedDigit: TimelineInkNumber? { showsFestivalCentered ? nil : numberLabel }
     func selectionFrame(in view: UIView) -> CGRect {
         numberLabel.convert(numberLabel.bounds, to: view)
     }
@@ -502,6 +526,7 @@ final class BearyCalendarDayButton: UIButton {
     }
 
     func configure(day: BearyCalendarDay) {
+        numberLabel.flight?.finish()
         dayValue = day
         accessibilityIdentifier = "calendar.day." + day.key
         // 日期本身立即更新语义；主网格的单一选中圈由卡片统一移动。
@@ -671,8 +696,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 与顶部悬浮条各放一处，本支收掉两处、只留卡内一处。
     var onRetry: (() -> Void)?
 
-    private let yearNumberLabel = UILabel()
-    private let monthNumberLabel = UILabel()
+    private let yearNumberLabel = TimelineInkNumber()
+    private let monthNumberLabel = TimelineInkNumber()
     private let titleTextStack = BearyCalendarTitleStackView()
     private let titleRow = UIStackView()
     /// 本月篇数与年月同组；今天入口占固定右侧槽位（Li 2026-12-23 定）。
@@ -681,6 +706,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private var todayVisible = false
     private let selectionRing = UIView()
     private var selectedRingKey: String?
+    var sharedWeekDay: (BearyCalendarDay, TimelineInkNumber)? {
+        guard lastRenderedMode == .week, let key = selectedRingKey,
+              let button = buttonByKey[key], let day = button.dayValue,
+              day.isSelected, !day.isOffMonth, !day.isFuture, day.dataLoaded,
+              !day.dataFailed, day.published > 0, let label = button.sharedDigit else { return nil }
+        return (day, label)
+    }
     private var returnTodayPending = false
     private weak var returnTodaySnapshot: UIView?
     /// 展开/收起钮（2026-12-08 Li 定：拖拽展开改按钮）：年月标题右侧小箭头，

@@ -1,5 +1,154 @@
 import UIKit
 
+@MainActor final class WeekInkFlight: UIView {
+    weak var origin: TimelineInkNumber?
+    weak var rail: BearyReviewWeekRail?
+    var slot = 0
+    var hostSize = CGSize.zero
+    var end = CGPoint.zero
+    var finalTransform = CGAffineTransform.identity
+
+    struct Carry {
+        let label: TimelineInkNumber
+        let rail: BearyReviewWeekRail
+        let position: CGPoint
+        let transform: CGAffineTransform
+        let color: UIColor
+    }
+    var finalColor = UIColor.clear
+    private var link: CADisplayLink?
+    private var valid: (() -> Bool)?
+    func carry() -> Carry? {
+        guard valid?() == true, let origin, let rail, let frame = layer.presentation(),
+              let color = frame.backgroundColor else { return nil }
+        return Carry(label: origin, rail: rail, position: frame.position,
+                     transform: frame.affineTransform(), color: UIColor(cgColor: color))
+    }
+    @objc private func checkFlight() {
+        if valid?() != true { finish() }
+    }
+    @objc private func revokeInk(_ notification: Notification) { finish() }
+
+    func finish() {
+        NotificationCenter.default.removeObserver(self)
+        link?.invalidate()
+        link = nil
+        valid = nil
+        if origin?.flight === self { origin?.flight = nil }
+        if rail?.flight === self { rail?.flight = nil }
+        removeFromSuperview()
+    }
+
+    static func start(in host: UIView, card: BearyCalendarCardView?, profile: BearyProfileViewController?,
+                      forward: Bool, carry: Carry?) -> WeekInkFlight? {
+        guard !UIAccessibility.isReduceMotionEnabled, !host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+              let card, let (day, label) = card.sharedWeekDay, let profile,
+              let week = profile.reviewWeek, host.window != nil,
+              let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              let fence = BearyPeoplePublicationFence.shared.voiceClaim(),
+              let rows = BearyEntrySyncStore.RowSnapshot.capture(),
+              let source = profile.photoSource, let proof = profile.currentReviewExposure(),
+              rows.publication == week.scope.publicationGeneration, rows.trash == week.scope.trashSequence,
+              rows.tombstones == week.scope.tombstoneRevision, fence.owner == week.scope.ownerGeneration,
+              fence == BearyPeoplePublicationFence.shared.voiceClaim(), rows.current(),
+              BearyLocalClearDurableState.acceptsLocalMutation(clear) else { return nil }
+        let rail = profile.reviewMoment.rail
+        let rect = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines)
+        guard let (slot, point, height) = rail.landing(day, week: week),
+              let id = week.days[slot].ids.first, week.resolve(id, in: proof) != nil,
+              let sourceHeight = label.fittedInkHeight(in: rect), let color = label.textColor,
+              label.text == String(day.day) else { return nil }
+        let generation = week.generation
+        let scope = week.scope
+        func visible(_ v: UIView, _ p: CGPoint) -> Bool {
+            var node: UIView? = v
+            while let item = node {
+                if item.isHidden || ((item.clipsToBounds || item === host || item === v)
+                    && !item.bounds.contains(item.convert(p, from: host))) { return false }
+                if item === host { return true }
+                node = item.superview
+            }
+            return false
+        }
+        let a = label.convert(CGPoint(x: rect.midX, y: rect.midY), to: host)
+        let b = rail.convert(point, to: host)
+        guard visible(label, a), visible(rail, b) else { return nil }
+        let flight = WeekInkFlight(frame: CGRect(origin: .zero, size: rect.size))
+        flight.hostSize = host.bounds.size
+        flight.isUserInteractionEnabled = false
+        flight.accessibilityElementsHidden = true
+        let ink = TimelineInkNumber(frame: flight.bounds)
+        ink.text = label.text
+        ink.textColor = .black
+        ink.font = label.font
+        flight.mask = ink
+        let scale = height / sourceHeight
+        let rotation = CGAffineTransform(rotationAngle: BearyReviewInk.angle[slot] * .pi / 180).scaledBy(x: scale, y: scale)
+        flight.center = forward ? a : b
+        flight.transform = forward ? .identity : rotation
+        flight.backgroundColor = forward ? color : BearyColors.ink
+        flight.finalColor = forward ? BearyColors.ink : color
+        if let carry, carry.label === label, carry.rail === rail {
+            flight.center = carry.position
+            flight.transform = carry.transform
+            flight.backgroundColor = carry.color
+        }
+        flight.end = forward ? b : a
+        flight.finalTransform = forward ? rotation : .identity
+        flight.slot = slot
+        flight.origin = label
+        flight.rail = rail
+        host.addSubview(flight)
+        label.flight = flight
+        rail.flight = flight
+        let traits = host.traitCollection
+        let insets = host.safeAreaInsets
+        let railBounds = rail.bounds
+        let labelBounds = label.bounds
+        // The week worker verified the archive. Recheck the full proof once above.
+        // Only compare the fence snapshot here. bumpAuthEpoch retires it before
+        // changing credentials, even for the same account. Never install a write.
+        let request = profile.reviewWeekRequest
+        let server = profile.serverPhotoSource
+        let events = BearyProfilePhotoSource.invalidations + [
+            .bearyPeopleExposureDidChange, UIApplication.willResignActiveNotification,
+            UIAccessibility.reduceMotionStatusDidChangeNotification,
+            UIContentSizeCategory.didChangeNotification
+        ]
+        for event in events {
+            NotificationCenter.default.addObserver(flight, selector: #selector(WeekInkFlight.revokeInk(_:)),
+                                                   name: event, object: nil)
+        }
+        flight.valid = { [weak flight, weak profile, weak card, weak rail, weak label] in
+            guard let flight, let profile, let card, let rail, let label,
+                  host.window != nil, flight.superview === host, label.flight === flight, rail.flight === flight,
+                  !UIAccessibility.isReduceMotionEnabled, host.traitCollection == traits, host.safeAreaInsets == insets,
+                  let current = profile.reviewWeek, current.generation == generation, current.scope == scope,
+                  current.days.indices.contains(slot), current.days[slot].ids.first == id,
+                  UIApplication.shared.applicationState == .active, profile.isOwnProfile,
+                  profile.modulesCorpusComplete, !profile.modulesCorpusPartial, !profile.modulesLoadFailed,
+                  profile.reviewPhotoRevision == generation, profile.reviewWeekRequest == request,
+                  profile.photoSource === source, profile.serverPhotoSource === server,
+                  (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == scope.accountId,
+                  SessionManager.shared.currentSessionGeneration == scope.sessionGeneration,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clear), rows.current(),
+                  BearyPeoplePublicationFence.shared.voiceClaim() == fence,
+                  current.resolve(id, in: proof) != nil,
+                  let (active, digit) = card.sharedWeekDay, digit === label, active == day,
+                  label.bounds == labelBounds, rail.bounds == railBounds,
+                  label.convert(CGPoint(x: rect.midX, y: rect.midY), to: host) == a,
+                  rail.convert(point, to: host) == b else { return false }
+            return visible(label, a) && visible(rail, b)
+        }
+        guard flight.valid?() == true else { flight.finish(); return nil }
+        let link = CADisplayLink(target: flight, selector: #selector(WeekInkFlight.checkFlight))
+        flight.link = link
+        link.add(to: .main, forMode: .common)
+        return flight
+    }
+}
+
+
 // O-2 拆分：原生页接线（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {
@@ -397,10 +546,15 @@ extension BearyChromeViewController {
         // 搜索／记忆／他人页不在底栏两段内，无段序方向，保持纯淡入（shift 0，
         // 同时把上一段在途位移收回 identity）。RTL 下段序镜像，符号随之翻。
         // 减动效或首亮（无离场页，含首次启动／登录后首进）直接显隐、不位移。
+        // Keep the paper still for the two week routes. Month and unknown
+        // scopes retain the original signed travel and the same animator.
+        let carry = weekFlight?.carry()
+        weekFlight?.finish()
+        let travel: CGFloat = timelineVC?.calendarMode == .week ? 0 : BearySpace.md
         let tabShift: CGFloat
         switch (previousPage, page) {
-        case (.some(.timeline), .me): tabShift = BearySpace.md
-        case (.some(.me), .timeline): tabShift = -BearySpace.md
+        case (.some(.timeline), .me): tabShift = travel
+        case (.some(.me), .timeline): tabShift = -travel
         default: tabShift = 0
         }
         let shift = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -tabShift : tabShift
@@ -439,7 +593,17 @@ extension BearyChromeViewController {
             if page == .me {
                 BearyMotion.markPageSwitch()
             }
+            let shared = travel == 0 && ((previousPage == .timeline && page == .me)
+                || (previousPage == .me && page == .timeline))
+            let flight = shared ? WeekInkFlight.start(in: view, card: timelineVC?.calendarCard,
+                profile: profileVC, forward: page == .me, carry: carry) : nil
+            weekFlight = flight
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
+                if let flight {
+                    flight.center = flight.end
+                    flight.transform = flight.finalTransform
+                    flight.backgroundColor = flight.finalColor
+                }
                 incomingView.alpha = 1
                 incomingView.transform = .identity
                 if previousPage != .search {
@@ -447,6 +611,7 @@ extension BearyChromeViewController {
                     outgoing.transform = CGAffineTransform(translationX: -shift, y: 0)
                 }
             }) { finished in
+                flight?.finish()
                 // 快速连续切页时：离场页若已被重新亮起（即当前页），不隐藏、不复位；
                 // 入场页若已不是当前页，不强制拉回 alpha=1（由它自己的离场动画收尾）。
                 if self.currentPage != previousPage {

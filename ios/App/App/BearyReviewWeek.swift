@@ -84,6 +84,20 @@ struct BearyReviewWeek {
 
 final class BearyReviewWeekRail: UIView {
     private let targets = (0..<7).map { _ in UIButton(type: .custom) }
+    weak var flight: WeekInkFlight? { didSet { setNeedsDisplay() } }
+    func landing(_ source: BearyCalendarDay, week: BearyReviewWeek) -> (Int, CGPoint, CGFloat)? {
+        guard days.count == 7 else { return nil }
+        for (i, day) in days.enumerated() where !day.ids.isEmpty {
+            guard week.days.indices.contains(i), week.days[i].date == day.date,
+                  week.days[i].calendar == day.calendar, week.days[i].ids.first == day.ids.first else { return nil }
+            let parts = day.calendar.dateComponents([.year, .month, .day], from: day.date)
+            if parts.year == source.year && parts.month == source.month && parts.day == source.day {
+                return (i, CGPoint(x: (CGFloat(i) + 0.5) * bounds.width / 7,
+                                   y: 39 + BearyReviewInk.lift[i] + digitHeight / 2), digitHeight)
+            }
+        }
+        return nil
+    }
     private var days: [BearyReviewWeek.Day] = []
     private var selected = 0
     private var initialSlot: Int?
@@ -114,6 +128,7 @@ final class BearyReviewWeekRail: UIView {
 
     func set(_ days: [BearyReviewWeek.Day], selected: Int) {
         self.days = days
+        flight?.finish()
         self.selected = selected
         for (slot, target) in targets.enumerated() {
             target.isHidden = !days.indices.contains(slot)
@@ -180,6 +195,7 @@ final class BearyReviewWeekRail: UIView {
                         .draw(in: CGRect(x: c.x - 10.5, y: c.y - 10.5, width: 21, height: 21))
                 }
             }
+            if flight?.slot == i { continue }
             let pos = CGPoint(x: c.x, y: c.y + 25 + digitHeight / 2)
             BearyReviewInk.digits(String(day.number), center: pos, height: digitHeight,
                                   angle: BearyReviewInk.angle[i], color: active ? BearyColors.ink :

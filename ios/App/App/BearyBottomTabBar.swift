@@ -1,5 +1,14 @@
 import UIKit
 
+enum BearyPhoneDock {
+    static func inline(width: CGFloat, safeWidth: CGFloat, phone: Bool) -> Bool {
+        phone && width == 320 && safeWidth == width
+    }
+    static let bar: CGFloat = 160
+    static let button: CGFloat = 50
+    static let trailing: CGFloat = 15
+}
+
 // 底栏官方 UITabBar 原型（Li 2026-12-19 同意原型）：独立 UITabBar
 // （不用 UITabBarController）替换分段器，252×80 居中（胶囊约 200×58）（系统胶囊约 200 宽，见下）、两 item 纯图标
 // 无标题。本文件只管 tab bar 本体的建置与外观，不依赖容器 VC，

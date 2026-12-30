@@ -398,6 +398,7 @@ extension BearyChromeViewController {
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tabBar)
         bottomTabBar = tabBar
+        let dockWidth = tabBar.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth)
         // 初始 alpha 0（栏藏起），读屏元素同步隐藏，随 setBarsVisible 翻转。
         tabBar.alpha = 0
         tabBar.isUserInteractionEnabled = false
@@ -412,7 +413,7 @@ extension BearyChromeViewController {
             // 框底锚下移一个胶囊内缩：胶囊底距安全区 tightGap，
             // 与分段器时代一致（框底本身低于安全区底 5pt）。
             tabBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap + BearyChromeMetrics.bottomBarCapsuleInset),
-            tabBar.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
+            dockWidth,
             tabBar.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
         ])
         // 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
@@ -459,12 +460,28 @@ extension BearyChromeViewController {
         fabEdgeTrailing.isActive = !desktopActive && !splitActive
         fabColumnTrailing.isActive = desktopActive && !splitActive
         fabSplitTrailing.isActive = splitActive
+        let side = fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize)
+        let vertical = fab.bottomAnchor.constraint(equalTo: tabBar.topAnchor,
+            constant: BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg)
         NSLayoutConstraint.activate([
             // 锚胶囊顶（框顶＋内缩）上方 lg，与分段器时代一致。
-            fab.bottomAnchor.constraint(equalTo: tabBar.topAnchor, constant: BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg),
-            fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
-            fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
+            vertical, side, fab.heightAnchor.constraint(equalTo: fab.widthAnchor),
         ])
+        updatePhoneDock = { [weak self, weak fab] in
+            guard let self, let fab else { return }
+            let inline = BearyPhoneDock.inline(width: self.view.bounds.width,
+                safeWidth: self.view.safeAreaLayoutGuide.layoutFrame.width,
+                phone: self.traitCollection.userInterfaceIdiom == .phone)
+            let size = inline ? BearyPhoneDock.button : BearyChromeMetrics.fabSize
+            guard side.constant != size else { return }
+            side.constant = size
+            dockWidth.constant = inline ? BearyPhoneDock.bar : BearyChromeMetrics.bottomBarWidth
+            fabEdgeTrailing.constant = inline ? -BearyPhoneDock.trailing : -BearySpace.lg
+            vertical.constant = inline ? (BearyChromeMetrics.bottomBarHeight + size) / 2
+                : BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg
+            fab.layer.cornerRadius = size / 2
+        }
+        updatePhoneDock?()
         // 圣诞积雪（2026-12-16 Li 定，2026-12-19 改实时计算）：
         // 雪堆贴底栏外框顶一层薄雪（Li 2026-12-19 定在外面那个
         // 框上）、悬浮＋顶雪贴圆顶弧；初始 alpha 0 随

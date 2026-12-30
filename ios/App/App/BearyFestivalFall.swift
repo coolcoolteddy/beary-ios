@@ -976,6 +976,7 @@ final class BearyChristmasSnowCapView: UIView {
     private let overlap: CGFloat
     /// 「+」圆直径（仅 fab 样式用），圆顶弧半径取其一半。
     private let targetDiameter: CGFloat
+    private var fabWidthPadding: CGFloat?
 
     private let fillLayer = CAShapeLayer()
     private let shadowBandLayer = CAShapeLayer()
@@ -1098,9 +1099,12 @@ final class BearyChristmasSnowCapView: UIView {
             cap.heightAnchor.constraint(equalToConstant: height),
         ]
         if let fixedWidth {
+            if style == .fab && targetDiameter > 0 { cap.fabWidthPadding = fixedWidth - targetDiameter }
             constraints += [
                 cap.centerXAnchor.constraint(equalTo: target.centerXAnchor),
-                cap.widthAnchor.constraint(equalToConstant: fixedWidth),
+                style == .fab && targetDiameter > 0
+                    ? cap.widthAnchor.constraint(equalTo: target.widthAnchor, constant: fixedWidth - targetDiameter)
+                    : cap.widthAnchor.constraint(equalToConstant: fixedWidth),
             ]
         } else {
             constraints += [
@@ -1212,7 +1216,7 @@ final class BearyChristmasSnowCapView: UIView {
     /// 真机对）、雪厚被 squash 轻压（只薄约 10%，随钮一起胀不被盖），峰位带 lag 滞后，底边始终
     /// 贴在形变后的轮廓上，不悬空、不盖住「+」。
     private func rebuildFabPaths() {
-        let radius = targetDiameter / 2
+        let radius = (fabWidthPadding.map { bounds.width - $0 } ?? targetDiameter) / 2
         guard radius > 0 else { return }
         let center = CGPoint(x: bounds.width / 2,
                              y: bounds.height - overlap + radius)

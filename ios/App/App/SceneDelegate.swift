@@ -501,6 +501,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        (window?.rootViewController as? BearyChromeViewController)?.weekFlight?.finish()
         BearyAppLog.event("app background")
         // 隐私遮罩（2026-10-31，独立于锁开关）：切后台的最早信号即盖遮罩，
         // 确保切换器快照拍到的是遮罩而不是上一屏内容。
@@ -1014,6 +1015,14 @@ final class BearyChromeViewController: UIViewController {
     /// （didTapCompose）；显隐与位移跟 setBarsVisible 走，圆角在
     /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
     var composeFabButton: UIButton?
+    weak var weekFlight: WeekInkFlight?
+    var updatePhoneDock: (() -> Void)?
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        if let flight = weekFlight, flight.hostSize != view.bounds.size { flight.finish() }
+        updatePhoneDock?()
+    }
     /// 悬浮＋右缘锚点两态（Li 2026-12-17 定贴内容列）：窄屏贴安全区右缘
     /// 留 BearySpace.lg（与 iPhone 内容边距 16 同口径，不变）；桌面式
     /// （iPad 宽 ≥821、内容列 600 居中）贴内容列右缘留同一边距，不再

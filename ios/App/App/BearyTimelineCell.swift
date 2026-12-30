@@ -128,6 +128,13 @@ final class BearyTimelineCell: UITableViewCell {
     // Transient inputs shared by rendering and cold sizing. Never put them in the height cache.
     @MainActor struct Geometry {
         static let inset: CGFloat = 16
+        static func margin(_ position: DatePosition, traits: UITraitCollection) -> CGFloat {
+            guard traits.preferredContentSizeCategory < .extraExtraLarge else { return 0 }
+            switch position {
+            case .day, .timeOnly: return 42
+            case .pinned, .panelFirst: return 0
+            }
+        }
         static let bottom: CGFloat = 4
         static let textGap: CGFloat = 14
         static let pinGap: CGFloat = 10
@@ -154,6 +161,8 @@ final class BearyTimelineCell: UITableViewCell {
             tags = entry.tags?.normalizedTags ?? []
         }
 
+        var paperPair: Bool { layout == .row && imageKeys.count == 2 }
+        static let pairHeight: CGFloat = 148
         var grid: Bool { layout == .grid && imageKeys.count > 1 }
         var carousel: Bool { layout == .carousel && imageKeys.count > 1 }
         var single: Bool { layout != .row && imageKeys.count == 1 }
@@ -193,6 +202,13 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     private var datePosition: DatePosition = .timeOnly
+    private var timelinePaper = false
+    private var renderedImageLayout: BearyImageLayout?
+    private var paperFloor: NSLayoutConstraint?
+    private var paperLeading: NSLayoutConstraint?
+    private var paperMargin: CGFloat = 0
+    private let paperWeekday = UILabel()
+    private let paperDay = TimelineInkNumber()
     private let timeLabel = BearyActivateLabel()
     private let weatherLabel = UILabel()
     /// E3：天气 Lottie 覆盖层的锚图标（锚点为 meta 行天气图标 metaWeatherIconView；
@@ -648,6 +664,30 @@ final class BearyTimelineCell: UITableViewCell {
         cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.sm)
         cardTopConstraint?.isActive = true
         cardStackTopConstraint?.isActive = true
+        let paperStart = cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Geometry.inset)
+        paperLeading = paperStart
+        for label in [paperWeekday, paperDay] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.isAccessibilityElement = false
+            label.isHidden = true
+            label.textAlignment = .center
+            label.adjustsFontSizeToFitWidth = true
+            cardView.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 10),
+                label.widthAnchor.constraint(equalToConstant: 38)
+            ])
+        }
+        paperFloor = paperDay.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor)
+        paperFloor?.priority = .defaultHigh
+        paperWeekday.font = BearyDynamicType.secondaryFont()
+        paperWeekday.textColor = BearyColors.gray
+        paperDay.font = BearyDynamicType.largeTitleFont()
+        paperDay.textColor = BearyColors.ink
+        NSLayoutConstraint.activate([
+            paperWeekday.topAnchor.constraint(equalTo: cardStack.topAnchor),
+            paperDay.topAnchor.constraint(equalTo: paperWeekday.bottomAnchor, constant: 2)
+        ])
         NSLayoutConstraint.activate([
             // 对称分割线式：卡片左右贴齐（轮播出血用）＋栈左右各 16（右缘 -16 与左缘、
             // 分割线右缘同线，2026-12-20 批3 1A 收口旧 -32 不对称）；
@@ -662,7 +702,7 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Geometry.inset),
+            paperStart,
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -Geometry.inset),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
         ])
@@ -707,7 +747,7 @@ final class BearyTimelineCell: UITableViewCell {
     override func systemLayoutSizeFitting(_ targetSize: CGSize,
                                           withHorizontalFittingPriority horizontal: UILayoutPriority,
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
-        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 2 * Geometry.inset) }
+        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 2 * Geometry.inset - paperMargin) }
         let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                                  verticalFittingPriority: vertical)
         if horizontal == .required, vertical == .fittingSizeLevel, onMeasuredHeight != nil, !isLockFoamActive {
@@ -783,7 +823,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 标题/正文富文本重建（configure 与字号档/粗体字切换共用一份）：
     /// 字号/字重在建字时定档，attributed 内不随 adjustsFont 重解。
-    private func rebuildTitleBodyRichText(entry: Entry) {
+    private func rebuildTitleBodyRichText(entry: Entry, preparedTitle: String? = nil) {
         // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
         // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
         // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
@@ -797,7 +837,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
         paragraph.lineBreakStrategy = .pushOut
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
-        let trimmedTitle = (entry.title ?? "").trimmed
+        let trimmedTitle = preparedTitle ?? (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * Geometry.titleSpacing
@@ -825,10 +865,16 @@ final class BearyTimelineCell: UITableViewCell {
         // 的 sealed 格不重建，原文不进格。复用换篇由 configure 全量重配。
         guard BearyDynamicType.richTextTraitsChanged(previous: previousTraitCollection,
                                                     current: traitCollection),
-              let entry = currentEntry, !isLockFoamActive,
-              !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
-        rebuildTitleBodyRichText(entry: entry)
+              let entry = currentEntry else { return }
         revokeMeasuredHeight()
+        paperWeekday.font = BearyDynamicType.secondaryFont()
+        paperDay.font = BearyDynamicType.largeTitleFont()
+        let sealed = isLockFoamActive || BearyDiaryLock.isLockedUnrevealed(entry: entry)
+        renderDateRow(entry, sealed: sealed)
+        contentView.invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        guard !sealed else { return }
+        rebuildTitleBodyRichText(entry: entry)
         refreshGIFOverlays()
         setNeedsLayout()
     }
@@ -897,11 +943,19 @@ final class BearyTimelineCell: UITableViewCell {
     var dateRowBottom: CGFloat { dateRow.convert(dateRow.bounds, to: self).maxY }
 
     // 插入、删除或置顶后，留在屏上的原首篇可能变成后续篇，反之亦然。
-    func updateDatePosition(_ position: DatePosition) {
-        guard position != datePosition, let entry = currentEntry else { return }
+    func updateDatePosition(_ position: DatePosition, paper: Bool) {
+        guard let entry = currentEntry else { return }
+        let sealed = isLockFoamActive || BearyDiaryLock.isLockedUnrevealed(entry: entry)
+        if !sealed, let layout = renderedImageLayout,
+           layout != BearyImageLayout.current || timelinePaper != paper {
+            configure(entry: entry, datePosition: position, paper: paper, footerSourceOwner: footerRenderedOwner)
+            return
+        }
+        guard position != datePosition || timelinePaper != paper else { return }
+        timelinePaper = paper
         revokeMeasuredHeight()
         datePosition = position
-        renderDateRow(entry, sealed: isLockFoamActive)
+        renderDateRow(entry, sealed: sealed)
         applyLockAppearance(entry: entry)
         contentView.invalidateIntrinsicContentSize()
     }
@@ -940,6 +994,21 @@ final class BearyTimelineCell: UITableViewCell {
         if case .panelFirst(let head, let panelWeekday) = datePosition {
             day = head
             weekday = panelWeekday
+        }
+        paperMargin = timelinePaper ? Geometry.margin(datePosition, traits: traitCollection) : 0
+        paperLeading?.constant = Geometry.inset + paperMargin
+        dividerView.isHidden = timelinePaper
+        dateRow.dayInMargin = paperMargin > 0 && day != nil && entry.createdAt != nil
+        paperFloor?.isActive = dateRow.dayInMargin
+        paperWeekday.isHidden = !dateRow.dayInMargin
+        paperDay.isHidden = !dateRow.dayInMargin
+        paperWeekday.text = dateRow.dayInMargin ? weekday : nil
+        paperDay.text = nil
+        if dateRow.dayInMargin, let ms = entry.createdAt {
+            let date = Date(millisecondsSince1970: ms)
+            let month = BearyLocalizedDate.formatter(template: "MMM", zhFormat: "M月", timeZone: entry.diaryTimeZone)
+            paperWeekday.text = [month.string(from: date), weekday].compactMap { $0 }.joined(separator: " ")
+            paperDay.text = String(entry.diaryCalendar.component(.day, from: date))
         }
         dateRow.configure(date: day, weekday: weekday, time: time, locked: entry.isFaceLocked,
                           marked: !sealed && bookmarkIconView.marked)
@@ -1013,6 +1082,14 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.transform = .identity
         dividerView.transform = .identity
         datePosition = .timeOnly
+        timelinePaper = false
+        renderedImageLayout = nil
+        paperFloor?.isActive = false
+        paperMargin = 0
+        paperLeading?.constant = Geometry.inset
+        paperWeekday.text = nil
+        paperDay.text = nil
+        dividerView.isHidden = false
         currentEntry = nil
         footerRenderedOwner = nil
         onFooterNeedsProjection = nil
@@ -1076,6 +1153,9 @@ final class BearyTimelineCell: UITableViewCell {
         weatherLabel.isHidden = true
         weatherLabel.text = nil
         metaWeatherStack.isHidden = true
+        paperWeekday.isHidden = true
+        paperDay.isHidden = true
+        dateRow.dayInMargin = false
         dateRow.configure(date: nil, weekday: nil, time: "", locked: false, marked: false)
     }
 
@@ -1205,12 +1285,14 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    func configure(entry: Entry, datePosition: DatePosition = .timeOnly,
+    func configure(entry: Entry, datePosition: DatePosition = .timeOnly, paper: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         revokeMeasuredHeight()
         BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         weatherIconView = nil
+        timelinePaper = paper
+        renderedImageLayout = nil
         self.datePosition = datePosition
         let previousEntry = currentEntry
         footerRenderedOwner = footerSourceOwner
@@ -1231,6 +1313,7 @@ final class BearyTimelineCell: UITableViewCell {
             inlineGridView.configure(imageKeys: [])
         }
         let geometry = Geometry(entry)
+        if !geometry.imageKeys.isEmpty { renderedImageLayout = geometry.layout }
         pinRow.isHidden = !entry.isPinned
         // 图钉偏角：FNV 稳定哈希（hashValue 每进程随机不用），同篇恒同角。
         pinIconView.layer.removeAnimation(forKey: "pinTwist")
@@ -1272,7 +1355,7 @@ final class BearyTimelineCell: UITableViewCell {
                 playWeatherLottie()
             }
         }
-        rebuildTitleBodyRichText(entry: entry)
+        rebuildTitleBodyRichText(entry: entry, preparedTitle: geometry.title)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
         // B-G2 (privacy, server fields first): Quote.gone/locked ARE decoded
@@ -1316,14 +1399,15 @@ final class BearyTimelineCell: UITableViewCell {
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         thumbsPlaceholder.isHidden = thumbsScrollView.isHidden
-        updateThumbsBleedConstraints(carousel: useCarousel || bleedSingle)
+        updateThumbsBleedConstraints(carousel: !timelinePaper && (useCarousel || bleedSingle))
         // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
         // 所有页同高滑动不跳；横列／单图仍 216。轮播出血贴
         // cardView 两缘（窄屏屏宽、宽屏 600 列宽），页宽即条宽。
         let carouselPageWidth = thumbsScrollView.bounds.width
-        let stripHeight = geometry.stripHeight(pageWidth: carouselPageWidth)
+        let pair = timelinePaper && !locked && geometry.paperPair
+        let stripHeight = pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth)
         thumbsHeightConstraint?.constant = stripHeight
-        thumbsStackHeightConstraint?.constant = max(stripHeight, BearyImageStrip.height)
+        thumbsStackHeightConstraint?.constant = pair ? stripHeight : max(stripHeight, BearyImageStrip.height)
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
         cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : BearySpace.md), after: thumbsPlaceholder)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
@@ -1358,7 +1442,11 @@ final class BearyTimelineCell: UITableViewCell {
             let strip = locked ? BearyImageStrip.height : bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
             let pageWidth = thumbsScrollView.bounds.width
             let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
-            let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: slotWidth)
+            let fraction: CGFloat = thumbIndex == 0 ? 0.56 : 0.44
+            let widthConstraint = pair
+                ? imageView.widthAnchor.constraint(equalTo: thumbsScrollView.frameLayoutGuide.widthAnchor,
+                    multiplier: fraction, constant: -BearySpace.sm * fraction)
+                : imageView.widthAnchor.constraint(equalToConstant: slotWidth)
             thumbWidthConstraints.append(widthConstraint)
             let thumbHeight = imageView.heightAnchor.constraint(equalToConstant: stripHeight > 0 ? stripHeight : BearyImageStrip.height)
             thumbHeightConstraints.append(thumbHeight)
@@ -1413,7 +1501,7 @@ final class BearyTimelineCell: UITableViewCell {
                 thumbRetry.isHidden = true
                 thumbRetry.retryURL = nil
                 BearyStripDimsCache.record(key: key, size: localImage.size)
-                if !useCarousel && !fitSingle {
+                if !useCarousel && !fitSingle && !pair {
                     widthConstraint.constant = bearyStripWidth(forImageSize: localImage.size, height: BearyImageStrip.height)
                 }
             } else {
@@ -1650,7 +1738,7 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func lockRevealCleared() {
         guard let entry = currentEntry, entry.isFaceLocked, !lockBlurView.isSealed(entry) else { return }
         // 退后台重新上锁时也必须卸下原图、原文及其在途请求。
-        configure(entry: entry, datePosition: datePosition, footerSourceOwner: footerRenderedOwner)
+        configure(entry: entry, datePosition: datePosition, paper: timelinePaper, footerSourceOwner: footerRenderedOwner)
         BearyLockRowUpdate.scheduleRelockLayout(for: self)
         refreshGIFOverlays()
     }
