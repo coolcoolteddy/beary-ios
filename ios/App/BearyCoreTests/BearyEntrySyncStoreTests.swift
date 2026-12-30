@@ -2673,8 +2673,10 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let url = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: "2025-01-01"))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let remote = [BearyPurgeSyncRecord(entryId: id, purgedAt: 1735689600001, deviceId: "fixture")]
+        var invalidations = 0
         func apply() -> Set<String>? {
-            BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { true })
+            BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }),
+                willInvalidateDiary: { invalidations += 1 }, current: { true })
         }
         let cases: [(Int?, Bool?)] = [(account + 1, true), (-1, true), (nil, true), (account, false), (account, nil)]
         let mine = try BearyJSON.encoder.encode([purgeEntry(id)])
@@ -2721,9 +2723,13 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [item]))
         XCTAssertNil(BearyTombstonePropagation.applyRemotePurgesConfirmed(remote, accountId: account, admission: .fixture(account, scope: .transport, check: { true }), current: { false }))
         XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: account).contains(id))
+        XCTAssertEqual(invalidations, 0)
         XCTAssertEqual(apply(), [id])
+        XCTAssertEqual(invalidations, 1)
         XCTAssertTrue(BearyEntrySyncStore.strictPurgeOwners(accountId: account, matching: [id])?.rows.isEmpty == true)
         XCTAssertTrue(BearyTrashSyncStore.rawPurgeItems(accountId: account)?.isEmpty == true)
+        XCTAssertEqual(apply(), [])
+        XCTAssertEqual(invalidations, 1, "A settled echo must not invalidate the next page")
     }
 
     func testStrictPurgeRejectsMixedDayAndRecoveryCopyBeforeTombstone() throws {

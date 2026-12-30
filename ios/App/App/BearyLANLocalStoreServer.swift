@@ -487,9 +487,12 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 只留本机墓碑不外发（purgeRecords 已过滤）。
         let admission = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport)
         let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+        BearyEntrySync.shared.runLANPurgeExchange(accountId: accountId, onRetired: {
+            completion(.failure(.network(URLError(.cannotWriteToFile))))
+        }) { invalidate in
             guard BearyTombstonePropagation.applyRemotePurgesConfirmed(
-                records, accountId: self.accountId, admission: admission, current: authority.isCurrentLANPeer) != nil else {
+                records, accountId: self.accountId, admission: admission,
+                willInvalidateDiary: invalidate, current: authority.isCurrentLANPeer) != nil else {
                 completion(.failure(.network(URLError(.cannotWriteToFile))))
                 return
             }

@@ -1197,6 +1197,7 @@ enum BearyTombstonePropagation {
 
     static func applyRemotePurgesConfirmed(_ remote: [BearyPurgeSyncRecord],
                                             accountId: Int, admission: CleanupAdmission?,
+                                            willInvalidateDiary: () -> Void = {},
                                             current transportCurrent: () -> Bool) -> Set<String>? {
         guard let admission, admission.scope == .transport else { return nil }
         let ticket = admission.ticket
@@ -1206,7 +1207,7 @@ enum BearyTombstonePropagation {
         let candidateIds = Set(remote.map { $0.entryId })
         guard let snapshot = BearyEntrySyncStore.RowSnapshot.capture(),
               candidateIds.allSatisfy({ BearyDiaryAttachmentStore.isValidSyncId($0) }),
-              BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId) != nil,
+              let prior = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
               let owners = BearyEntrySyncStore.strictPurgeOwners(accountId: accountId, matching: candidateIds),
               let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
               let media = BearyDiaryAttachmentStore.purgeMedia(account: accountId) else { return nil }
@@ -1225,6 +1226,11 @@ enum BearyTombstonePropagation {
         }
         guard stillOwned(), owners.unchanged(), current(), snapshot.current() else { return nil }
         let pending = targets.intersection(media.residual.union(expected).union(owners.rows.compactMap { $0.id }))
+        // Fence new exclusions and residual cleanup even if a later write fails.
+        // Settled echoes still go through the full receipt and ownership checks.
+        if !pending.isEmpty || targets.contains(where: { prior[$0] != .purge }) {
+            willInvalidateDiary()
+        }
         guard let newIds = BearyLocalClearDurableState.withLocalMutation(ticket, { BearyTombstoneStore.applyRemotePurges(
             accepted, accountId: accountId, retaining: pending, authorized: current) }) else { return nil }
         let mergedIds = Set(accepted.map { $0.entryId }

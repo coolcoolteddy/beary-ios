@@ -1348,6 +1348,8 @@ final class BearyLANSyncTests: XCTestCase {
         ]
         let harness = makeLoopbackHarness(serverEntries: entries)
         defer { harness.teardown() }
+        let sync = BearyEntrySync.shared
+        let start = sync.queue.sync { sync.diaryWriteSequence }
         let fetchExpectation = expectation(description: "fetchEntries round-trip")
         var fetched: [Entry] = []
         harness.client.fetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil, since: nil, sinceId: nil, vis: nil, forceRefresh: false) { result in
@@ -1359,6 +1361,8 @@ final class BearyLANSyncTests: XCTestCase {
         // Loopback fetch can stall past 10s on a loaded CI runner (NSURLErrorDomain -1001).
         wait(for: [fetchExpectation], timeout: 30)
         XCTAssertEqual(fetched.map { $0.id }, ["lan-e2", "lan-e1"])
+        XCTAssertEqual(sync.queue.sync { sync.diaryWriteSequence }, start,
+                       "A settled preflight must leave the first diary page eligible to merge")
         // Into the real merge path: group + mergeDayPage, then read back.
         let grouped = BearyEntrySyncStore.groupByDay(fetched)
         XCTAssertEqual(grouped.skippedCount, 0)

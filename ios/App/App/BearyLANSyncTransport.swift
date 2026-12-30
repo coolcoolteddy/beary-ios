@@ -313,9 +313,12 @@ extension BearyLANSync {
             case .failure(let error):
                 completion(.failure(error))
             case .success(let merged):
-                BearyEntrySync.shared.runDiaryDiskWrite(accountId: self.accountId) {
+                BearyEntrySync.shared.runLANPurgeExchange(accountId: self.accountId, onRetired: {
+                    completion(.failure(.network(URLError(.cannotWriteToFile))))
+                }) { invalidate in
                     guard BearyTombstonePropagation.applyRemotePurgesConfirmed(
-                        merged, accountId: self.accountId, admission: admission, current: { identity.isCurrent(transport: self) }) != nil else {
+                        merged, accountId: self.accountId, admission: admission,
+                        willInvalidateDiary: invalidate, current: { identity.isCurrent(transport: self) }) != nil else {
                         completion(.failure(.network(URLError(.cannotWriteToFile))))
                         return
                     }
