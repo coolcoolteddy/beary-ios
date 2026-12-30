@@ -421,16 +421,46 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         let hidden = Data("private-only".utf8)
         try shared.write(to: src)
         let hash = try XCTUnwrap(BearyBackupPackage.sha256(fileURL: src)?.hex)
+        var attempted = false
         XCTAssertFalse(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash) {
-            _, output in try hidden.write(to: output)
+            _, output in
+            attempted = true
+            try hidden.write(to: output)
+            XCTAssertEqual(try Data(contentsOf: output), hidden)
         })
+        XCTAssertTrue(attempted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
         XCTAssertEqual(try Data(contentsOf: src), shared)
+        // Retry with the very same URL, after a rejected file of a different length.
         XCTAssertTrue(BearyBackupPackage.stageExportMedia(source: src, destination: dest, expectedHash: hash))
+        XCTAssertEqual(try Data(contentsOf: dest), shared)
+        XCTAssertEqual(try Data(contentsOf: src), shared)
+        XCTAssertEqual(BearyBackupPackage.sha256(fileURL: dest)?.hex, hash)
         let zip = dir.appendingPathComponent("out.zip")
         XCTAssertTrue(BearyBackupPackage.writeZip(files: [("media/1", .file(dest))], to: zip))
         let result = try Data(contentsOf: zip)
         XCTAssertNotNil(result.range(of: shared))
         XCTAssertNil(result.range(of: hidden))
+    }
+
+    func testOrdinaryMediaVerificationReadsCurrentFileAtReusedURL() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("reused")
+        let bytes = Data("ordinary-shared".utf8)
+        let hash = BearyBackupPackage.sha256(data: bytes)
+        try Data("private-only".utf8).write(to: url)
+        let old = try url.resourceValues(forKeys: [.fileSizeKey])
+        XCTAssertEqual(old.fileSize, 12)
+        try bytes.write(to: url, options: .atomic)
+        XCTAssertEqual(BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: hash), Int64(bytes.count))
+        try Data(repeating: 0x78, count: bytes.count).write(to: url, options: .atomic)
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: hash))
+        let link = dir.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: url)
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: link, expectedHash: nil))
     }
 
     func testLocalExportEntriesEmptyBucketIsComplete() {
