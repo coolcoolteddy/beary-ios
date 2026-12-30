@@ -407,10 +407,10 @@ enum BearyTranscriptService {
                 if record.segmentTexts[index] != nil { continue }
                 guard await admitted() else { finish(.failure(.superseded)); return }
                 let exportURL: URL
+                // 接缝修复：非首段向前多带 1.5 秒重叠，拼接时按文本重叠去重，
+                // 切点落在词中间也不丢字。计费时长仍按本段时长。
+                let overlap = index == 0 ? 0.0 : min(1.5, start)
                 do {
-                    // 接缝修复：非首段向前多带 1.5 秒重叠，拼接时按文本重叠去重，
-                    // 切点落在词中间也不丢字。计费时长仍按本段时长。
-                    let overlap = index == 0 ? 0.0 : min(1.5, start)
                     exportURL = try await exportSegment(audioURL: audioURL, start: start - overlap,
                                                         duration: segmentDuration + overlap)
                 } catch {
@@ -429,7 +429,8 @@ enum BearyTranscriptService {
                 }
                 let result: Result<String, Failure>
                 if mode == .onDevice {
-                    result = await recognizeOnDevice(fileURL: exportURL)
+                    result = await recognizeOnDevice(
+                        fileURL: exportURL, segmentDuration: segmentDuration + overlap)
                 } else {
                     result = await uploadSegment(fileURL: exportURL,
                                                  durationSeconds: segmentDuration,
@@ -543,7 +544,13 @@ enum BearyTranscriptService {
     }
 
     /// 端侧识别一段（SFSpeechRecognizer 强制 on-device，不联网、不计配额）。
-    private static func recognizeOnDevice(fileURL: URL) async -> Result<String, Failure> {
+    /// 截止口径：段时长＋60 秒封顶（段约 50 秒＋1.5 秒接缝重叠，
+    /// 正常识别远快于实时，60 秒是模型加载与收尾余量）。识别器
+    /// 不回终态（既无 final 也无 error）时超时取消任务并回
+    /// onDeviceUnavailable，上层已有失败落盘／重试接管，inFlight
+    /// 随 finish 清掉，不再永久卡「转录中」只能杀 App。
+    private static func recognizeOnDevice(fileURL: URL,
+                                          segmentDuration: Double) async -> Result<String, Failure> {
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
@@ -578,19 +585,33 @@ enum BearyTranscriptService {
         let request = SFSpeechURLRecognitionRequest(url: fileURL)
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = false
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-            recognizer.recognitionTask(with: request) { result, error in
-                guard !resumed else { return }
-                if let result = result, result.isFinal {
-                    resumed = true
-                    continuation.resume(returning: .success(result.bestTranscription.formattedString))
-                } else if error != nil {
-                    resumed = true
-                    // 无语音段按空文本成功，不整段判失败。
-                    continuation.resume(returning: .success(""))
-                }
+        // 终态回调／超时／外层取消三路竞争同一盒子，锁内首个
+        // 定局者 resume，其余丢弃：无锁 resumed 旗挡不住并发
+        // 双回调的二次 resume，任务句柄保留才谈得上超时取消。
+        let box = BearyResumeOnceBox<Result<String, Failure>>()
+        let task = recognizer.recognitionTask(with: request) { result, error in
+            if let result = result, result.isFinal {
+                box.resume(returning: .success(result.bestTranscription.formattedString))
+            } else if error != nil {
+                // 无语音段按空文本成功，不整段判失败。
+                box.resume(returning: .success(""))
             }
+        }
+        let deadline = max(segmentDuration, 0) + 60
+        let timeoutTask = Task {
+            try? await Task.sleep(for: .seconds(deadline))
+            guard !Task.isCancelled else { return }
+            task.cancel()
+            box.resume(returning: .failure(.onDeviceUnavailable))
+        }
+        defer { timeoutTask.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.attach(continuation)
+            }
+        } onCancel: {
+            task.cancel()
+            box.resume(returning: .failure(.onDeviceUnavailable))
         }
     }
 

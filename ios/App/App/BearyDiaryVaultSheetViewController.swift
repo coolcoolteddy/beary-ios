@@ -3,26 +3,6 @@ import Network
 import UIKit
 
 
-/// 信号量桥结果盒（14 L2）：超时后迟到回调写 captured var
-/// 是数据竞态且字节成孤儿。盒内锁＋finished 旗，超时先
-/// 封盒再取消任务，迟到回调直接丢弃。
-private final class BearySemaphoreBox<T> {
-    private let lock = NSLock()
-    private var value: T?
-    private var finished = false
-    func complete(_ newValue: T?) {
-        lock.lock()
-        if !finished { value = newValue; finished = true }
-        lock.unlock()
-    }
-    func sealAndTake() -> T? {
-        lock.lock()
-        finished = true
-        let taken = value
-        lock.unlock()
-        return taken
-    }
-}
 // ===== 暗格页（2026-12-09 暗格；2026-12-13 Li 定入口挪位＋精简）=====
 // 卡片／详情页 ⋯ 菜单「移入暗格／移出暗格」开的一页，选项行按当前
 // 状态给：未进暗格首屏直接给同步范围两行（移入暗格并同步／移入暗格
@@ -1112,14 +1092,14 @@ enum BearyDeviceOnlyMediaBackfill {
             recordFailure(entryId: entryId, accountId: accountId)
             return
         }
-        var outcome: BearyDeviceOnlyConverter.Outcome?
+        let outcomeBox = BearySemaphoreBox<BearyDeviceOnlyConverter.Outcome>()
         let convertSem = DispatchSemaphore(value: 0)
         BearyDeviceOnlyConverter.convert(entry: stored) { result in
-            if case .success(let value) = result { outcome = value }
+            if case .success(let value) = result { outcomeBox.complete(value) }
             convertSem.signal()
         }
         _ = convertSem.wait(timeout: .now() + 300)
-        guard let outcome else {
+        guard let outcome = outcomeBox.sealAndTake() else {
             recordFailure(entryId: entryId, accountId: accountId)
             return
         }
@@ -1301,14 +1281,15 @@ enum BearyHistoricalMediaMigration {
         var convertedAny = recoveredCount > 0
         for entry in batch {
             guard entry.id != nil else { continue }
-            var outcome: BearyDeviceOnlyConverter.Outcome?
+            let outcomeBox = BearySemaphoreBox<BearyDeviceOnlyConverter.Outcome>()
             let sem = DispatchSemaphore(value: 0)
             BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false) { result in
-                if case .success(let value) = result { outcome = value }
+                if case .success(let value) = result { outcomeBox.complete(value) }
                 sem.signal()
             }
             _ = sem.wait(timeout: .now() + 300)
-            guard let outcome, !outcome.replacements.isEmpty else { continue }
+            guard let outcome = outcomeBox.sealAndTake(),
+                  !outcome.replacements.isEmpty else { continue }
             var converted = outcome.entry
             converted.updatedAt = Date.nowMs
             // 本地独有保护：转换版只在本机与 iCloud／局域网／WebDAV
@@ -1316,15 +1297,17 @@ enum BearyHistoricalMediaMigration {
             // 收尾不把它当已删清掉、mergeDayPage 的 LWW 不被旧版
             // 盖回；哈希版推到对端并拉回同版时标记自动清除。
             converted.localOrigin = true
-            var upserted = false
+            let upsertedBox = BearySemaphoreBox<Bool>()
             let writeSem = DispatchSemaphore(value: 0)
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                upserted = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: converted)
+                upsertedBox.complete(
+                    BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: converted))
                 writeSem.signal()
             }
             // runDiaryDiskWrite 代际不符时 work 不执行，带超时防扫一遍卡死。
+            // 超时封盒后迟到的落盘结果丢弃，不误判已落盘去 kick 同步。
             _ = writeSem.wait(timeout: .now() + 60)
-            guard upserted else { continue }
+            guard upsertedBox.sealAndTake() == true else { continue }
             convertedAny = true
             // 止血：不删服务端副本（outcome.keysToDelete 不再使用）。
             // 转换只落本地，服务端旧副本留作兜底——见本枚举头注释。

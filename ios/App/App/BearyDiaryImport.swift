@@ -3501,19 +3501,19 @@ enum BearyDiaryImport {
     /// 未开 iCloud 时直接写缓存（同款内容寻址，推阶段照常进 CKAsset）。
     private static func uploadPhoto(_ photo: (data: Data, mimeType: String, width: Int, height: Int), accountId: Int) -> String? {
         if let transport = BearySyncRouter.iCloudTransport(for: accountId) {
-            var key: String?
+            let keyBox = BearySemaphoreBox<String>()
             let semaphore = DispatchSemaphore(value: 0)
             transport.uploadMedia(
                 data: photo.data, mimeType: photo.mimeType, width: photo.width, height: photo.height,
                 thumbData: nil, liveVideoData: nil, fingerprint: nil, progress: nil
             ) { result in
                 if case .success(let upload) = result {
-                    key = upload.key
+                    keyBox.complete(upload.key)
                 }
                 semaphore.signal()
             }
             _ = semaphore.wait(timeout: .now() + 300)
-            if let key = key, !key.isEmpty {
+            if let key = keyBox.sealAndTake(), !key.isEmpty {
                 return key
             }
         }

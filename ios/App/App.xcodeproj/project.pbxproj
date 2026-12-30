@@ -443,11 +443,14 @@
 		FE4E78CF51A540AD82B9CDC8 /* BearyVideoDiary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 408A28A266454357BD651576 /* BearyVideoDiary.swift */; };
 		DE8DD7C89DF232FC3DB4875B /* BearyVoiceDiary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */; };
 		5ABD18758A9A4CE3975B8949 /* BearyVoiceWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */; };
+		B3A51C0DE1234567890AB002 /* BearyAsyncBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A51C0DE1234567890AB001 /* BearyAsyncBridge.swift */; };
 		F71534C8F24E412DB95AD7B1 /* BearyRecordingRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */; };
 		DCD526B8793A49DAB75209B7 /* BearyVoicePlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D14EBE58CD14AC097E83026 /* BearyVoicePlaybackControls.swift */; };
 		90812472195B4E6FB7BB91B6 /* BearyVoiceWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */; };
+		B3A51C0DE1234567890AB003 /* BearyAsyncBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A51C0DE1234567890AB001 /* BearyAsyncBridge.swift */; };
 		F71534C8F24E412DB95AD7B2 /* BearyRecordingRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */; };
 		BB7E339C44F3425AAF402C6C /* BearyVoiceWaveformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */; };
+		B3A51C0DE1234567890AB005 /* BearyAsyncBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A51C0DE1234567890AB004 /* BearyAsyncBridgeTests.swift */; };
 		B5F536317CB382C84598F2FE /* BearyVoiceTranscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909F6877444EE62460E48BB0 /* BearyVoiceTranscription.swift */; };
 		89C3C81A21AAA90C750829DC /* BearyLocationPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */; };
 		8F7E729083AD880ED7E12DD4 /* BearyDiaryMapViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A47FC5684A4899214A70CB3 /* BearyDiaryMapViewController.swift */; };
@@ -1989,9 +1992,11 @@
 		408A28A266454357BD651576 /* BearyVideoDiary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVideoDiary.swift; sourceTree = "<group>"; };
 		8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceDiary.swift; sourceTree = "<group>"; };
 		ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceWaveform.swift; sourceTree = "<group>"; };
+		B3A51C0DE1234567890AB001 /* BearyAsyncBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAsyncBridge.swift; sourceTree = "<group>"; };
 		F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRecordingRecovery.swift; sourceTree = "<group>"; };
 		5D14EBE58CD14AC097E83026 /* BearyVoicePlaybackControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoicePlaybackControls.swift; sourceTree = "<group>"; };
 		B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceWaveformTests.swift; sourceTree = "<group>"; };
+		B3A51C0DE1234567890AB004 /* BearyAsyncBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAsyncBridgeTests.swift; sourceTree = "<group>"; };
 		909F6877444EE62460E48BB0 /* BearyVoiceTranscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceTranscription.swift; sourceTree = "<group>"; };
 		02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLocationPickerSheet.swift; sourceTree = "<group>"; };
 		7A47FC5684A4899214A70CB3 /* BearyDiaryMapViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewController.swift; sourceTree = "<group>"; };
@@ -3454,6 +3459,7 @@
 				408A28A266454357BD651576 /* BearyVideoDiary.swift */,
 				8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */,
 				ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */,
+				B3A51C0DE1234567890AB001 /* BearyAsyncBridge.swift */,
 				F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */,
 				5D14EBE58CD14AC097E83026 /* BearyVoicePlaybackControls.swift */,
 				909F6877444EE62460E48BB0 /* BearyVoiceTranscription.swift */,
@@ -4518,6 +4524,7 @@
 				B005A1000000000000000005 /* BearyAppLockSceneTests.swift */,
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
 				B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */,
+				B3A51C0DE1234567890AB004 /* BearyAsyncBridgeTests.swift */,
 				E25B00000000000000000004 /* BearyEditorIndentationTests.swift */,
 				B4A41E000000000000000004 /* BearyComposerWeatherIntroTests.swift */,
 				E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */,
@@ -5995,6 +6002,7 @@
 				FE4E78CF51A540AD82B9CDC8 /* BearyVideoDiary.swift in Sources */,
 				DE8DD7C89DF232FC3DB4875B /* BearyVoiceDiary.swift in Sources */,
 				5ABD18758A9A4CE3975B8949 /* BearyVoiceWaveform.swift in Sources */,
+				B3A51C0DE1234567890AB002 /* BearyAsyncBridge.swift in Sources */,
 				F71534C8F24E412DB95AD7B1 /* BearyRecordingRecovery.swift in Sources */,
 				DCD526B8793A49DAB75209B7 /* BearyVoicePlaybackControls.swift in Sources */,
 				B5F536317CB382C84598F2FE /* BearyVoiceTranscription.swift in Sources */,
@@ -6239,8 +6247,10 @@
 				B005A1000000000000000003 /* BearyAppLockSceneTests.swift in Sources */,
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
 				90812472195B4E6FB7BB91B6 /* BearyVoiceWaveform.swift in Sources */,
+				B3A51C0DE1234567890AB003 /* BearyAsyncBridge.swift in Sources */,
 				F71534C8F24E412DB95AD7B2 /* BearyRecordingRecovery.swift in Sources */,
 				BB7E339C44F3425AAF402C6C /* BearyVoiceWaveformTests.swift in Sources */,
+				B3A51C0DE1234567890AB005 /* BearyAsyncBridgeTests.swift in Sources */,
 				F67680000000000000000003 /* BearyFeedbackExportAuthority.swift in Sources */,
 				E21B00000000000000000003 /* BearySettingsIconChange.swift in Sources */,
 				E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */,
