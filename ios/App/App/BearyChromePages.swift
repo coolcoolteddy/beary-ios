@@ -297,6 +297,12 @@ extension BearyChromeViewController {
         removeLaunchVeil()
         switch page {
         case .timeline:
+            #if targetEnvironment(simulator)
+            if BearyScreenshotSeed.isSeedEnabled && ProcessInfo.processInfo.arguments.contains("-BearyPileToday") {
+                showPage(.today)
+                return
+            }
+            #endif
             showPage(.timeline)
         case .login:
             // 未登录态：showPage(.timeline) 走登录门，1.2 秒后弹出欢迎页。
