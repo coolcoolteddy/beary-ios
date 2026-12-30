@@ -97,13 +97,28 @@ class SourceContract(unittest.TestCase):
                          "permit.isCurrent", "ticket.isCurrent", "gate.active === self",
                          "self.sheet === activityViewController", "activityType != nil, Thread.isMainThread",
                          "root.presentingViewController?.presentedViewController === root",
-                         "self.delivery.take()", "lease?.delivery.revoke()", "coordinator.finish()",
+                         "self.delivery.take()", "lease.delivery.revoke()", "coordinator.finish()",
                          "share?.finish()", "gate.retire()", "defer { pending = nil }"):
             self.assertIn(required, view)
         handoff = view.split("itemForActivityType activityType:", 1)[1].split("private struct Activity62", 1)[0]
         self.assertNotIn("await ", handoff)
         self.assertNotIn(".async", handoff)
         self.assertEqual(handoff.count("self.allowed?() == true"), 2)
+
+
+    def test_pdf_copy_completion_survives_dismantle(self):
+        view = read("PDFStudio")
+        activity = view.split("private struct Activity62", 1)[1].split("struct Viewer62", 1)[0]
+        self.assertNotIn("completionWithItemsHandler = nil", activity)
+        self.assertIn("[lease, weak activity, failed]", activity)
+        self.assertLess(activity.index("lease.delivery.revoke()"), activity.index("Task { @MainActor [activity]"))
+        self.assertIn("coordinator.probeFinished(controller)", activity)
+        for required in ("gate.probeID == probeID", "guard let completed", "guard completed",
+                         "destination == .copyToPasteboard", "board.changeCount != pending.before",
+                         "board.data(forPasteboardType: UTType.pdf.identifier)",
+                         "SHA256.hash(data: bytes) == pending.digest", "PDFDocument(data: bytes)",
+                         'text.contains("PDFNATIVEFIRST"), text.contains("PDFNATIVESECOND")'):
+            self.assertIn(required, view)
 
 
 class SyntheticOrdering(unittest.TestCase):

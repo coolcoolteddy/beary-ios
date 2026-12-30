@@ -362,12 +362,20 @@ final class BearyScreenshotTests: XCTestCase {
         proof("|retired", "pdf-native-retired")
         waitForHittable(app, share, name: "pdf-native-share-again")
         share.tap()
-        let (_, copy) = try systemCopy("pdf-native-copy-destination")
+        let (copyHost, copy) = try systemCopy("pdf-native-copy-destination")
         // An actual local native destination, not a synthetic completion.
         // The PDFLease probe requires real item-source bytes, successful Copy
         // completion, a changed system pasteboard with exactly the same PDF SHA,
         // and real PDFKit text extraction from those pasted bytes.
+        let copyList = copyHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
+        XCTAssertTrue(copyList.exists)
         copy.tap()
+        let copiedDismissal = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: copyList)
+        guard XCTWaiter.wait(for: [copiedDismissal], timeout: 10) == .completed else {
+            diagnose(app, name: "pdf-native-copy-sheet-still-open")
+            XCTFail("System share sheet remained visible after Copy")
+            return
+        }
         proof("|delivered", "pdf-native-selected-destination")
     }
 
