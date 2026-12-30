@@ -1004,6 +1004,7 @@ final class BearyPublishCenter {
         runningJob.finished = true
         running.removeValue(forKey: runningJob.key)
         receipts.removeValue(forKey: receiptKey(snapshot))
+        runningJob.sproutReceipt.commit(entryId, owner: accountId, ticket: snapshot.songClearTicket)
         BearyReviewPrompt.recordNewEntrySaved()
         BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
         if let voice = snapshot.voice, voice.voiceId != BearyVoiceStore.sanitizedId(entryId) {
@@ -1728,6 +1729,7 @@ final class BearyPublishCenter {
     /// 路数，uploadFinished 是已落袋张数（含已有 key 不用传的）；
     /// imageKeys／liveVideos 在全部落袋后按序组装（见 finishUploadsAndPost）。
     private final class RunningJob {
+        let sproutReceipt = SproutReceipt()
         let job: BearyPublishJob
         let key: String
         /// 本轮的路（start 时选一次并冻结，整轮不变）。transport 路

@@ -201,6 +201,7 @@ class BearyProfileViewController: UIViewController {
     #if DEBUG
     var reviewForegroundProbe: BearyReviewForegroundProbe? { reviewTitleLabel as? BearyReviewForegroundProbe }
     #endif
+    let sprout = BearySprout()
     let reviewTitleLabel: UILabel = {
         #if DEBUG
         let labelValue: UILabel = BearyScreenshotSeed.isReviewForegroundProbe ? BearyReviewForegroundProbe() : UILabel()
@@ -290,7 +291,7 @@ class BearyProfileViewController: UIViewController {
         cachedPhotosFooterSignature = nil
         cachedPhotoIDs = []
         cachedPreviewIDs = []
-        if reviewWeek != nil { withdrawReviewWeek() }
+        if reviewWeek != nil || !sprout.button.isHidden { withdrawReviewWeek() }
     }
 
     var profilePhotoEntries: [Entry] {
@@ -1090,6 +1091,7 @@ class BearyProfileViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        sprout.dismiss()
         yearReviewPageActive = false
         clearRandomPersonMemory()
         resetPeopleRecognitionVisit()
