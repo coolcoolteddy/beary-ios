@@ -253,6 +253,8 @@ final class BearyEntrySync {
     /// 本轮有日记／回收站腿真跑过的账号：上次同步时间与同步日志
     /// 只认这类轮次的收尾跳变，设置等单腿轮次不冒充整轮同步。
     var diaryTrashRoundAccounts: Set<Int> = []
+    // Sync queue only. Registered legs retain their existing watchdog and run ID.
+    var pendingLANExports: [Int: [() -> Void]] = [:]
     /// 手动同步（force）轮次的账号（只在同步串行队列上读写）：
     /// 手动轮次同步条照常显正在同步，不走 iCloud 无变化抑制。
     var manualSyncAccounts: Set<Int> = []

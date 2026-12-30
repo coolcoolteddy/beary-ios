@@ -167,6 +167,39 @@ extension BearyEntrySync {
         DispatchQueue.main.async { completion(BearyEntrySyncStore.LocalBucketMergeOutcome()) }
     }
 
+    // LAN negotiate and commit share a single export ticket. A same-round
+    // diary or trash write invalidates it, even on the first empty exchange.
+    // Register the legs now, but do not read their payloads until both writers
+    // settle. Never refresh an old ticket or carry it over to another peer.
+    private func afterLANRowWrites(accountId: Int, transport: BearySyncTransport?,
+                                   start: @escaping (BearyEntrySync, Bool) -> Void) {
+        guard let lan = transport as? BearyLANSync,
+              syncingAccountId == accountId || trashSyncingAccountId == accountId else {
+            start(self, true)
+            return
+        }
+        let owner = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        let session = SessionManager.shared.currentSessionGeneration
+        guard owner.isCurrentLANPeer(), let connection = lan.liveConnection() else {
+            start(self, false)
+            return
+        }
+        pendingLANExports[accountId, default: []].append { [weak self, weak connection] in
+            guard let self else { return }
+            let current = self.roadKind(for: accountId) == .lan
+                && session == SessionManager.shared.currentSessionGeneration
+                && owner.isCurrentLANPeer() && connection != nil && lan.liveConnection() === connection
+            start(self, current)
+        }
+    }
+
+    func resumeLANExportsIfReady(accountId: Int) {
+        guard syncingAccountId != accountId, trashSyncingAccountId != accountId,
+              let pending = pendingLANExports.removeValue(forKey: accountId) else { return }
+        // Remove first: synchronous local rejection can publish state recursively.
+        for start in pending { start() }
+    }
+
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
                       road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil) {
         // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
@@ -349,7 +382,15 @@ extension BearyEntrySync {
                 let bookmarkIdentity = BearySyncTaskIdentity(epoch: bookmarkEpoch, generation: self.bookmarkSyncGeneration)
                 self.bookmarkSyncIdentity[userId] = bookmarkIdentity
                 self.noteLegStartedOnQueue(.bookmark, accountId: userId, runId: bookmarkIdentity.generation, roadKind: road.kind)
-                self.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
+                self.afterLANRowWrites(accountId: userId, transport: road.transport) { sync, current in
+                    guard sync.bookmarkSyncIdentity[userId] == bookmarkIdentity,
+                          sync.bookmarkSyncingAccountId == userId else { return }
+                    guard current else {
+                        sync.abandonBookmarkLeg(accountId: userId, runId: bookmarkIdentity.generation, succeeded: false)
+                        return
+                    }
+                    sync.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
+                }
             }
             // profile-assets 腿：与收藏腿同批触发，单次往返；三条路
             // （iCloud／LAN／WebDAV）都有实现，本地路不跑。
@@ -360,7 +401,15 @@ extension BearyEntrySync {
                 let profileAssetsIdentity = BearySyncTaskIdentity(epoch: profileAssetsEpoch, generation: self.profileAssetsSyncGeneration)
                 self.profileAssetsSyncIdentity[userId] = profileAssetsIdentity
                 self.noteLegStartedOnQueue(.profileAssets, accountId: userId, runId: profileAssetsIdentity.generation, roadKind: road.kind)
-                self.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
+                self.afterLANRowWrites(accountId: userId, transport: road.transport) { sync, current in
+                    guard sync.profileAssetsSyncIdentity[userId] == profileAssetsIdentity,
+                          sync.profileAssetsSyncingAccountId == userId else { return }
+                    guard current else {
+                        sync.abandonProfileAssetsLeg(accountId: userId, runId: profileAssetsIdentity.generation, succeeded: false)
+                        return
+                    }
+                    sync.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
+                }
             }
             // 附件腿：与收藏腿同批触发，单次交换＋字节补齐；
             // 大附件在途组合态停在同步中（同步条即进度）。
@@ -370,7 +419,15 @@ extension BearyEntrySync {
                 let attachmentIdentity = BearySyncTaskIdentity(epoch: BearySyncRouter.epoch(for: road.kind), generation: self.attachmentSyncGeneration)
                 self.attachmentSyncIdentity[userId] = attachmentIdentity
                 self.noteLegStartedOnQueue(.attachments, accountId: userId, runId: attachmentIdentity.generation, roadKind: road.kind)
-                self.runAttachmentLeg(accountId: userId, identity: attachmentIdentity, transportKind: road.kind, transport: road.transport)
+                self.afterLANRowWrites(accountId: userId, transport: road.transport) { sync, current in
+                    guard sync.attachmentSyncIdentity[userId] == attachmentIdentity,
+                          sync.attachmentSyncingAccountId == userId else { return }
+                    guard current else {
+                        sync.abandonAttachmentLeg(accountId: userId, runId: attachmentIdentity.generation, succeeded: false)
+                        return
+                    }
+                    sync.runAttachmentLeg(accountId: userId, identity: attachmentIdentity, transportKind: road.kind, transport: road.transport)
+                }
             }
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
             // （回前台 / 下拉刷新都经 kickForCurrentUser 进这里）；先推主线
@@ -438,6 +495,7 @@ extension BearyEntrySync {
             self.extraLegSyncing.removeAll()
             self.extraLegFailed.removeAll()
             self.extraLegRunIds.removeAll()
+            self.pendingLANExports.removeAll()
             self.diaryTrashRoundAccounts.removeAll()
             self.manualSyncAccounts.removeAll()
             BearyICloudSyncActivity.reset()
