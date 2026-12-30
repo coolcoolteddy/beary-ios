@@ -3444,6 +3444,33 @@ enum BearyEntrySyncStore {
         return max(0, record.revision)
     }
 
+    // revision.marker is replaced atomically. A decoded revision belongs only
+    // to this file, or to the containing directory for a legacy missing marker.
+    struct TagMarkerIdentity: Equatable {
+        fileprivate let directory: SampleNode?
+        fileprivate let marker: SampleNode
+
+        static func capture(_ url: URL) -> Self? {
+            guard let marker = SampleNode.read(url) else { return nil }
+            if case .file = marker { return Self(directory: nil, marker: marker) }
+            guard marker == .absent,
+                  let directory = SampleNode.read(url.deletingLastPathComponent()) else { return nil }
+            switch directory {
+            case .directory, .absent: return Self(directory: directory, marker: marker)
+            case .file: return nil
+            }
+        }
+
+        func verifiedRevision(_ url: URL) -> Int? {
+            guard !Thread.isMainThread, Self.capture(url) == self else { return nil }
+            if marker == .absent { return 0 }
+            guard let data = try? Data(contentsOf: url),
+                  let value = BearyEntrySyncStore.decodePlain(ArchiveRevision.self, from: data),
+                  value.revision >= 0, Self.capture(url) == self else { return nil }
+            return value.revision
+        }
+    }
+
     private static let revisionLock = NSLock()
 
     /// 活盘日内容变化后记一次修订号（只增不减；写失败记诊断日志——修订号滞后
