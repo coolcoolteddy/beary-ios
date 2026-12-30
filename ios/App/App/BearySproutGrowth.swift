@@ -147,8 +147,18 @@ struct SproutCommits<Ticket: Equatable> {
 }
 
 enum SproutDay {
+    private static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
     static func ordinal(_ date: Date, in calendar: Calendar) -> Int? {
-        calendar.ordinality(of: .day, in: .era, for: date)
+        // Preserve the review calendar's civil day even when UTC is still yesterday.
+        var civil = calendar.dateComponents([.era, .year, .month, .day], from: date)
+        civil.hour = 12
+        guard let noon = utc.date(from: civil) else { return nil }
+        return utc.ordinality(of: .day, in: .era, for: noon)
     }
 
     static func feedback(current: Bool, attached: Bool, active: Bool, reduced: Bool) -> (show: Bool, animate: Bool) {

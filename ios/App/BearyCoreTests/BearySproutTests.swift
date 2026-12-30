@@ -113,6 +113,11 @@ final class BearySproutTests: XCTestCase {
             let pm = date.addingTimeInterval(13 * 3600)
             XCTAssertEqual(SproutDay.ordinal(pm, in: pacific), first)
             XCTAssertEqual(SproutDay.ordinal(pm, in: tokyo), last)
+            let midnight = tokyo.startOfDay(for: pm)
+            XCTAssertEqual(tokyo.component(.day, from: pm), day + 1)
+            XCTAssertEqual(SproutDay.ordinal(midnight.addingTimeInterval(-1), in: tokyo), first)
+            XCTAssertEqual(SproutDay.ordinal(midnight, in: tokyo), last)
+            XCTAssertEqual(SproutDay.ordinal(midnight, in: pacific), first)
         }
     }
 
