@@ -303,7 +303,12 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return bearyFallbackWidth(for: view)
     }
 
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        batchSelect?.paperHeight(indexPath) ?? UITableView.automaticDimension
+    }
+
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        if let batchSelect, batchSelect.isActive { return batchSelect.paperEstimate(indexPath) }
         // 固定 estimatedRowHeight 180 与真实行高（纯文字约 170、有图 400+）差近
         // 200pt，滚动中 contentSize 不断修正会漂移；按模型逐行估算。
         let sections = currentSections()
@@ -321,6 +326,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     // MARK: - E-P1-9·离屏 300px 预加载（与 BearyFeedViewController :3356 同口径）
 
     func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+        guard batchSelect?.isActive != true else { return }
         guard BearyTimelineViewController.isTimelineRowPrefetchEnabled else { return }
         let sections = currentSections()
         guard sections.isEmpty == false else { return }
@@ -348,6 +354,20 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let sections = currentSections()
+        if let batchSelect, batchSelect.isActive {
+            guard let path = batchSelect.paperSourcePath(indexPath),
+                  sections.indices.contains(path.section),
+                  sections[path.section].entries.indices.contains(path.row) else { return UITableViewCell() }
+            let entry = sections[path.section].entries[path.row]
+            let owner = footerCorpusOwner(for: entry)
+            if let face = batchSelect.paperCell(tableView, indexPath, entry: entry, owner: owner) { return face }
+            guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier,
+                                                          for: indexPath) as? BearyTimelineCell else { return UITableViewCell() }
+            cell.prepareDiarySheet()
+            cell.configure(entry: entry, datePosition: datePosition(section: path.section, row: path.row, in: sections),
+                           paper: !isDayPanelSection(path.section, in: sections), footerSourceOwner: owner)
+            return cell
+        }
         guard indexPath.section < sections.count,
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
               entryRow < sections[indexPath.section].entries.count else {
@@ -436,7 +456,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard hasPanelHeader(section), let dayKey = selectedDayKey else { return nil }
+        guard batchSelect?.isActive != true, hasPanelHeader(section), let dayKey = selectedDayKey else { return nil }
         let empty = currentSections()[section].entries.isEmpty
         let parts = dayPanelTitleParts(key: dayKey, includeWeekday: empty)
         let title = empty ? parts.head + parts.suffix
@@ -450,14 +470,15 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        hasPanelHeader(section) ? UITableView.automaticDimension : .leastNonzeroMagnitude
+        batchSelect?.isActive != true && hasPanelHeader(section) ? UITableView.automaticDimension : .leastNonzeroMagnitude
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForHeaderInSection section: Int) -> CGFloat {
-        hasPanelHeader(section) ? 40 : .leastNonzeroMagnitude
+        batchSelect?.isActive != true && hasPanelHeader(section) ? 40 : .leastNonzeroMagnitude
     }
 
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        guard batchSelect?.isActive != true else { return }
         let sections = currentSections()
         guard indexPath.section < sections.count,
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
@@ -508,6 +529,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         (cell as? BearyTimelineCell)?.receiveSongHost(self)
         (cell as? BearyTimelineCell)?.refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
         batchSelect?.installAccessibilityEntry(on: cell, entryID: (cell as? BearyTimelineCell)?.displayedEntryId)
+        guard batchSelect?.isActive != true else { return }
         scheduleCardFooterProjection()
         // 110：相邻项图片预取——行将上屏时，把同组下一行与下一组首行
         // 的首张正文图经 BearyImageLoader 预热（时间线无头像行，头像预取

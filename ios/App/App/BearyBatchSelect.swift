@@ -45,13 +45,26 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     // Dynamic Type rebuilds the overlay but not the selection.
     private var selectionGeneration = UUID()
     private var isExecuting = false
+    private static let paperReuse = "Beary.SelectedPaper"
+    private weak var paperTable: UITableView?
+    private var paperSource: (() -> [[Entry]])?
+    private var order = BearyPaperOrder()
+    private var paperPaths = [IndexPath: IndexPath]()
+    private var paperEstimates = [IndexPath: String]()
+    private var retiringPapers = false
+    private var awaitingPapers = false
+    private var emptyPaths = Set<IndexPath>()
+    private var savedPaperInset: CGFloat?
+    private weak var paperPan: UIPanGestureRecognizer?
+    private var turn: (from: BearyTimelineCell, to: BearyTimelineCell, destination: String, direction: CGFloat)?
+    private let foldButton = UIButton(type: .system)
     private var selected = BearyBatchSelection()
 
     /// Hosts call this when publishing a new list, including offscreen changes.
     /// Do not enumerate the whole timeline in the display link.
     private var pendingSource: UUID?
     func scheduleSourceChange() {
-        guard ownsGlobalSelection, pendingSource != selectionGeneration else { return }
+        guard ownsGlobalSelection, !selected.isEmpty, pendingSource != selectionGeneration else { return }
         let activation = selectionGeneration
         pendingSource = activation
         DispatchQueue.main.async { [weak self] in
@@ -62,8 +75,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     }
 
     private func sourceDidChange() {
-        guard ownsGlobalSelection, !isExecuting else { return }
+        guard ownsGlobalSelection, !isExecuting, !awaitingPapers else { return }
         selected.retain(Set(config.allIds()))
+        publishPapers(animated: false)
         lastLayoutSignature = nil
         updateChrome()
     }
@@ -272,6 +286,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         }
         guard Self.activeSelector == nil else { return }
         isActive = true
+        retiringPapers = false
         selectionGeneration = UUID()
         isExecuting = false
         Self.activeSelector = self
@@ -330,6 +345,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             SceneDelegate.chrome?.setBarsVisible(false, animated: true)
         }
         config.onActiveChanged?(true)
+        publishPapers(animated: true, reveal: entryId)
+        if paperTable != nil { layoutChecks() }
         UIAccessibility.post(notification: .announcement,
                              argument: NSLocalizedString("batch.mode_on", comment: ""))
     }
@@ -360,6 +377,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         tapGesture = nil
         removeRowShift(animated: !replacing)
+        publishPapers(animated: !replacing)
         // 淡出中栏不可点（旧写法 allowUserInteraction＋钮未禁用，
         // 退出动画里还能点完成/操作）；重进时 buildOverlay 恢复。
         topBar.isUserInteractionEnabled = false
@@ -409,6 +427,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
 
     private func buildOverlay(in container: UIView) {
         overlayGeneration += 1
+        topBar.isHidden = false
+        actionBar.isHidden = false
         topBar.isUserInteractionEnabled = true
         actionBar.isUserInteractionEnabled = true
         topBar.backgroundColor = BearyColors.alpha(BearyColors.bg, 0.92)
@@ -491,10 +511,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             selectAllIcon.heightAnchor.constraint(equalToConstant: 24),
         ])
 
+        let viewport = (container as? UITableView)?.frameLayoutGuide
         NSLayoutConstraint.activate([
-            topBar.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
-            topBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            topBar.topAnchor.constraint(equalTo: viewport?.topAnchor ?? container.safeAreaLayoutGuide.topAnchor,
+                                        constant: viewport == nil ? 0 : container.safeAreaInsets.top),
+            topBar.leadingAnchor.constraint(equalTo: viewport?.leadingAnchor ?? container.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: viewport?.trailingAnchor ?? container.trailingAnchor),
             // UI 审查二轮第 34 项：批量顶栏 52 改最小 60（全站顶栏统一），随字长高。
             topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
             // 等高 999 防约束欠定被 solver 撑高（同抽屉/年度回顾头行根因）。
@@ -507,14 +529,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             countPillHost.heightAnchor.constraint(greaterThanOrEqualToConstant: countPillHeight),
             countPillHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
             // 计数胶囊不压全选钮：右界让到全选钮左侧 8pt，计数文字截断。
-            countPillHost.trailingAnchor.constraint(lessThanOrEqualTo: selectAllButton.leadingAnchor, constant: -BearySpace.sm),
+            countPillHost.trailingAnchor.constraint(lessThanOrEqualTo: paperTable == nil ? selectAllButton.leadingAnchor : cancelButton.leadingAnchor, constant: -BearySpace.sm),
             cancelButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             cancelButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),
             cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
             cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            selectAllButton.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -BearySpace.sm),
+            paperTable == nil ? selectAllButton.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -BearySpace.sm) : selectAllButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.sm),
             selectAllButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             selectAllButton.widthAnchor.constraint(equalToConstant: 44),
             selectAllButton.heightAnchor.constraint(equalToConstant: 44),
@@ -523,7 +545,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         actionBar.backgroundColor = BearyColors.surface1
         // N1：AX 大字号且钮多于 3 个时两行三列；钮少（回收站 2 钮）
         // 单行本就够宽，不硬凑两行留空。
-        let accessibilityLayout = container.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let accessibilityLayout = (container.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && container.bounds.width < 384))
             && config.actions.count > 3
         actionBarIsAccessibilityLayout = accessibilityLayout
         // AX 行高加到 76：caption 大字号两行＋图标，60 会截字（互审）。
@@ -540,6 +562,23 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         container.addSubview(actionBar)
 
         let stack = UIStackView()
+        if paperTable != nil {
+            countPillHost.isHidden = true
+            foldButton.removeTarget(nil, action: nil, for: .allEvents)
+            foldButton.addTarget(self, action: #selector(foldPapers), for: .touchUpInside)
+            foldButton.tintColor = BearyColors.ink
+            foldButton.titleLabel?.font = BearyDynamicType.captionSemiboldFont()
+            foldButton.titleLabel?.adjustsFontForContentSizeCategory = true
+            foldButton.titleLabel?.adjustsFontSizeToFitWidth = true
+            foldButton.translatesAutoresizingMaskIntoConstraints = false
+            actionBar.addSubview(foldButton)
+            NSLayoutConstraint.activate([
+                foldButton.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: 4),
+                foldButton.topAnchor.constraint(equalTo: actionBar.topAnchor),
+                foldButton.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor),
+                foldButton.widthAnchor.constraint(equalToConstant: 60)
+            ])
+        }
         stack.axis = .vertical
         stack.distribution = .fillEqually
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -572,8 +611,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             button.setTitleColor(color, for: .normal)
             button.accessibilityLabel = action.title
             // 图标在上、文字在下。
-            button.titleEdgeInsets = UIEdgeInsets(top: 28, left: -24, bottom: 0, right: 0) // beary-lint: allow
-            button.imageEdgeInsets = UIEdgeInsets(top: -16, left: 0, bottom: 0, right: -24) // beary-lint: allow
+            if paperTable != nil {
+                button.setTitle(nil, for: .normal)
+            } else {
+                button.titleEdgeInsets = UIEdgeInsets(top: BearySpace.xxl + BearySpace.xs, left: -BearySpace.xxl, bottom: 0, right: 0)
+                button.imageEdgeInsets = UIEdgeInsets(top: -BearySpace.lg, left: 0, bottom: 0, right: -BearySpace.xxl)
+            }
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             rowStack(at: actionButtons.count).addArrangedSubview(button)
             actionButtons.append(button)
@@ -587,12 +630,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             }
         }
         NSLayoutConstraint.activate([
-            actionBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.lg),
-            actionBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.lg),
-            actionBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.md),
+            actionBar.leadingAnchor.constraint(equalTo: viewport?.leadingAnchor ?? container.leadingAnchor, constant: BearySpace.lg),
+            actionBar.trailingAnchor.constraint(equalTo: viewport?.trailingAnchor ?? container.trailingAnchor, constant: -BearySpace.lg),
+            actionBar.bottomAnchor.constraint(equalTo: viewport?.bottomAnchor ?? container.safeAreaLayoutGuide.bottomAnchor,
+                                              constant: -BearySpace.md - (viewport == nil ? 0 : container.safeAreaInsets.bottom)),
             stack.topAnchor.constraint(equalTo: actionBar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: BearySpace.sm),
+            stack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: paperTable == nil ? BearySpace.sm : 64),
             stack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -BearySpace.sm),
         ])
         actionBarHeightConstraint?.isActive = false
@@ -622,11 +666,27 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         }
     }
 
-    @objc private func cancelTapped() { deactivate() }
+    @objc func leavePapers() {
+        guard paperTable != nil else { return }
+        if isExecuting {
+            retiringPapers = true
+            topBar.isHidden = true
+            actionBar.isHidden = true
+            invalidatePaperPaths()
+            return
+        }
+        deactivate()
+    }
+
+    @objc private func cancelTapped() {
+        if paperTable != nil && isExecuting { return }
+        deactivate()
+    }
 
     @objc private func selectAllTapped() {
-        guard ownsGlobalSelection, config.allowsSelectAll, !isExecuting else { return }
+        guard ownsGlobalSelection, config.allowsSelectAll, !isExecuting, !awaitingPapers else { return }
         selected.toggleAll(config.allIds())
+        publishPapers(animated: true)
         BearyHaptics.selection()
         updateChrome()
         layoutChecks(animatedShift: true)
@@ -635,6 +695,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     @objc private func actionTapped(_ sender: UIButton) {
         guard ownsGlobalSelection, !isExecuting, config.actions.indices.contains(sender.tag),
               actionButtons.contains(where: { $0 === sender }) else { return }
+        guard !awaitingPapers else { return }
         let before = selected.count
         sourceDidChange()
         guard !selected.isEmpty, selected.count == before else { return }
@@ -649,7 +710,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             completed = true
             guard self?.ownsGlobalSelection == true, self?.selectionGeneration == executionSelection else { return }
             self?.isExecuting = false
-            if success { self?.deactivate() } else { self?.sourceDidChange() }
+            if success || self?.retiringPapers == true { self?.deactivate() } else { self?.sourceDidChange() }
         }
     }
 
@@ -675,6 +736,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let host = host else { return false }
+        if let pan = paperPan, gestureRecognizer === pan { return canTurn(pan) }
         let point = gestureRecognizer.location(in: host.view)
         if gestureRecognizer === entryGesture {
             // 实况照片区域长按只播实况、不进多选（2026-12-15 Li 定）；
@@ -694,11 +756,24 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         guard ownsGlobalSelection, let host = host, gesture.state == .ended else { return }
         let point = gesture.location(in: host.view)
         guard let entryId = rowId(at: point) else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if let table = paperTable, selected.contains(entryId),
+           let cell = table.visibleCells.compactMap({ $0 as? BearyTimelineCell }).first(where: { $0.displayedEntryId == entryId }),
+           let probe = cell.paperAXProbe {
+            let succeeded = probe(gesture.location(in: table).x >= 44 ? 0 : 1)
+            foldButton.accessibilityValue = succeeded ? "handler.ok" : "handler.noop"
+            return
+        }
+        #endif
+        if let table = paperTable, selected.contains(entryId), gesture.location(in: table).x >= 44 {
+            expandPaper(entryId)
+            return
+        }
         toggle(entryId)
     }
 
     private func toggle(_ entryId: String) {
-        guard ownsGlobalSelection, !isExecuting, !entryId.isEmpty else { return }
+        guard ownsGlobalSelection, !awaitingPapers, !isExecuting, !entryId.isEmpty else { return }
         let available = Set(config.allIds())
         selected.retain(available)
         guard available.contains(entryId) else {
@@ -711,13 +786,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         } else {
             selected.insert(entryId)
         }
+        publishPapers(animated: true, reveal: order.folded || !selected.contains(entryId) ? nil : entryId, moving: entryId)
         BearyHaptics.selection()
         updateChrome()
         layoutChecks(animatedShift: true)
     }
 
     private func rowId(at point: CGPoint) -> String? {
-        for (entryId, frame, rowView) in config.visibleRows() {
+        for (entryId, original, rowView) in config.visibleRows() {
+            var frame = original
+            if paperTable != nil, let rowView, rowView.layer.animation(forKey: "paper.move") != nil,
+               let live = rowView.layer.presentation() {
+                frame.origin.y += live.frame.minY - rowView.frame.minY
+                frame.size.height = live.frame.height
+            }
             // 多选态命中区：左界统一扩到勾选区（原位左侧 rowShift），
             // 右界取当前 frame 右缘。选中卡 frame 已含右移 rowShift，
             // 左扩须叠加这段右移，右缘才不被截回原位——否则选中卡
@@ -842,11 +924,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     // MARK: - 勾选圈与计数
 
     func layoutChecks(animatedShift: Bool = false) {
-        guard ownsGlobalSelection, let host = host else { return }
+        guard !retiringPapers, ownsGlobalSelection, let host = host else { return }
         // N1：多选态开着时系统字号跨 AX 档（设置/快捷方式改字号回前台），
         // 操作条行列须跟着换——本控制器无 trait 回调，逐帧 tick 里比对
         // 档位，跨档才整条重建 overlay（选择态不动）。
-        let wantsAccessibilityLayout = host.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let wantsAccessibilityLayout = (host.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && host.view.bounds.width < 384))
             && config.actions.count > 3
         if let current = actionBarIsAccessibilityLayout, current != wantsAccessibilityLayout,
            actionBar.superview != nil {
@@ -904,7 +986,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             guard let view = binding.showCheck(make: makeCheckView) else { continue }
             let checkX = rowView is BearyBatchShiftable ? BearySpace.sm : BearySpace.sm - rowShift
             view.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
-            view.center = CGPoint(x: checkX + 12, y: rowView.bounds.midY)
+            view.center = CGPoint(x: checkX + 12, y: paperTable == nil ? rowView.bounds.midY : min(lip / 2, rowView.bounds.midY))
             if view !== previous {
                 BearyMotion.popIn(view)
             } else if view.alpha < 1 {
@@ -1020,6 +1102,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         BearyLabelFade.setText(String(format: NSLocalizedString("batch.selected_count_format", comment: ""),
                                 selected.count), on: countPill, duration: BearyMotion.micro)
         countPill.accessibilityLabel = countPill.text
+        if paperTable != nil {
+            foldButton.accessibilityIdentifier = "batch.count"
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isSeedEnabled && ProcessInfo.processInfo.arguments.contains("-BearyPileAX") {
+                foldButton.accessibilityValue = UIAccessibility.isReduceMotionEnabled ? "system.rm" : "system.normal"
+            }
+            #endif
+            foldButton.setTitle(String(format: NSLocalizedString("paper.count", comment: ""), selected.count), for: .normal)
+            foldButton.accessibilityLabel = String(format: NSLocalizedString("batch.selected_count_format", comment: ""), selected.count)
+            foldButton.accessibilityHint = NSLocalizedString(order.folded ? "wishwall.expand" : "wishwall.collapse", comment: "")
+            foldButton.isEnabled = !selected.isEmpty && !isExecuting
+        }
         let enabled = !selected.isEmpty && !isExecuting
         for button in actionButtons {
             button.isEnabled = enabled
@@ -1029,6 +1123,294 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         if isActive, lastAnnouncedCount != selected.count {
             lastAnnouncedCount = selected.count
             UIAccessibility.post(notification: .announcement, argument: countPill.text ?? "")
+        }
+    }
+}
+
+// MARK: - Today and Diary use the host table's single scrolling surface.
+extension Entry {
+    var canJoinPaperSelection: Bool {
+        isContentExposable && !isDeviceOnly && id?.isEmpty == false
+    }
+}
+
+extension BearyBatchSelectController {
+    func installPapers(in table: UITableView, source: @escaping () -> [[Entry]]) {
+        paperTable = table
+        paperSource = source
+        table.register(BearyTimelineCell.self, forCellReuseIdentifier: Self.paperReuse)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(turnPaper(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        table.addGestureRecognizer(pan)
+        table.panGestureRecognizer.require(toFail: pan)
+        paperPan = pan
+        for name in [UIAccessibility.reduceMotionStatusDidChangeNotification,
+                     UIAccessibility.voiceOverStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(paperAccessibilityChanged),
+                                                   name: name, object: nil)
+        }
+        paperAccessibilityChanged()
+    }
+
+    private var permitsPaperMotion: Bool {
+        BearyPaperOrder.allowsTurn(motion: BearyMotion.animated(true),
+                                   reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                                   voiceOver: UIAccessibility.isVoiceOverRunning)
+    }
+
+    @objc private func paperAccessibilityChanged() {
+        let enabled = permitsPaperMotion
+        let interrupted = turn != nil
+        turn = nil
+        paperPan?.isEnabled = enabled
+        guard !enabled, ownsGlobalSelection, !retiringPapers, !awaitingPapers else { return }
+        for cell in paperTable?.visibleCells ?? [] {
+            for key in ["paper.move", "paper.edge", "paper.lift"] { cell.layer.removeAnimation(forKey: key) }
+        }
+        if interrupted {
+            UIView.performWithoutAnimation {
+                publishPapers(animated: false)
+                layoutChecks()
+            }
+        }
+    }
+
+    func invalidatePaperPaths() {
+        paperEstimates.removeAll()
+        paperPaths.removeAll()
+        emptyPaths.removeAll()
+        turn = nil
+    }
+
+    func paperSourcePath(_ path: IndexPath) -> IndexPath? {
+        if emptyPaths.contains(path) { return nil }
+        return paperPaths[path] ?? path
+    }
+
+    func waitForPaperSource(_ waiting: Bool) {
+        awaitingPapers = waiting
+        if waiting { invalidatePaperPaths() } else { sourceDidChange() }
+    }
+
+    func paperDisplayPath(for source: IndexPath) -> IndexPath? {
+        if paperPaths.isEmpty { return source }
+        return paperPaths.first { $0.value == source }?.key
+    }
+
+    func paperEstimate(_ path: IndexPath) -> CGFloat {
+        if emptyPaths.contains(path) { return 0 }
+        if let id = paperEstimates[path], order.folded || order.focus != id { return lip }
+        return 180
+    }
+
+    func paperHeight(_ path: IndexPath) -> CGFloat {
+        if emptyPaths.contains(path) { return 0 }
+        return UITableView.automaticDimension
+    }
+
+    private var lip: CGFloat { max(46, ceil(BearyDynamicType.diaryBodyFont().lineHeight) + 24) }
+
+    func paperCell(_ table: UITableView, _ path: IndexPath, entry: Entry,
+                   owner: BearyBookmarkProjection.Owner?) -> UITableViewCell? {
+        guard ownsGlobalSelection, !retiringPapers, let id = entry.id, selected.contains(id) else { return nil }
+        guard entry.canJoinPaperSelection,
+              let cell = table.dequeueReusableCell(withIdentifier: Self.paperReuse, for: path)
+                as? BearyTimelineCell else { return UITableViewCell() }
+        cell.isHidden = false
+        cell.accessibilityElementsHidden = false
+        cell.prepareTodaySheet()
+        cell.configure(entry: entry, paper: true, footerSourceOwner: owner)
+        cell.setPaperExposure(order.folded || order.focus != id ? lip : nil)
+        cell.accessibilityIdentifier = order.folded ? "paper.folded" : (order.focus == id ? "paper.open" : "paper.covered")
+        cell.isAccessibilityElement = true
+        cell.accessibilityTraits = [.button, .selected]
+        cell.accessibilityLabel = cell.paperReadingLabel
+        let expand: (UIAccessibilityCustomAction) -> Bool = { [weak self, weak cell, weak table] _ in
+            guard let self, let cell, self.ownsGlobalSelection, !self.isExecuting,
+                  cell.displayedEntryId == id, table?.cellForRow(at: path) === cell,
+                  self.selected.contains(id) else { return false }
+            return self.expandPaper(id)
+        }
+        let remove: (UIAccessibilityCustomAction) -> Bool = { [weak self, weak cell, weak table] _ in
+            guard let self, let cell, self.ownsGlobalSelection, !self.isExecuting, !self.retiringPapers,
+                  cell.displayedEntryId == id, table?.cellForRow(at: path) === cell,
+                  self.selected.contains(id), !self.awaitingPapers else { return false }
+            self.toggle(id)
+            return !self.selected.contains(id)
+        }
+        cell.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("wishwall.expand", comment: ""), actionHandler: expand),
+            UIAccessibilityCustomAction(name: NSLocalizedString("tag_picker.unselected", comment: ""), actionHandler: remove)
+        ]
+        #if DEBUG && targetEnvironment(simulator)
+        if BearyScreenshotSeed.isSeedEnabled, BearyScreenshotSeed.requestedPage == .timeline,
+           ProcessInfo.processInfo.arguments.contains("-BearyPileAX") {
+            // XCUITest cannot drive the VoiceOver rotor. Exercise the exact registered handlers.
+            cell.paperAXProbe = { [weak cell] index in
+                guard let actions = cell?.accessibilityCustomActions, actions.count == 2 else { return false }
+                return index == 0 ? expand(actions[0]) : remove(actions[1])
+            }
+        }
+        #endif
+        return cell
+    }
+
+    private func publishPapers(animated: Bool, reveal: String? = nil, moving: String? = nil) {
+        guard let table = paperTable, let source = paperSource else { return }
+        let previous = order.focus
+        let oldOffset = table.contentOffset
+        var positions = [String: CGRect]()
+        for case let cell as BearyTimelineCell in table.visibleCells {
+            if let id = cell.displayedEntryId, positions[id] == nil {
+                positions[id] = (cell.layer.presentation()?.frame ?? cell.frame).offsetBy(dx: 0, dy: -oldOffset.y)
+            }
+        }
+        invalidatePaperPaths()
+        var revealPath: IndexPath?
+        if isActive && !selected.isEmpty {
+            let sections = source()
+            var paths = [IndexPath]()
+            var ids = [String]()
+            for (section, rows) in sections.enumerated() {
+                for (row, entry) in rows.enumerated() {
+                    paths.append(IndexPath(row: row, section: section))
+                    ids.append(entry.canJoinPaperSelection ? (entry.id ?? "") : "")
+                }
+            }
+            order.publish(ids, selected.ids)
+            for (index, slot) in order.slots.enumerated() {
+                let path = paths[index]
+                guard let slot else { emptyPaths.insert(path); continue }
+                paperPaths[path] = paths[slot]
+                if selected.contains(ids[slot]) { paperEstimates[path] = ids[slot] }
+                if ids[slot] == (reveal ?? order.focus) { revealPath = path }
+            }
+        } else {
+            order = BearyPaperOrder()
+            savedPaperInset = nil
+        }
+        let move = animated && permitsPaperMotion && table.window != nil
+        UIView.performWithoutAnimation {
+            table.reloadData()
+            table.layoutIfNeeded()
+            if let path = revealPath, animated, !order.folded || reveal != nil, (previous != order.focus || reveal != nil || order.folded) {
+                let rect = table.rectForRow(at: path)
+                let visibleTop = max(table.contentOffset.y + table.adjustedContentInset.top, topBar.convert(topBar.bounds, to: table).maxY)
+                let visibleBottom = min(table.contentOffset.y + table.bounds.height - table.adjustedContentInset.bottom, actionBar.convert(actionBar.bounds, to: table).minY)
+                if let inset = savedPaperInset, !order.folded {
+                    let low = -table.adjustedContentInset.top
+                    let high = table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
+                    table.contentOffset.y = max(low, min(high, rect.minY - inset))
+                    savedPaperInset = nil
+                } else if rect.minY < visibleTop || rect.minY + lip > visibleBottom {
+                    table.scrollToRow(at: path, at: .middle, animated: false)
+                }
+                table.layoutIfNeeded()
+            }
+        }
+        guard move else { return }
+        for case let cell as BearyTimelineCell in table.visibleCells {
+            guard let id = cell.displayedEntryId, let y = positions.removeValue(forKey: id) else { continue }
+            let delta = y.minY + table.contentOffset.y - cell.frame.minY
+            guard abs(delta) > 0.5 || abs(y.height - cell.bounds.height) > 0.5 else { continue }
+            cell.animatePaperMove(from: delta, previousHeight: y.height, lifted: id == (moving ?? reveal))
+        }
+    }
+
+    @objc private func foldPapers() {
+        guard ownsGlobalSelection, !awaitingPapers, !isExecuting, !selected.isEmpty, let table = paperTable else { return }
+        if !order.folded {
+            savedPaperInset = paperEstimates.first { $0.value == order.focus }.map {
+                table.rectForRow(at: $0.key).minY - table.contentOffset.y
+            }
+        }
+        order.folded.toggle()
+        updateChrome()
+        publishPapers(animated: true, reveal: order.folded ? order.shown.last : order.focus)
+        layoutChecks()
+    }
+
+    @discardableResult
+    private func expandPaper(_ id: String) -> Bool {
+        guard ownsGlobalSelection, !retiringPapers, !awaitingPapers, !isExecuting,
+              selected.contains(id), order.shown.contains(id), paperTable != nil else { return false }
+        if order.folded { foldPapers(); return !order.folded }
+        guard order.focus != id else { return false }
+        order.focus = id
+        publishPapers(animated: true, reveal: id)
+        layoutChecks()
+        BearyHaptics.selection()
+        return order.focus == id
+    }
+
+    private func canTurn(_ pan: UIPanGestureRecognizer) -> Bool {
+        guard ownsGlobalSelection, !awaitingPapers, !isExecuting, !order.folded,
+              !retiringPapers, permitsPaperMotion, turn == nil,
+              let table = paperTable, let focus = order.focus,
+              let index = order.shown.firstIndex(of: focus) else { return false }
+        let velocity = pan.velocity(in: table)
+        let point = pan.location(in: table)
+        let start = CGPoint(x: point.x, y: point.y - pan.translation(in: table).y)
+        let next = index + (velocity.y < 0 ? 1 : -1)
+        guard abs(velocity.y) > abs(velocity.x), start.x > 44, order.shown.indices.contains(next),
+              let path = table.indexPathForRow(at: start),
+              let cell = table.cellForRow(at: path) as? BearyTimelineCell,
+              cell.displayedEntryId == focus, start.y - cell.frame.minY < lip,
+              let adjacent = table.visibleCells.compactMap({ $0 as? BearyTimelineCell })
+                .first(where: { $0.displayedEntryId == order.shown[next] }) else { return false }
+        turn = (cell, adjacent, order.shown[next], velocity.y < 0 ? -1 : 1)
+        return true
+    }
+
+    @objc private func turnPaper(_ pan: UIPanGestureRecognizer) {
+        guard let table = paperTable, let pair = turn else { return }
+        guard permitsPaperMotion else { paperAccessibilityChanged(); return }
+        guard ownsGlobalSelection, !retiringPapers, !awaitingPapers, !isExecuting,
+              let origin = order.focus, pair.from.displayedEntryId == origin, let id = pair.to.displayedEntryId,
+              id == pair.destination, selected.contains(id),
+              table.indexPath(for: pair.from) != nil, table.indexPath(for: pair.to) != nil else {
+            turn = nil
+            if ownsGlobalSelection && !retiringPapers && !awaitingPapers { publishPapers(animated: false) }
+            return
+        }
+        let distance = pan.translation(in: table).y * pair.direction
+        let span = min(190, max(72, pair.from.paperNaturalHeight - lip))
+        let progress = min(1, max(0, distance / span))
+        let ending = pan.state == .ended || pan.state == .cancelled || pan.state == .failed
+        var commit = false
+        if ending {
+            guard permitsPaperMotion else { paperAccessibilityChanged(); return }
+            commit = order.finishTurn(from: origin, to: id, ended: pan.state == .ended && !isExecuting,
+                                      allowed: permitsPaperMotion, progress: Double(progress),
+                                      velocity: Double(pan.velocity(in: table).y * pair.direction))
+        }
+        let update = {
+            pair.from.setPaperExposure(ending ? (commit ? self.lip : nil) :
+                self.lip + (pair.from.paperNaturalHeight - self.lip) * (1 - progress))
+            pair.to.setPaperExposure(ending ? (commit ? nil : self.lip) :
+                self.lip + (pair.to.paperNaturalHeight - self.lip) * progress)
+            table.beginUpdates()
+            table.endUpdates()
+            table.layoutIfNeeded()
+        }
+        if ending {
+            turn = nil
+            if commit {
+                pair.from.accessibilityIdentifier = "paper.covered"
+                pair.to.accessibilityIdentifier = "paper.open"
+                BearyHaptics.selection()
+            }
+            guard pan.state == .ended, permitsPaperMotion else {
+                UIView.performWithoutAnimation(update)
+                return
+            }
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.94,
+                           initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                           animations: update)
+        } else {
+            guard permitsPaperMotion else { paperAccessibilityChanged(); return }
+            UIView.performWithoutAnimation(update)
         }
     }
 }

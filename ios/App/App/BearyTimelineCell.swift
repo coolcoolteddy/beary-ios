@@ -209,6 +209,62 @@ final class BearyTimelineCell: UITableViewCell {
 
     private var paperMarks: PaperMarks?
     private var paperFace: UIView?
+    private lazy var cardBottom = cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom)
+    private lazy var cardTrailing = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+    private var exposure: NSLayoutConstraint?
+    #if DEBUG && targetEnvironment(simulator)
+    var paperAXProbe: ((Int) -> Bool)?
+    #endif
+    var paperReadingLabel: String {
+        [titleLabel.text, contentLabel.text, sheetClock?.text].compactMap { $0 }.joined(separator: " ")
+    }
+    var paperNaturalHeight: CGFloat {
+        max(46, cardView.frame.maxY + Geometry.bottom)
+    }
+
+    // The complete paper still lays out at natural height behind the next sheet.
+    func setPaperExposure(_ height: CGFloat?) {
+        clipsToBounds = true
+        cardTrailing.constant = -42
+        if let height {
+            cardBottom.isActive = false
+            if exposure == nil {
+                exposure = contentView.heightAnchor.constraint(equalToConstant: height)
+                exposure?.priority = UILayoutPriority(999)
+            }
+            exposure?.constant = height
+            exposure?.isActive = true
+        } else {
+            exposure?.isActive = false
+            cardBottom.isActive = true
+        }
+    }
+
+    func animatePaperMove(from distance: CGFloat, previousHeight: CGFloat, lifted: Bool) {
+        let move = CASpringAnimation(keyPath: "transform.translation.y")
+        move.fromValue = distance + (previousHeight - bounds.height) / 2
+        move.toValue = 0
+        move.mass = 1
+        move.stiffness = lifted ? 245 : 315
+        move.damping = lifted ? 30 : 35
+        move.duration = move.settlingDuration
+        clipsToBounds = true
+        let edge = CASpringAnimation(keyPath: "bounds.size.height")
+        edge.mass = move.mass
+        edge.stiffness = move.stiffness
+        edge.damping = move.damping
+        edge.duration = move.duration
+        edge.fromValue = previousHeight
+        edge.toValue = bounds.height
+        layer.add(edge, forKey: "paper.edge")
+        layer.add(move, forKey: "paper.move")
+        if lifted {
+            let lift = CAKeyframeAnimation(keyPath: "zPosition")
+            lift.values = [2, 2, 0]
+            lift.duration = move.duration
+            layer.add(lift, forKey: "paper.lift")
+        }
+    }
     private var pressFeedback: PaperFeedback?
     func prepareDiarySheet() { _ = installPaper() }
     private func installPaper() -> UIView {
@@ -802,8 +858,8 @@ final class BearyTimelineCell: UITableViewCell {
             // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
-            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: 0),
-            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom),
+            cardTrailing,
+            cardBottom,
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
@@ -1156,6 +1212,16 @@ final class BearyTimelineCell: UITableViewCell {
         BearyBatchOperations.invalidateRowPresentation(self)
         cancelSongRequests()
         super.prepareForReuse()
+        #if DEBUG && targetEnvironment(simulator)
+        paperAXProbe = nil
+        #endif
+        layer.removeAnimation(forKey: "paper.edge")
+        layer.removeAnimation(forKey: "paper.move")
+        layer.removeAnimation(forKey: "paper.lift")
+        if reuseIdentifier == "Beary.SelectedPaper" {
+            setPaperExposure(nil)
+            accessibilityCustomActions = nil
+        }
         releasePaper()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
