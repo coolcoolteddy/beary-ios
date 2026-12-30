@@ -1275,7 +1275,7 @@ struct BearyOrdinaryExportScope {
               current() else { return nil }
         // The raw primary is not by itself a complete local-bucket proof.
         guard BearyDiaryBookStore.ordinaryExportLocalProofAllows(
-            primary: rows, complete: BearyDiaryBookStore.completeExportEntries(accountId: accountId),
+            primary: rows, complete: BearyEntrySyncStore.strictOrdinaryExportOwners(accountId: accountId, isCurrent: current),
             isCurrent: current), current() else { return nil }
         let result = Self.project(verifiedLocalRows: rows, verifiedLocalTrash: deleted,
                                   marks: marks, accountId: accountId, server: server, includeTrash: includeTrash)

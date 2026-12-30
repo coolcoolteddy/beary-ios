@@ -98,7 +98,7 @@ class OrdinaryPrivacy(unittest.TestCase):
         store = source("DiaryBookStore")
         projection = ui.split("func projection(server:", 1)[1].split("private static func project", 1)[0]
         for proof in ("strictPeopleProjectionEntries", "strictVoiceTrashItems",
-                      "strictBackupVoiceTombstones", "completeExportEntries",
+                      "strictBackupVoiceTombstones", "strictOrdinaryExportOwners",
                       "ordinaryExportLocalProofAllows", "isCurrent: current", "current() else { return nil }"):
             self.assertIn(proof, projection)
         self.assertIn("private static func project(verifiedLocalRows rows:", ui)
@@ -107,6 +107,16 @@ class OrdinaryPrivacy(unittest.TestCase):
         self.assertIn("row.faceLocked == 0 && row.archived == 0", store)
         self.assertIn("ownership.trash.map", ui)
         self.assertIn("localEntries.first?.authorId == nil", ui)
+
+    def test_local_completion_proof_is_physical_and_stable(self):
+        store = source("EntrySyncStore")
+        body = store.split("static func strictOrdinaryExportOwners(in dir:", 1)[1].split("private static func strictReceiptEntries", 1)[0]
+        for proof in ("strictLocalCompletionMarker(from: bytes)", "after == bytes",
+                      "BearyEditorPreparedFile.stamp(markerURL) == stamp",
+                      "rows.count == marker.entryCount", "rows.isEmpty, genuinelyEmpty()",
+                      "BearyEditorPreparedFile.stamp(markerURL) == .absent"):
+            self.assertIn(proof, body)
+        self.assertIn("marker.accountId == localBucketAccountId", store)
 
     def test_strict_receipts(self):
         ui = source("SettingsViewControllerExport")
