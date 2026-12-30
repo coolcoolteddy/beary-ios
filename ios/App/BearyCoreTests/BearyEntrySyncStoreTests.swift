@@ -4178,6 +4178,190 @@ final class BearySampleInstallTests: XCTestCase {
 }
 
 
+final class BearyHistoricalMediaRowTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var file: URL { root.appendingPathComponent("2025-01-01.json") }
+    private let fence = BearyPeoplePublicationFence()
+    private let expectedDigest = String(repeating: "a", count: 64)
+    private var original: Entry {
+        var row = BearySyncTestHelpers.makeEntry(id: "fixture", createdAtMs: 1735689600000, content: "before")
+        row.tzName = "UTC"
+        row.isMine = true
+        row.authorId = 77
+        row.images = ["legacy"]
+        row.imgDims = ["legacy": [3, 4]]
+        row.liveVideos = ["legacy": "motion"]
+        return row
+    }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    // The converter stub cannot release its mapping until the competing action finishes.
+    private func race(_ action: () throws -> Void, authorized: () -> Bool = { true },
+                      replacements: [String: String]? = nil) throws -> Entry? {
+        let input = original
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: BearyJSON.encoder.encode(input)) as? [String: Any])
+        raw["future_field"] = "keep"
+        try JSONSerialization.data(withJSONObject: [raw]).writeAtomically(to: file)
+        let source = BearyEntrySyncStore.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+            tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        let started = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let requested = replacements ?? ["legacy": expectedDigest]
+        var output: [String: String]?
+        let converter = DispatchWorkItem {
+            started.signal()
+            guard resume.wait(timeout: .now() + 5) == .success else { return }
+            output = requested
+        }
+        DispatchQueue.global().async(execute: converter)
+        guard started.wait(timeout: .now() + 5) == .success else {
+            XCTFail("converter did not start")
+            return nil
+        }
+        try action()
+        resume.signal()
+        guard converter.wait(timeout: .now() + 5) == .success else {
+            XCTFail("converter did not finish")
+            return nil
+        }
+        let mapping = try XCTUnwrap(output)
+        let winner = try? Data(contentsOf: file)
+        let result = BearyEntrySyncStore.testHistoricalMedia(in: root, original: input, replacements: mapping,
+            source: source, fence: fence, authorized: authorized)
+        if result == nil { XCTAssertEqual(try? Data(contentsOf: file), winner) }
+        return result?.entry
+    }
+
+    func testHistoricalBlockedFetchCannotInstallAfterClearOrRevocation() throws {
+        let bytes = Data("synthetic-media".utf8)
+        // No-host test process only. Exercise actual runtime ticket retirement,
+        // never invoke the app clear worker or touch any media directory.
+        typealias Clear = BearyLocalClearDurableState
+        let saved = UserDefaults.standard.object(forKey: Clear.inflightKey)
+        defer {
+            Clear.markCompleted()
+            if let saved { UserDefaults.standard.set(saved, forKey: Clear.inflightKey) }
+        }
+        let dest = root.appendingPathComponent("synthetic-cache")
+        for event in ["clear", "owner", "revoke", "valid"] {
+            let started = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            var owner = 77
+            var allowed = true
+            let scope = BearyCloudKitSync.HistoricalMediaScope(
+                accountId: owner, ticket: try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation()),
+                authorized: { owner == 77 && allowed })
+            let staged = root.appendingPathComponent(event)
+            try bytes.write(to: staged)
+            let worker = DispatchWorkItem {
+                guard let payload = scope.fetch({
+                    started.signal()
+                    guard release.wait(timeout: .now() + 5) == .success else { return nil as URL? }
+                    return staged
+                }) else { return }
+                _ = scope.install(staged: payload, destination: dest)
+            }
+            DispatchQueue.global().async(execute: worker)
+            guard started.wait(timeout: .now() + 5) == .success else {
+                XCTFail("fetch did not start")
+                return
+            }
+            switch event {
+            case "clear":
+                Clear.markUnresolved()
+                Clear.markCompleted()
+                XCTAssertNotNil(Clear.captureLocalMutation())
+                XCTAssertFalse(scope.install(staged: staged, destination: dest))
+            case "owner": owner = 88
+            case "revoke": allowed = false
+            default: break
+            }
+            release.signal()
+            XCTAssertEqual(worker.wait(timeout: .now() + 5), .success)
+            if event == "valid" {
+                XCTAssertEqual(try Data(contentsOf: dest), bytes)
+            } else {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+            }
+        }
+    }
+
+    func testHistoricalRevocationAfterFetchRejectsFinalInstall() throws {
+        var allowed = true
+        let scope = BearyCloudKitSync.HistoricalMediaScope(
+            accountId: 77, ticket: try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation()),
+            authorized: { allowed })
+        let bytes = try XCTUnwrap(scope.fetch { Data("synthetic".utf8) })
+        let staged = root.appendingPathComponent("staged")
+        try bytes.write(to: staged)
+        allowed = false
+        XCTAssertFalse(scope.install(staged: staged, destination: file))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(scope.fetch { XCTFail("unexpected fetch"); return bytes })
+    }
+
+    func testBlockedConversionDoesNotOverwriteEditLockOrSameVersionMedia() throws {
+        for change in 0..<5 {
+            var current = original
+            switch change {
+            case 0: current.content = "edited"
+            case 1: current.faceLocked = 1
+            case 2: current.images = ["replacement"]
+            case 3: current.updatedAt = 1735689600123
+            default: current.archived = 1
+            }
+            XCTAssertNil(try race({ try BearyJSON.encoder.encode([current]).writeAtomically(to: file) }))
+        }
+    }
+
+    func testBlockedConversionDoesNotRecreateDeletion() throws {
+        XCTAssertNil(try race({ try Data("[]".utf8).writeAtomically(to: file) }))
+    }
+
+    func testDeletedDayIsNotRecreated() throws {
+        XCTAssertNil(try race({ try FileManager.default.removeItem(at: file) }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testClearThenSameIDReinsertAndOwnerRetirement() throws {
+        var clearTicket = 0
+        XCTAssertNil(try race({
+            clearTicket += 1
+            try BearyJSON.encoder.encode([original]).writeAtomically(to: file)
+        }, authorized: { clearTicket == 0 }))
+        XCTAssertNil(try race({}, authorized: {
+            self.fence.retirePreparedRow(ownerChanged: true)
+            return true
+        }))
+    }
+
+    func testBlockedConversionRejectsRetiredAuthorityAndInvalidMapping() throws {
+        var generation = 1
+        XCTAssertNil(try race({ generation += 1 }, authorized: { generation == 1 }))
+        XCTAssertNil(try race({}, replacements: ["legacy": "not-a-hash"]))
+        XCTAssertNil(try race({}, replacements: ["other": expectedDigest]))
+    }
+
+    func testUnchangedPrimaryMigratesOnlyMediaAndPreservesOpaqueFields() throws {
+        let row = try XCTUnwrap(race({}))
+        XCTAssertEqual(row.images, [expectedDigest])
+        XCTAssertEqual(row.liveVideos, [expectedDigest: "motion"])
+        XCTAssertEqual(row.imgDims, [expectedDigest: [3, 4]])
+        XCTAssertEqual(row.localOrigin, true)
+        XCTAssertEqual(row.content, "before")
+        XCTAssertGreaterThan(row.updatedAt ?? 0, original.updatedAt ?? 0)
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        XCTAssertEqual(raw.first?["future_field"] as? String, "keep")
+    }
+}
+
 /// No account directory, user defaults, credential or media fixtures. Only
 /// the tombstone store's in-memory revision and try-lock are shared.
 final class BearyArchiveRowInstallTests: XCTestCase {
