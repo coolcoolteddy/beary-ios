@@ -77,6 +77,8 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var deletedIds: [String] = []
     var replicaRevokedIds: [String] = []
     var supportsReplicaRevoke = true
+    var failDiaryFetch = false
+    var onTrashFetch: (() -> Void)?
     var onDependentExchange: (() -> Void)?
     var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
@@ -89,6 +91,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
+        if failDiaryFetch { completion(.failure(.notFound)); return }
         var sorted = entries.sorted {
             if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             return ($0.id ?? "") > ($1.id ?? "")
@@ -116,6 +119,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         before: String?, beforeId: String?,
         completion: @escaping (Result<TrashPage, APIError>) -> Void
     ) {
+        onTrashFetch?()
         guard let page = BearyLANJSON.decode(TrashPage.self, from: ["items": [[String: Any]](), "has_more": false]) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "test trash page does not decode")))))
             return
