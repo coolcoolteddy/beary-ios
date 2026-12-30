@@ -238,11 +238,11 @@ private enum StampVision {
     func enable() {
         isUserInteractionEnabled = true
         isMultipleTouchEnabled = true
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(move(_:)))
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleStickerGesture(_:)))
         hold.minimumPressDuration = 0.045
         hold.allowableMovement = 32
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(move(_:)))
-        let rotate = UIRotationGestureRecognizer(target: self, action: #selector(move(_:)))
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handleStickerGesture(_:)))
+        let rotate = UIRotationGestureRecognizer(target: self, action: #selector(handleStickerGesture(_:)))
         for g in [hold,pinch,rotate] as [UIGestureRecognizer] {
             g.delegate = self
             addGestureRecognizer(g)
@@ -269,7 +269,7 @@ private enum StampVision {
     }
     private var start = CGPoint.zero
     private var moved = false
-    @objc func move(_ g: UIGestureRecognizer) {
+    @objc func handleStickerGesture(_ g: UIGestureRecognizer) {
         guard let board, let text = board.text, let editor = board.editor else { return }
         if g.state == .began && !held {
             guard board.valid, text.markedTextRange == nil, board.active == nil else { return }
