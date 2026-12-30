@@ -394,6 +394,48 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertNil(BearyBookSync.shared.localSnapshot(accountId: accountId))
     }
 
+    func testAvatarOnlyDoesNotRewriteUnresolvedLegacyPayloadAndConvergesAfterRestart() throws {
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [:]))
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        let unknown = BearyCommentSyncRecord(uuid: "fixture-id", entryId: "fixture-owner",
+            content: "private-canary", imageHash: nil, createdAt: 10, deleted: false)
+        let old = BearyProfileAssetsSet(avatar: .empty, comments: [unknown])
+        let bytes = try JSONEncoder().encode(old)
+        let local = BearyProfileAssetsSet(avatar: .init(hash: String(repeating: "a", count: 64),
+            updatedAt: 20, deviceId: "fixture"), comments: [unknown])
+        let plan = local.legacyExchange(remote: old, proof: proof)
+        XCTAssertNil(plan.outgoing)
+        XCTAssertEqual(plan.deferred, [unknown.entryId])
+        let avatar = try XCTUnwrap(local.avatarChange(over: old))
+        XCTAssertTrue(avatar.isAvatarOnly)
+        XCTAssertFalse(local.isAvatarOnly)
+        let encoded = try JSONEncoder().encode(avatar)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("private-canary"))
+        let restarted = try JSONDecoder().decode(BearyProfileAssetsSet.self, from: encoded)
+        let legacy = try JSONDecoder().decode(BearyProfileAssetsSet.self, from: bytes)
+        XCTAssertEqual(legacy, old)
+        let combined = legacy.resolvingAvatar(restarted.avatar)
+        XCTAssertEqual(combined.comments, [unknown])
+        XCTAssertEqual(combined.avatar, local.avatar)
+        XCTAssertNil(local.avatarChange(over: combined))
+        var removed = combined
+        removed.avatar = .init(hash: nil, updatedAt: 21, deviceId: "fixture")
+        XCTAssertEqual(removed.resolvingAvatar(restarted.avatar), removed)
+        XCTAssertNil(restarted.avatarChange(over: removed))
+        XCTAssertTrue(try XCTUnwrap(removed.avatarChange(over: combined)).isAvatarOnly)
+        let row = BearySyncTestHelpers.makeEntry(id: unknown.entryId, createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: row))
+        XCTAssertFalse(proof.current)
+        XCTAssertNil(local.legacyExchange(remote: combined, proof: proof).outgoing)
+        let current = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertEqual(local.legacyExchange(remote: combined, proof: current).outgoing, combined)
+        XCTAssertTrue(avatar.acceptsAvatarReceipt(local.avatar, proof: current, lifetimeCurrent: true))
+        XCTAssertFalse(avatar.acceptsAvatarReceipt(.empty, proof: current, lifetimeCurrent: true))
+        XCTAssertFalse(avatar.acceptsAvatarReceipt(local.avatar, proof: current, lifetimeCurrent: false))
+        BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
+        XCTAssertFalse(avatar.acceptsAvatarReceipt(local.avatar, proof: current, lifetimeCurrent: true))
+    }
+
     func testDiaryDependentRetryAndDamagedDay() throws {
         let date = 1735689600000
         let id = "queued-dependent"

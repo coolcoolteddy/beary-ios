@@ -694,6 +694,28 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
+    var isAvatarOnly: Bool {
+        guard comments.isEmpty, avatar.updatedAt > 0 else { return false }
+        guard let hash = avatar.hash else { return true }
+        return hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    func resolvingAvatar(_ companion: BearyAvatarSyncRecord?) -> Self {
+        guard let companion else { return self }
+        return Self(avatar: .merge(avatar, companion), comments: comments)
+    }
+
+    func avatarChange(over remote: Self) -> Self? {
+        guard avatar != remote.avatar, BearyAvatarSyncRecord.merge(avatar, remote.avatar) == avatar else { return nil }
+        let value = Self(avatar: avatar, comments: [])
+        return value.isAvatarOnly ? value : nil
+    }
+
+    func acceptsAvatarReceipt(_ saved: BearyAvatarSyncRecord, proof: BearyEntrySync.DiaryAdmission,
+                              lifetimeCurrent: Bool) -> Bool {
+        lifetimeCurrent && proof.current && isAvatarOnly && BearyAvatarSyncRecord.merge(avatar, saved) == saved
+    }
+
     // Legacy clients replace one JSON field. An unresolved remote row cannot
     // be omitted (destructive) or echoed (unproven), so defer that replacement.
     func legacyExchange(remote: Self, proof: BearyEntrySync.DiaryAdmission?)
