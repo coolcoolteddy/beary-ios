@@ -1836,6 +1836,7 @@ enum BearyBackup {
                         // matching media, but do not count an unverified write.
                         return verified || day.installation.published
                     }
+                    preparedShelf.subtract(journal.omittedLibraries)
                     return installed && verified
                 }
                 guard committed == true else { return false }
@@ -2085,6 +2086,7 @@ enum BearyBackup {
                                     entryId: id, accountId: accountId, isCurrent: valid, journal: journal)
                                 else { return false }
                             }
+                            preparedShelf.subtract(journal.omittedLibraries)
                             guard valid(), BearyEditorPreparedFile.stamp(trashURL) == trashPrior else { return false }
                             done = BearyTrashSyncStore.saveAll(accountId: accountId, items: Array(trashById.values),
                                 unchangedSince: trashBaseline, restore: { tmp, url, rows in

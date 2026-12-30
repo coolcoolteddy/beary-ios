@@ -855,6 +855,25 @@ enum BearyDiaryAttachmentStore {
         return entryFileURL(for: item, entryId: entryId, accountId: accountId)
     }
 
+    // Called with the attachment writer locks, before adding anything to the journal.
+    static func libraryTarget(_ meta: URL, entry: String, account: Int,
+                              incoming: [BearyDiaryAttachment])
+        -> (BearyEditorPreparedFile.Stamp, [BearyDiaryAttachment])? {
+        guard DiaryStamp.enabled, BearyEditorPreparedFile.safeRestorePath(meta),
+              let prior = BearyEditorPreparedFile.stamp(meta), BearyStoreSchema.mayWrite(to: meta),
+              var rows = readLibraryIndex(meta, entry: entry, account: account),
+              BearyEditorPreparedFile.stamp(meta) == prior else { return nil }
+        for item in incoming {
+            guard shelfAccount(item, entry: entry) == account else { return nil }
+            if let existing = rows.first(where: { $0.id == item.id }) {
+                guard existing == item || (existing.updatedAt ?? 0) < (item.updatedAt ?? 0) else { return nil }
+                rows.removeAll { $0.id == item.id }
+            }
+            rows.append(item)
+        }
+        return (prior, rows)
+    }
+
     static func collectRestoreAttachment(_ plans: [(BearyDiaryAttachment, BearyEditorPreparedFile)],
                                   entryId: String, accountId: Int, isCurrent: () -> Bool,
                                   journal: BearyRestoreJournal) -> Bool {
@@ -866,25 +885,29 @@ enum BearyDiaryAttachmentStore {
                   file.isUnchanged(), isCurrent() else { return false }
         }
         if !shelf.isEmpty {
-            guard DiaryStamp.enabled, isCurrent(), permitsShelfWrite(entryId, accountId),
-                  let dir = shelfFolder(entryId, accountId) else { return false }
-            let meta = dir.appendingPathComponent("meta.json")
-            guard BearyEditorPreparedFile.safeRestorePath(meta),
-                  let prior = BearyEditorPreparedFile.stamp(meta), BearyStoreSchema.mayWrite(to: meta),
-                  let old = shelfItems(entryId, accountId),
+            // Global authority failures are never downgraded to an optional skip.
+            guard journal.owner == accountId, journal.ids.contains(entryId),
+                  journal.publicationToken == nil, isCurrent(), permitsShelfWrite(entryId, accountId),
+                  let dir = shelfFolder(entryId, accountId),
                   let proof = restoreDeletionProofLocked(),
                   journal.deletionProof == nil || journal.deletionProof == proof else { return false }
-            var rows = old
+            let meta = dir.appendingPathComponent("meta.json")
+            let target = libraryTarget(meta, entry: entryId, account: accountId,
+                                       incoming: shelf.map { $0.0 })
+            guard isCurrent(), permitsShelfWrite(entryId, accountId),
+                  restoreDeletionProofLocked() == proof else { return false }
+            guard let (prior, rows) = target else {
+                guard journal.kind == .day || journal.kind == .trash else { return false }
+                journal.omittedLibraries.insert(entryId)
+                if ordinary.isEmpty { return isCurrent() }
+                return collectOrdinaryRestore(ordinary, entryId: entryId, accountId: accountId,
+                                              isCurrent: isCurrent, journal: journal)
+            }
+            // Once admitted, a changed source, target or ticket aborts the whole transaction.
             for (item, file) in shelf {
                 guard isCurrent(), shelfURL(item, entry: entryId, account: accountId) == file.target,
                       item.contentHash == file.hash, Int(exactly: file.bytes) == item.size,
                       file.targetStamp == .absent || file.temporary == nil else { return false }
-                if let existing = rows.first(where: { $0.id == item.id }) {
-                    guard existing == item || (existing.updatedAt ?? 0) != (item.updatedAt ?? 0) else { return false }
-                    if (existing.updatedAt ?? 0) > (item.updatedAt ?? 0) { continue }
-                    rows.removeAll { $0.id == item.id }
-                }
-                rows.append(item)
             }
             let input = dir.appendingPathComponent(".restore-index-" + UUID().uuidString)
             journal.retainInput(input)
@@ -2666,6 +2689,10 @@ extension BearyDiaryAttachmentStore {
         defer { metaLock.unlock() }
         guard let dir = shelfFolder(entry,account) else { return nil }
         let url = dir.appendingPathComponent("meta.json")
+        return readLibraryIndex(url, entry: entry, account: account)
+    }
+
+    private static func readLibraryIndex(_ url: URL, entry: String, account: Int) -> [BearyDiaryAttachment]? {
         do {
             let data = try Data(contentsOf: url)
             guard let items = BearyStoreSchema.decodeArrayForCompleteExport(
@@ -2893,6 +2920,7 @@ final class BearyRestoreJournal {
     let epoch: Int
     let kind: Kind
     let ids: [String]
+    var omittedLibraries = Set<String>()
     var media: [File] = []
     var deletionProof: String?
     var retryTrash: String?
