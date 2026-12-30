@@ -484,7 +484,8 @@ extension BearyTimelineViewController {
             guard indexPath.section < sections.count,
                   let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
                   entryRow < sections[indexPath.section].entries.count else { continue }
-            timelineCell.updateDatePosition(datePosition(section: indexPath.section, row: entryRow, in: sections))
+            timelineCell.updateDatePosition(datePosition(section: indexPath.section, row: entryRow, in: sections),
+                                            paper: !isDayPanelSection(indexPath.section, in: sections))
         }
         // 追加项二：数据重载后重算悬浮头（滚动事件未必触发时仍跟随）。
         updateStickyHeader()

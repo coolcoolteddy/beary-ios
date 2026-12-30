@@ -7,6 +7,14 @@ import XCTest
 /// appearance 双色深浅解析。工厂文件 BearyBottomTabBar.swift 直接
 /// 编入本 target（不依赖容器 VC）；导航接线不在此测。
 final class BearyBottomTabBarTests: XCTestCase {
+    func testPhoneDockLimits() {
+        XCTAssertTrue(BearyPhoneDock.inline(width: 320, safeWidth: 320, phone: true))
+        XCTAssertFalse(BearyPhoneDock.inline(width: 320, safeWidth: 320, phone: false))
+        XCTAssertFalse(BearyPhoneDock.inline(width: 320, safeWidth: 300, phone: true))
+        XCTAssertFalse(BearyPhoneDock.inline(width: 393, safeWidth: 393, phone: true))
+        XCTAssertEqual((320 - BearyPhoneDock.bar) / 2 - BearyPhoneDock.button - BearyPhoneDock.trailing, 15)
+    }
+
 
     private final class DelegateRecorder: NSObject, UITabBarDelegate {
         var selectedTags: [Int] = []

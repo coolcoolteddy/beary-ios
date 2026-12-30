@@ -146,9 +146,19 @@ class GeometryTests(unittest.TestCase):
         self.assertIn("let fitSingle = !locked && geometry.single", CELL)
         self.assertIn("layout != .row && imageKeys.count == 1", CELL)
         self.assertIn("imageCarousel.activate(", CELL.split("if useCarousel || fitSingle {", 1)[1].split("} else {", 1)[0])
-        self.assertIn("geometry.carousel || geometry.bleedSingle ? tableWidth : width", EST)
+        self.assertIn("!paper && (geometry.carousel || geometry.bleedSingle) ? tableWidth : width", EST)
         self.assertIn("BearyInlineImageGridView.height(forWidth: width", EST)
         self.assertIn("geometry.stripHeight(pageWidth: page)", EST)
+
+    def test_paper_pair(self):
+        for fragment in ("timelinePaper && !locked && geometry.paperPair", "pair ? Geometry.pairHeight", "0.56 : 0.44", "!fitSingle && !pair"):
+            self.assertIn(fragment, CELL)
+        self.assertIn("paper && geometry.paperPair ? Geometry.pairHeight", EST)
+        self.assertIn("!timelinePaper && (useCarousel || bleedSingle)", CELL)
+        for width in (320, 360):
+            for margin in (0, 42):
+                column = width - 32 - margin
+                self.assertAlmostEqual(sum((column - 8) * f for f in (.56, .44)) + 8, column)
 
     def test_media_height_writes_retire_only_the_current_binding_first(self):
         callback = CELL.split("imageCarousel.activate(", 1)[1].split("} else {", 1)[0]
