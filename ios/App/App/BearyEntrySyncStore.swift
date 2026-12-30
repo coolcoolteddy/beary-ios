@@ -2676,6 +2676,76 @@ enum BearyEntrySyncStore {
         return try? Data(contentsOf: url)
     }
 
+    // Capture before any source read. The clear ticket is retired on the
+    // same publication fence. Only the synchronous start runs inside it.
+    struct MCPResultProof {
+        let accountId: Int
+        private let source: BearyEntrySyncStore.RowSnapshot
+        private let retirement: UInt64
+
+        private enum Auxiliary {
+            case rowsOnly
+            case books(BearyDiaryBookStore.InboxAssignmentProof)
+            case comments(BearyProfileAssetsStore.CardRevision)
+
+            func submit(_ start: () -> Bool) -> Bool {
+                switch self {
+                case .rowsOnly: return start()
+                case .books(let receipt): return receipt.submitIfCurrent(start)
+                case .comments(let revision): return BearyProfileAssetsStore.submitIfCardCurrent(revision, start)
+                }
+            }
+        }
+        private let auxiliary: Auxiliary
+
+        static func capture(accountId: Int, command: String? = nil) -> Self? {
+            let retirement = BearyEntrySyncStore.RowSnapshot.exportRetirement
+            guard let source = BearyEntrySyncStore.RowSnapshot.capture() else { return nil }
+            let auxiliary: Auxiliary
+            switch command {
+            case "search", "search_diary_entries", "get", "get_entry", "list_books", "stats",
+                 "update", "update_entry", "restore", "restore_entry":
+                guard let receipt = BearyDiaryBookStore.captureMCPBooks() else { return nil }
+                auxiliary = .books(receipt)
+            case "list_comments", "add_comment":
+                guard let revision = BearyProfileAssetsStore.cardRevision() else { return nil }
+                auxiliary = .comments(revision)
+            case nil, "list_tags", "delete", "delete_entry", "delete_comment":
+                auxiliary = .rowsOnly
+            default: return nil
+            }
+            return Self(accountId: accountId, source: source, retirement: retirement, auxiliary: auxiliary)
+        }
+
+        private func current() -> Bool {
+            source.current() && retirement == BearyEntrySyncStore.RowSnapshot.exportRetirement
+        }
+
+        func entries() -> [Entry]? {
+            guard let raw = BearyEntrySyncStore.strictOrdinaryExportOwners(accountId: accountId, isCurrent: current),
+                  let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                      expectedSequence: source.trash, expectedPublication: source.publication),
+                  let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+                  current() else { return nil }
+            return Self.eligible(raw, excluding: trash.union(blocked))
+        }
+
+        static func eligible(_ rows: [Entry], excluding blocked: Set<String>) -> [Entry] {
+            BearyMCPEntryVisibility.visibleEntries(from: rows.filter { row in
+                guard let id = row.id, !id.isEmpty else { return false }
+                return !blocked.contains(id)
+            }, sampleEntryIds: Entry.sampleEntryIds)
+        }
+
+        func submit(_ start: () -> Bool) -> Bool {
+            var started = false
+            // Tombstone → publication → book OR assets → evidence → session/grant.
+            // Nested acquisitions are try-only. Payload and credentials are already staged.
+            let admitted = source.submitExport({ started = auxiliary.submit(start) }, retirement: retirement, onBusy: {})
+            return admitted && started
+        }
+    }
+
     /// Captured before reading the list. A stale page can be reloaded,
     /// but a queued tap cannot acquire a new snapshot or a new clear ticket.
     struct RowSnapshot {
