@@ -26,10 +26,13 @@ enum BearyFormField {
     /// 配好一个表单输入行：字号＋墨色＋灰占位＋无边框＋不自动纠错＋
     /// 键盘／大小写／return 键／textContentType／清除钮／accessory＋delegate＋敲键回调。
     /// - placeholder 为 nil 时不设占位（登录三处无占位）。
+    /// - accessibilityLabel 为字段语义名：预填/已填时占位不显示、读屏
+    ///   只剩值，故工厂必设——传真标签优先，未传回落占位，两者皆空才不设。
     /// - changeAction 为 nil 时不挂敲键回调（编辑资料名字／handle 两处无回调）。
     static func configure(
         _ field: UITextField,
         placeholder: String?,
+        accessibilityLabel: String? = nil,
         pointSize: CGFloat = 16,
         font overrideFont: UIFont? = nil,
         scaling: Scaling = .scaled,
@@ -67,6 +70,9 @@ enum BearyFormField {
                 .font: font,
             ])
         }
+        field.accessibilityLabel = [accessibilityLabel, placeholder]
+            .compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         field.borderStyle = .none
         field.keyboardType = keyboardType
         field.autocapitalizationType = autocapitalizationType

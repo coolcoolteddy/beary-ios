@@ -1308,12 +1308,16 @@ extension BearyComposerViewController {
     /// 无标题／无正文的段直接跳过，纯图片行仍有图片数。
     func quoteRowAccessibilityLabel(entry: Entry, imageCount: Int) -> String {
         var parts: [String] = []
+        // 读屏不读 [mood:]/[gif:] 记号原文：心情换名、动图去掉，
+        // 正文先净化再截 60 字，截断口不留半个记号。
         if let title = entry.title?.trimmed, !title.isEmpty {
-            parts.append(title)
+            let spokenTitle = BearyText.accessibilityPlainText(title)
+            if !spokenTitle.isEmpty { parts.append(spokenTitle) }
         }
         if let content = entry.content?.trimmed, !content.isEmpty {
             let flattened = content.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
-            parts.append(flattened.truncated(to: 60))
+            let spokenBody = BearyText.accessibilityPlainText(flattened)
+            if !spokenBody.isEmpty { parts.append(spokenBody.truncated(to: 60)) }
         }
         if !quotePanelSearchQuery.isEmpty {
             let matchedTags = (entry.tags ?? []).filter {

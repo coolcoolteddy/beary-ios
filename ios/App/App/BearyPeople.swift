@@ -1114,12 +1114,13 @@ enum BearyPeopleModule {
 
     @MainActor
     static func make(proof: BearyPeopleStore.Exposure?, stamp: BearyPeopleStore.PresentationStamp?,
-                     people: [BearyPerson], width: CGFloat,
+                     people: [BearyPerson], width: CGFloat, contentSizeCategory: UIContentSizeCategory,
                      onResize: @escaping (UIView) -> Void,
                      onOpen: @escaping (BearyPerson?) -> Void) -> UIView? {
         guard let proof, let stamp, stamp.scope == proof.scope, stamp.isCurrentForPresentation() else { return nil }
         let shelf = BearyReviewPeopleShelf(frame: CGRect(x: 0, y: 0, width: width, height: 0))
-        shelf.configure(people: people, proof: proof, stamp: stamp, onResize: onResize, onOpen: onOpen)
+        shelf.configure(people: people, proof: proof, stamp: stamp,
+                        contentSizeCategory: contentSizeCategory, onResize: onResize, onOpen: onOpen)
         return shelf
     }
     static func makeAvatarChip(person: BearyPerson, proof: BearyPeopleStore.Exposure?) -> UIView {
@@ -1169,7 +1170,8 @@ private final class BearyReviewPeopleShelf: UIView {
     private var titleHeight: CGFloat = 44
 
     func configure(people: [BearyPerson], proof: BearyPeopleStore.Exposure,
-                   stamp: BearyPeopleStore.PresentationStamp, onResize: @escaping (UIView) -> Void,
+                   stamp: BearyPeopleStore.PresentationStamp, contentSizeCategory: UIContentSizeCategory,
+                   onResize: @escaping (UIView) -> Void,
                    onOpen: @escaping (BearyPerson?) -> Void) {
         isHidden = true
         accessibilityElementsHidden = true
@@ -1243,9 +1245,10 @@ private final class BearyReviewPeopleShelf: UIView {
                 }
                 for (person, content) in snapshots {
                     let cell = BearyPersonListCell(style: .default, reuseIdentifier: nil)
+                    cell.useReviewShelf(width: self.bounds.width, contentSizeCategory: contentSizeCategory)
                     let count = content.mentions.count
                     let number = count == 0 ? "" : NSString.localizedStringWithFormat(
-                        NSLocalizedString("people.mentions_format", comment: "") as NSString, count) as String
+                        NSLocalizedString("profile.heatmap.day_count_format", comment: "") as NSString, count) as String
                     cell.configure(person: person, countText: number, photoRefs: content.photoRefs,
                                    initialPhoto: nil, proof: proof,
                                    isCurrent: { [weak self] in self?.stamp == stamp && stamp.isCurrentForPresentation() },
@@ -1306,11 +1309,29 @@ private final class BearyReviewPeopleShelf: UIView {
 
 /// 人物页纸叠：最多三张合法近照。每一页同一个纸叠，原生分页让
 /// 横向手势跟手；竖向滚动仍交列表。底图只是缩略图，不用于认人。
+private final class BearyPersonDeckScrollView: UIScrollView {
+    var reviewHorizontalOnly = false
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if reviewHorizontalOnly, gestureRecognizer === panGestureRecognizer {
+            let velocity = panGestureRecognizer.velocity(in: self)
+            guard abs(velocity.x) > abs(velocity.y) else { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
 private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
     private static let photoSide: CGFloat = 64
     private static let maxPhotos = 3
     static let deckHeight = photoSide + BearySpace.lg
-    private let scroll = UIScrollView()
+    // F: three separate real photographs, no duplicated paper layers.
+    private static let reviewPhotoWidth: CGFloat = 62
+    private static let reviewPhotoHeight: CGFloat = 68
+    static let reviewStripHeight: CGFloat = 76
+    private static var reviewStep: CGFloat { reviewPhotoWidth + BearySpace.xs }
+    private var usesReviewStrip = false
+    private let scroll = BearyPersonDeckScrollView()
     private var pages: [UIView] = []
     private var imageViews: [BearyFacePhotoRef: [UIImageView]] = [:]
     private(set) var refs: [BearyFacePhotoRef] = []
@@ -1322,6 +1343,18 @@ private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
 
     static func width(for count: Int) -> CGFloat {
         photoSide + CGFloat(max(0, min(maxPhotos, count) - 1)) * BearySpace.md + BearySpace.sm
+    }
+
+    static func reviewWidth(for count: Int) -> CGFloat {
+        let count = min(maxPhotos, max(0, count))
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * reviewPhotoWidth + CGFloat(count - 1) * BearySpace.xs + 2 * BearySpace.xs
+    }
+
+    func useReviewStrip() {
+        usesReviewStrip = true
+        scroll.reviewHorizontalOnly = true
+        scroll.isPagingEnabled = false
     }
 
     override init(frame: CGRect) {
@@ -1348,6 +1381,27 @@ private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
         pageIndex = initial.flatMap { self.refs.firstIndex(of: $0) } ?? 0
         scroll.isScrollEnabled = self.refs.count > 1
         accessibilityTraits = self.refs.count > 1 ? .adjustable : .button
+        if usesReviewStrip {
+            for ref in self.refs {
+                let paper = UIView()
+                paper.isUserInteractionEnabled = false
+                let image = UIImageView()
+                image.contentMode = .scaleAspectFill
+                image.backgroundColor = BearyColors.surface2
+                image.layer.cornerRadius = BearyCorners.small / 2
+                image.clipsToBounds = true
+                image.accessibilityIgnoresInvertColors = true
+                image.isAccessibilityElement = false
+                paper.addSubview(image)
+                scroll.addSubview(paper)
+                pages.append(paper)
+                imageViews[ref, default: []].append(image)
+            }
+            needsInitialOffset = true
+            setNeedsLayout()
+            updateAccessibility()
+            return
+        }
         for pageIndex in self.refs.indices {
             let page = UIView()
             page.isUserInteractionEnabled = false
@@ -1397,6 +1451,10 @@ private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
         super.layoutSubviews()
         scroll.frame = bounds
         guard bounds.width > 0 else { return }
+        if usesReviewStrip {
+            layoutReviewStrip()
+            return
+        }
         let size = min(Self.photoSide,
                        bounds.width - BearySpace.sm - CGFloat(max(0, refs.count - 1)) * BearySpace.md)
         guard size > 0 else { return }
@@ -1418,17 +1476,57 @@ private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
         }
     }
 
+    private var reviewMaximumOffset: CGFloat {
+        guard bounds.width > 0 else { return 0 }
+        return max(0, Self.reviewWidth(for: refs.count) - bounds.width)
+    }
+
+    private var reviewLastIndex: Int {
+        min(max(0, refs.count - 1), Int(ceil(reviewMaximumOffset / Self.reviewStep)))
+    }
+
+    private func layoutReviewStrip() {
+        let width = Self.reviewWidth(for: refs.count)
+        for (index, paper) in pages.enumerated() {
+            paper.bounds = CGRect(x: 0, y: 0, width: Self.reviewPhotoWidth, height: Self.reviewPhotoHeight)
+            paper.center = CGPoint(x: BearySpace.xs + Self.reviewPhotoWidth / 2 + CGFloat(index) * Self.reviewStep,
+                                   y: bounds.midY)
+            let angle: CGFloat = index == 0 ? -.pi / 90 : (index == 2 ? .pi / 90 : 0)
+            paper.transform = CGAffineTransform(rotationAngle: angle)
+            paper.subviews.first?.frame = paper.bounds
+        }
+        scroll.contentSize = CGSize(width: max(bounds.width, width), height: bounds.height)
+        scroll.isScrollEnabled = reviewMaximumOffset > 0
+        accessibilityTraits = reviewLastIndex > 0 ? .adjustable : .button
+        if needsInitialOffset || bounds.width != lastPageWidth {
+            pageIndex = min(pageIndex, reviewLastIndex)
+            scroll.setContentOffset(CGPoint(x: min(CGFloat(pageIndex) * Self.reviewStep, reviewMaximumOffset),
+                                            y: 0), animated: false)
+            needsInitialOffset = false
+            lastPageWidth = bounds.width
+        }
+        updateAccessibility()
+    }
+
     @objc private func openPerson() { onOpen?() }
 
     private func updateAccessibility() {
+        if usesReviewStrip {
+            accessibilityValue = refs.isEmpty ? nil : (reviewLastIndex > 0
+                ? "\(pageIndex + 1) / \(reviewLastIndex + 1)" : String(refs.count))
+            return
+        }
         accessibilityValue = refs.isEmpty ? nil : "\(pageIndex + 1) / \(refs.count)"
     }
 
     private func setPage(_ index: Int, scrollToPage: Bool) {
-        guard refs.indices.contains(index), pageIndex != index else { return }
+        guard refs.indices.contains(index), pageIndex != index,
+              !usesReviewStrip || index <= reviewLastIndex else { return }
         pageIndex = index
         if scrollToPage && bounds.width > 0 {
-            scroll.setContentOffset(CGPoint(x: CGFloat(index) * bounds.width, y: 0),
+            let offset = usesReviewStrip ? min(CGFloat(index) * Self.reviewStep, reviewMaximumOffset)
+                : CGFloat(index) * bounds.width
+            scroll.setContentOffset(CGPoint(x: offset, y: 0),
                                     animated: BearyMotion.animated(true))
         }
         updateAccessibility()
@@ -1441,6 +1539,12 @@ private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
     }
     private func settlePage() {
         guard bounds.width > 0, !refs.isEmpty else { return }
+        if usesReviewStrip {
+            let index = scroll.contentOffset.x >= reviewMaximumOffset - 1 ? reviewLastIndex
+                : min(reviewLastIndex, max(0, Int((scroll.contentOffset.x / Self.reviewStep).rounded())))
+            setPage(index, scrollToPage: false)
+            return
+        }
         setPage(min(refs.count - 1, max(0, Int((scroll.contentOffset.x / bounds.width).rounded()))),
                 scrollToPage: false)
     }
@@ -1458,7 +1562,13 @@ private final class BearyPersonListCell: UITableViewCell {
     private let nameLabel = UILabel()
     private let countLabel = UILabel()
     private let deck = BearyPersonPaperDeck()
+    private var rowStack: UIStackView?
     private var deckWidth: NSLayoutConstraint?
+    private var deckHeight: NSLayoutConstraint?
+    private var rowTop: NSLayoutConstraint?
+    private var rowBottom: NSLayoutConstraint?
+    private var reviewShelfWidth: CGFloat?
+    private var reviewShelfVertical = false
     private var binding = UUID()
     private var onOpen: (() -> Void)?
     private var proofIsCurrent: (() -> Bool)?
@@ -1521,21 +1631,89 @@ private final class BearyPersonListCell: UITableViewCell {
         row.spacing = BearySpace.md
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
+        rowStack = row
         let width = deck.widthAnchor.constraint(equalToConstant: BearyPersonPaperDeck.width(for: 3))
         width.priority = .defaultHigh
         deckWidth = width
+        let height = deck.heightAnchor.constraint(equalToConstant: BearyPersonPaperDeck.deckHeight)
+        deckHeight = height
+        let top = row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.md)
+        let bottom = row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.md)
+        rowTop = top
+        rowBottom = bottom
         NSLayoutConstraint.activate([
             width,
-            deck.heightAnchor.constraint(equalToConstant: BearyPersonPaperDeck.deckHeight),
+            height,
             openButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.avatarDiameter),
-            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.md),
-            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.md),
+            top,
+            bottom,
             row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
             row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
         ])
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// This opt-in is called only by the Review root excerpt, not the full list.
+    func useReviewShelf(width: CGFloat, contentSizeCategory: UIContentSizeCategory) {
+        reviewShelfWidth = width
+        deck.useReviewStrip()
+        deckHeight?.constant = BearyPersonPaperDeck.reviewStripHeight
+        rowTop?.constant = BearySpace.xs
+        rowBottom?.constant = -BearySpace.xs
+        nameLabel.lineBreakMode = .byCharWrapping
+        initial.font = BearyDynamicType.titleBoldFont()
+        initial.minimumScaleFactor = 0.5
+        initial.layer.cornerRadius = 0
+        let size = Self.avatarDiameter
+        let chip = UIBezierPath()
+        chip.move(to: CGPoint(x: size * 0.13, y: size * 0.10))
+        chip.addQuadCurve(to: CGPoint(x: size * 0.66, y: size * 0.03), controlPoint: CGPoint(x: size * 0.43, y: size * 0.07))
+        chip.addQuadCurve(to: CGPoint(x: size * 0.96, y: size * 0.42), controlPoint: CGPoint(x: size * 0.88, y: size * 0.10))
+        chip.addQuadCurve(to: CGPoint(x: size * 0.82, y: size * 0.88), controlPoint: CGPoint(x: size, y: size * 0.74))
+        chip.addQuadCurve(to: CGPoint(x: size * 0.23, y: size * 0.97), controlPoint: CGPoint(x: size * 0.54, y: size * 0.94))
+        chip.addQuadCurve(to: CGPoint(x: size * 0.03, y: size * 0.40), controlPoint: CGPoint(x: size * 0.05, y: size * 0.82))
+        chip.addQuadCurve(to: CGPoint(x: size * 0.13, y: size * 0.10), controlPoint: CGPoint(x: 0, y: size * 0.20))
+        chip.close()
+        let mask = CAShapeLayer()
+        mask.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        mask.path = chip.cgPath
+        initial.layer.mask = mask
+
+        // At accessibility sizes a logical person row can grow vertically,
+        // without squeezing its identity to make space for photos.
+        reviewShelfVertical = contentSizeCategory.isAccessibilityCategory || width < 300
+        if reviewShelfVertical, let row = rowStack {
+            // UIStackView collapses a hidden arranged view along its axis.
+            // A nonrequired deck height lets a no-photo row collapse cleanly.
+            deckHeight?.isActive = false
+            deckHeight?.priority = UILayoutPriority(999)
+            deckHeight?.isActive = true
+            row.axis = .vertical
+            row.alignment = .trailing
+            openButton.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+        }
+    }
+
+    private static func reviewInitial(for name: String) -> String {
+        let letter = name.drop(while: { $0 == "@" }).prefix(1)
+        return String(letter.isEmpty ? name.prefix(1) : letter)
+    }
+
+    private static func reviewChipColor(for id: String) -> UIColor {
+        let index = id.utf8.reduce(0) { ($0 + Int($1)) % 3 }
+        return UIColor { traits in
+            let dark = traits.userInterfaceStyle == .dark
+            switch index {
+            case 0: return dark ? UIColor(red: 24 / 255, green: 39 / 255, blue: 35 / 255, alpha: 1)
+                : UIColor(red: 214 / 255, green: 226 / 255, blue: 222 / 255, alpha: 1)
+            case 1: return dark ? UIColor(red: 47 / 255, green: 35 / 255, blue: 25 / 255, alpha: 1)
+                : UIColor(red: 236 / 255, green: 224 / 255, blue: 212 / 255, alpha: 1)
+            default: return dark ? UIColor(red: 34 / 255, green: 35 / 255, blue: 43 / 255, alpha: 1)
+                : UIColor(red: 224 / 255, green: 224 / 255, blue: 230 / 255, alpha: 1)
+            }
+        }
+    }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -1548,7 +1726,9 @@ private final class BearyPersonListCell: UITableViewCell {
         binding = UUID()
         proofIsCurrent = nil
         portrait.image = nil
-        if let name = nameLabel.text { initial.text = String(name.prefix(1)) }
+        if let name = nameLabel.text {
+            initial.text = reviewShelfWidth != nil ? Self.reviewInitial(for: name) : String(name.prefix(1))
+        }
         if representedPersonID?.hasPrefix("mention.") == true {
             initial.text = nil
             nameLabel.text = nil
@@ -1576,6 +1756,11 @@ private final class BearyPersonListCell: UITableViewCell {
         self.onOpen = onOpen
         initial.text = String(person.name.prefix(1))
         nameLabel.text = person.name
+        if reviewShelfWidth != nil {
+            initial.text = Self.reviewInitial(for: person.name)
+            nameLabel.text = person.name.hasPrefix("@") ? person.name : "@" + person.name
+            initial.backgroundColor = Self.reviewChipColor(for: person.id)
+        }
         countLabel.text = countText
         countLabel.isHidden = countText.isEmpty
         openButton.accessibilityLabel = person.name
@@ -1587,7 +1772,13 @@ private final class BearyPersonListCell: UITableViewCell {
         if avatar != nil { initial.text = nil }
         guard !refs.isEmpty else { return }
         let token = binding
-        deckWidth?.constant = BearyPersonPaperDeck.width(for: refs.count)
+        if let width = reviewShelfWidth {
+            let contentWidth = max(0, width - 2 * BearySpace.lg)
+            let available = reviewShelfVertical ? contentWidth : max(Self.avatarDiameter, contentWidth - BearySpace.md - 124)
+            deckWidth?.constant = min(available, BearyPersonPaperDeck.reviewWidth(for: refs.count))
+        } else {
+            deckWidth?.constant = BearyPersonPaperDeck.width(for: refs.count)
+        }
         deck.configure(refs, initial: initialPhoto)
         deck.isHidden = false
         accessibilityElements = [openButton, deck]

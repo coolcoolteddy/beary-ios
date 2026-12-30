@@ -400,7 +400,9 @@ extension BearyProfileViewController {
         cancelRandomPersonMemoryWork()
         randomMemoryDisplayedEntry = entry
         randomMemoryDisplayRevision &+= 1
-        randomMemoryAccessibilityParts = [meta, randomTitle, duplicateBody ? "" : body.string]
+        // 标题原文进读屏前先净化记号（心情换名、动图去掉）；正文是渲染后
+        // 的附件串，本就不含记号原文。
+        randomMemoryAccessibilityParts = [meta, BearyText.accessibilityPlainText(randomTitle), duplicateBody ? "" : body.string]
         refreshRandomPersonMemory()
         randomBodyLabel.isHidden = duplicateBody || body.length == 0
         if randomBodyLabel.isHidden {

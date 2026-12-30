@@ -13,6 +13,8 @@ expected = {
     "people.detail.photos_format": ("photoRefs.count", "%d photo", "%d photos", "%d 张照片"),
 }
 assert {key for key in all_plural if key.startswith("people.")} == set(expected)
+# Review F shows the diary-entry count, using the already translated shared count key.
+expected["profile.heatmap.day_count_format"] = ("count", "%d diary entry", "%d diary entries", "%d \u7bc7\u65e5\u8bb0")
 source = (root / "BearyPeople.swift").read_text()
 assert set(re.findall(r'NSLocalizedString\(\s*"([^"]+)"', source)) & all_plural == set(expected)
 normalized = re.sub(r"\s+", "", source)
@@ -27,4 +29,4 @@ for key, (argument, one, other, zh) in expected.items():
 assert 'row.mentionsCount==0?""' in normalized
 assert 'countLabel.isHidden=countText.isEmpty' in normalized
 assert 'ifphotoRefs.isEmpty{cell.textLabel?.text=NSLocalizedString("people.detail.no_photos",comment:"")' in normalized
-print("all three existing People plural count keys use localized formatting; catalog and empty labels preserved")
+print("All three existing People plural keys and the reused Review diary count key use localized formatting; catalog and empty labels preserved")

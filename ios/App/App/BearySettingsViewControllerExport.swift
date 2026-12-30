@@ -751,7 +751,7 @@ extension BearySettingsViewController {
     /// 全移后台队列（userInitiated），主线程只做进度文案、复原与 present 分享面板；
     /// 后台失败回主线程走原失败分支（同文案 toast + 复原），成功回主线程复原后 present。
     /// 拼装函数只读传入的模型值（export*Dict 均为纯字典映射，不碰 UI），可安全离主线程。
-    func buildAndShareExport(user: MeUser, pin: BearyExportPin, sessionsResp: BearyAccountSessionsResponse?, mineEntries: [Entry], sensitiveNoticeShown: Bool = false, truncated: Bool = false, truncatedScopes: [String] = [], truncatedReason: String? = nil) {
+    func buildAndShareExport(user: MeUser, pin: BearyExportPin, sessionsResp: BearyAccountSessionsResponse?, mineEntries: [Entry], sensitiveNoticeShown: Bool = false, truncated: Bool = false, truncatedScopes: [String] = [], truncatedReason: String? = nil, collectionsTruncationConfirmed: Bool = false) {
         // 主线程：进入生成阶段——直出路径沿用已置的 isExporting/禁用态，触顶确认
         // 路径在此重新置位；两种路径都在文件写完后统一复原。
         // 账号隔离改造：生成前（触顶确认后才进本方法，确认到生成之间
@@ -768,7 +768,7 @@ extension BearySettingsViewController {
         if !sensitiveNoticeShown {
             BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.sensitive_title", comment: ""), message: NSLocalizedString("settings.export.sensitive_message", comment: ""), actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { [weak self] in
-                    self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: truncated, truncatedScopes: truncatedScopes, truncatedReason: truncatedReason)
+                    self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: truncated, truncatedScopes: truncatedScopes, truncatedReason: truncatedReason, collectionsTruncationConfirmed: collectionsTruncationConfirmed)
                 }),
             ], onDismissWithoutAction: { [weak self] in
                 guard let self = self else { return }
@@ -783,6 +783,68 @@ extension BearySettingsViewController {
         setExportProgress(NSLocalizedString("settings.export.generating_file", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
+            // D25：JSON 降为分享格式——不含暗格（定版口径，旧版
+            // 整库口径含暗格已作废），不含媒体字节／草稿／回收
+            // 站／模板／设置，文件内明示 excludes，恢复请用真
+            // 备份包。上锁篇经导出前 Face ID 后包含。
+            let shareEntries = BearyDiaryBookStore.jsonShareEntries(mineEntries)
+            let vaultIds = Set(mineEntries.filter { $0.isArchived }.compactMap { $0.id })
+            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
+            // 四类集合随包（评论含墓碑与图字节、快照含星标、
+            // 日记本含封面字节与指派、收藏含墓碑），暗格篇的
+            // 记录随篇一并排除。收集读盘在本后台队列，与真备份
+            // ／Markdown 同口径 requireComplete：读不全（损坏／
+            // 高版本 schema）或评论图／封面缺字节时不静默变空
+            // 冒充 complete，先走既有部分导出确认，文件自带
+            // truncated_scopes 含 collections 与缺字节计数。
+            // Shared collection projection excludes the same reserved IDs
+            // and vault before collecting their comment image bytes.
+            let collectionsAccountId = pin.userId ?? SessionManager.localAccountId
+            let completeCollections = BearyExportCollections.collectExport(
+                accountId: collectionsAccountId,
+                excludingEntryIds: excludedIds, requireComplete: true)
+            var collections = completeCollections
+                ?? BearyExportCollections.collectExport(
+                    accountId: collectionsAccountId,
+                    excludingEntryIds: excludedIds, requireComplete: false)
+                ?? BearyExportCollections.Payload()
+            let liveCommentHashes = Set(
+                collections.comments.filter { !$0.deleted }.compactMap { $0.imageHash })
+            collections.commentImageData = collections.commentImageData
+                .filter { liveCommentHashes.contains($0.key) }
+            let collectionsDict = BearyExportCollections.dictionary(collections)
+            let missingCollectionMedia = BearyExportCollections
+                .missingMediaCount(collections)
+            let collectionsIncomplete = completeCollections == nil
+                || missingCollectionMedia > 0
+                || (collectionsDict == nil && !collections.isEmpty)
+            if collectionsIncomplete, !collectionsTruncationConfirmed {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    if self.exportPinChanged(pin) {
+                        self.cancelExportForAccountChange()
+                        return
+                    }
+                    self.isExporting = false
+                    self.importExportRowButton?.isEnabled = true
+                    self.setExportProgress(nil)
+                    var scopes = truncatedScopes
+                    if !scopes.contains("collections") {
+                        scopes.append("collections")
+                    }
+                    self.presentPartialExportConfirm(
+                        totalCount: shareEntries.count) { [weak self] in
+                        self?.buildAndShareExport(
+                            user: user, pin: pin, sessionsResp: sessionsResp,
+                            mineEntries: mineEntries, sensitiveNoticeShown: true,
+                            truncated: true, truncatedScopes: scopes,
+                            truncatedReason: truncatedReason
+                                ?? "collections_incomplete",
+                            collectionsTruncationConfirmed: true)
+                    }
+                }
+                return
+            }
             var data: [String: Any] = [:]
             data["exported_at"] = BearyFormatters.iso8601String(from: Date())
             // 专家审查19：导出包带格式版本，跨大版本/降级导入可识别（旧包无此键按 v0）。
@@ -798,44 +860,30 @@ extension BearySettingsViewController {
                 data["sessions"] = list.map { self.exportSessionDict(session: $0) }
             }
             // 第四轮审计 #41：文件自带完整性——complete 区分完整/截断导出；
-            // counts 按组计数；截断时另记触顶 scope 与原因。
-            data["complete"] = !truncated
+            // counts 按组计数；截断时另记触顶 scope 与原因。集合段
+            // 不完整同样进 truncated_scopes，判定落在拼装层。
+            let effectiveTruncated = truncated || collectionsIncomplete
+            var effectiveScopes = truncatedScopes
+            if collectionsIncomplete, !effectiveScopes.contains("collections") {
+                effectiveScopes.append("collections")
+            }
+            data["complete"] = !effectiveTruncated
             var counts: [String: Any] = [:]
             if let resp = sessionsResp, let list = resp.sessions {
                 counts["sessions"] = list.count
             }
-            data["counts"] = counts
-            if truncated {
-                data["truncated_scopes"] = truncatedScopes
-                if let reason = truncatedReason {
+            if effectiveTruncated {
+                data["truncated_scopes"] = effectiveScopes
+                if let reason = truncatedReason
+                    ?? (collectionsIncomplete ? "collections_incomplete" : nil) {
                     data["truncation_reason"] = reason
                 }
             }
-            // D25：JSON 降为分享格式——不含暗格（定版口径，旧版
-            // 整库口径含暗格已作废），不含媒体字节／草稿／回收
-            // 站／模板／设置，文件内明示 excludes，恢复请用真
-            // 备份包。上锁篇经导出前 Face ID 后包含。
-            let shareEntries = BearyDiaryBookStore.jsonShareEntries(mineEntries)
-            let vaultIds = Set(mineEntries.filter { $0.isArchived }.compactMap { $0.id })
-            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
             data["share_format"] = true
             data["excludes"] = ["vault", "media_bytes", "drafts", "trash", "templates", "settings"]
             counts["diaries"] = shareEntries.count
-            data["counts"] = counts
             data["diaries"] = shareEntries.map { self.exportEntryDict(entry: $0, isPrivate: false, accountId: pin.userId) }
-            // 四类集合随包（评论含墓碑与图字节、快照含星标、
-            // 日记本含封面字节与指派、收藏含墓碑），暗格篇的
-            // 记录随篇一并排除。收集读盘在本后台队列。
-            // Shared collection projection excludes the same reserved IDs
-            // and vault before collecting their comment image bytes.
-            var collections = BearyExportCollections.collectExport(
-                accountId: pin.userId ?? SessionManager.localAccountId,
-                excludingEntryIds: excludedIds, requireComplete: false) ?? BearyExportCollections.Payload()
-            let liveCommentHashes = Set(
-                collections.comments.filter { !$0.deleted }.compactMap { $0.imageHash })
-            collections.commentImageData = collections.commentImageData
-                .filter { liveCommentHashes.contains($0.key) }
-            if let collectionsDict = BearyExportCollections.dictionary(collections) {
+            if let collectionsDict {
                 for (key, value) in collectionsDict where key != "entry_files" {
                     data[key] = value
                 }
@@ -843,8 +891,11 @@ extension BearySettingsViewController {
                 counts["snapshots"] = collections.snapshots.reduce(0) { $0 + $1.snapshots.count }
                 counts["books"] = collections.books.count
                 counts["bookmarks"] = collections.bookmarks.filter { $0.deleted == 0 }.count
-                data["counts"] = counts
             }
+            if missingCollectionMedia > 0 {
+                counts["missing_collection_media"] = missingCollectionMedia
+            }
+            data["counts"] = counts
             guard let jsonData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
@@ -1154,6 +1205,20 @@ extension BearySettingsViewController {
                 if let value = item.mine { emoteDict["mine"] = value }
                 return emoteDict
             }
+        }
+        // 这一天的歌随篇走（暗格篇不进分享包，防线再查一次）：
+        // 元数据进 JSON，导入认回补缺，不盖已有、不复活已删。
+        if !entry.isArchived, let entryId = entry.id,
+           let song = BearyPublishedSongStore.read(entryID: entryId)?.song {
+            var songDict: [String: Any] = [
+                "id": song.id, "title": song.title, "artist": song.artist,
+            ]
+            if let value = song.artworkURL { songDict["artwork_url"] = value }
+            if let value = song.previewURL { songDict["preview_url"] = value }
+            if let value = song.appleMusicURL {
+                songDict["apple_music_url"] = value
+            }
+            dict["song"] = songDict
         }
         dict["is_private"] = isPrivate
         return dict

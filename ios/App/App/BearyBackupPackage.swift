@@ -81,6 +81,28 @@ enum BearyBackupPackage {
     struct SettingEntry: Codable, Equatable {
         var key: String
         var value: String
+        /// 该键在本机的真实修改时刻（毫秒）：恢复逐键 LWW 用，
+        /// 不再盖「现在」。旧包无此键解为 nil，恢复以清单
+        /// exportedAt 为该段版本上界；旧版读新包忽略未知键。
+        var updatedAtMs: Int64? = nil
+    }
+
+    static func validDraftVersion(_ seconds: TimeInterval) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds <= 4_102_444_800
+    }
+
+    /// 只判定与本机原稿的冲突。文件、转录及歌曲按稿号关联，
+    /// 同号备份中任一版本不可信就整组保留本机，只报一次失败。
+    static func draftConflicts(_ drafts: [BearyDraft], local: [String: BearyDraft]) -> Set<String> {
+        var conflicts = Set<String>()
+        for draft in drafts {
+            guard let current = local[draft.draftId] else { continue }
+            if !validDraftVersion(draft.updatedAt) || !validDraftVersion(current.updatedAt)
+                || (current.deviceOnly && !draft.deviceOnly && draft.updatedAt > current.updatedAt) {
+                conflicts.insert(draft.draftId)
+            }
+        }
+        return conflicts
     }
 
     /// data.json 全文。Entry／TrashItem 走 snake_case 口径
@@ -104,10 +126,17 @@ enum BearyBackupPackage {
         /// （恢复走镜像播种，主文本不丢）；旧版读新包忽略
         /// 未知键，格式版本不升。
         var transcriptSidecars: [TranscriptSidecarRef]? = nil
+        /// 歌曲 sidecar（已发布篇含墓碑＋草稿歌）：可选段，旧包
+        /// 无此键解为 nil、旧版读新包忽略未知键，格式版本不升
+        /// （与 transcriptSidecars 同口径）。暗格篇歌曲随正文
+        /// 同口径排除，收集层过滤。
+        var songs: [BearySongBackupRecord]? = nil
+        var draftSongs: [BearyDraftSongBackupRecord]? = nil
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case diaries, collections, drafts, trash, templates, settings, media
             case attachments, voice, draftFiles, attachmentTombstones, avatar, transcriptSidecars
+            case songs, draftSongs
         }
 
         /// The stream uses the same exhaustive key list as synthesized v1
@@ -117,6 +146,8 @@ enum BearyBackupPackage {
                 switch key {
                 case .avatar: return avatar != nil
                 case .transcriptSidecars: return transcriptSidecars != nil
+                case .songs: return songs != nil
+                case .draftSongs: return draftSongs != nil
                 default: return true
                 }
             }
@@ -135,8 +166,34 @@ enum BearyBackupPackage {
                 case .attachmentTombstones: try writer.array(attachmentTombstones)
                 case .avatar: try writer.value(avatar)
                 case .transcriptSidecars: try writer.array(transcriptSidecars ?? [])
+                case .songs: try writer.array(songs ?? [])
+                case .draftSongs: try writer.array(draftSongs ?? [])
                 }
             }
+        }
+    }
+
+    /// Inspect only the literal root keys on the existing decoder. A marker
+    /// never requests a container for its value, including the diary array.
+    /// Payload still owns all field decoding and optional-field compatibility.
+    struct RestorePayload: Decodable {
+        let value: Payload
+
+        private struct Marker: Decodable {
+            init(from decoder: Decoder) {}
+        }
+
+        init(from decoder: Decoder) throws {
+            let keys = try decoder.singleValueContainer().decode([String: Marker].self).keys
+            var seenDraftSongs = false
+            for key in keys where key.filter({ $0 != "_" }).lowercased() == "draftsongs" {
+                guard !seenDraftSongs, key == "draft_songs" || key == "draftSongs" else {
+                    throw DecodingError.dataCorrupted(.init(
+                        codingPath: decoder.codingPath, debugDescription: "Ambiguous draft song section"))
+                }
+                seenDraftSongs = true
+            }
+            value = try Payload(from: decoder)
         }
     }
 
@@ -223,6 +280,8 @@ enum BearyBackupPackage {
         var templates: Int = 0
         var settings: Int = 0
         var attachments: Int = 0
+        /// 活歌曲数（墓碑不计）：旧包清单无此键容缺解 0。
+        var songs: Int = 0
     }
 
     struct Manifest: Codable, Equatable {
@@ -1144,7 +1203,7 @@ private extension Data {
 extension BearyBackupPackage.Counts {
     private enum CodingKeys: String, CodingKey {
         case diaries, mediaFiles, comments, snapshots, books, bookmarks
-        case drafts, trash, templates, settings, attachments
+        case drafts, trash, templates, settings, attachments, songs
     }
 
     init(from decoder: Decoder) throws {
@@ -1160,5 +1219,6 @@ extension BearyBackupPackage.Counts {
         templates = try container.decodeIfPresent(Int.self, forKey: .templates) ?? 0
         settings = try container.decodeIfPresent(Int.self, forKey: .settings) ?? 0
         attachments = try container.decodeIfPresent(Int.self, forKey: .attachments) ?? 0
+        songs = try container.decodeIfPresent(Int.self, forKey: .songs) ?? 0
     }
 }

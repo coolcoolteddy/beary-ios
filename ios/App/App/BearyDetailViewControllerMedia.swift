@@ -171,6 +171,7 @@ extension BearyDetailViewController {
                   imageIndex < imageSlotWidthConstraints.count else { continue }
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
+            (slot as? BearyDetailImageSlotView)?.updateAccessibility(index: imageIndex, total: keys.count)
             let strip = bearyStripWidth(forKey: imageKey, dims: entry.imgDims, height: BearyImageStrip.height)
             let slotWidth = imageStripFitDisplay ? (pageWidth > 0 ? pageWidth : estimatedPageWidth) : strip
             // 卡片糊同款：详情条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。

@@ -1146,3 +1146,334 @@ final class BearyBackupPackageTests: XCTestCase {
         return result
     }
 }
+
+/// 歌曲 sidecar 进真备份包（专家 F 组 19-1）＋设置段时间戳
+/// （19-3）格式往返与恢复合并判定。
+final class BearyBackupSongSegmentTests: XCTestCase {
+    private let song = BearySong(
+        id: "42", title: "Title", artist: "Artist",
+        artworkURL: "https://example.com/a.jpg",
+        previewURL: "https://example.com/p.m4a",
+        appleMusicURL: "https://music.apple.com/song/42")
+
+    private func snakeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    private func snakeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+
+    func testPayloadSongSegmentRoundTripsIncludingTombstone() throws {
+        var payload = BearyBackupPackage.Payload()
+        payload.songs = [
+            BearySongBackupRecord(entryId: "e1", song: song,
+                                  epoch: "epoch-a", revision: 3),
+            BearySongBackupRecord(entryId: "e2", song: nil,
+                                  epoch: "epoch-a", revision: 5),
+        ]
+        payload.draftSongs = [BearyDraftSongBackupRecord(draftId: "d1", song: song)]
+        payload.settings = [
+            BearyBackupPackage.SettingEntry(
+                key: "beary_app_language", value: "zh-Hans", updatedAtMs: 123),
+            BearyBackupPackage.SettingEntry(key: "beary_sound_enabled", value: "true"),
+        ]
+        let data = try snakeEncoder().encode(payload)
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(text.contains("\"draft_songs\""))
+        XCTAssertTrue(text.contains("\"updated_at_ms\":123"))
+        let decoded = try snakeDecoder().decode(
+            BearyBackupPackage.Payload.self, from: data)
+        XCTAssertEqual(decoded.songs, payload.songs)
+        XCTAssertEqual(decoded.draftSongs, payload.draftSongs)
+        XCTAssertEqual(decoded.settings, payload.settings)
+    }
+
+    func testOldPayloadWithoutSongSegmentAndSettingStampsDecodes() throws {
+        // 旧包：无 songs／draft_songs 段、settings 无 updated_at_ms。
+        let json = """
+        {"diaries":[],"collections":{},"drafts":[],"trash":[],"templates":[],\
+        "settings":[{"key":"beary_sound_enabled","value":"true"}],\
+        "media":[],"attachments":[],"voice":[],"draft_files":[],\
+        "attachment_tombstones":[]}
+        """
+        let decoded = try snakeDecoder().decode(
+            BearyBackupPackage.Payload.self, from: Data(json.utf8))
+        XCTAssertNil(decoded.songs)
+        XCTAssertNil(decoded.draftSongs)
+        XCTAssertEqual(decoded.settings.first?.updatedAtMs, nil)
+    }
+
+    func testCountsSongsTolerantDecode() {
+        let json = """
+        {"format":"beary-backup","format_version":2,\
+        "exported_at":"2026-12-20T00:00:00Z","encryption":"none",\
+        "excludes":["vault"],"missing_media":0,\
+        "counts":{"diaries":1,"songs":2},"files":[]}
+        """
+        let decoded = BearyBackupPackage.decodeManifest(Data(json.utf8))
+        XCTAssertEqual(decoded?.counts.songs, 2)
+    }
+
+    func testSongMergeFreshDeviceFillsAndTombstoneBlocksResurrection() throws {
+        let suite = "beary-song-backup-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // 换机首恢复：活歌与墓碑都补入。
+        let records = [
+            BearySongBackupRecord(entryId: "e1", song: song,
+                                  epoch: "epoch-a", revision: 3),
+            BearySongBackupRecord(entryId: "e2", song: nil,
+                                  epoch: "epoch-a", revision: 5),
+        ]
+        XCTAssertEqual(BearyPublishedSongStore.mergeBackupRecords(
+            records, defaults: defaults), 1)
+        XCTAssertEqual(BearyPublishedSongStore.read(
+            entryID: "e1", defaults: defaults)?.song, song)
+        // 更旧的包想把 e2 的歌带回来：本机已有墓碑记录，异
+        // epoch 不盖，复活不了。
+        let older = [BearySongBackupRecord(entryId: "e2", song: song,
+                                           epoch: "epoch-a", revision: 2)]
+        XCTAssertEqual(BearyPublishedSongStore.mergeBackupRecords(
+            older, defaults: defaults), 0)
+        XCTAssertNil(BearyPublishedSongStore.read(
+            entryID: "e2", defaults: defaults)?.song)
+        // 导入认回同样只补缺：e1 已有歌不盖，e3 无记录补入。
+        var other = song
+        other.title = song.title + "-alternate"
+        XCTAssertFalse(BearyPublishedSongStore.fillIfAbsent(
+            other, entryID: "e1", defaults: defaults))
+        XCTAssertTrue(BearyPublishedSongStore.fillIfAbsent(
+            other, entryID: "e3", defaults: defaults))
+        XCTAssertEqual(BearyPublishedSongStore.read(
+            entryID: "e3", defaults: defaults)?.song, other)
+    }
+
+    func testSongMergeSameEpochRevisionWins() {
+        let incoming = BearySongBackupRecord(entryId: "e1", song: song,
+                                             epoch: "epoch-a", revision: 5)
+        XCTAssertTrue(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-a", localRevision: 3, localHasRecord: true,
+            incoming: incoming))
+        XCTAssertFalse(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-a", localRevision: 5, localHasRecord: true,
+            incoming: incoming))
+        XCTAssertFalse(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-b", localRevision: 1, localHasRecord: true,
+            incoming: incoming))
+        XCTAssertTrue(BearyPublishedSongStore.backupRecordWins(
+            localEpoch: "epoch-b", localRevision: 0, localHasRecord: false,
+            incoming: incoming))
+    }
+
+    func testDraftSongBackupRoundTripFillsOnlyMissing() throws {
+        let suite = "beary-draft-song-backup-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(BearyDraftSongStore.set(song, draftId: "d1", defaults: defaults))
+        let records = BearyDraftSongStore.backupRecords(
+            draftIDs: ["d1", "d2"], defaults: defaults)
+        XCTAssertEqual(records, [BearyDraftSongBackupRecord(draftId: "d1", song: song)])
+        var other = song
+        other.title = song.title + "-alternate"
+        // 本机已有草稿歌不盖，缺的补入。
+        XCTAssertEqual(BearyDraftSongStore.mergeBackupRecords(
+            [BearyDraftSongBackupRecord(draftId: "d1", song: other),
+             BearyDraftSongBackupRecord(draftId: "d2", song: other)],
+            defaults: defaults), 1)
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "d1", defaults: defaults), song)
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "d2", defaults: defaults), other)
+    }
+
+    func testLocalSongCodableAndBackupWireKeysStayDistinct() throws {
+        let local = try JSONEncoder().encode(song)
+        XCTAssertEqual(try JSONDecoder().decode(BearySong.self, from: local), song)
+        let localFields = try XCTUnwrap(JSONSerialization.jsonObject(with: local) as? [String: String])
+        let record = BearySongBackupRecord(entryId: "e", song: song, epoch: "epoch", revision: 2)
+        let data = try snakeEncoder().encode(record)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let fields = try XCTUnwrap(object["song"] as? [String: String])
+        for (key, wire, expected) in [("artworkURL", "artwork_url", song.artworkURL),
+                                      ("previewURL", "preview_url", song.previewURL),
+                                      ("appleMusicURL", "apple_music_url", song.appleMusicURL)] {
+            XCTAssertEqual(localFields[key], expected)
+            XCTAssertNil(localFields[wire])
+            XCTAssertEqual(fields[wire], expected)
+            XCTAssertNil(fields[key])
+        }
+        let tombstone = BearySongBackupRecord(entryId: "e", song: nil, epoch: "epoch", revision: 3)
+        let deleted = try JSONSerialization.jsonObject(with: snakeEncoder().encode(tombstone)) as? [String: Any]
+        XCTAssertTrue(deleted?["song"] is NSNull)
+    }
+
+    private func decodeBoth(_ fields: [String: Any]) throws -> [BearySong] {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "entry_id": "e", "draft_id": "d", "epoch": "epoch", "revision": 2, "song": fields,
+        ])
+        let live = try snakeDecoder().decode(BearySongBackupRecord.self, from: data)
+        let draft = try snakeDecoder().decode(BearyDraftSongBackupRecord.self, from: data)
+        return [try XCTUnwrap(live.song), draft.song]
+    }
+
+    func testBackupSongCamelKeysAbsentAndNullLinks() throws {
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(song)) as? [String: Any])
+        XCTAssertEqual(try decodeBoth(fields), [song, song])
+        fields["future_field"] = ["opaque": ["ok"]]
+        fields["artwork_url"] = song.artworkURL
+        XCTAssertEqual(try decodeBoth(fields), [song, song])
+        let normalized: [String: Any] = [
+            "id": song.id, "title": song.title, "artist": song.artist,
+            "artworkUrl": try XCTUnwrap(song.artworkURL), "previewUrl": try XCTUnwrap(song.previewURL),
+            "appleMusicUrl": try XCTUnwrap(song.appleMusicURL),
+        ]
+        XCTAssertEqual(try decodeBoth(normalized), [song, song])
+        let empty = BearySong(id: song.id, title: song.title, artist: song.artist)
+        var sparse: [String: Any] = ["id": song.id, "title": song.title, "artist": song.artist]
+        XCTAssertEqual(try decodeBoth(sparse), [empty, empty])
+        sparse["artwork_url"] = NSNull()
+        sparse["previewURL"] = NSNull()
+        sparse["apple_music_url"] = NSNull()
+        XCTAssertEqual(try decodeBoth(sparse), [empty, empty])
+        for item: [String: Any] in [[:], ["song": NSNull()]] {
+            var record: [String: Any] = ["entry_id": "e", "epoch": "epoch", "revision": 3, "draft_id": "d"]
+            record.merge(item) { _, new in new }
+            let data = try JSONSerialization.data(withJSONObject: record)
+            XCTAssertNil(try snakeDecoder().decode(BearySongBackupRecord.self, from: data).song)
+            XCTAssertThrowsError(try snakeDecoder().decode(BearyDraftSongBackupRecord.self, from: data))
+        }
+    }
+
+    func testBackupSongConflictingOrMalformedAliasesFailBothPaths() throws {
+        for (wire, local) in [("artwork_url", "artworkURL"), ("preview_url", "previewURL"),
+                              ("apple_music_url", "appleMusicURL")] {
+            for conflict: Any in ["https://example.org/other" as Any, NSNull(), 7] {
+                let fields: [String: Any] = ["id": "42", "artist": "Artist", "title": "Title",
+                                             wire: conflict, local: "https://example.org/original"]
+                let data = try JSONSerialization.data(withJSONObject: [
+                    "entry_id": "e", "draft_id": "d", "epoch": "epoch", "revision": 2, "song": fields,
+                ])
+                XCTAssertThrowsError(try snakeDecoder().decode(BearySongBackupRecord.self, from: data))
+                XCTAssertThrowsError(try snakeDecoder().decode(BearyDraftSongBackupRecord.self, from: data))
+            }
+        }
+    }
+
+    func testBackupLinkCollisionsBeforeKeyConversion() throws {
+        for (wire, camel, malformed) in [("artwork_url", "artworkUrl", "artwork__url"),
+                                          ("preview_url", "previewUrl", "preview__url"),
+                                          ("apple_music_url", "appleMusicUrl", "apple__music_url")] {
+            let base = #""id":"42","title":"Title","artist":"Artist""#
+            let first = #""\#(wire)":"https://example.org/a""#
+            let second = #""\#(camel)":null"#
+            let alias = #""\#(malformed)":"https://example.org/b""#
+            for pair in [first + "," + second, second + "," + first, alias,
+                         alias + "," + first, first + "," + alias] {
+                let raw = #"{"entry_id":"e","draft_id":"d","epoch":"x","revision":1,"song":{\#(base),\#(pair)}}"#
+                let escaped = raw.replacingOccurrences(of: "Url", with: #"\u0055rl"#)
+                for data in [Data(raw.utf8), Data(escaped.utf8), try XCTUnwrap(raw.data(using: .utf16))] {
+                    XCTAssertThrowsError(try snakeDecoder().decode(BearySongBackupRecord.self, from: data))
+                    XCTAssertThrowsError(try snakeDecoder().decode(BearyDraftSongBackupRecord.self, from: data))
+                }
+            }
+        }
+    }
+
+    func testRestoreRejectsAmbiguousDraftSectionsButAcceptsEitherAlone() throws {
+        var payload = BearyBackupPackage.Payload()
+        payload.draftSongs = [.init(draftId: "d", song: song)]
+        let raw = try XCTUnwrap(String(data: snakeEncoder().encode(payload), encoding: .utf8))
+        func restored(_ json: String) throws -> BearyBackupPackage.Payload {
+            try snakeDecoder().decode(BearyBackupPackage.RestorePayload.self, from: Data(json.utf8)).value
+        }
+        let old = try XCTUnwrap(String(data: snakeEncoder().encode(BearyBackupPackage.Payload()), encoding: .utf8))
+        XCTAssertNil(try restored(old).draftSongs)
+        let nulls = try restored(#"{"draft_songs":null,"songs":null,"# + old.dropFirst())
+        XCTAssertNil(nulls.songs)
+        XCTAssertNil(nulls.draftSongs)
+        let camel = raw.replacingOccurrences(of: "draft_songs", with: "draftSongs")
+        XCTAssertEqual(try restored(raw).draftSongs, payload.draftSongs)
+        XCTAssertEqual(try restored(camel).draftSongs, payload.draftSongs)
+        XCTAssertThrowsError(try restored(raw.replacingOccurrences(of: "draft_songs", with: "draft__songs")))
+        XCTAssertThrowsError(try restored(#"{"draftSongs":[],"# + raw.dropFirst()))
+        XCTAssertThrowsError(try restored(raw.dropLast() + #","draftSongs":null}"#))
+        XCTAssertThrowsError(try restored(#"{"draft_songs":[],"# + camel.dropFirst()))
+        XCTAssertThrowsError(try restored(#"{"draft\u0053ongs":[],"# + raw.dropFirst()))
+        let extra = #"{"unrelated":{"draftSongs":"Url","draft_songs":"\u0055rl"},"#
+        XCTAssertEqual(try restored(extra + raw.dropFirst()).draftSongs, payload.draftSongs)
+    }
+
+    func testDecodedInvalidLinksCannotEnterEitherSongStore() throws {
+        let suite = "beary-song-link-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for key in ["artwork_url", "preview_url", "apple_music_url", "artworkURL", "previewURL", "appleMusicURL"] {
+            let pair = try decodeBoth(["id": "42", "artist": "Artist", "title": "Title", key: "file:///invalid"])
+            XCTAssertFalse(pair[0].isWellFormedForImport)
+            XCTAssertFalse(pair[1].isWellFormedForImport)
+            let live = BearySongBackupRecord(entryId: key, song: pair[0], epoch: "epoch", revision: 1)
+            let draft = BearyDraftSongBackupRecord(draftId: key, song: pair[1])
+            XCTAssertEqual(BearyPublishedSongStore.mergeBackupRecords([live], defaults: defaults), 0)
+            XCTAssertEqual(BearyDraftSongStore.mergeBackupRecords([draft], defaults: defaults), 0)
+            XCTAssertNil(BearyPublishedSongStore.read(entryID: key, defaults: defaults)?.song)
+            XCTAssertNil(BearyDraftSongStore.song(draftId: key, defaults: defaults))
+        }
+    }
+}
+
+extension BearyBackupPackageTests {
+    func testStreamedSongLinksAndTombstoneSurviveZip() throws {
+        let song = BearySong(id: "42", title: "Title", artist: "Artist",
+                             artworkURL: "https://example.org/art", previewURL: "https://example.org/preview",
+                             appleMusicURL: "https://example.org/song")
+        var payload = BearyBackupPackage.Payload()
+        payload.songs = [.init(entryId: "e1", song: song, epoch: "a", revision: 1),
+                         .init(entryId: "e2", song: nil, epoch: "a", revision: 2)]
+        payload.draftSongs = [.init(draftId: "d", song: song)]
+        let decoded = try assertSameV1Metadata(payload, file: tempDir.appendingPathComponent("songs.json"))
+        XCTAssertEqual(decoded.songs, payload.songs)
+        XCTAssertEqual(decoded.draftSongs, payload.draftSongs)
+    }
+}
+
+final class BearyBackupDraftConflictTests: XCTestCase {
+    private func draft(_ time: TimeInterval, id: String = "d", deviceOnly: Bool = false) -> BearyDraft {
+        BearyDraft(draftId: id, content: "fixture", images: [], clientReq: "req",
+                   updatedAt: time, weather: nil, recipientId: nil, recipientName: nil,
+                   recipientAvatar: nil, quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+                   quoteCreatedAt: nil, quoteContent: nil, quoteImages: [], quoteIsPublic: nil,
+                   quoteDeleted: false, deviceOnly: deviceOnly)
+    }
+
+    func testOriginalRangeDoesNotDependOnRestoreClock() {
+        let now = Date().timeIntervalSince1970
+        for time in [1, now.nextUp, now + 1, 4_102_444_800] {
+            XCTAssertTrue(BearyBackupPackage.validDraftVersion(time))
+            XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(time)], local: ["d": draft(now)]).isEmpty)
+        }
+    }
+
+    func testUnversionedConflictInEitherDirectionRequiresAnExistingRow() {
+        for invalid in [0.0, -1, .nan, .infinity, -.infinity, 4_102_444_801] {
+            XCTAssertEqual(BearyBackupPackage.draftConflicts([draft(invalid)], local: ["d": draft(1)]), ["d"])
+            XCTAssertEqual(BearyBackupPackage.draftConflicts([draft(1)], local: ["d": draft(invalid)]), ["d"])
+            XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(invalid)], local: [:]).isEmpty)
+        }
+    }
+
+    func testAmbiguousDuplicateOrDeviceOnlyDowngrade() {
+        let rows = [draft(2), draft(0), draft(-1), draft(2, id: "ok")]
+        for batch in [rows, Array(rows.reversed())] {
+            XCTAssertEqual(BearyBackupPackage.draftConflicts(
+                batch, local: ["d": draft(1), "ok": draft(1, id: "ok")]), ["d"])
+        }
+        let local = ["d": draft(2, deviceOnly: true)]
+        XCTAssertEqual(BearyBackupPackage.draftConflicts([draft(3)], local: local), ["d"])
+        XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(3, deviceOnly: true)], local: local).isEmpty)
+        XCTAssertTrue(BearyBackupPackage.draftConflicts([draft(1)], local: local).isEmpty)
+    }
+}

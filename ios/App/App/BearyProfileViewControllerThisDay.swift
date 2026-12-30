@@ -177,7 +177,9 @@ extension BearyProfileViewController {
         // 与分组共用这篇日记的日历，跨时区的原始日界也不被设备时区改写。
         let metaDate = Date(millisecondsSince1970: createdAt)
         let meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: main.diaryCalendar.timeZone)
-        thisDayMetaLabel.text = meta
+        thisDayMetaLabel.text = String(format: NSLocalizedString("profile.year_label", comment: ""),
+                                       main.diaryCalendar.component(.year, from: metaDate))
+        thisDayMetaLabel.accessibilityLabel = meta
         bindReviewBookmarkMarker(thisDayBookmarkMarker, entryId: main.id, sourceOwner: bookmarkSourceOwner, row: thisDayContentStack)
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
         // 摘要回退充当标题、与下方正文摘要重复）；有标题的旧日记照常显示。

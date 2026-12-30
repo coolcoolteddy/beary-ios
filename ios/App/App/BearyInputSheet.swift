@@ -115,12 +115,12 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         BearyFormField.configure(
             inputField,
             placeholder: fieldPlaceholder,
+            accessibilityLabel: sheetTitle,
             keyboardType: fieldKeyboardType,
             autocapitalizationType: fieldAutocapitalizationType,
             returnKeyType: .done,
             textContentType: fieldTextContentType,
             clearButtonMode: .whileEditing,            delegate: self)
-        inputField.accessibilityLabel = sheetTitle
         inputField.text = fieldInitialText
         let fieldContainer = BearyInputContainer(content: inputField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.standardHeight).isActive = true

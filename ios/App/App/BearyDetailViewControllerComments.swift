@@ -173,6 +173,7 @@ private final class BearyCommentRowView: UIStackView {
     var swipeTextWidthConstraint: NSLayoutConstraint?
     var commentImageView: UIImageView?
     var commentTimeLabel: UILabel?
+    var commentContentLabel: UILabel?
 }
 
 /// 评论行展示项：本地记录与未迁旧服务端行统一成一份排序渲染。
@@ -1126,7 +1127,8 @@ extension BearyDetailViewController {
         let deleteButton = BearyHit44Button(type: .custom)
         deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
         deleteButton.tintColor = BearyColors.destructiveText
-        let commentSummary = item.content.trimmed
+        // 删除钮读屏名不读 [mood:]/[gif:] 记号原文，先净化再截 30 字。
+        let commentSummary = BearyText.accessibilityPlainText(item.content.trimmed)
         deleteButton.accessibilityLabel = commentSummary.isEmpty
             ? NSLocalizedString("detail.comments.delete", comment: "")
             : String(format: NSLocalizedString("detail.comments.delete_accessibility_label", comment: ""), String(commentSummary.prefix(30)))
@@ -1139,9 +1141,11 @@ extension BearyDetailViewController {
         ])
         row.deleteButton = deleteButton
         // 红桶不常显（2026-12-15 Li 定）：默认藏起不占位；左滑
-        // 露出、长按直接进删除确认，VoiceOver 走自定义动作
-        // （挂时间行，纯图评论也有时间行可达）。删除仍走确认
-        // sheet＋撤销 toast，数据口径不变。
+        // 露出、长按直接进删除确认，VoiceOver 走自定义动作。
+        // 动作挂恒可见的内容行：时间行在降级批注（quote）与无时间
+        // （createdAt<=0）两分支隐藏，挂它动作会随隐藏不可达；
+        // 纯图评论内容行为空串仍是可见元素，动作照样可达。删除仍走
+        // 确认 sheet＋撤销 toast，数据口径不变。
         deleteButton.isHidden = true
         row.commentTextStack = textStack
         row.addArrangedSubview(textStack)
@@ -1154,8 +1158,9 @@ extension BearyDetailViewController {
         swipe.delegate = self
         row.addGestureRecognizer(swipe)
         timeLabel.isAccessibilityElement = true
+        contentLabel.isAccessibilityElement = true
         let commentKey = item.key
-        timeLabel.accessibilityCustomActions = [
+        contentLabel.accessibilityCustomActions = [
             UIAccessibilityCustomAction(
                 name: NSLocalizedString("detail.comments.delete", comment: "")
             ) { [weak self] _ in
@@ -1166,6 +1171,7 @@ extension BearyDetailViewController {
         ]
         timeLabel.tag = index
         row.commentTimeLabel = timeLabel
+        row.commentContentLabel = contentLabel
         return row
     }
 
@@ -2238,6 +2244,7 @@ extension BearyDetailViewController {
             owner: author ? commentProjectionProof?.owner : nil,
             style: traitCollection.userInterfaceStyle.rawValue,
             category: traitCollection.preferredContentSizeCategory.rawValue,
+            legibility: traitCollection.legibilityWeight.rawValue,
             contrast: traitCollection.accessibilityContrast.rawValue,
             indent: BearyEditorPrefs.firstLineIndent, zone: entry.diaryTimeZone.identifier,
             comments: comments)
@@ -2402,9 +2409,9 @@ extension BearyDetailViewController {
         annotationLineOverlay.setNeedsDisplay()
         // VoiceOver 删除入口：每条段下批注一个自定义动作。
         bodyLabel.accessibilityCustomActions = annotationLayoutItems.map { item in
-            let snippet = comments.first { $0.uuid == item.uuid }?
+            let snippet = BearyText.accessibilityPlainText(comments.first { $0.uuid == item.uuid }?
                 .anchor?.selectedText
-                .replacingOccurrences(of: "\n", with: " ") ?? ""
+                .replacingOccurrences(of: "\n", with: " ") ?? "")
             return UIAccessibilityCustomAction(
                 name: NSLocalizedString("detail.annotation.delete", comment: "")
                     + (snippet.isEmpty ? "" : " - " + String(snippet.prefix(12)))

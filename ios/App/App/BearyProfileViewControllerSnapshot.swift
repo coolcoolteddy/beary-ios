@@ -19,11 +19,14 @@ extension BearyProfileViewController {
 
     /// 冷开先显快照：只在语料尚未到齐时贴；语料已到齐则新数据为准。
     func loadStatsSnapshot() {
-        guard isOwnProfile, let bucket = profileCacheBucket(),
+        // A disk placeholder can only fill a vacant page. Even an incomplete
+        // live result owns its rows, retry state and in-flight stats request.
+        guard !modulesCorpusComplete, modulesCorpus.isEmpty,
+              isOwnProfile, let bucket = profileCacheBucket(),
               let accountId = SessionManager.shared.currentUser?.id else { return }
         let read = BearyProfilePhotoSource()
         BearyProfileStatsCache.load(bucket: bucket, accountId: accountId, sessionGeneration: SessionManager.shared.currentSessionGeneration) { [weak self] snap in
-            guard let self = self, let snap = snap else { return }
+            guard let self = self, let snap = snap, self.modulesCorpus.isEmpty else { return }
             guard !self.modulesCorpusComplete else { return }
             guard read.isCurrent, read.owner.accountId == accountId else { return }
             self.heatmapView.reviewRead = read
@@ -60,11 +63,16 @@ extension BearyProfileViewController {
             thisDayCard.isHidden = true
             thisDayMainEntry = nil
         }
-        // 随机卡需要语料池，快照不渲染；重试行此时不显（刷新在途）。
-        // 卡片默认可见，不显式藏会在快照首屏带出空卡。
+        // A failed or partial empty read can arrive before the placeholder.
+        // Keep its retry row and label the snapshot as previous content.
         randomCard.isHidden = true
-        modulesRetryRow.isHidden = true
-        let anyVisible = [heatmapView, statsCard, thisDayCard, yearCard].contains { !$0.isHidden }
+        let keepRetry = modulesLoadFailed || modulesCorpusPartial
+        if keepRetry {
+            updateModulesRetryRow()
+        } else {
+            modulesRetryRow.isHidden = true
+        }
+        let anyVisible = keepRetry || [heatmapView, statsCard, thisDayCard, yearCard].contains { !$0.isHidden }
         let modulesWasHidden = modulesContainer.isHidden
         modulesContainer.isHidden = !anyVisible
         modulesHeightConstraint.isActive = !anyVisible

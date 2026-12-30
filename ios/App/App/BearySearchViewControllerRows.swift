@@ -3,6 +3,8 @@ import UIKit
 // O-2 拆分：结果行搭建＋行点击＋高亮文本＋日期（自 BearySearchViewController.swift 纯搬移，零行为变化）
 
 final class BearySearchBookmarkRow: UIButton {
+    /// 字号档/粗体字切换时重建标题/摘要富文本（建行时登记，弱引用标签）。
+    var onRichTextTraitsChanged: (() -> Void)?
     let bookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
     weak var thumbnail: UIImageView?
     weak var thumbnailRetry: BearyFeedRetryButton?
@@ -14,6 +16,14 @@ final class BearySearchBookmarkRow: UIButton {
         thumbnailBinding = nil
         thumbnailRetry?.isHidden = true
         thumbnail?.bearySetImageWithBlurUp(url: nil)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard BearyDynamicType.richTextTraitsChanged(previous: previousTraitCollection,
+                                                    current: traitCollection) else { return }
+        onRichTextTraitsChanged?()
+        setNeedsLayout()
     }
 
     override func willMove(toSuperview newSuperview: UIView?) {
@@ -282,6 +292,15 @@ extension BearySearchViewController {
         gifHolder.body.attach(to: contentLabel, gifKeys: entry.images ?? [])
         gifHolder.title.attach(to: titleLabel, gifKeys: entry.images ?? [])
 
+        // 字号档/粗体字运行中切换：标题/摘要富文本按新档重建（同建行口径）。
+        row.onRichTextTraitsChanged = { [weak self, weak contentLabel, weak titleLabel] in
+            guard let self, let contentLabel, let titleLabel else { return }
+            contentLabel.attributedText = self.highlightedMoodText(snippetText, query: query, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: snippetText), color: BearyColors.ink, lineHeightMultiple: BearyDynamicType.bodyLineHeightMultiple, lineBreakMode: .byCharWrapping, gifImageKeys: entry.images)
+            titleLabel.font = BearyDynamicType.cardTitleFont()
+            if !trimmedTitle.isEmpty {
+                titleLabel.attributedText = self.highlightedMoodText(trimmedTitle, query: query, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, lineHeightMultiple: 1.24, lineBreakMode: .byTruncatingTail, gifImageKeys: entry.images)
+            }
+        }
         entryRowById[entryId] = row
         // 审计三轮 06：记下本行内容签名，供同关键词重渲比对复用。
         entryRowContentSignatures[entryId] = entryRowContentSignature(entry: entry)
@@ -291,13 +310,18 @@ extension BearySearchViewController {
         // 正文截断为摘要，不把全文塞进 label。作者与可见范围是社交残留，不再朗读。
         var entryA11yParts: [String] = [NSLocalizedString("search.result.diary", comment: "")]
         if let title = entry.title?.trimmed, !title.isEmpty {
-            entryA11yParts.append(String(format: NSLocalizedString("search.result.title_format", comment: ""), title))
+            // 读屏不读 [mood:]/[gif:] 记号原文：心情换名、动图去掉。
+            let spokenTitle = BearyText.accessibilityPlainText(title)
+            if !spokenTitle.isEmpty {
+                entryA11yParts.append(String(format: NSLocalizedString("search.result.title_format", comment: ""), spokenTitle))
+            }
         }
         if let created = entry.createdAt {
             entryA11yParts.append(searchDateString(ms: created, timeZone: entry.diaryTimeZone))
         }
         // 读屏摘要只折叠正文头部窗口，不再为它全文折叠（同上）。
-        let a11yBody = collapsedWhitespace(String((entry.content ?? "").prefix(400)))
+        // 先净化记号再截摘要，截断口不留半个记号（尾部半截由净化一并去掉）。
+        let a11yBody = collapsedWhitespace(BearyText.accessibilityPlainText(String((entry.content ?? "").prefix(400))))
         if !a11yBody.isEmpty {
             let summary = String(a11yBody.prefix(100))
             entryA11yParts.append(String(format: NSLocalizedString("search.result.body_format", comment: ""), summary + (a11yBody.count > 100 ? "…" : "")))
@@ -310,6 +334,7 @@ extension BearySearchViewController {
         }
         row.accessibilityLabel = entryA11yParts.joined(separator: "，")
         row.bookmarkMarker.updateAccessibilityValue(on: row)
+        batchSelect?.installAccessibilityEntry(on: row, entryID: entryId)
         entryButtons.append(row)
         rowEntryIds.append(entryId)
         return row

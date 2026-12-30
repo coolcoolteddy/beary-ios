@@ -139,6 +139,10 @@ enum BearyDiaryImport {
         /// 引用快照（quote.images 已过滤为候选 key，字节判定同上）。
         var quote: Quote? = nil
         var emotes: [EmoteCount] = []
+        /// 这一天的歌（自家 JSON song 字段／Markdown frontmatter
+        /// song_* 认回）：落盘后按实际 id 补缺，已有活歌不盖、
+        /// 已删墓碑不复活。第三方同名字段形状合法才认。
+        var song: BearySong? = nil
         // A generic JSON row with no text/title must prove its local
         // content-key bytes, not merely carry a syntactically valid reference.
         var requiresVerifiedMediaReferenceContent = false
@@ -1105,6 +1109,16 @@ enum BearyDiaryImport {
         }
         if let value = frontMatterString(fields["transcript_text"]) {
             entry.transcriptText = value
+        }
+        if let id = frontMatterString(fields["song_id"]),
+           let title = frontMatterString(fields["song_title"]),
+           let artist = frontMatterString(fields["song_artist"]) {
+            let song = BearySong(
+                id: id, title: title, artist: artist,
+                artworkURL: frontMatterString(fields["song_artwork_url"]),
+                previewURL: frontMatterString(fields["song_preview_url"]),
+                appleMusicURL: frontMatterString(fields["song_apple_music_url"]))
+            if song.isWellFormedForImport { entry.song = song }
         }
         if fields["quote_id"] != nil || fields["quote_content"] != nil {
             var quote = Quote(
@@ -2235,6 +2249,17 @@ enum BearyDiaryImport {
                 entry.voiceFileExtension = item["voice_file_extension"] as? String
                 if entry.voiceKey == nil { entry.skippedVoice += 1 }
             }
+            if let songDict = item["song"] as? [String: Any],
+               let id = songDict["id"] as? String,
+               let title = songDict["title"] as? String,
+               let artist = songDict["artist"] as? String {
+                let song = BearySong(
+                    id: id, title: title, artist: artist,
+                    artworkURL: songDict["artwork_url"] as? String,
+                    previewURL: songDict["preview_url"] as? String,
+                    appleMusicURL: songDict["apple_music_url"] as? String)
+                if song.isWellFormedForImport { entry.song = song }
+            }
             if let attachments = item["attachments"] as? [Any] {
                 entry.skippedMedia += attachments.count
             }
@@ -2372,6 +2397,9 @@ enum BearyDiaryImport {
         // 原 id → 实际落盘 id：新篇 imp_ id、去重命中已有篇 id。
         // 四类集合导完后按此映射改写 entryId 再合并。
         var sourceIdMap: [String: String] = [:]
+        // 歌曲认回：记实际落盘 id，导完统一补缺（已有不盖、
+        // 墓碑不复活）；切号取消时不应用，与集合段同口径。
+        var importedSongs: [(entryId: String, song: BearySong)] = []
         for (index, parsed) in entries.enumerated() {
             if !shouldContinue() {
                 outcome.cancelledAccountSwitched = true
@@ -2428,6 +2456,10 @@ enum BearyDiaryImport {
                 if let sourceEntryId = parsed.sourceEntryId,
                    let existingId = existing.id, !existingId.isEmpty {
                     sourceIdMap[sourceEntryId] = existingId
+                }
+                if let song = parsed.song, let existingId = existing.id,
+                   !existingId.isEmpty {
+                    importedSongs.append((entryId: existingId, song: song))
                 }
                 // 去重命中：无照片、候选媒体与录音／视频字节可补
                 // 直接跳过（恢复不了的候选计未导明说）；有则合并
@@ -2623,6 +2655,9 @@ enum BearyDiaryImport {
                     if let sourceEntryId = parsed.sourceEntryId {
                         sourceIdMap[sourceEntryId] = entryIdValue
                     }
+                    if let song = parsed.song {
+                        importedSongs.append((entryId: entryIdValue, song: song))
+                    }
                 }
             } else {
                 outcome.failed += 1
@@ -2632,6 +2667,12 @@ enum BearyDiaryImport {
         // 四类集合在日记篇落盘后合并恢复（映射已齐）；切号取消时
         // 不应用，避免写进已切走的桶。缺图张数并入未导照片计数，
         // 完整度不静默。
+        if !importedSongs.isEmpty,
+           !outcome.cancelledAccountSwitched, shouldContinue() {
+            for item in importedSongs {
+                BearyPublishedSongStore.fillIfAbsent(item.song, entryID: item.entryId)
+            }
+        }
         if let collections, !collections.isEmpty,
            !outcome.cancelledAccountSwitched, shouldContinue() {
             let report = BearyExportCollections.apply(

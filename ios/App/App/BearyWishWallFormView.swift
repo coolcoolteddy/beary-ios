@@ -114,12 +114,12 @@ final class BearyWishWallFormView: UIView {
         BearyFormField.configure(
             titleField,
             placeholder: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("wishwall.wish_label", comment: ""),
             pointSize: 15,
             returnKeyType: .next,
             clearButtonMode: .whileEditing,
             delegate: self
         )
-        titleField.accessibilityLabel = NSLocalizedString("wishwall.wish_label", comment: "")
         titleField.addTarget(self, action: #selector(titleChanged), for: .editingChanged)
         // 标题框走共享输入容器（N20）：标准高 48＋聚焦阴影，
         // 左右内边距保原 md。

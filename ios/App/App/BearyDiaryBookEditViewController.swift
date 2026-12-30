@@ -176,14 +176,13 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         BearyFormField.configure(
             nameField,
             placeholder: NSLocalizedString("books.name_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("books.name_placeholder", comment: ""),
             font: BearyDynamicType.diaryBodyFont(),
             returnKeyType: .done,
             clearButtonMode: .whileEditing,
             delegate: self,
             changeTarget: self,
             changeAction: #selector(nameChanged))
-        // polish-p4-6：输入框绑读屏标签（占位文案同款 key）。
-        nameField.accessibilityLabel = NSLocalizedString("books.name_placeholder", comment: "")
         // 名字框走共享输入容器（N20）：标准高 48＋聚焦阴影，
         // 左右内边距保原 lg；清除钮在容器内边距里让位。
         let nameContainer = BearyInputContainer(

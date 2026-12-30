@@ -885,6 +885,18 @@ final class BearyInlineGIFOverlay: NSObject {
     /// 不用重算位置）；打字只动附件位置时签名变化即重算；签名不变时
     /// 只重试失败的 GIF。末尾按可见区刷每张图的播／停。
     private func updateTextView(_ textView: UITextView) {
+        // 编辑器无 GIF 时不必逐键哈希全文或计算布局签名。粘贴、回填时
+        // 记号可能先于 key 到达，仍以当前富文本为准。
+        if gifKeys.isEmpty, let text = textView.attributedText, text.length > 0 {
+            var hasGIF = false
+            text.enumerateAttribute(BearyText.inlineGifKeyAttribute, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                if value != nil { hasGIF = true; stop.pointee = true }
+            }
+            if !hasGIF {
+                resetRendering()
+                return
+            }
+        }
         BearyInlineAttachmentHider.hideStaticImages(in: textView, attribute: BearyText.inlineGifKeyAttribute)
         guard let attributed = textView.attributedText, attributed.length > 0,
               textView.bounds.width > 0 else {

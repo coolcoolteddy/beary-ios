@@ -869,12 +869,19 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 心情附件需换深浅变体，否则旧心情图停留在旧色貌。
     // 深浅与字号档位变化合一（#435 与 #421 各加了一个同名 override，
     // Swift 不允许多个，合为一个）：深浅变时重建正文内联心情附件的
-    // 深浅变体；正文/标题富文本字号仍按卡片同款口径只在下次 configure 更新，
-    // 不在此重排（会丢滚动位）。
+    // 深浅变体；字号档/粗体字变时按卡片同款判定重建标题/正文富文本，
+    // 重建前后按 contentOffset 比例保滚动位（见 Render 扩展）。
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if isViewLoaded, commentsSectionStack.superview != nil,
-           traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+        guard isViewLoaded else { return }
+        let richTextChanged = BearyDynamicType.richTextTraitsChanged(
+            previous: previousTraitCollection, current: traitCollection)
+        if richTextChanged {
+            rebuildRichTextPreservingScroll()
+        }
+        if commentsSectionStack.superview != nil,
+           richTextChanged
+               || traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             if hasCurrentCommentProjection {
                 renderComments()
             } else {

@@ -59,6 +59,8 @@ enum BearyBackup {
         var trash: Int = 0
         var templates: Int = 0
         var settings: Int = 0
+        /// 恢复合并实际应用的活歌曲数（墓碑应用不计）。
+        var songs: Int = 0
         var mediaFiles: Int = 0
         var attachments: Int = 0
         /// 包内记的缺失＋恢复时落盘失败的媒体数，明说不静默。
@@ -210,10 +212,7 @@ enum BearyBackup {
                 .filter { liveCommentHashes.contains($0.key) }
             collections.entryFiles = []
             payload.collections = collections
-            missingMedia += liveCommentHashes.subtracting(collections.commentImageData.keys).count
-            for book in collections.books where book.customCoverImageFileName != nil || book.customCoverImageKey != nil {
-                if collections.bookCoverImageData[book.id] == nil { missingMedia += 1 }
-            }
+            missingMedia += BearyExportCollections.missingMediaCount(collections)
 
             payload.drafts = drafts.map(\.quoteReferenceOnly)
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
@@ -232,7 +231,19 @@ enum BearyBackup {
             let avatar = assets.avatar
             payload.avatar = avatar.isEmpty ? nil : avatar
             payload.settings = BearySettingsSync.backupSnapshot()
-                .map { SettingEntry(key: $0.key, value: $0.value) }
+                .map { SettingEntry(key: $0.key, value: $0.value,
+                                    updatedAtMs: $0.updatedAtMs) }
+            // 歌曲 sidecar 随已含篇（含回收站篇）与已含草稿进包，
+            // 暗格／示例篇已不在 entries／trash 里，歌曲随正文
+            // 同口径排除；authority 损坏整包失败不静默漏段。
+            let songEntryIds = Set(entries.compactMap { $0.id })
+                .union(trash.map { $0.id })
+            guard let songRecords = BearyPublishedSongStore
+                .backupRecords(entryIDs: songEntryIds) else { return false }
+            payload.songs = songRecords.isEmpty ? nil : songRecords
+            let draftSongRecords = BearyDraftSongStore.backupRecords(
+                draftIDs: Set(payload.drafts.map { $0.draftId }))
+            payload.draftSongs = draftSongRecords.isEmpty ? nil : draftSongRecords
 
             collectMediaKeys(entries: entries, trash: trash)
             guard collectAttachments(entries: entries, trash: trash) else { return false }
@@ -580,7 +591,9 @@ enum BearyBackup {
                 trash: payload.trash.count,
                 templates: payload.templates.count,
                 settings: payload.settings.count,
-                attachments: payload.attachments.count)
+                attachments: payload.attachments.count,
+                songs: (payload.songs ?? []).filter { $0.song != nil }.count
+                    + (payload.draftSongs ?? []).count)
             // Finish is terminal; no other stage needs the in-memory records
             // after metadata and counts have been captured.
             payload = Payload()
@@ -689,7 +702,7 @@ enum BearyBackup {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let payload = try? decoder.decode(Payload.self, from: dataJSON) else {
+        guard let payload = try? decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value else {
             return .failure(.manifestUnreadable)
         }
         return .success(RestorePackage(
@@ -721,27 +734,35 @@ enum BearyBackup {
                 && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
         }
         DispatchQueue.global(qos: .userInitiated).async {
-            var (report, pendingSettings) = restoreSync(
+            let (restored, pendingSettings) = restoreSync(
                 package, accountId: accountId, draftTicket: draftTicket, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {
+                var report = restored
                 // 设置副作用（主题／语言／提醒重排）须主线程应用：
                 // R2 P1-15 根除后台 semaphore.wait 等主线程，改在
                 // completion 前的主线程块里应用；apply 前再查账号，
                 // 排队期间切号不把旧包设置写进新账号。
-                if !pendingSettings.isEmpty {
-                    if scopeIsCurrent() {
-                        report.settings = BearySettingsSync.applyBackupSnapshot(
-                            pendingSettings)
-                    } else {
-                        report.cancelled = true
+                func finish() {
+                    if !scopeIsCurrent() { report.cancelled = true }
+                    if !report.cancelled {
+                        BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
                     }
-                    pendingSettings = []
+                    completion(report)
                 }
-                if !scopeIsCurrent() { report.cancelled = true }
-                if !report.cancelled {
-                    BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
+                guard !pendingSettings.isEmpty, !report.cancelled, scopeIsCurrent() else {
+                    finish()
+                    return
                 }
-                completion(report)
+                BearySettingsSync.applyBackupSnapshot(
+                    pendingSettings, exportedAtMs: BearySettingsBackupMerge
+                        .exportedAtMs(fromISO8601: package.manifest.exportedAt),
+                    accountId: accountId, isCurrent: scopeIsCurrent
+                ) { applied, failed, cancelled in
+                    report.settings = applied
+                    report.failed += failed
+                    if cancelled { report.cancelled = true }
+                    finish()
+                }
             }
         }
     }
@@ -987,7 +1008,7 @@ enum BearyBackup {
         accountId: Int,
         draftTicket: BearyLocalClearDurableState.LocalMutationTicket?,
         shouldContinue: () -> Bool
-    ) -> (RestoreReport, [(key: String, value: String)]) {
+    ) -> (RestoreReport, [(key: String, value: String, updatedAtMs: Int64?)]) {
         var report = RestoreReport()
         report.missingMedia = package.manifest.missingMedia
         let payload = package.payload
@@ -1223,11 +1244,16 @@ enum BearyBackup {
                 return
             }
             draftsById = source.rows
+            let conflicts = BearyBackupPackage.draftConflicts(payload.drafts, local: source.rows)
+            report.failed += conflicts.count
             for var draft in payload.drafts {
-                // N112/N122：updatedAt 非有限/<=0/巨额补恢复时刻，开草稿箱不崩不显 1970。
-                if !draft.updatedAt.isFinite || draft.updatedAt <= 0 || draft.updatedAt > 4_102_444_800 {
+                guard !conflicts.contains(draft.draftId) else { continue }
+                // N112/N122 旧兼容补值仅限本机原库无同号稿，不能用于覆盖原稿。
+                if source.rows[draft.draftId] == nil, !BearyBackupPackage.validDraftVersion(draft.updatedAt) {
                     draft.updatedAt = Date().timeIntervalSince1970
                 }
+                if let local = draftsById[draft.draftId],
+                   local.updatedAt >= draft.updatedAt { continue }
                 if var attachments = draft.attachments {
                     for index in attachments.indices {
                         if let ref = payload.draftFiles.first(where: { $0.kind == "draft-attachment" && $0.name == attachments[index].storedName }),
@@ -1238,8 +1264,6 @@ enum BearyBackup {
                     }
                     draft.attachments = attachments
                 }
-                if let local = draftsById[draft.draftId],
-                   local.updatedAt >= draft.updatedAt { continue }
                 for index in draft.images.indices {
                     draft.images[index].serverKey = remap(draft.images[index].serverKey)
                     draft.images[index].liveVideoKey = remap(draft.images[index].liveVideoKey)
@@ -1421,6 +1445,31 @@ enum BearyBackup {
             }
         }
 
+        // 歌曲 sidecar：只认包内已含篇（日记＋回收站）的记录，
+        // 本机暗格篇夹带也不挂；合并按 epoch／revision／墓碑
+        // 判定（旧包不回滚、不复活已删歌曲）。草稿歌只给本次
+        // 胜出且已落盘的草稿补缺。合并失败计 failed 明说。
+        if shouldContinue() {
+            if let songs = payload.songs {
+                let vaultIds = Set(existing.filter { $0.isArchived }
+                    .compactMap { $0.id })
+                let includedIds = Set(payload.diaries.compactMap { $0.id })
+                    .union(payload.trash.map { $0.id })
+                    .subtracting(vaultIds)
+                let scoped = songs.filter { includedIds.contains($0.entryId) }
+                if let applied = BearyPublishedSongStore
+                    .mergeBackupRecords(scoped) {
+                    report.songs += applied
+                } else {
+                    report.failed += 1
+                }
+            }
+            if let draftSongs = payload.draftSongs, draftsSaved {
+                report.songs += BearyDraftSongStore.mergeBackupRecords(
+                    draftSongs.filter { winningDraftIds.contains($0.draftId) })
+            }
+        }
+
         // R2 P1-16：段前查账号，切号后后续段不再写入。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
 
@@ -1490,7 +1539,9 @@ enum BearyBackup {
         // 不在此等主线程，交 restore() 主线程块应用（R2 P1-15）；
         // 已切号则整段不交、标 cancelled。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
-        let pendingSettings = payload.settings.map { (key: $0.key, value: $0.value) }
+        let pendingSettings = payload.settings.map {
+            (key: $0.key, value: $0.value, updatedAtMs: $0.updatedAtMs)
+        }
         return (report, pendingSettings)
     }
 

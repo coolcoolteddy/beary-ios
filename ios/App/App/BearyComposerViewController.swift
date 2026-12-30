@@ -1417,11 +1417,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var closeAfterKeyboardScheduled = false
     /// 排队期间后到 dismiss 合并的 completion（首个关页后回调）。
     var closeAfterKeyboardCompletions: [() -> Void] = []
-    /// 2026-10-31 上滑闪回修：键盘动画在途标志与已落定高度。
-    /// WillShow 与 WillChangeFrame 会对同一次键盘出现各发一次，若两次都跑
-    /// applyKeyboard＋完成回调的瞬时修正，就会先滑后闪回；同一高度重复到
-    /// 达时直接跳过（见 applyKeyboard），动画在途中的焦点滚动只记 pending、
-    /// 由完成回调统一做一次带键盘曲线的动效修正，不多路抢偏移。
+    /// currentKeyboardHeight 是通知目标。只有本次成功完成的高度才能用于落定去重。
+    var keyboardTransitionTicket: UInt64 = 0
+    var keyboardPageSuspended = false
     var keyboardAnimationInFlight = false
     var lastAppliedKeyboardHeight: CGFloat = -1
     var pendingFocusScrollAfterKeyboard = false
@@ -1840,14 +1838,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             if metaFlowView.superview != nil { refreshMetaRow() }
             updatePreferredContentSize()
         }
-        // 动态字号变化时标题字号跟随（原 UITextField 靠
-        // adjustsFontForContentSizeCategory 自动跟，UITextView 没有该属性，
-        // 故手动重建标题 attributed；字号没变时不动，不打断正在输入的标题）。
         if headlineField.font?.pointSize != headlineFont.pointSize {
-            headlineField.font = headlineFont
-            headlinePlaceholderLabel.font = headlinePlaceholderFont
-            setHeadlineText(headlineText)
-            updateHeadlineHeight()
+            refreshHeadlineAppearance()
         }
         // 正文动态字号跟随（UITextView 不自动跟档位，标题同款手动刷新）：
         // 字号变了才重设，不打断正在输入的正文；已有文本走回填同款重刷。
@@ -1918,6 +1910,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         super.viewWillAppear(animated)
         guard validateInitialHandoffPresentation() else { return }
         metadataRetired = false
+        keyboardPageSuspended = false
         // B 修法配套：退场换锚后若页面又出现（仅非交互式退场取消的理论路径），
         // 把底锚换回键盘顶，编辑态布局不受影响；正常首次出现时旗标为 false，无动作。
         if toolbarReanchoredForDismiss {
@@ -1935,10 +1928,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        songMetaButton.composerVisible = false
         songMetaButton.stopPreview()
         retireRealtimeEditor()
         textView.fusion.cancel()
         handoffVisible = false
+        keyboardPageSuspended = true
+        invalidateKeyboardTransition()
         invalidateHandoffDonation(clearProof: false)
         weatherIntroVisible = false
         stopWeatherIntro()
@@ -2157,6 +2153,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     func setHandoffPaneParked(_ parked: Bool) {
         handoffVisible = !parked
         if parked {
+            invalidateKeyboardTransition()
             retireRealtimeEditor()
             invalidateHandoffDonation(clearProof: false)
         } else {
@@ -2307,6 +2304,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         handoffPresentationProof = nil
         composerDidAppear = true
+        songMetaButton.composerVisible = true
         #if DEBUG && targetEnvironment(simulator)
         installSongPreviewProbeIfRequested()
         #endif

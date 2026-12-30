@@ -2358,10 +2358,9 @@ final class BearySyncSeamView: UIView {
         transform = target
     }
 
-    // 缝线五色走 BearyColors seam* token（2026-12-17 收 token，值不变）。
+    // 线段和橙点保留缝线专色，状态小字单独使用文字色。
     private static var baseColor: UIColor { BearyColors.seamBase }
     private static var inkColor: UIColor { BearyColors.seamInk }
-    private static var labelColor: UIColor { BearyColors.seamLabel }
     private static var dotColor: UIColor { BearyColors.seamDot }
     private static var failColor: UIColor { BearyColors.seamFail }
 
@@ -2433,7 +2432,7 @@ final class BearySyncSeamView: UIView {
         let changed = self.kind != kind || label.text != text || isCompact != compact
         self.kind = kind
         isCompact = compact
-        let textColor = kind == .failed ? Self.failColor : Self.labelColor
+        let textColor = kind == .failed ? BearyColors.destructiveText : BearyColors.gray
         let attributed = NSMutableAttributedString()
         if showsDot {
             attributed.append(NSAttributedString(

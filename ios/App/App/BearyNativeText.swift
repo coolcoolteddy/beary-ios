@@ -1061,6 +1061,12 @@ enum BearyText {
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
     }
 
+    /// 读屏合并 label 专用：心情记号换心情名、GIF 记号去掉、尾部半截
+    /// 记号去掉——拼 label 前对标题／正文原文先过这里，不读记号原文。
+    static func accessibilityPlainText(_ text: String) -> String {
+        BearyInlineToken.accessibilityText(text) { moodNames[$0] }
+    }
+
     /// 天气 key → 中文名（与网页 WX_DEFS 同集 9 种）。
     static let weatherNames: [String: String] = [
         "sun": NSLocalizedString("weather.sun", comment: ""), "cloud": NSLocalizedString("weather.cloud", comment: ""), "cloudy": NSLocalizedString("weather.cloudy", comment: ""), "rain": NSLocalizedString("weather.rain", comment: ""), "snow": NSLocalizedString("weather.snow", comment: ""),

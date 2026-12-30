@@ -2187,3 +2187,39 @@ final class BearyUICommentSendReceiptTests: XCTestCase {
         }
     }
 }
+
+/// JSON 导出集合段完整性判定（专家 F 组 19-2）：评论图／
+/// 封面缺字节计数，三通道共用 missingMediaCount。
+final class BearyExportCollectionsMissingMediaTests: XCTestCase {
+    func testMissingCommentImagesAndCoversCounted() {
+        var payload = BearyExportCollections.Payload()
+        payload.comments = [
+            BearyCommentSyncRecord(uuid: "c1", entryId: "e1", content: "a",
+                                   imageHash: "h1", createdAt: 1, deleted: false),
+            BearyCommentSyncRecord(uuid: "c2", entryId: "e1", content: "b",
+                                   imageHash: "h1", createdAt: 2, deleted: false),
+            BearyCommentSyncRecord(uuid: "c3", entryId: "e1", content: "c",
+                                   imageHash: "h2", createdAt: 3, deleted: true),
+            BearyCommentSyncRecord(uuid: "c4", entryId: "e1", content: "d",
+                                   imageHash: "h3", createdAt: 4, deleted: false),
+        ]
+        payload.commentImageData = ["h3": "AA=="]
+        var book = BearyDiaryBook(id: "b1", name: "book", coverTheme: "plain",
+                                  createdAt: 1)
+        book.customCoverImageFileName = "cover.jpg"
+        var plainBook = BearyDiaryBook(id: "b2", name: "plain",
+                                       coverTheme: "plain", createdAt: 1)
+        plainBook.customCoverColorHex = "#FFFFFF"
+        payload.books = [book, plainBook]
+        // h1 缺字节（两条活评论共用只计一次）、h2 是墓碑不计、
+        // h3 有字节；b1 封面缺字节、b2 纯色封面不计。
+        XCTAssertEqual(BearyExportCollections.missingMediaCount(payload), 2)
+        payload.commentImageData["h1"] = "AA=="
+        payload.bookCoverImageData["b1"] = "AA=="
+        XCTAssertEqual(BearyExportCollections.missingMediaCount(payload), 0)
+    }
+
+    func testEmptyPayloadHasNoMissingMedia() {
+        XCTAssertEqual(BearyExportCollections.missingMediaCount(.init()), 0)
+    }
+}

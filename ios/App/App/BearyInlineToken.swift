@@ -95,6 +95,26 @@ enum BearyInlineToken {
         return min(tokenOffset + max(offset - editorOffset, 0), ns.length)
     }
 
+    /// 读屏纯文本：心情记号换心情名（名字由调用方按现行语言给，未知 key
+    /// 直接去掉、不读英文 key），GIF 记号无现成读法文案、直接去掉；
+    /// 尾部半截记号一并去掉，截断摘要不读半个记号。
+    static func accessibilityText(_ text: String, moodName: (String) -> String?) -> String {
+        let pattern = #"\[mood:([a-z]+)\]|\[gif:([a-z0-9]+)\]"#
+        guard let regex = regex(for: pattern) else { return stripTrailingPartial(text) }
+        let ns = text as NSString
+        var result = ""
+        var cursor = 0
+        for match in regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length)) {
+            result += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            if match.range(at: 1).location != NSNotFound {
+                result += moodName(ns.substring(with: match.range(at: 1))) ?? ""
+            }
+            cursor = match.range.location + match.range.length
+        }
+        result += ns.substring(from: cursor)
+        return stripTrailingPartial(result)
+    }
+
     /// 去掉尾部半截记号（截断用：切点落在记号中间时不留半截原文）。
     /// 完整记号以 ] 结尾，不会被误伤。
     static func stripTrailingPartial(_ text: String) -> String {

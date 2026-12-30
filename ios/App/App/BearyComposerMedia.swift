@@ -427,56 +427,61 @@ extension BearyComposerViewController {
     /// 主线程只收结果）；非 HEVC/H.264／无视频轨等失败直接 toast，
     /// 不静默截断或转码。源 tmp 文件处理完即删。
     func handleVideoFile(url: URL, scope: BearyVideoPickScope) {
-        guard acceptsVideoPick(scope) else {
-            try? FileManager.default.removeItem(at: url)
+        let origin = BearyVideoDiary.Origin(clear: editDocumentClearTicket)
+        guard url.isFileURL, let file = BearyDraftImageStore.VideoFileFingerprint.read(url) else {
+            if acceptsVideoPick(scope) { showToast(message: videoErrorMessage(.readFailed)) }
             return
         }
-        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
-            let fileSize = Int(FileManager.default.fileSize(at: url) ?? 0)
-            BearyVideoDiary.duration(of: url) { [weak self] result in
-                guard let self = self, self.acceptsVideoPick(scope) else {
-                    try? FileManager.default.removeItem(at: url)
+        guard acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId), origin.epoch == scope.authEpoch else {
+            file.discardIfCurrent(at: url)
+            return
+        }
+        BearyVideoDiary.duration(of: url) { [weak self] result in
+            guard let self = self, self.acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId) else {
+                file.discardIfCurrent(at: url)
+                return
+            }
+            switch result {
+            case .failure(let error):
+                file.discardIfCurrent(at: url)
+                self.showToast(message: self.videoErrorMessage(error))
+            case .success(let duration):
+                guard duration.isFinite, duration > 0, file == BearyDraftImageStore.VideoFileFingerprint.read(url) else {
+                    file.discardIfCurrent(at: url)
+                    self.showToast(message: self.videoErrorMessage(.readFailed))
                     return
                 }
-                switch result {
-                case .failure(let error):
-                    try? FileManager.default.removeItem(at: url)
-                    self.showToast(message: self.videoErrorMessage(error))
-                case .success(let duration):
-                    let overDuration = duration > BearyVideoDiary.maxDuration
-                    let overSize = fileSize > BearyVideoDiary.maxOriginalBytes
-                    guard !overDuration, !overSize else {
-                        try? FileManager.default.removeItem(at: url)
-                        let messageKey = overDuration && overSize
-                            ? "composer.video.over_free_limit_both"
-                            : (overDuration ? "composer.video.over_free_limit_duration" : "composer.video.over_free_limit")
-                        self.showToast(message: NSLocalizedString(messageKey, comment: ""))
-                        return
-                    }
-                    self.proceedPickedVideo(url: url, scope: scope)
+                if case let .overLimit(overDuration, overSize) = BearyPlusGateLogic.videoAdmission(
+                    seconds: duration, bytes: file.bytes,
+                    plus: BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)) {
+                    file.discardIfCurrent(at: url)
+                    let messageKey = overDuration && overSize
+                        ? "composer.video.over_free_limit_both"
+                        : (overDuration ? "composer.video.over_free_limit_duration" : "composer.video.over_free_limit")
+                    self.showToast(message: NSLocalizedString(messageKey, comment: ""))
+                    return
                 }
+                self.proceedPickedVideo(url: url, scope: scope, source: .init(file: file, seconds: duration), origin: origin)
             }
-            return
         }
-        proceedPickedVideo(url: url, scope: scope)
     }
 
     /// 选时免费档检查通过（或 Plus 不限）后，按原图／压缩设置继续接视频。
-    private func proceedPickedVideo(url: URL, scope: BearyVideoPickScope) {
+    private func proceedPickedVideo(url: URL, scope: BearyVideoPickScope, source: BearyVideoDiary.Measurement, origin: BearyVideoDiary.Origin) {
         guard acceptsVideoPick(scope) else {
-            try? FileManager.default.removeItem(at: url)
+            source.file.discardIfCurrent(at: url)
             return
         }
         guard wantsOriginalVideo else {
-            compressPickedVideo(url: url, scope: scope)
+            compressPickedVideo(url: url, scope: scope, source: source, origin: origin)
             return
         }
         BearyVideoDiary.prepareOriginal(sourceURL: url) { [weak self] result in
-            guard let self = self, self.acceptsVideoPick(scope) else {
+            guard let self = self, self.acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId) else {
                 if case .success(let original) = result {
-                    try? FileManager.default.removeItem(at: original.fileURL)
+                    original.pickerStamp?.discardIfCurrent(at: original.fileURL)
                 }
-                try? FileManager.default.removeItem(at: url)
+                source.file.discardIfCurrent(at: url)
                 return
             }
             switch result {
@@ -485,89 +490,124 @@ extension BearyComposerViewController {
                 case .prepareFailed, .posterFailed:
                     // 原图档直通失败：提示重选，绝不回落 720p 压缩
                     // （原画质定版）；压缩只在用户主动选省空间档时走。
-                    try? FileManager.default.removeItem(at: url)
+                    source.file.discardIfCurrent(at: url)
                     self.showToast(message: NSLocalizedString("composer.video.original_failed", comment: ""))
                 default:
-                    try? FileManager.default.removeItem(at: url)
+                    source.file.discardIfCurrent(at: url)
                     self.showToast(message: self.videoErrorMessage(error))
                 }
             case .success(let original):
-                // 免费档已在选视频时查过时长与大小；此处直接落盘加入。
-                self.finishPickedOriginalVideo(original: original, sourceURL: url, scope: scope)
+                guard BearyDraftImageStore.VideoFileFingerprint.read(url) == source.file else {
+                    original.pickerStamp?.discardIfCurrent(at: original.fileURL)
+                    source.file.discardIfCurrent(at: url)
+                    self.showToast(message: self.videoErrorMessage(.readFailed))
+                    return
+                }
+                self.finishPickedOriginalVideo(original: original, sourceURL: url, scope: scope, source: source, origin: origin)
             }
         }
     }
 
     /// 压缩路（原 handleVideoFile 本体）：压缩到 720p H.264 mp4＋首帧封面；
     /// 源 tmp 文件处理完即删。
-    func compressPickedVideo(url: URL, scope: BearyVideoPickScope) {
+    func compressPickedVideo(url: URL, scope: BearyVideoPickScope, source: BearyVideoDiary.Measurement, origin: BearyVideoDiary.Origin) {
         BearyVideoDiary.compressVideo(sourceURL: url) { [weak self] result in
-            guard let self = self, self.acceptsVideoPick(scope) else {
+            guard let self = self, self.acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId) else {
                 if case .success(let compressed) = result {
-                    try? FileManager.default.removeItem(at: compressed.fileURL)
+                    compressed.discardTemporaryFile()
                 }
-                try? FileManager.default.removeItem(at: url)
+                source.file.discardIfCurrent(at: url)
                 return
             }
-            defer { try? FileManager.default.removeItem(at: url) }
+            defer { source.file.discardIfCurrent(at: url) }
             switch result {
             case .failure(let error):
                 self.showToast(message: self.videoErrorMessage(error))
             case .success(let compressed):
-                self.finishPickedVideo(compressed: compressed, scope: scope)
+                guard BearyDraftImageStore.VideoFileFingerprint.read(url) == source.file else {
+                    compressed.discardTemporaryFile()
+                    self.showToast(message: self.videoErrorMessage(.readFailed))
+                    return
+                }
+                self.finishPickedVideo(compressed: compressed, scope: scope, from: .picked(source, origin))
             }
         }
+    }
+
+    /// Check the final output before retiring an existing item. A remux may
+    /// be larger than the source that passed the picker.
+    private func admitsPickedVideo(_ ticket: BearyDraftImageStore.VideoPairTicket?,
+                                   origin: BearyVideoDiary.Origin, source: BearyVideoDiary.Measurement?) -> Bool {
+        guard let ticket, let seconds = ticket.measuredSeconds else { return false }
+        return origin.allows(.init(file: ticket.video, seconds: seconds), source: source)
     }
 
     /// 压缩产物落盘（草稿图片目录，整文件拷、不读进内存）后建
     /// 视频项。落盘与封面解码走后台（专家07 M-07-02：此前主线程
     /// Data(contentsOf:) 读整段 mp4 再原子写，插入大视频卡 UI）；
     /// 回主线程凭选视频代次认领，过期结果删文件丢弃。
-    func finishPickedVideo(compressed: BearyCompressedVideo, scope: BearyVideoPickScope, replacing: ComposerVideoItem? = nil) {
+    func finishPickedVideo(compressed: BearyCompressedVideo, scope: BearyVideoPickScope,
+                           from request: BearyVideoDiary.CompressionSource) {
         let expectedItem = scope.expectedVideoItem
         let accountId = scope.ownerAccountId
         let generation = scope.generation
         let clearTicket = editDocumentClearTicket
+        let source: BearyVideoDiary.Measurement?
+        let compression: BearyVideoDiary.CompressionInput?
+        let origin: BearyVideoDiary.Origin
+        switch request {
+        case .picked(let measured, let captured):
+            source = measured
+            compression = nil
+            origin = captured
+        case .existing(let input):
+            source = nil
+            compression = input
+            origin = input.origin
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
-                sourceURL: compressed.fileURL, posterData: compressed.posterData,
-                fileExtension: "mp4", forAccount: accountId, clearTicket: clearTicket)
-            try? FileManager.default.removeItem(at: compressed.fileURL)
+            let saved = BearyVideoDiary.savePreparedPick(url: compressed.fileURL, posterData: compressed.posterData,
+                ext: "mp4", scope: scope, clearTicket: clearTicket, origin: origin, source: source,
+                compression: compression, expectedOutput: compressed.stamp)
+            compressed.discardTemporaryFile()
             let posterImage = saved.flatMap { _ in Self.decodedPosterImage(compressed.posterData) }
-            let ticket = saved.flatMap { stored in
-                BearyDraftImageStore.validatedVideoIntent(BearyDraftVideoItem(localFile: stored.videoFile,
-                    posterFile: stored.posterFile, duration: Int(compressed.duration.rounded())),
-                    accountId: accountId).ticket
-            }
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.acceptsVideoPick(scope), BearyVideoReplacementGate.canInstall(
-                    expectedGeneration: generation, currentGeneration: self.videoPickGeneration,
-                    expectedItem: expectedItem, currentItem: self.videoItem.map { ObjectIdentifier($0) },
-                    hasDurableVideo: ticket?.isCurrent() == true, hasPoster: posterImage != nil),
-                      let saved = saved, let posterImage = posterImage else {
-                    if let saved = saved {
-                        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
-                            BearyDraftImageStore.deleteDiaryVideo(
-                                videoFile: saved.videoFile, posterFile: saved.posterFile,
-                                accountId: accountId)
+                var installed = false
+                defer {
+                    if !installed, let saved {
+                        _ = BearyLocalClearDurableState.withLocalMutation(origin.clear) {
+                            saved.ticket.video.discardIfCurrent(at: saved.ticket.videoURL)
+                            saved.ticket.poster.discardIfCurrent(at: saved.ticket.posterURL)
                         }
                     }
-                    if self?.acceptsVideoPick(scope) == true, generation == self?.videoPickGeneration,
-                       self?.videoItem.map({ ObjectIdentifier($0) }) == expectedItem {
-                        self?.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
-                    }
+                }
+                guard let self, self.acceptsVideoPick(scope) else { return }
+                guard let saved, let posterImage else {
+                    self.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
                     return
                 }
                 let item = self.createVideoItem(
-                    duration: Int(compressed.duration.rounded()), width: compressed.width, height: compressed.height,
+                    duration: saved.ticket.duration, width: compressed.width, height: compressed.height,
                     posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
                     serverKey: nil, posterKey: nil, uploading: true, failed: false)
+                // Building the new view can take time. Validate both pairs
+                // immediately before touching the old item or its upload.
+                guard self.acceptsVideoPick(scope), BearyVideoReplacementGate.canInstall(
+                    expectedGeneration: generation, currentGeneration: self.videoPickGeneration,
+                    expectedItem: expectedItem, currentItem: self.videoItem.map { ObjectIdentifier($0) },
+                    hasDurableVideo: saved.ticket.isCurrent(), hasPoster: true),
+                      compression.map({ self.acceptsCompression($0) }) != false,
+                      origin.current(for: accountId), self.admitsPickedVideo(saved.ticket, origin: origin, source: source) else {
+                    self.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+                    return
+                }
+                installed = true
                 if let old = self.videoItem {
                     self.cancelVideoUpload(for: old, abortServerSession: true)
                 }
                 // Keep the previous checkpoint files until a durable snapshot
                 // replaces their references; the draft sweeper owns cleanup.
-                item.validationTicket = ticket
+                item.validationTicket = saved.ticket
                 item.draftMediaLease = saved.lease
                 self.setVideoItem(item)
                 self.markVideoUploaded(item)
@@ -588,45 +628,51 @@ extension BearyComposerViewController {
     /// 视频项、闲置待保存／发布。落盘与封面解码走后台（同
     /// finishPickedVideo）；直通 tmp 文件与源 tmp 文件处理完即删，
     /// 回主线程凭代次认领，过期结果删文件丢弃。
-    func finishPickedOriginalVideo(original: BearyOriginalVideo, sourceURL: URL, scope: BearyVideoPickScope) {
+    func finishPickedOriginalVideo(original: BearyOriginalVideo, sourceURL: URL, scope: BearyVideoPickScope, source: BearyVideoDiary.Measurement, origin: BearyVideoDiary.Origin) {
         let accountId = scope.ownerAccountId
         let clearTicket = editDocumentClearTicket
+        guard let output = original.pickerStamp else {
+            source.file.discardIfCurrent(at: sourceURL)
+            showToast(message: videoErrorMessage(.readFailed))
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
-                sourceURL: original.fileURL, posterData: original.posterData,
-                fileExtension: original.fileExtension, forAccount: accountId, clearTicket: clearTicket)
-            try? FileManager.default.removeItem(at: original.fileURL)
-            try? FileManager.default.removeItem(at: sourceURL)
+            let saved = BearyVideoDiary.savePreparedPick(url: original.fileURL, posterData: original.posterData,
+                ext: original.fileExtension, scope: scope, clearTicket: clearTicket, origin: origin,
+                source: source, expectedOutput: output)
+            output.discardIfCurrent(at: original.fileURL)
+            source.file.discardIfCurrent(at: sourceURL)
             let posterImage = saved.flatMap { _ in Self.decodedPosterImage(original.posterData) }
-            let ticket = saved.flatMap { stored in
-                BearyDraftImageStore.validatedVideoIntent(BearyDraftVideoItem(localFile: stored.videoFile,
-                    posterFile: stored.posterFile, duration: Int(original.duration.rounded())),
-                    accountId: accountId).ticket
-            }
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.acceptsVideoPick(scope),
-                      let saved = saved, let posterImage = posterImage, ticket?.isCurrent() == true else {
-                    if let saved = saved {
-                        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
-                            BearyDraftImageStore.deleteDiaryVideo(
-                                videoFile: saved.videoFile, posterFile: saved.posterFile,
-                                accountId: accountId)
+                var installed = false
+                defer {
+                    if !installed, let saved {
+                        _ = BearyLocalClearDurableState.withLocalMutation(origin.clear) {
+                            saved.ticket.video.discardIfCurrent(at: saved.ticket.videoURL)
+                            saved.ticket.poster.discardIfCurrent(at: saved.ticket.posterURL)
                         }
                     }
-                    if self?.acceptsVideoPick(scope) == true {
-                        self?.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
-                    }
+                }
+                guard let self, self.acceptsVideoPick(scope) else { return }
+                guard let saved, let posterImage else {
+                    self.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
                     return
                 }
                 let item = self.createVideoItem(
-                    duration: Int(original.duration.rounded()), width: original.width, height: original.height,
+                    duration: saved.ticket.duration, width: original.width, height: original.height,
                     posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
                     serverKey: nil, posterKey: nil, uploading: true, failed: false,
                     isOriginal: true, fileSize: original.fileSize, mimeType: original.mimeType)
+                guard self.acceptsVideoPick(scope), saved.ticket.isCurrent(), origin.current(for: accountId),
+                      self.admitsPickedVideo(saved.ticket, origin: origin, source: source) else {
+                    self.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+                    return
+                }
+                installed = true
                 if let old = self.videoItem {
                     self.cancelVideoUpload(for: old, abortServerSession: true)
                 }
-                item.validationTicket = ticket
+                item.validationTicket = saved.ticket
                 item.draftMediaLease = saved.lease
                 self.setVideoItem(item)
                 self.markVideoUploaded(item)

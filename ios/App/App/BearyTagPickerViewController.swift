@@ -255,6 +255,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         BearyFormField.configure(
             newTagField,
             placeholder: NSLocalizedString("tag.input_placeholder", comment: ""),
+            accessibilityLabel: NSLocalizedString("tag.new", comment: ""),
             autocapitalizationType: .none,
             returnKeyType: .done,
             clearButtonMode: .whileEditing,
@@ -651,9 +652,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         let preview = UIStackView(arrangedSubviews: [pathPreview, lengthLabel])
         preview.spacing = BearySpace.sm
         BearyFormField.configure(childField, placeholder: childCaption.text ?? "",
+                                 accessibilityLabel: childCaption.text,
                                  autocapitalizationType: .none, returnKeyType: .done,
                                  clearButtonMode: .whileEditing, delegate: self)
-        childField.accessibilityLabel = childCaption.text
         childField.addTarget(self, action: #selector(refreshChildPreview), for: .editingChanged)
         let field = BearyInputContainer(content: childField)
         field.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.standardHeight).isActive = true

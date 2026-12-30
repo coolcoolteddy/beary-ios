@@ -21,7 +21,7 @@ extension BearyComposerViewController {
             return
         }
         lastFocusedComposerInput = .body
-        if currentKeyboardHeight > 0 {
+        if currentKeyboardHeight > 0 && canApplyKeyboardLayout() {
             // 键盘动画在途时不另起一路滚动：系统 caret 滚动＋键盘 inset
             // 动画＋本回调三路抢偏移正是闪回的来源之一；只记 pending，
             // 由 applyKeyboard 完成回调统一做一次带键盘曲线的修正。
@@ -118,6 +118,12 @@ extension BearyComposerViewController {
         return true
     }
 
+    // 只有用户接管外层滚动才废弃原位。正文和标题有各自的滚动区。
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === self.scrollView else { return }
+        keyboardSavedContentOffset = nil
+    }
+
     @objc func keyboardWillShow(_ notification: Notification) {
         BearyLog.debug(tag: "Diag", message: "composer-keyboard-willShow")
         applyKeyboard(notification, showing: true)
@@ -161,6 +167,30 @@ extension BearyComposerViewController {
         return true
     }
 
+    private func canApplyKeyboardLayout() -> Bool {
+        return !keyboardPageSuspended && !toolbarReanchoredForDismiss
+            && !isBeingDismissed && !isMovingFromParent
+            && parent?.isBeingDismissed != true && navigationController?.isBeingDismissed != true
+            && viewIfLoaded?.window != nil && viewIfLoaded?.isHidden == false
+    }
+
+    private func ownsKeyboardTransition(_ ticket: UInt64) -> Bool {
+        return keyboardTransitionTicket == ticket && keyboardAnimationInFlight && canApplyKeyboardLayout()
+    }
+
+    // 离页、分栏隐藏或退场冻结后，即使同一实例回来且高度相同，旧回调也不能恢复执行。
+    func invalidateKeyboardTransition() {
+        keyboardTransitionTicket &+= 1
+        keyboardAnimationInFlight = false
+        lastAppliedKeyboardHeight = -1
+        pendingFocusScrollAfterKeyboard = false
+        keyboardSavedContentOffset = nil
+        if !isBeingDismissed && !toolbarReanchoredForDismiss {
+            currentKeyboardHeight = 0
+            keyboardVisible = false
+        }
+    }
+
     func applyKeyboard(_ notification: Notification, showing: Bool) {
         var height: CGFloat = 0
         if showing {
@@ -193,22 +223,21 @@ extension BearyComposerViewController {
         }
         // 键盘跟随是例外：减动效也保留系统时长与键盘同步升起，
         // 时长归零会让工具栏比键盘先到位错一拍（动效续查 2026-12-18）。
-        // 2026-10-31 闪回去重：WillShow 与 WillChangeFrame 对同一次出现
-        // 各发一次，高度与可见态都未变时第二遍直接跳过——不重跑 inset
-        // 动画、不重跑完成回调的偏移修正，否则两遍动画＋瞬时修正打架。
-        if showing && height > 0 && keyboardVisible && (height == lastAppliedKeyboardHeight || height == currentKeyboardHeight) {
+        // 先冻结再去重。退场取消时保留最新通知目标，不把未布局的高度记作已完成。
+        if !canApplyKeyboardLayout() {
+            invalidateKeyboardTransition()
+            if isBeingDismissed || toolbarReanchoredForDismiss {
+                currentKeyboardHeight = height
+                keyboardVisible = showing && height > 0
+            }
             return
         }
-        // 动效叠加修复（2026-12-21）：退场中冻结键盘跟随布局——
-        // 只更新状态变量（退场取消回页时口径一致），不播布局/
-        // 滚动恢复动画，工具栏随整页右移、键盘独自下滑。
-        if isBeingDismissed {
-            currentKeyboardHeight = height
-            keyboardVisible = showing && height > 0
-            lastAppliedKeyboardHeight = keyboardVisible ? height : -1
-            keyboardAnimationInFlight = false
+        // WillShow / WillChangeFrame 只合并同一目标。A 已落定、B 在途时，回到 A 是新一步。
+        if height == currentKeyboardHeight && (keyboardAnimationInFlight || height == lastAppliedKeyboardHeight) {
             return
         }
+        keyboardTransitionTicket &+= 1
+        let ticket = keyboardTransitionTicket
         keyboardAnimationInFlight = true
         // 编辑器批第 5 项：键盘高度存属性供 updateTextViewHeight 封顶扣减。
         currentKeyboardHeight = height
@@ -217,17 +246,20 @@ extension BearyComposerViewController {
         // 合法范围；键盘显示期间用户主动拖动后快照作废、不恢复）。
         let wasVisible = keyboardVisible
         let isHiding = !showing || height == 0
+        if isHiding { pendingFocusScrollAfterKeyboard = false }
         if showing && height > 0 && !wasVisible {
             keyboardSavedContentOffset = scrollView.contentOffset
             keyboardVisible = true
         } else if isHiding && wasVisible {
             keyboardVisible = false
+            // .onDrag 的收起通知也可能在拖动开始的同一轮送达。
+            if scrollView.isDragging { keyboardSavedContentOffset = nil }
         }
         // 2026-11-01：标题抵消逻辑已随标题滚动链删除，弹出前原位
         // 不再单独取一份；收起恢复仍走 keyboardSavedContentOffset 原逻辑。
         let options = UIView.AnimationOptions(rawValue: curveRaw << 16)
         UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.ownsKeyboardTransition(ticket) else { return }
             // 2026-11-10 审计 A3：不再手动加键盘底 inset——scrollView 底已锚
             // 工具栏顶、工具栏底锚 keyboardLayoutGuide 顶，滚动区帧底本就在
             // 键盘上方；再加一份等于键盘高的底 inset 只会多出一段空白可滚
@@ -243,8 +275,11 @@ extension BearyComposerViewController {
             // 正文先按旧高撑开、下一布局帧再缩回。曲线/时长不动，两次 layoutIfNeeded
             // 同在键盘动画块内、随同一曲线走。
             self.view.layoutIfNeeded()
+            guard self.ownsKeyboardTransition(ticket) else { return }
             self.updateTextViewHeight()
+            guard self.ownsKeyboardTransition(ticket) else { return }
             self.view.layoutIfNeeded()
+            guard self.ownsKeyboardTransition(ticket) else { return }
             // 2026-11-16 跳动审计第三批第 3 条：收起恢复并进同一动画周期——
             // 按收起后合法范围 clamp 弹出前存的旧位置，随键盘动画一起回位，
             // 不再在完成回调里另起一段动画（收起时内容先跟布局走、动画结束
@@ -265,9 +300,14 @@ extension BearyComposerViewController {
             // “什么都没写也会往上滑一下”。滚动区帧底已在键盘上方，内层 inset
             // 是冗余的；去掉后空态 caret 本就在可视区内，打开与空态 contentOffset 全程不动，
             // 长文 caret 仍走系统标准 caret 可见滚动（只在用户打到可视区外时动）。
-        }, completion: { [weak self] _ in
-            guard let self = self else { return }
+        }, completion: { [weak self] finished in
+            guard let self = self, self.ownsKeyboardTransition(ticket) else { return }
             self.keyboardAnimationInFlight = false
+            // 当前动画被打断时允许同高通知重试，不能以先前完成的 A 代替本次 A。
+            guard finished else {
+                self.lastAppliedKeyboardHeight = -1
+                return
+            }
             if showing && height > 0 {
                 self.lastAppliedKeyboardHeight = height
             } else if isHiding {

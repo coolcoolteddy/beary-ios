@@ -494,7 +494,7 @@ class BearyProfileViewController: UIViewController {
     let reviewFragment = UIStackView()
     /// The selected anniversary print and its handwritten diary date.
     let thisDayThumbView: UIImageView = {
-        let imageView = UIImageView()
+        let imageView = BearyReviewPaperEdgePhotoView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true

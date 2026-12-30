@@ -115,6 +115,8 @@ extension BearyComposerViewController {
             completion?(false)
             return
         }
+        // 与草稿同一边界，组字快照也不能清除或覆盖原检查点。
+        guard !hasMarkedText else { completion?(false); return }
         guard isEditDirtyVsOriginal() else {
             clearCurrentEditCheckpointAsync(entryId: entryId, completion: completion)
             return
@@ -827,17 +829,34 @@ extension BearyComposerViewController {
             return
         }
         // 视频免费档统一规则（2026-12-11 Li 定）：免费用户视频须同时满足
-        // ≤60 秒且 ≤100MB；超了也能选进编辑器，保存/发布时弹提示。
+        // ≤60 秒且 ≤100MB；选取时检查，保存时复核本地项。
         // 放在视频上传中/失败门之后：上传中或失败时已有各自的拦截 toast，
         // 不重复弹。Plus 不限（门走 canUsePlusFeature）。
         // 存量豁免（2026-12-13 Plus 阶段3修支C）：编辑态且视频未更换
         // （同一存量视频）时不拦——Plus 到期降级后改文字保存不被冻住；
         // 新建／换视频仍拦并弹原提示。只冻结新增，存量不删。
         if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser),
-           !isUnchangedExistingVideo,
-           let overage = videoFreeLimitOverage() {
-            presentVideoFreeLimitPrompt(overage: overage)
-            return
+           !isUnchangedExistingVideo, let item = videoItem {
+            if item.localFile != nil {
+                guard let ticket = item.validationTicket, ticket.isCurrent(),
+                      let seconds = ticket.measuredSeconds else {
+                    showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
+                    return
+                }
+                switch BearyPlusGateLogic.videoAdmission(seconds: seconds, bytes: ticket.video.bytes, plus: false) {
+                case .allowed: break
+                case .unverifiable:
+                    showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
+                    return
+                case let .overLimit(duration, size):
+                    presentVideoFreeLimitPrompt(overage: VideoFreeLimitOverage(
+                        overDuration: duration, overSize: size, canCompress: true))
+                    return
+                }
+            } else if let overage = videoFreeLimitOverage() {
+                presentVideoFreeLimitPrompt(overage: overage)
+                return
+            }
         }
         // 语音日记发布门：录音中时拦截不发（先停表再发布，免得
         // 录音一半的日记发出去、录音文件没归属）。
@@ -922,24 +941,13 @@ extension BearyComposerViewController {
         return currentKey == existingKey
     }
 
-    /// 视频免费档检查：有视频且免费用户时，判时长/大小是否超限。
-    /// 时长取视频项的 duration（发布时带的秒数）；大小取原图项的 fileSize，
-    /// 压缩项或恢复项取本地文件实测；本地文件已不在且无 fileSize 时按不超
-    /// 计（已上传过的项，服务端在上传时已按 Plus 分档验过）。都没超回 nil。
-    /// 调用方在 didTapPublish 的视频上传中/失败门之后调。
+    /// 只有历史上传键且不含本地文件的项沿用原来的提示逻辑。
     func videoFreeLimitOverage() -> VideoFreeLimitOverage? {
-        guard let item = videoItem else { return nil }
+        guard let item = videoItem, item.localFile == nil else { return nil }
         let overDuration = item.duration > Int(BearyVideoDiary.maxDuration)
-        var size = item.fileSize
-        if size <= 0, let localFile = item.localFile,
-           let url = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
-           let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let fileSize = attrs[.size] as? Int {
-            size = fileSize
-        }
-        let overSize = size > BearyVideoDiary.maxOriginalBytes
+        let overSize = item.fileSize > BearyVideoDiary.maxOriginalBytes
         guard overDuration || overSize else { return nil }
-        return VideoFreeLimitOverage(overDuration: overDuration, overSize: overSize, canCompress: item.localFile != nil)
+        return VideoFreeLimitOverage(overDuration: overDuration, overSize: overSize, canCompress: false)
     }
 
     /// 视频免费档超限提示（2026-12-11 Li 定）：点名超了哪一项。
@@ -968,32 +976,51 @@ extension BearyComposerViewController {
         BearyCenterDialog.show(from: self, title: "", message: NSLocalizedString(messageKey, comment: ""), actions: actions)
     }
 
-    /// 超限提示里的 [压成 720p 传]：把当前视频压成 720p，替换视频项后
-    /// 闲置待保存／发布（媒体迁移片4 不预上传）；压完不自动
-    /// 续发，用户点保存／发布再走。旧项本地文件清掉（不走
-    /// removeVideoItem：编辑态移除会记 editVideoRemoved，换片不是移除）。
-    /// 压失败按失败 toast 留在编辑器。
+    /// 用户主动压缩超大原片。成功后仍由用户决定是否发布。
+    /// 原片与海报留给原有检查点和草稿清理机制管理。
     func compressCurrentVideoForLimit() {
-        guard let item = videoItem, let localFile = item.localFile,
-              let sourceURL = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId) else {
+        guard let item = videoItem, let ticket = item.validationTicket,
+              case .localPair = currentVideoIntent(), ticket.isCurrent() else {
             showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
             return
         }
         let scope = beginVideoPickScope()
-        BearyVideoDiary.compressVideo(sourceURL: sourceURL) { [weak self] result in
-            guard let self = self, self.acceptsVideoPick(scope), self.videoItem === item else {
-                if case .success(let compressed) = result {
-                    try? FileManager.default.removeItem(at: compressed.fileURL)
+        let origin = BearyVideoDiary.Origin(clear: editDocumentClearTicket)
+        guard acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId),
+              origin.epoch == scope.authEpoch else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let input = BearyVideoDiary.CompressionInput(ticket: ticket, origin: origin)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.acceptsVideoPick(scope), self.videoItem === item else { return }
+                guard let input, self.acceptsCompression(input) else {
+                    self.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+                    return
                 }
-                return
-            }
-            switch result {
-            case .failure(let error):
-                self.showToast(message: self.videoErrorMessage(error))
-            case .success(let compressed):
-                self.finishPickedVideo(compressed: compressed, scope: scope, replacing: item)
+                BearyVideoDiary.compressVideo(sourceURL: input.copy.url) { [weak self] result in
+                    guard let self, self.acceptsVideoPick(scope), self.videoItem === item,
+                          self.acceptsCompression(input) else {
+                        if case .success(let compressed) = result { compressed.discardTemporaryFile() }
+                        if let self, self.acceptsVideoPick(scope), self.videoItem === item {
+                            self.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+                        }
+                        return
+                    }
+                    switch result {
+                    case .failure(let error):
+                        self.showToast(message: self.videoErrorMessage(error))
+                    case .success(let compressed):
+                        self.finishPickedVideo(compressed: compressed, scope: scope, from: .existing(input))
+                    }
+                }
             }
         }
+    }
+
+    func acceptsCompression(_ input: BearyVideoDiary.CompressionInput) -> Bool {
+        guard input.current(), editDocumentClearTicket == input.origin.clear,
+              videoItem?.validationTicket == input.ticket, case .localPair = currentVideoIntent()
+        else { return false }
+        return true
     }
 
     /// 超限提示里的开 Plus 入口：直接开 Plus 页

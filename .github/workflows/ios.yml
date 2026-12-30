@@ -20,7 +20,9 @@ jobs:
   # 主线 CI 只占 1 个（sideload 已解耦，不再每个 main commit 都打）。单轮变长（先编约 3 分钟、后测约 4 分钟，串行约 7 分钟），
   # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
   build-test:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    # build-test 已切 Depot CI（.depot/workflows/ios.yml，2026-12-30）；
+    # 此 job 保留作回滚，恢复时把 if 改回 push/pull_request。
+    if: false
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4

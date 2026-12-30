@@ -446,13 +446,7 @@ enum BearyMarkdownExport {
                 accountId: accountId, entryIds: includedIds, entryFiles: entryFiles, requireComplete: true)
             let collections = completeCollections ?? BearyExportCollections.Payload()
             var collectionsMissing = completeCollections == nil
-                || collections.comments.contains { !$0.deleted && $0.imageHash.map {
-                    collections.commentImageData[$0] == nil
-                } == true }
-                || collections.books.contains {
-                    ($0.customCoverImageFileName != nil || $0.customCoverImageKey != nil)
-                        && collections.bookCoverImageData[$0.id] == nil
-                }
+                || BearyExportCollections.missingMediaCount(collections) > 0
             if var sidecar = BearyExportCollections.dictionary(collections) {
                 sidecar["format_version"] = 1
                 if let sidecarData = try? JSONSerialization.data(
@@ -546,6 +540,23 @@ enum BearyMarkdownExport {
             }
             if let transcript = entry.transcriptText, !transcript.isEmpty {
                 lines.append("transcript_text: " + quoted(transcript))
+            }
+            // 这一天的歌随篇走（暗格篇不进本包，防线再查一次）：
+            // 元数据逐字段进 frontmatter，导入认回补缺。
+            if !entry.isArchived, let entryId = entry.id,
+               let song = BearyPublishedSongStore.read(entryID: entryId)?.song {
+                lines.append("song_id: " + quoted(song.id))
+                lines.append("song_title: " + quoted(song.title))
+                lines.append("song_artist: " + quoted(song.artist))
+                if let value = song.artworkURL {
+                    lines.append("song_artwork_url: " + quoted(value))
+                }
+                if let value = song.previewURL {
+                    lines.append("song_preview_url: " + quoted(value))
+                }
+                if let value = song.appleMusicURL {
+                    lines.append("song_apple_music_url: " + quoted(value))
+                }
             }
             if let quote = entry.quote {
                 if let id = quote.id, !id.isEmpty {

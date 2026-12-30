@@ -105,7 +105,6 @@ extension BearyProfileViewController {
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
         // 避免手势与按钮双触发）。
-        thisDayContentStack.addArrangedSubview(bookmarkMetaRow(label: thisDayMetaLabel, marker: thisDayBookmarkMarker))
         thisDayContentStack.addArrangedSubview(thisDayTitleLabel)
         thisDayContentStack.addArrangedSubview(thisDayBodyLabel)
         // 整卡点按（含标题/内边距）：按钮与标签横滚区由 delegate 放行不触发。
@@ -122,19 +121,25 @@ extension BearyProfileViewController {
             return true
         }
         thisDayContentStack.bearyAddRowPressFeedback()
-        reviewSlip.axis = .horizontal
-        reviewSlip.alignment = .center
-        reviewSlip.spacing = BearySpace.lg
+        // A: a single full content-column photograph, then the existing ink
+        // date and real year; no tilted thumbnail or second photograph.
+        reviewSlip.axis = .vertical
+        reviewSlip.alignment = .fill
+        reviewSlip.spacing = BearySpace.md
         reviewSlip.addArrangedSubview(thisDayThumbView)
-        reviewSlip.addArrangedSubview(reviewSlipDate)
-        thisDayThumbView.transform = CGAffineTransform(rotationAngle: -0.038)
+        reviewSlipDate.setContentCompressionResistancePriority(.required, for: .horizontal)
+        thisDayMetaLabel.numberOfLines = 0
+        let dateRow = UIStackView(arrangedSubviews: [reviewSlipDate, thisDayMetaLabel, thisDayBookmarkMarker])
+        dateRow.spacing = BearySpace.sm
+        // Keep the nonempty date inside the original accessible reading
+        // target, including image-only or untitled entries.
+        thisDayContentStack.insertArrangedSubview(dateRow, at: 0)
+        reviewSlip.addArrangedSubview(thisDayContentStack)
         NSLayoutConstraint.activate([
-            thisDayThumbView.widthAnchor.constraint(equalTo: reviewSlip.widthAnchor, multiplier: 0.52).bearyPriority998(),
-            thisDayThumbView.heightAnchor.constraint(equalTo: thisDayThumbView.widthAnchor, multiplier: 0.84).bearyPriority998(),
+            thisDayThumbView.heightAnchor.constraint(equalTo: thisDayThumbView.widthAnchor, multiplier: 0.64).bearyPriority998(),
         ])
-        thisDayCard.contentStack.addArrangedSubview(reviewYears)
+        thisDayCard.configureAnniversaryHeader(years: reviewYears, dateRow: dateRow)
         thisDayCard.contentStack.addArrangedSubview(reviewSlip)
-        thisDayCard.contentStack.addArrangedSubview(thisDayContentStack)
         thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandStack)
@@ -182,7 +187,7 @@ extension BearyProfileViewController {
         ])
 
         // 年度回顾入口只展示篇数，不重复照片模块；详情页不变。
-        yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
+        yearCard.useAnnualPaperEntrance(summary: yearSummaryLabel)
         yearCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(yearReviewTapped)))
         yearCard.isAccessibilityElement = true
         yearCard.accessibilityTraits = .button

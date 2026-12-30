@@ -2063,3 +2063,35 @@ final class BearyLANSyncSettingsTests: XCTestCase {
     }
 
 }
+
+/// No listener, network start, pairing or account state.
+final class BearyLANPartAckTests: XCTestCase {
+    func testOldTimeoutCannotRemoveRetryAndCloseSettlesOnlyLiveWaiter() throws {
+        let socket = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        let connection = BearyLANConnection(nwConnection: socket, isServer: false)
+        let discard = try XCTUnwrap(connection.registerPartAck(uploadId: "fixture", partNumber: 1) { _ in
+            XCTFail("expired waiter fired")
+        })
+        XCTAssertNil(connection.registerPartAck(uploadId: "fixture", partNumber: 1) { _ in
+            XCTFail("duplicate replaced the active waiter")
+        })
+        discard()
+
+        var cancellations = 0
+        let discardRetry = try XCTUnwrap(connection.registerPartAck(uploadId: "fixture", partNumber: 1) { result in
+            guard case .failure(.cancelled) = result else {
+                XCTFail("expected cancellation")
+                return
+            }
+            cancellations += 1
+        })
+        discard()
+        connection.close()
+        connection.close()
+        discardRetry()
+        XCTAssertEqual(cancellations, 1)
+        XCTAssertNil(connection.registerPartAck(uploadId: "fixture", partNumber: 1) { _ in
+            XCTFail("registered after close")
+        })
+    }
+}
