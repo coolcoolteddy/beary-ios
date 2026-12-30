@@ -49,6 +49,76 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(sent, ["renamed"])
     }
 
+    func testPublicationRequiresDurableDeletionAndIntactCatalog() throws {
+        typealias Store = BearyDiaryBookStore
+        let id = 976543219
+        let url = try XCTUnwrap(Store.fileURL(accountId: id))
+        let ledger = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_book_sync_\(id).json")
+        guard !FileManager.default.fileExists(atPath: ledger.path) else {
+            return XCTFail("Expected isolated sync fixture")
+        }
+        defer { try? FileManager.default.removeItem(at: ledger) }
+        let admission = try XCTUnwrap(Store.editorAdmission())
+        func finish() -> Bool {
+            Store.completePublicationBook(accountId: id, entryId: "row", bookId: "gone",
+                                          admission: admission, ownerIsCurrent: { true })
+        }
+        let live = BearyDiaryBook(id: "gone", name: "A", coverTheme: "china", createdAt: 1)
+        XCTAssertTrue(Store.saveState(accountId: id, state: Store.State(books: [live])))
+        XCTAssertFalse(Store.deletedDraftBook(accountId: id, bookId: live.id, ownerIsCurrent: { true }))
+        // The catalog changes after admission but before the async stamp lands.
+        XCTAssertTrue(Store.saveState(accountId: id, state: Store.State(books: [])))
+        let original = try Data(contentsOf: url)
+        XCTAssertFalse(finish())
+        for (pending, retained, accepted) in [(0, 0, false), (-1, 1, false), (1, 0, true), (0, 2, true)] {
+            let object: [String: Any] = [
+                "lastPullMs": 0, "lastPushMs": 0,
+                "pendingDeletes": pending == 0 ? [:] : ["gone": pending],
+                "retainedDeletes": retained == 0 ? [:] : ["gone": retained]
+            ]
+            try JSONSerialization.data(withJSONObject: object).write(to: ledger, options: .atomic)
+            XCTAssertEqual(Store.deletedDraftBook(accountId: id, bookId: "gone", ownerIsCurrent: { true }), accepted)
+            XCTAssertEqual(finish(), accepted)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+        }
+        try FileManager.default.removeItem(at: url)
+        XCTAssertFalse(finish())
+        let corrupt = Data([0xff])
+        try corrupt.write(to: url)
+        XCTAssertFalse(finish())
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+        try original.write(to: url, options: .atomic)
+        try corrupt.write(to: ledger, options: .atomic)
+        XCTAssertFalse(finish())
+        XCTAssertEqual(try Data(contentsOf: ledger), corrupt)
+    }
+
+    func testPublicationKeepsLaterAssignmentAndRejectsRetiredOwner() throws {
+        typealias Store = BearyDiaryBookStore
+        let id = testAccountId
+        let admission = try XCTUnwrap(Store.editorAdmission())
+        func finish(_ current: Bool = true) -> Bool {
+            Store.completePublicationBook(accountId: id, entryId: "row", bookId: "original",
+                                          admission: admission, ownerIsCurrent: { current })
+        }
+        let book = BearyDiaryBook(id: "original", name: "A", coverTheme: "china", createdAt: 1)
+        let later = BearyDiaryBook(id: "later", name: "B", coverTheme: "china", createdAt: 2)
+        XCTAssertTrue(Store.saveState(accountId: id, state: Store.State(books: [book, later])))
+        XCTAssertFalse(finish(false))
+        XCTAssertNil(Store.completeExportState(accountId: id)?.assignments["row"])
+        XCTAssertTrue(finish())
+        XCTAssertEqual(Store.completeExportState(accountId: id)?.assignments["row"], book.id)
+        XCTAssertTrue(Store.assign(accountId: id, entryId: "row", bookId: later.id))
+        XCTAssertTrue(finish())
+        XCTAssertEqual(Store.completeExportState(accountId: id)?.assignments["row"], later.id)
+        XCTAssertTrue(Store.assign(accountId: id, entryId: "row", bookId: nil))
+        XCTAssertTrue(finish())
+        XCTAssertNil(Store.completeExportState(accountId: id)?.assignments["row"])
+        Store.beginEditorClear()
+        Store.endEditorClear()
+        XCTAssertFalse(finish())
+    }
+
     override func setUp() {
         super.setUp()
         purgeBooksFile()

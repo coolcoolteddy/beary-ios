@@ -92,7 +92,9 @@ struct PublishSnapshot {
     /// 同口径（见 succeed 的 voice 补丁）。须是 var，同 attachments。
     var voice: BearyDraftVoiceItem? = nil
     var bookId: String? = nil
-    /// Original editor clear generation, used only for song sidecar cleanup.
+    let bookOwner = BearyBookmarkStore.currentOwner()
+    let bookAdmission = BearyDiaryBookStore.editorAdmission()
+    /// Original editor clear generation for book and song sidecars.
     var songClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
@@ -961,7 +963,6 @@ final class BearyPublishCenter {
                           receipt.permitsSidecarRetry(accountId: accountId, clientReq: snapshot.clientReq,
                             draftFingerprint: runningJob.draftFingerprint, current: entries.first, resolvedId: entryId,
                             trashed: false, purged: false),
-                          BearyDiaryBookStore.permitsPublicationRetry(accountId: accountId, entryId: entryId, bookId: snapshot.bookId),
                           BearyDiaryAttachmentStore.permitsPublicationRetry(snapshot.attachments, entryId: entryId, accountId: accountId),
                           BearyVoiceStore.permitsPublicationRetry(voice: snapshot.voice, entryId: entryId, accountId: accountId)
                     else { return false }
@@ -969,7 +970,16 @@ final class BearyPublishCenter {
                 let success = BearyCommitCompletion.run(primary: { true }, sidecars: [
                     {
                         guard let bookId = snapshot.bookId else { return true }
-                        return BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookId)
+                        return BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket) {
+                            BearyDiaryBookStore.completePublicationBook(
+                                accountId: accountId, entryId: entryId, bookId: bookId,
+                                admission: snapshot.bookAdmission
+                            ) {
+                                snapshot.bookOwner.accountId == accountId &&
+                                    snapshot.bookOwner == BearyBookmarkStore.currentOwner() &&
+                                    BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket)
+                            }
+                        } ?? false
                     },
                     {
                         BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: accountId).isEmpty
