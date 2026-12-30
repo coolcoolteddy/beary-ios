@@ -7,6 +7,7 @@ grantJoin 只认商店权益快照，已有商店订阅或永久档仍被拦。
 """
 import json
 import os
+import re
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(
@@ -89,6 +90,42 @@ table = [
     ((True, True, "yearly"), "lifetime"),
 ]
 check("三态真值表", all(derive(*args) == want for args, want in table))
+
+# 从生产 guard 读取允许的来源，未知资格必须和无资格一样回落常规价。
+trial = page.split("private func freeTrialOffer(", 1)[1].split("\n    }", 1)[0]
+guard = " ".join(trial.split("guard ", 1)[1].split(" else ", 1)[0].split())
+sources = re.fullmatch(
+    r"membershipState == \.(\w+) \|\| membershipState == \.(\w+), "
+    r"plan != \.lifetime, introEligibleByPlan\[plan\] == true, "
+    r"let intro = BearyRevenueCat\.shared\.product\(for: plan\)\?\.subscription\?\.introductoryOffer, "
+    r"intro\.paymentMode == \.freeTrial, intro\.price == 0, regularPrice\(for: plan\) != nil", guard)
+check("试用仅认可所选订阅的真实零价免费试用及已知续费价", sources is not None)
+trial_cases = {
+    "none": (True, False, False),
+    "serverGrant": (True, False, False),
+    "storeSubscription": (False, False, False),
+    "lifetime": (False, False, False),
+}
+for state, outcomes in trial_cases.items():
+    for eligible, expected in zip((True, False, None), outcomes):
+        shown = bool(sources and state in sources.groups() and eligible is True)
+        check(f"试用披露 {state} eligible={eligible}", shown == expected)
+for method in ("primaryTitle", "purchaseTermsText", "comparisonLines"):
+    body = page.split("private func " + method + "(", 1)[1].split("\n    }", 1)[0]
+    check(method + " 复用所选档试用判断", "freeTrialOffer(for: selectedPlan)" in body)
+
+reconcile = page.split("private func reconcileOwner()", 1)[1].split("\n    }", 1)[0]
+refresh = page.split("private func refreshIntroEligibility()", 1)[1].split("\n    }", 1)[0]
+check("换账号先重查资格再刷新会员文案",
+      reconcile.index("pageOwner = current") < reconcile.index("refreshIntroEligibility()")
+      < reconcile.index("updateMembership()"))
+check("每次查询先替换整批缓存，商品未加载也回到未知",
+      refresh.index("introEligibleByPlan = batch") < refresh.index("for plan in"))
+check("StoreKit 回调核对原批次、账号及原档商品", all(part in refresh for part in (
+    "product.id == plan.productID", "productID = product.id",
+    "await subscription.isEligibleForIntroOffer", "self.introEligibleByPlan.record(",
+    "for: plan, from: batch, pageOwner: self.pageOwner, current: .current",
+    "currentProductID: BearyRevenueCat.shared.product(for: plan)?.id")))
 
 
 def grant_permits(store_snapshot, permanent, subscription_id):

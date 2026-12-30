@@ -26,6 +26,49 @@ final class BearyScreenshotTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    // Run only on a disposable, empty simulator. The unseeded screenshot route
+    // clears the synthetic session and must never run against a personal install.
+    func testLocalNameRoundTrip() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let sample = "Maple12"
+        func open(_ app: XCUIApplication, expected: String) {
+            let row = app.buttons["settings.localName"]
+            XCTAssertTrue(row.waitForExistence(timeout: 30))
+            for _ in 0..<5 where !row.isHittable { app.swipeUp() }
+            XCTAssertTrue(row.isHittable)
+            XCTAssertFalse(row.label.isEmpty)
+            XCTAssertEqual(row.value as? String ?? "", expected)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(row.frame))
+            row.tap()
+            let field = app.textFields["profile.localName"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.textFields.count, 1)
+            XCTAssertEqual(app.secureTextFields.count, 0)
+            XCTAssertFalse(app.buttons["登录"].exists)
+            XCTAssertFalse(app.buttons["注册"].exists)
+            if !expected.isEmpty { XCTAssertEqual(field.value as? String, expected) }
+            field.tap()
+            field.typeText(expected.isEmpty ? sample : String(repeating: XCUIKeyboardKey.delete.rawValue, count: sample.count))
+            app.buttons["profile.localSave"].tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.value as? String ?? "", expected.isEmpty ? sample : "")
+        }
+        let app = launch(page: "settings", seeded: false)
+        open(app, expected: "")
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, ax3: true)
+        open(reopened, expected: sample)
+        reopened.terminate()
+        let cleared = launch(page: "settings", seeded: false)
+        let row = cleared.buttons["settings.localName"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertEqual(row.value as? String ?? "", "")
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     // MARK: - 启动与截图
 
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态

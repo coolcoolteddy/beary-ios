@@ -9,6 +9,47 @@ final class BearyRevenueCatLaneTests: XCTestCase {
     private let sdkA = BearyRevenueIdentity(appUserID: "11", anonymous: false)
     private let sdkB = BearyRevenueIdentity(appUserID: "22", anonymous: false)
 
+    func testIntroEligibilityRejectsOwnerChangesAndOutOfOrderRefreshes() {
+        let first = BearyIntroEligibility<String>(owner: a)
+        var active = first
+        func finish(_ batch: BearyIntroEligibility<String>, _ page: BearyRevenueOwner,
+                    _ current: BearyRevenueOwner, _ eligible: Bool) -> Bool {
+            active.record(eligible, for: "month", from: batch, pageOwner: page, current: current,
+                          productID: "monthly", currentProductID: "monthly")
+        }
+        XCTAssertFalse(finish(first, a, b, true))
+        XCTAssertFalse(finish(first, b, a, true))
+        XCTAssertTrue(finish(first, a, a, true))
+        active = BearyIntroEligibility(owner: b)
+        XCTAssertNil(active["month"])
+        XCTAssertFalse(finish(first, b, b, true))
+        let second = active
+        active = BearyIntroEligibility(owner: a2)
+        XCTAssertFalse(finish(first, a2, a2, true))
+        XCTAssertFalse(finish(second, a2, a2, true))
+        XCTAssertNil(active["month"])
+        let older = active
+        active = BearyIntroEligibility(owner: a2)
+        XCTAssertTrue(finish(active, a2, a2, false))
+        XCTAssertFalse(finish(older, a2, a2, true))
+        XCTAssertEqual(active["month"], false)
+    }
+
+    func testIntroEligibilityStaysWithQueriedPlanAndProduct() {
+        let batch = BearyIntroEligibility<String>(owner: a)
+        for id: String? in [nil, "replacement"] {
+            XCTAssertFalse(batch.record(true, for: "month", from: batch, pageOwner: a, current: a,
+                                        productID: "monthly", currentProductID: id))
+        }
+        XCTAssertNil(batch["month"])
+        XCTAssertTrue(batch.record(false, for: "year", from: batch, pageOwner: a, current: a,
+                                   productID: "yearly", currentProductID: "yearly"))
+        XCTAssertTrue(batch.record(true, for: "month", from: batch, pageOwner: a, current: a,
+                                   productID: "monthly", currentProductID: "monthly"))
+        XCTAssertEqual(batch["year"], false)
+        XCTAssertEqual(batch["month"], true)
+    }
+
     @MainActor
     func testFailedLoginOldSDKAndDuplicateCompletionCannotBind() async throws {
         let lane = BearyRevenueCatLane()

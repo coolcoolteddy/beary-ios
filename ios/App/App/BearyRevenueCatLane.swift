@@ -7,6 +7,25 @@ struct BearyRevenueOwner: Equatable {
     let epoch: Int
 }
 
+/// One page refresh. Replacing the batch drops all results, even for the same owner.
+final class BearyIntroEligibility<Plan: Hashable> {
+    let owner: BearyRevenueOwner
+    private var results: [Plan: Bool] = [:]
+
+    init(owner: BearyRevenueOwner) { self.owner = owner }
+
+    subscript(plan: Plan) -> Bool? { results[plan] }
+
+    func record(_ eligible: Bool, for plan: Plan, from batch: BearyIntroEligibility,
+                pageOwner: BearyRevenueOwner, current: BearyRevenueOwner,
+                productID: String, currentProductID: String?) -> Bool {
+        guard self === batch, owner == pageOwner, owner == current,
+              productID == currentProductID else { return false }
+        results[plan] = eligible
+        return true
+    }
+}
+
 struct BearyRevenueIdentity: Equatable {
     let appUserID: String
     let anonymous: Bool

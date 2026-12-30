@@ -37,10 +37,12 @@ extension BearyEntrySync {
     /// MCP 收编不是同步腿（服务器中转队列），触发仍在 SceneDelegate。
     /// settingsAccountId 为 nil 时不踢设置腿（身份未确认不拿游客桶
     /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
-    func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?) {
+    func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?,
+                 fallback: ManualFallback? = nil) {
         // 仅 WiFi：自动轮次整轮不跑（手动 force 不拦）；被拦也要
         // 广播一次，待同步靠状态广播刷同步条。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
+            if let fallback { DispatchQueue.main.async { fallback.finish() } }
             queue.async { [weak self] in
                 self?.publishCombinedSyncState(for: userId)
             }
@@ -48,7 +50,7 @@ extension BearyEntrySync {
         }
         // 选路只选一次：本轮七条腿共用，不中途换路。
         let road = resolveRoad(accountId: userId, preferLAN: preferLAN)
-        kickIfNeeded(userId: userId, force: force, preferLAN: preferLAN, road: road)
+        kickIfNeeded(userId: userId, force: force, preferLAN: preferLAN, road: road, fallback: fallback)
         if userId != BearyGuestLANIdentity.accountId {
             BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
             BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
@@ -85,6 +87,7 @@ extension BearyEntrySync {
         // Manual sync bypasses the first-sync gate: check availability on
         // the raw transport (override first in tests), confirm the peer,
         // then let the forced kick resolve the road (now confirmed).
+        var fallback: ManualFallback?
         let lan: BearyLANSync?
         if let override = testTransportOverride as? BearyLANSync {
             lan = override
@@ -97,7 +100,11 @@ extension BearyEntrySync {
                 self?.attachManualBackgroundTask(task)
             }
             if !submitted {
-                attachManualBackgroundTaskFallback()
+                fallback = beginManualFallback(accountId: uid) { expire in
+                    let id = UIApplication.shared.beginBackgroundTask(expirationHandler: expire)
+                    guard id != .invalid else { return nil }
+                    return { UIApplication.shared.endBackgroundTask(id) }
+                }
             }
         }
         // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
@@ -108,7 +115,7 @@ extension BearyEntrySync {
         if SessionManager.shared.currentUser != nil {
             BearyEntrySync.onKickForLoggedInUser?(uid)
         }
-        kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId)
+        kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId, fallback: fallback)
     }
 
     /// Attaches a continued task to the in-flight manual round (called from
@@ -138,16 +145,49 @@ extension BearyEntrySync {
         }
     }
 
-    /// Fallback when the system refused the continued task: a plain
-    /// beginBackgroundTask (~30s) keeps the round alive briefly. Main thread
-    /// only (UIApplication). The id is released when the combined state is
-    /// published (see publishCombinedSyncState) or on expiry.
-    func attachManualBackgroundTaskFallback() {
-        var taskId: UIBackgroundTaskIdentifier = .invalid
-        taskId = UIApplication.shared.beginBackgroundTask {
-            UIApplication.shared.endBackgroundTask(taskId)
+    // UIKit invokes expiration on main. Retire only that exact lease, even
+    // if expiration races registration or an already queued terminal release.
+    func beginManualFallback(accountId: Int,
+                             begin: (@escaping () -> Void) -> (() -> Void)?) -> ManualFallback? {
+        let lease = ManualFallback(accountId: accountId, epoch: BearySyncRouter.lanEpoch,
+                                   purge: purgeGeneration(forAccountId: accountId))
+        let installed = lease.install {
+            begin { [weak self, weak lease] in
+                guard let lease else { return }
+                lease.finish()
+                self?.queue.async { [weak self] in
+                    lease.expiredOnSyncQueue = true
+                    if self?.manualFallback === lease { self?.manualFallback = nil }
+                }
+            }
         }
-        manualFallbackTaskId = taskId
+        return installed ? lease : nil
+    }
+
+    // Sync queue only. Bind after registration so a queued publication
+    // from before the kick can never pick up its successor.
+    func bindManualFallback(_ lease: ManualFallback) {
+        guard !lease.expiredOnSyncQueue, manualFallback !== lease else { return }
+        guard lease.epoch == BearySyncRouter.lanEpoch,
+              lease.purge == purgeGeneration(forAccountId: lease.accountId) else {
+            DispatchQueue.main.async { lease.finish() }
+            return
+        }
+        retireManualFallback()
+        manualFallback = lease
+    }
+
+    func retireInvalidManualFallback() {
+        guard let lease = manualFallback,
+              lease.epoch != BearySyncRouter.lanEpoch
+                || lease.purge != purgeGeneration(forAccountId: lease.accountId) else { return }
+        retireManualFallback()
+    }
+
+    func retireManualFallback() {
+        guard let lease = manualFallback else { return }
+        manualFallback = nil
+        DispatchQueue.main.async { lease.finish() }
     }
 
     /// 片5 登录并入入口：先在同步串行队列上把本地桶（-1）条目并入
@@ -249,10 +289,12 @@ extension BearyEntrySync {
     }
 
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
-                      road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil) {
+                      road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
+                      fallback: ManualFallback? = nil) {
         // 仅 WiFi：自动轮次在蜂窝下不跑（force 是手动/强制重试，
         // 不拦）；被拦的轮次等回 WiFi 后下一次 kick 自然补上。
         if !force, BearySyncPreferences.autoSyncBlockedByWifiOnly() {
+            if let fallback { DispatchQueue.main.async { fallback.finish() } }
             // 被仅 WiFi 拦下也要广播一次：新写的待同步靠状态
             // 广播刷同步条，不广播待同步提示就一直不露。
             queue.async { [weak self] in
@@ -262,7 +304,10 @@ extension BearyEntrySync {
         }
         let refetchOwner = RefetchOwner(accountId: userId)
         queue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self else {
+                if let fallback { DispatchQueue.main.async { fallback.finish() } }
+                return
+            }
             // LAN piece 2: the road is resolved ONCE per kick and both legs
             // keep it for the whole round (never switched mid-round).
             // `force` (manual sync) clears the synced-this-launch flags
@@ -310,7 +355,10 @@ extension BearyEntrySync {
             // 游客只有局域网一路：没连上配对对端就不跑，绝不 fallback 到云
             // （无会话的云请求只会 401）。路在每轮开头定死，之后对端断开
             // 也只会让 LAN 拉取失败，不会中途切到云。
-            if userId == BearyGuestLANIdentity.accountId && road.transport == nil { return }
+            if userId == BearyGuestLANIdentity.accountId && road.transport == nil {
+                if let fallback { DispatchQueue.main.async { fallback.finish() } }
+                return
+            }
             // 本地路不发任何服务端请求：两条腿都不跑；补拉待办照常排空
             // （本地数据已在盘上）、组合态照常更新（显“使用本地内容”）。
             // iCloud 回收站腿已补齐（本地化批3 D，TrashEntry 记录
@@ -496,6 +544,7 @@ extension BearyEntrySync {
                 self.publishPendingRefetch(owner: refetchOwner)
                 self.drainPendingRefetch(owner: refetchOwner, force: force)
             }
+            if let fallback { self.bindManualFallback(fallback) }
             self.publishCombinedSyncState(for: userId)
         }
     }
@@ -536,6 +585,7 @@ extension BearyEntrySync {
         localBucketMergeGenerationLock.unlock()
         queue.async { [weak self] in
             guard let self = self else { return }
+            self.retireManualFallback()
             self.syncingAccountId = nil
             self.syncedAccountIdThisLaunch = nil
             self.trashSyncingAccountId = nil
