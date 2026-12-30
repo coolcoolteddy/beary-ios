@@ -47,6 +47,19 @@ class OrdinaryPrivacy(unittest.TestCase):
         self.assertIn("receiptIsCurrent", backup)
 
 
+    def test_bound_derivatives(self):
+        backup = source("Backup").split("private func collectAttachments", 1)[1].split("private func collectTranscriptSidecars", 1)[0]
+        self.assertIn("let hash = item.contentHash", backup)
+        self.assertIn("hash: item.contentHash", backup)
+        self.assertNotIn("source: source))", backup)
+        md = source("MarkdownExport").split("let attachmentsDir =", 1)[1]
+        self.assertLess(md.index("verifiedCopy("), md.index("strippedGPSData(raw)"))
+        assets = source("ProfileAssetsSync").split("enum BearyExportCollections", 1)[1]
+        self.assertIn("createDirectories: false", assets)
+        self.assertIn("firstVerifiedMediaData", assets)
+        self.assertNotIn("BearyProfileAssetsStore.assetData(forHash: hash)", assets)
+        self.assertIn("builder.finish()", source("Backup"))
+
     # Legacy Python model only. Never evidence of native export behavior.
     def test_synthetic_files(self):
         import io, json, zipfile

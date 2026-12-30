@@ -1347,6 +1347,13 @@ struct BearyOrdinaryExportScope {
 #if DEBUG
 // Run from an app-hosted test. No session, account store, downloader or share UI.
 extension BearyOrdinaryExportScope {
+    private init(syntheticOwner: Int) {
+        accountId = syntheticOwner
+        publication = -1
+        sequence = -1
+        current = { true }
+    }
+
     @MainActor static func runSyntheticExportCanary() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -1374,7 +1381,8 @@ extension BearyOrdinaryExportScope {
         locked.faceLocked = 1
         locked.images = [hash, hiddenHash]
         locked.content = "hidden-body"
-        locked.title = "hidden-title"
+        let excludedTitle = "hidden-title"
+        locked.title = excludedTitle
         locked.tags = ["hidden-tag"]
         var vault = locked
         vault.id = "hidden-vault"
@@ -1405,17 +1413,8 @@ extension BearyOrdinaryExportScope {
             BearyMarkdownExport.syntheticDocument($0, photos: [hash: "shared.jpg"])
         }.joined().utf8)
         precondition(md.range(of: Data("shared.jpg".utf8)) != nil)
-        var payload = BearyBackupPackage.Payload()
-        payload.diaries = entries
-        let media = "media/1"
-        payload.media = [.init(key: hash, path: media)]
-        guard let copy = verifiedCopy(source, hash: hash, directory: dir) else { preconditionFailure() }
-        let meta = try BearyBackupPackage.writeMetadataFile(payload, to: dir.appendingPathComponent("meta"))
-        let zip = dir.appendingPathComponent("test.zip")
-        precondition(BearyBackupPackage.writeZip(files: [
-            (BearyBackupPackage.dataFileName, .verifiedMetadata(meta)), (media, .file(copy))
-        ], to: zip))
-        let archive = try Data(contentsOf: zip)
+        let archive = try BearyBackup.syntheticArchive(
+            scope: Self(syntheticOwner: 42), entries: entries, directory: dir, photo: source)
         precondition(archive.range(of: shared) != nil)
         for data in [json, md, archive] {
             precondition(data.range(of: Data("ordinary-body".utf8)) != nil)

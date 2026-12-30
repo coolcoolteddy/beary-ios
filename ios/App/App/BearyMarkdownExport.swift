@@ -175,7 +175,7 @@ enum BearyMarkdownExport {
     static func syntheticDocument(_ row: Entry, photos: [String: String]) -> String {
         Builder.markdownDocument(for: row, date: Date(timeIntervalSince1970: 0), title: row.title ?? "",
                                  dateTimeFormatter: DateFormatter(), imageFileByKey: photos,
-                                 videoFileByKey: [:], attachmentRefs: [], voiceRef: nil)
+                                 videoFileByKey: [:], attachmentRefs: [], voiceRef: nil, readSongs: false)
     }
     #endif
 
@@ -333,8 +333,10 @@ enum BearyMarkdownExport {
                     continue
                 }
                 for item in BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId) {
-                    guard let source = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId),
-                          FileManager.default.fileExists(atPath: source.path) else {
+                    guard scope.current(), let hash = item.contentHash, BearyOrdinaryExportScope.canonical(hash),
+                          let original = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId),
+                          let source = BearyOrdinaryExportScope.verifiedCopy(original, hash: hash, directory: stagingDir),
+                          scope.current() else {
                         missingAttachments += 1
                         continue
                     }
@@ -359,7 +361,7 @@ enum BearyMarkdownExport {
                             }
                             try stripped.writeAtomically(to: dest)
                         } else {
-                            try FileManager.default.copyItem(at: source, to: dest)
+                            try FileManager.default.moveItem(at: source, to: dest)
                         }
                     } catch {
                         missingAttachments += 1
@@ -482,7 +484,7 @@ enum BearyMarkdownExport {
             try? FileManager.default.removeItem(at: stagingDir)
         }
 
-        private static func frontMatter(for entry: Entry, dateLine: String) -> String {
+        private static func frontMatter(for entry: Entry, dateLine: String, readSongs: Bool) -> String {
             func quoted(_ value: String) -> String {
                 guard let data = try? JSONSerialization.data(
                     withJSONObject: [value]),
@@ -540,7 +542,7 @@ enum BearyMarkdownExport {
             }
             // 这一天的歌随篇走（暗格篇不进本包，防线再查一次）：
             // 元数据逐字段进 frontmatter，导入认回补缺。
-            if !entry.isArchived, let entryId = entry.id,
+            if readSongs, !entry.isArchived, let entryId = entry.id,
                let song = BearyPublishedSongStore.read(entryID: entryId)?.song {
                 lines.append("song_id: " + quoted(song.id))
                 lines.append("song_title: " + quoted(song.title))
@@ -608,14 +610,14 @@ enum BearyMarkdownExport {
                                       imageFileByKey: [String: String],
                                       videoFileByKey: [String: String],
                                       attachmentRefs: [(relativePath: String, displayName: String)],
-                                      voiceRef: String?) -> String {
+                                      voiceRef: String?, readSongs: Bool = true) -> String {
             dateTimeFormatter.timeZone = entry.diaryTimeZone
             let dateLine = dateTimeFormatter.string(from: date)
             var blocks: [String] = []
             // frontmatter 带回标记（条2）：上锁／只留本机／置顶／
             // 天气／地点／引用／转录／时区，导入认回；旧文件无
             // frontmatter 导入走原路。字符串值 JSON 转义单行。
-            blocks.append(Self.frontMatter(for: entry, dateLine: dateLine))
+            blocks.append(Self.frontMatter(for: entry, dateLine: dateLine, readSongs: readSongs))
             blocks.append("# " + (title.isEmpty ? dateLine : title))
             if !title.isEmpty {
                 blocks.append(dateLine)

@@ -85,6 +85,13 @@ enum BearyBackup {
         }
     }
 
+    #if DEBUG
+    static func syntheticArchive(scope: BearyOrdinaryExportScope, entries: [Entry],
+                                 directory: URL, photo: URL) throws -> Data {
+        try Builder.syntheticArchive(scope: scope, entries: entries, directory: directory, photo: photo)
+    }
+    #endif
+
     private final class Builder {
         let scope: BearyOrdinaryExportScope
         let accountId: Int
@@ -316,13 +323,16 @@ enum BearyBackup {
         private var pendingDownloads: [(key: String, url: URL, isVideo: Bool)] = []
         private var videoKeys = Set<String>()
 
-        private func collectMediaKeys(entries: [Entry], trash: [TrashItem]) {
+        private func collectMediaKeys(entries: [Entry], trash: [TrashItem],
+                                      lookup: (String) -> [URL] = {
+                                          BearyCloudKitSync.localMediaCandidates(forKey: $0, createDirectories: false)
+                                      }) {
             for key in mediaKeys(entries: entries, trash: trash) {
                 guard scope.current(), BearyOrdinaryExportScope.canonical(key) else {
                     missingMedia += 1
                     continue
                 }
-                let candidates = BearyCloudKitSync.localMediaCandidates(forKey: key, createDirectories: false)
+                let candidates = lookup(key)
                 if let local = candidates.lazy.compactMap({ url in
                     BearyOrdinaryExportScope.verifiedCopy(url, hash: key, directory: self.stagingDir)
                 }).first {
@@ -443,7 +453,15 @@ enum BearyBackup {
 
         /// 附件字节：活篇＋回收站篇（恢复回收站后附件还在，
         /// 取不到计 missingMedia 明说，与活篇同口径）。
-        private func collectAttachments(entries: [Entry], trash: [TrashItem]) -> Bool {
+        private func collectAttachments(
+            entries: [Entry], trash: [TrashItem],
+            lookup: (String, Int) -> [BearyDiaryAttachment]? = {
+                BearyDiaryAttachmentStore.completeExportAttachments(entryId: $0, accountId: $1)
+            },
+            resolve: (BearyDiaryAttachment, String, Int) -> URL? = {
+                BearyDiaryAttachmentStore.entryFileURL(for: $0, entryId: $1, accountId: $2)
+            }
+        ) -> Bool {
             var entryIds: [String] = []
             var seenIds = Set<String>()
             for entry in entries {
@@ -455,19 +473,19 @@ enum BearyBackup {
                 entryIds.append(item.id)
             }
             for entryId in entryIds {
-                guard scope.current(), let items = BearyDiaryAttachmentStore.completeExportAttachments(
-                    entryId: entryId, accountId: accountId) else { return false }
+                guard scope.current(), let items = lookup(entryId, accountId) else { return false }
                 for item in items {
-                    guard let source = BearyDiaryAttachmentStore.entryFileURL(
-                        for: item, entryId: entryId, accountId: accountId),
-                        FileManager.default.fileExists(atPath: source.path) else {
+                    guard let hash = item.contentHash, BearyOrdinaryExportScope.canonical(hash),
+                          let url = resolve(item, entryId, accountId),
+                          let frozen = BearyOrdinaryExportScope.verifiedCopy(url, hash: hash, directory: stagingDir),
+                          scope.current() else {
                         missingMedia += 1
                         continue
                     }
                     let path = nextPath(prefix: "attachments")
                     payload.attachments.append(
                         AttachmentRef(entryId: entryId, item: item, path: path))
-                    stagedFiles.append((name: path, source: source))
+                    stagedFiles.append((name: path, source: frozen))
                 }
             }
             return true
@@ -516,51 +534,53 @@ enum BearyBackup {
             }
         }
 
-        private func collectDraftFiles() {
+        private func collectDraftFiles(resolveAttachment: (BearyDiaryAttachment, Int) -> URL? = {
+            BearyDiaryAttachmentStore.draftFileURL(for: $0, accountId: $1)
+        }) {
             var seen = Set<String>()
-            func add(kind: String, name: String?, source: URL?) {
+            func add(kind: String, name: String?, hash: String?, source: @autoclosure () -> URL?) {
                 guard let name = name, !name.isEmpty,
                       seen.insert(kind + "/" + name).inserted else { return }
-                guard let source = source,
-                      FileManager.default.fileExists(atPath: source.path) else {
+                guard scope.current(), let hash, BearyOrdinaryExportScope.canonical(hash),
+                      let url = source(),
+                      let frozen = BearyOrdinaryExportScope.verifiedCopy(url, hash: hash, directory: stagingDir) else {
                     missingMedia += 1
                     return
                 }
                 let path = nextPath(prefix: "draft-files")
                 payload.draftFiles.append(DraftFileRef(kind: kind, name: name, path: path))
-                stagedFiles.append((name: path, source: source))
+                stagedFiles.append((name: path, source: frozen))
             }
             for draft in payload.drafts {
                 for image in draft.images {
-                    add(kind: "draft-image", name: image.localFile,
+                    add(kind: "draft-image", name: image.localFile, hash: image.serverKey,
                         source: image.localFile.flatMap {
                             BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                         })
-                    add(kind: "draft-image", name: image.liveVideoFile,
+                    add(kind: "draft-image", name: image.liveVideoFile, hash: image.liveVideoKey,
                         source: image.liveVideoFile.flatMap {
                             BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                         })
-                    add(kind: "draft-image", name: image.originalFile,
+                    add(kind: "draft-image", name: image.originalFile, hash: nil,
                         source: image.originalFile.flatMap {
                             BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                         })
                 }
-                add(kind: "draft-image", name: draft.video?.localFile,
+                add(kind: "draft-image", name: draft.video?.localFile, hash: draft.video?.serverKey,
                     source: draft.video?.localFile.flatMap {
                         BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                     })
-                add(kind: "draft-image", name: draft.video?.posterFile,
+                add(kind: "draft-image", name: draft.video?.posterFile, hash: draft.video?.posterKey,
                     source: draft.video?.posterFile.flatMap {
                         BearyDraftImageStore.fileURL(for: $0, accountId: accountId)
                     })
                 for item in draft.attachments ?? [] {
-                    add(kind: "draft-attachment", name: item.storedName,
-                        source: BearyDiaryAttachmentStore.draftFileURL(
-                            for: item, accountId: accountId))
+                    add(kind: "draft-attachment", name: item.storedName, hash: item.contentHash,
+                        source: resolveAttachment(item, accountId))
                 }
                 if let voice = draft.voice {
                     add(kind: "draft-voice",
-                        name: voice.voiceId + "." + voice.fileExtension,
+                        name: voice.voiceId + "." + voice.fileExtension, hash: voice.transcriptSourceHash,
                         source: BearyVoiceStore.fileURL(
                             forVoiceId: voice.voiceId,
                             fileExtension: voice.fileExtension,
@@ -703,6 +723,75 @@ enum BearyBackup {
             return .success(ExportReport(
                 zipURL: zipURL, counts: counts, missingMedia: missingMedia))
         }
+
+        #if DEBUG
+        static func syntheticArchive(scope: BearyOrdinaryExportScope, entries: [Entry],
+                                     directory: URL, photo: URL) throws -> Data {
+            let builder = Builder(accountId: scope.accountId, scope: scope)
+            try FileManager.default.createDirectory(at: builder.stagingDir, withIntermediateDirectories: false)
+            defer { builder.cleanup() }
+            builder.payload.diaries = entries
+            builder.collectMediaKeys(entries: entries, trash: [], lookup: { _ in [photo] })
+            precondition(builder.pendingDownloads.isEmpty && builder.payload.media.count == 1)
+            let bytes = Data("ordinary-attachment".utf8)
+            let hash = BearyCrypto.sha256Hex(bytes)
+            let bad = Data("hidden-swapped-bytes".utf8)
+            let goodURL = directory.appendingPathComponent("attachment")
+            let badURL = directory.appendingPathComponent("corrupt")
+            try bytes.write(to: goodURL)
+            try bad.write(to: badURL)
+            func item(_ name: String, _ digest: String?) -> BearyDiaryAttachment {
+                BearyDiaryAttachment(id: name, fileName: name, storedName: name, size: bytes.count,
+                                     mimeType: nil, contentHash: digest)
+            }
+            let items = [item("ordinary-a", hash), item("ordinary-b", hash),
+                         item("hidden-swap", hash), item("hidden-legacy", nil)]
+            let collected = builder.collectAttachments(entries: entries, trash: [], lookup: { id, _ in
+                precondition(id == "visible")
+                return items
+            }, resolve: { record, _, _ in
+                record.id == "hidden-swap" ? badURL : goodURL
+            })
+            precondition(collected && builder.payload.attachments.count == 2)
+            var draft = BearyDraft(draftId: "draft", content: "ordinary", images: [], clientReq: "req",
+                                   updatedAt: 123, weather: nil, recipientId: nil, recipientName: nil,
+                                   recipientAvatar: nil, quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+                                   quoteCreatedAt: nil, quoteContent: nil, quoteImages: [],
+                                   quoteIsPublic: nil, quoteDeleted: false)
+            draft.attachments = [item("draft-good", hash), item("draft-corrupt", hash), item("draft-legacy", nil)]
+            builder.payload.drafts = [draft]
+            builder.collectDraftFiles { record, _ in
+                precondition(record.id != "draft-legacy")
+                return record.id == "draft-good" ? goodURL : badURL
+            }
+            precondition(builder.payload.draftFiles.map { $0.name } == ["draft-good"])
+            // A mutable source changes after admission. ZIP must use the frozen copy.
+            try bad.write(to: goodURL)
+            let comment = Data("ordinary-comment-image".utf8)
+            let commentURL = directory.appendingPathComponent("comment")
+            try comment.write(to: commentURL)
+            let commentHash = BearyCrypto.sha256Hex(comment)
+            let comments = [commentHash, hash, "legacy"].enumerated().map { index, key in
+                BearyCommentSyncRecord(uuid: "comment-\(index)", entryId: "visible", content: "note",
+                                       imageHash: key, createdAt: 1, deleted: false)
+            }
+            builder.payload.collections.comments = comments
+            builder.payload.collections.commentImageData = BearyExportCollections.verifiedCommentImages(comments) {
+                $0 == commentHash ? [badURL, commentURL] : [badURL]
+            }
+            builder.missingMedia += BearyExportCollections.missingMediaCount(builder.payload.collections)
+            let report = try builder.finish().get()
+            defer { try? FileManager.default.removeItem(at: report.zipURL) }
+            let data = try Data(contentsOf: report.zipURL)
+            precondition(report.missingMedia == 6 && report.counts.attachments == 2)
+            precondition(data.range(of: bytes) != nil && data.range(of: bad) == nil)
+            precondition(data.range(of: bad.base64EncodedData()) == nil)
+            precondition(data.range(of: comment.base64EncodedData()) != nil)
+            let unchanged = try Data(contentsOf: badURL)
+            precondition(unchanged == bad)
+            return data
+        }
+        #endif
 
         private static func zipFileURL() -> URL {
             let formatter = DateFormatter()

@@ -2334,12 +2334,7 @@ enum BearyExportCollections {
         payload.comments = comments
         // 导出侧单图上限与导入侧对齐（10 新一般 4）：超限图导入
         // 本就截断，收集段不再整份读入 base64 驻内存。
-        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }).sorted() {
-            if let data = BearyProfileAssetsStore.assetData(forHash: hash),
-               data.count <= maxCommentImageBytes {
-                payload.commentImageData[hash] = data.base64EncodedString()
-            }
-        }
+        payload.commentImageData = verifiedCommentImages(comments)
 
         let nowMs = Date.nowMs
         payload.snapshots = snapshots
@@ -2399,6 +2394,25 @@ enum BearyExportCollections {
     /// 判定——真备份计入 missingMedia、Markdown 标
     /// collectionsMissing、JSON 进 truncated 明细，不再各算各的。
     /// 评论图按活评论引用的 hash 去重计数，封面按本计数。
+    static func verifiedCommentImages(
+        _ comments: [BearyCommentSyncRecord],
+        candidates: (String) -> [URL] = { BearyCloudKitSync.localMediaCandidates(forKey: $0, createDirectories: false) }
+    ) -> [String: String] {
+        var result: [String: String] = [:]
+        for hash in Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash }) {
+            guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { continue }
+            for url in candidates(hash) {
+                guard let size = BearyBackupPackage.verifiedExportMediaSize(at: url, expectedHash: nil),
+                      size <= Int64(maxCommentImageBytes),
+                      let data = BearyCloudKitSync.firstVerifiedMediaData(candidates: [url], expectedHash: hash),
+                      data.count == Int(size) else { continue }
+                result[hash] = data.base64EncodedString()
+                break
+            }
+        }
+        return result
+    }
+
     static func missingMediaCount(_ payload: Payload) -> Int {
         let liveHashes = Set(payload.comments.filter { !$0.deleted }
             .compactMap { $0.imageHash })

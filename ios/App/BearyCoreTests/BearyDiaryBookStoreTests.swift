@@ -382,6 +382,35 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([normal]).first?.id, normal.id)
     }
 
+    func testCommentExportChecksActualBytesWithoutRepairingSource() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let good = root.appendingPathComponent("ordinary")
+        let corrupt = root.appendingPathComponent("swapped")
+        let visible = Data("visible-comment".utf8)
+        let secret = Data("excluded-image".utf8)
+        try visible.write(to: good)
+        try secret.write(to: corrupt)
+        let hash = BearyBackupPackage.sha256(data: visible)
+        let row = BearyCommentSyncRecord(uuid: "fixture", entryId: "normal", content: "note",
+                                         imageHash: hash, createdAt: 1, deleted: false)
+        var legacy = row
+        legacy.imageHash = "unverified"
+        var deleted = row
+        deleted.deleted = true
+        XCTAssertTrue(BearyExportCollections.verifiedCommentImages([legacy, deleted]) { _ in
+            XCTFail("Untrusted references must not request bytes")
+            return [good]
+        }.isEmpty)
+        XCTAssertTrue(BearyExportCollections.verifiedCommentImages([row]) { _ in [corrupt] }.isEmpty)
+        let images = BearyExportCollections.verifiedCommentImages([row, row]) { _ in [corrupt, good] }
+        XCTAssertEqual(images, [hash: visible.base64EncodedString()])
+        XCTAssertEqual(try Data(contentsOf: corrupt), secret)
+        XCTAssertEqual(try Data(contentsOf: good), visible)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+    }
+
     func testOrdinaryArchiveRejectsSwappedPhotoAndKeepsSharedBytes() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
