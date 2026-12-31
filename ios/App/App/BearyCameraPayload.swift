@@ -62,3 +62,25 @@ struct BearyDropIntent {
         armed && target.contains(point) && point.y - start.y > 24
     }
 }
+
+// A suspended review has no displayable or insertable pixels. Only the
+// owning camera can resume it after rechecking the foreground and scope.
+struct BearyCameraReview {
+    private(set) var photo: BearyCameraPayload?
+    private(set) var suspended = false
+    var visible: BearyCameraPayload? { suspended ? nil : photo }
+
+    mutating func receive(_ value: BearyCameraPayload) { photo = value }
+
+    mutating func suspend(valid: Bool) -> Bool {
+        guard valid, photo != nil else { self = Self(); return false }
+        suspended = true
+        return true
+    }
+
+    mutating func resume(authorized: Bool) -> Bool {
+        guard authorized, photo != nil else { self = Self(); return false }
+        suspended = false
+        return true
+    }
+}

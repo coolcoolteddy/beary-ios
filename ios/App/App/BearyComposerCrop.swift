@@ -387,7 +387,8 @@ extension BearyComposerViewController {
         guard presentedViewController === picker, let scope = consumeCameraScope(picker) else { return }
         dismiss(animated: BearyMotion.animated(view.window?.windowScene?.activationState == .foregroundActive)) { [weak self] in
             guard let self, scope == self.currentPickerPreviewScope(), self.view.window != nil,
-                  self.view.window?.windowScene?.activationState == .foregroundActive else { return }
+                  self.view.window?.windowScene?.activationState == .foregroundActive,
+                  !BearyAppLockManager.shared.isLocked else { return }
             self.restoreCameraFocus()
             if let value { self.ingestCameraPhoto(value, scope: scope) }
         }

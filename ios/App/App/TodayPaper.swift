@@ -76,7 +76,7 @@ final class TodayPaper: UIView {
         for label in [title, hello, prompt, date, weekday] {
             label.numberOfLines = 0
             label.adjustsFontForContentSizeCategory = true
-            label.textColor = BearyColors.ink
+            label.textColor = label === date ? BearyColors.onBrand : BearyColors.ink
             if label === date { label.textAlignment = .center }
         }
         month.textColor = BearyColors.ink

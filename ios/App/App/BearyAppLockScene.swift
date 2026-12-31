@@ -267,6 +267,7 @@ final class BearyAppLockManager {
     // Consumers clear their private projections synchronously on retirement.
     // A published event is merely a wakeup to sample the original source;
     // it carries no permission and is never sent by beforeUncover.
+    static let didInstallLock = Notification.Name("bearyAppLockDidInstallLock")
     static let privateReadsRetired = Notification.Name("bearyAppLockPrivateReadsRetired")
     static let privateReadsActivated = Notification.Name("bearyAppLockPrivateReadsActivated")
 
@@ -408,6 +409,7 @@ final class BearyAppLockManager {
         let overlay = scene.cover(existing, on: window) { effects.makeOverlay(for: window) }
         guard overlay !== existing else { return }
         lockOverlay = overlay
+        if existing == nil { BearyBroadcast.post(name: Self.didInstallLock, object: self) }
         if existing == nil { effects.redact() }
         let connection = scene.connection
         DispatchQueue.main.async { [weak self, weak overlay] in

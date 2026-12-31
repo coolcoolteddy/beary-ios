@@ -125,8 +125,10 @@ final class BearyLightCamera: UIViewController {
     private let crop = UIButton(type: .system)
     private let insert = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private var photo: BearyCameraPayload?
+    private var pending = BearyCameraReview()
+    private var photo: BearyCameraPayload? { pending.photo }
     private var handler: BearyMantisCropHandler?
+    private var cropGeneration = 0
     private weak var scene: UIWindowScene?
     private var started = false
     private var busy = false
@@ -184,8 +186,13 @@ final class BearyLightCamera: UIViewController {
         view.addSubview(spinner)
         update(true)
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(cancel), name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(suspendReview), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(sceneInactive(_:)), name: UIScene.willDeactivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(resumeReview), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneActive(_:)), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneInactive(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneEnded(_:)), name: UIScene.didDisconnectNotification, object: nil)
+        center.addObserver(self, selector: #selector(cancel), name: BearyAppLockManager.didInstallLock, object: BearyAppLockManager.shared)
         for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
             center.addObserver(self, selector: #selector(interrupted), name: name, object: engine.session)
         }
@@ -223,6 +230,10 @@ final class BearyLightCamera: UIViewController {
         if isBeingDismissed || presentingViewController == nil {
             engine.stop()
             onFinish = nil
+            cropGeneration += 1
+            handler = nil
+            paper.image = nil
+            pending = BearyCameraReview()
         }
     }
 
@@ -238,7 +249,7 @@ final class BearyLightCamera: UIViewController {
     private func update(_ working: Bool) {
         busy = working
         if working { spinner.startAnimating() } else { spinner.stopAnimating() }
-        paper.image = photo?.preview
+        paper.image = pending.visible?.preview
         preview.isHidden = photo != nil
         for control in [shutter, flip, zoom] { control.isHidden = photo != nil || working }
         for control in [again, crop, insert] { control.isHidden = photo == nil || working }
@@ -246,7 +257,7 @@ final class BearyLightCamera: UIViewController {
 
     private func start(_ switching: Bool) {
         guard valid(), onFinish != nil else { cancel(); return }
-        photo = nil
+        pending = BearyCameraReview()
         update(true)
         engine.start(flip: switching) { [weak self] live, swap in
             guard let self, self.onFinish != nil else { return }
@@ -276,12 +287,61 @@ final class BearyLightCamera: UIViewController {
         if !busy, valid(), photo == nil { setZoom(zoom.isSelected ? 1 : 2) }
     }
 
-    @objc private func swap() { if !busy { start(true) } }
-    @objc private func retake() { if !busy { start(false) } }
-    @objc private func accept() { if !busy, let photo, valid() { finish(photo) } else { cancel() } }
+    @objc private func swap() { if !busy, !pending.suspended { start(true) } }
+    @objc private func retake() { if !busy, !pending.suspended { start(false) } }
+    @objc private func accept() {
+        guard !pending.suspended, scene?.activationState == .foregroundActive else { return }
+        guard !busy, let photo = pending.visible, valid(), !BearyAppLockManager.shared.isLocked else {
+            cancel(); return
+        }
+        finish(photo)
+    }
     func invalidate() { cancel() }
     @objc private func cancel() { finish(nil) }
     @objc private func sceneInactive(_ note: Notification) {
+        if let scene = note.object as? UIScene, scene === self.scene { suspendReview() }
+    }
+
+    // UIKit can send both application and scene notifications. Do not
+    // consume the composer picker scope for a transient interruption.
+    @objc private func suspendReview() {
+        guard onFinish != nil else { return }
+        let current = valid() && !BearyAppLockManager.shared.isLocked
+        guard pending.suspend(valid: current) else { cancel(); return }
+        // The lock snapshot shield is optional. Never depend on it to
+        // obscure an in-progress crop. Retain the last completed photo,
+        // not the temporary crop editor or any asynchronous crop result.
+        cropGeneration += 1
+        if let editor = presentedViewController {
+            editor.viewIfLoaded?.isHidden = true
+            handler = nil
+            editor.dismiss(animated: false)
+        }
+        update(false)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+    }
+
+    @objc private func sceneActive(_ note: Notification) {
+        if let scene = note.object as? UIScene, scene === self.scene { resumeReview() }
+    }
+
+    @objc private func resumeReview() {
+        // SceneDelegate's lock transaction may be ordered after UIKit's
+        // activation notification. Do not show pixels until that turn ends.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pending.suspended, self.onFinish != nil,
+                  self.scene?.activationState == .foregroundActive,
+                  UIApplication.shared.applicationState == .active else { return }
+            let authorized = self.valid() && !BearyAppLockManager.shared.isLocked
+            guard self.pending.resume(authorized: authorized) else { self.cancel(); return }
+            self.update(false)
+            self.view.isUserInteractionEnabled = true
+            self.view.accessibilityElementsHidden = false
+        }
+    }
+
+    @objc private func sceneEnded(_ note: Notification) {
         if let scene = note.object as? UIScene, scene === self.scene { cancel() }
     }
     @objc nonisolated private func interrupted() {
@@ -302,9 +362,11 @@ final class BearyLightCamera: UIViewController {
         guard let callback = onFinish else { return }
         onFinish = nil
         engine.stop()
+        cropGeneration += 1
         handler = nil
+        presentedViewController?.viewIfLoaded?.isHidden = true
         paper.image = nil
-        photo = nil
+        pending = BearyCameraReview()
         callback(self, value)
     }
 
@@ -317,8 +379,9 @@ final class BearyLightCamera: UIViewController {
 
     private func review(_ value: BearyCameraPayload?) {
         guard onFinish != nil, valid() else { cancel(); return }
-        if let value { photo = value }
+        if let value { pending.receive(value) }
         update(false)
+        guard !pending.suspended else { return }
         if value == nil {
             let alert = UIAlertController(title: NSLocalizedString("composer.light.error", comment: ""), message: nil, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
@@ -329,22 +392,35 @@ final class BearyLightCamera: UIViewController {
     }
 
     @objc private func edit() {
-        guard !busy, let photo, valid(), presentedViewController == nil else { return }
+        guard !busy, let photo = pending.visible, valid(), presentedViewController == nil else { return }
         update(true)
+        cropGeneration += 1
+        let generation = cropGeneration
         engine.queue.async { [weak self] in
             let image = UIImage(data: photo.data)
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.onFinish != nil, self.valid(), let image else { self?.review(nil); return }
+                guard let self, self.cropGeneration == generation, self.onFinish != nil,
+                      !self.pending.suspended else { return }
+                guard self.valid(), !BearyAppLockManager.shared.isLocked else { self.cancel(); return }
+                guard let image else { self.review(nil); return }
                 self.update(false)
                 let editor = BearyMantisCrop.makeFreeCropViewController(image: image)
                 self.handler = BearyMantisCropHandler(onCrop: { [weak self] cropped in
-                    guard let self, self.valid(), self.onFinish != nil else { return }
+                    guard let self, self.cropGeneration == generation, !self.pending.suspended,
+                          self.onFinish != nil else { return }
+                    guard self.valid(), !BearyAppLockManager.shared.isLocked else { self.cancel(); return }
                     self.update(true)
                     self.engine.queue.async { [weak self] in
                         let value = cropped.jpegData(compressionQuality: 0.95).flatMap(BearyCameraPayload.prepare)
-                        DispatchQueue.main.async { [weak self] in self?.review(value) }
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.cropGeneration == generation, !self.pending.suspended else { return }
+                            self.review(value)
+                        }
                     }
-                }, onFinished: { [weak self] in self?.handler = nil })
+                }, onFinished: { [weak self] in
+                    guard let self, self.cropGeneration == generation else { return }
+                    self.handler = nil
+                })
                 editor.delegate = self.handler
                 self.present(editor, animated: BearyMotion.animated(true))
             }
