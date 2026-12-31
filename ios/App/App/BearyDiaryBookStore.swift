@@ -705,10 +705,7 @@ enum BearyDiaryBookStore {
     /// 默认两本播种（2026-12-09 Li 定，2026-12-10 Li 改补播口径）：
     /// 首次打开合集页时按名字查，缺生活／工作哪本补哪本（已有本的用户也补，
     /// 不再只限空列表）；补完置标记，只播种一次，删本也不重建。
-    /// 封面从 15 款有图主题里随机抽（抽池排除 "none" 纯底色占位；节日款也是
-    /// 景深封面，全在池里），抽完存下来，每次打开不重新随机；
-    /// 补播的那本随机抽时排除已被占用的封面（另一本默认本的封面一定在其中），
-    /// 两本默认本永不重封面。名字由调用方按 catalog 传入，本文件不碰本地化。
+    /// 只给缺失的默认本分配纯色，不改存量封面。
     /// 封面渲染复用现有静态裁图路径（BearyDiaryBookCoverView），不加视差。
     /// 身份（2026-12-13 修）：播种用固定 id，跨设备／跨桶同 id 去重；
     /// 入口先合并清理存量同名重复本（已播种桶也清，八本存量靠它收敛）；
@@ -728,23 +725,10 @@ enum BearyDiaryBookStore {
             missing.append((workName, defaultWorkBookId))
         }
         if !missing.isEmpty {
-            // 抽池排除 "none"；已被占用的封面也排除（另一本默认本的封面一定在其中，
-            // 两本默认本永不重封面）。15 款全被占满的极端情况回落到只排除另一本
-            // 默认本的封面，不让补播卡住。
-            let usedCovers = Set(state.books.map { $0.coverTheme })
-            var pool = allThemeRawValues.filter { $0 != "none" && !usedCovers.contains($0) }
-            if pool.isEmpty {
-                let otherName = missing[0].name == lifeName ? workName : lifeName
-                if let otherCover = state.books.first(where: { $0.name == otherName })?.coverTheme {
-                    pool = allThemeRawValues.filter { $0 != "none" && $0 != otherCover }
-                } else {
-                    pool = allThemeRawValues.filter { $0 != "none" }
-                }
-            }
             for item in missing {
-                guard let theme = pool.randomElement() else { return false }
-                pool.removeAll { $0 == theme }
-                guard createBook(accountId: accountId, name: item.name, coverTheme: theme, fixedId: item.fixedId) != nil else { return false }
+                let color = item.fixedId == defaultLifeBookId ? "#F3E7D7" : "#A8C3BC"
+                guard createBook(accountId: accountId, name: item.name, coverTheme: "none",
+                                 customCoverColorHex: color, fixedId: item.fixedId) != nil else { return false }
             }
             // createBook 每次都重读重写；重读一次再置标记，别覆盖它刚写的状态。
             guard let reloaded = loadStateStrict(accountId: accountId) else { return false }

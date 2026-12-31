@@ -113,6 +113,7 @@ final class BearyToday: UITableViewController {
         arrival.end(cell)
     }
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateSceneVisibility()
         if selected && foreground && batchSelect?.isActive != true { arrival.scroll(scrollView) }
     }
 
@@ -126,6 +127,12 @@ final class BearyToday: UITableViewController {
             paper.frame.size = size
             tableView.tableHeaderView = paper
         }
+        updateSceneVisibility()
+    }
+
+    private func updateSceneVisibility() {
+        paper.setSceneVisible(selected && foreground && !BearyAppLockManager.shared.isLocked
+            && tableView.bounds.intersects(paper.frame))
     }
 
     func enter() {
@@ -133,12 +140,14 @@ final class BearyToday: UITableViewController {
         tableView.scrollsToTop = true
         foreground = UIApplication.shared.applicationState == .active
         paper.place()
+        updateSceneVisibility()
         refresh()
     }
 
     func leave() {
         batchSelect?.leavePapers()
         selected = false
+        paper.setSceneVisible(false)
         tableView.scrollsToTop = false
         withdraw()
     }
@@ -164,7 +173,11 @@ final class BearyToday: UITableViewController {
             batchSelect?.leavePapers()
         }
         if name == UIApplication.willResignActiveNotification { foreground = false }
-        if name == UIApplication.didBecomeActiveNotification { foreground = true }
+        if name == UIApplication.didBecomeActiveNotification {
+            foreground = true
+            paper.update(Date())
+        }
+        updateSceneVisibility()
         if name == UIApplication.didBecomeActiveNotification, valid?() == true { return }
         let ordinary = (name == .bearyLocalEntriesDidChange || name == .bearyPeoplePrivacySourcesDidChange)
             && foreground && lastOwner == BearyBookmarkStore.currentOwner()

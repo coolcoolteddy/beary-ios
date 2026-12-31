@@ -14,15 +14,7 @@ final class TodayPaper: UIView {
     let date = TimelineInkNumber()
     private let month = TimelineInkNumber()
     private let weekday = UILabel()
-    private let picture = UIView()
-    private let rim = UIImageView(image: UIImage(named: "TodayRim"))
-    private let layers: [(UIImageView, CGRect)] = [
-        (UIImageView(image: UIImage(named: "TodayPeak")), CGRect(x: 0, y: 0, width: 1230, height: 270)),
-        (UIImageView(image: UIImage(named: "TodayForest")), CGRect(x: 0, y: 184, width: 1230, height: 94)),
-        (UIImageView(image: UIImage(named: "TodayLake")), CGRect(x: 0, y: 258, width: 1230, height: 127)),
-        (UIImageView(image: UIImage(named: "TodayPlane")), CGRect(x: 568.5, y: 213, width: 231, height: 100)),
-        (UIImageView(image: UIImage(named: "TodayPine")), CGRect(x: 20, y: 10, width: 237, height: 189))
-    ]
+    private let picture = QuietLandscape()
     private let boundary = UIView()
     private let dates = UIStackView()
 
@@ -66,8 +58,7 @@ final class TodayPaper: UIView {
         prompt.textColor = BearyColors.gray
         weekday.textColor = BearyColors.gray
         boundary.addSubview(picture)
-        for (image, _) in layers { picture.addSubview(image) }
-        picture.mask = rim
+        picture.isUserInteractionEnabled = false
         write.backgroundColor = BearyColors.surface1Warm
         write.layer.cornerRadius = BearyCorners.single
         content.setCustomSpacing(20, after: hello)
@@ -98,7 +89,8 @@ final class TodayPaper: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(_ now: Date) {
+    func update(_ now: Date, timeZone: TimeZone = BearyBeijingDay.deviceCalendar.timeZone) {
+        picture.show(Self.scenery(on: now, timeZone: timeZone))
         title.font = BearyDynamicType.pageTitleFont()
         hello.font = BearyDynamicType.largeTitleFont()
         prompt.font = BearyDynamicType.diaryBodyFont()
@@ -106,7 +98,7 @@ final class TodayPaper: UIView {
         date.font = UIFont(name: "BradleyHandITCTT-Bold", size: base.pointSize) ?? base
         weekday.font = BearyDynamicType.secondaryFont()
         dates.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
-        let hour = BearyBeijingDay.deviceCalendar.component(.hour, from: now)
+        let hour = BearyBeijingDay.calendar(timeZone: timeZone).component(.hour, from: now)
         switch hour {
         case 5..<12: hello.text = NSLocalizedString("today.morning", comment: "")
         case 12..<18: hello.text = NSLocalizedString("today.afternoon", comment: "")
@@ -114,7 +106,8 @@ final class TodayPaper: UIView {
         }
         prompt.text = NSLocalizedString("today.prompt", comment: "")
         let formatter = DateFormatter()
-        formatter.calendar = BearyBeijingDay.deviceCalendar
+        formatter.calendar = BearyBeijingDay.calendar(timeZone: timeZone)
+        formatter.timeZone = timeZone
         month.font = date.font
         formatter.dateFormat = "M"
         month.text = formatter.string(from: now) + "."
@@ -126,25 +119,90 @@ final class TodayPaper: UIView {
         date.layer.cornerRadius = max(40, date.font.lineHeight) / 2
     }
 
-    func place() {
-        let scale = CGFloat.random(in: 0.93...1.02)
-        picture.transform = CGAffineTransform(translationX: .random(in: -8...8), y: .random(in: -4...4))
-            .scaledBy(x: scale, y: scale)
+    // Same local civil day for everyone. No account, locale or location input.
+    static func scenery(on date: Date, timeZone: TimeZone) -> String {
+        let calendar = BearyBeijingDay.calendar(timeZone: timeZone)
+        switch BearyFestival.festival(on: date, calendar: calendar) {
+        case .eve, .spring: return "spring"
+        case .dayofthedead: return "muertos"
+        case .halloween: return "halloween"
+        case .lantern: return "lantern"
+        case .qixi: return "qixi"
+        case .midautumn: return "midautumn"
+        case .newyear: return "newyear"
+        case .christmas: return "christmas"
+        case .easter: return "easter"
+        default:
+            let countries = ["china", "usa", "japan", "germany", "canada", "korea"]
+            // Count civil days rather than elapsed 24-hour periods across DST.
+            guard let origin = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5)),
+                  let offset = calendar.dateComponents([.day], from: origin,
+                      to: calendar.startOfDay(for: date)).day else { return "canada" }
+            return countries[(offset % countries.count + countries.count) % countries.count]
+        }
     }
+
+    func place() { picture.recenter() }
+
+    func setSceneVisible(_ visible: Bool) { picture.visible = visible }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         date.layer.cornerRadius = date.bounds.height / 2
-        let w = boundary.bounds.width
-        let h = boundary.bounds.height
-        picture.bounds = boundary.bounds
-        picture.center = CGPoint(x: w / 2, y: h / 2)
-        rim.frame = picture.bounds.insetBy(dx: 0, dy: -h * 0.065)
-        for (image, frame) in layers {
-            image.frame = frame.applying(CGAffineTransform(scaleX: w / 1230, y: h / 385))
-        }
-        CATransaction.commit()
+        picture.frame = boundary.bounds
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension TodayPaper {
+    // No account or diary data. Drive the production calendar and renderer in a real scene.
+    static func sceneryWindow(in scene: UIWindowScene) -> UIWindow? {
+        guard BearyScreenshotSeed.requestedPage == .timeline, BearyScreenshotSeed.isSeedEnabled,
+              ProcessInfo.processInfo.arguments.contains("-BearySceneryProbe") else { return nil }
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        controller.view.backgroundColor = .systemBackground
+        let paper = TodayPaper()
+        let advance = UIButton(type: .system)
+        advance.setImage(UIImage(systemName: "arrow.right.circle.fill"), for: .normal)
+        advance.accessibilityIdentifier = "scenery.next"
+        for view in [paper as UIView, advance] {
+            controller.view.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        let guide = controller.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            paper.topAnchor.constraint(equalTo: guide.topAnchor),
+            paper.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            paper.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            advance.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
+            advance.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
+        ])
+        let samples = ["01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07",
+                       "02-17", "03-03", "04-05", "08-19", "09-25", "10-31", "11-02", "12-25",
+                       "10-31", "10-31", "10-31"]
+        var index = 0
+        let iso = ISO8601DateFormatter()
+        func show(_ paper: TodayPaper, _ advance: UIButton) {
+            let day = samples[index]
+            let instant = iso.date(from: "2026-\(day)T04:00:00Z")!
+            let zone = TimeZone(secondsFromGMT: (index == 16 ? -7 : 8) * 3600)!
+            let step = index
+            paper.picture.loaded = { [weak advance] name, layers in
+                let ready = !layers.isEmpty && (name != "easter" || layers == ["sky", "grass", "rabbit", "pink"])
+                advance?.accessibilityValue = [String(step), ready ? name : "missing"].joined(separator: " ")
+            }
+            paper.update(instant, timeZone: zone)
+            paper.update(instant, timeZone: zone)
+        }
+        advance.addAction(UIAction { [weak advance, weak paper] _ in
+            guard let advance, let paper else { return }
+            index = (index + 1) % samples.count
+            show(paper, advance)
+        }, for: .touchUpInside)
+        show(paper, advance)
+        return window
+    }
+}
+#endif
