@@ -2779,6 +2779,17 @@ private final class DAVDayTestHost {
 }
 
 final class DAVDayPublicationTests:XCTestCase {
+    func testManualDAVLocalRowOwnershipDoesNotAcceptForeignAuthor() {
+        let local = SessionManager.localAccountId
+        XCTAssertTrue(BearyWebDAV.owns(nil, account: local))
+        XCTAssertTrue(BearyWebDAV.owns(local, account: local))
+        XCTAssertFalse(BearyWebDAV.owns(42, account: local))
+        XCTAssertFalse(BearyWebDAV.owns(nil, account: 42))
+        XCTAssertTrue(BearyWebDAV.owns(42, account: 42))
+        XCTAssertFalse(BearyWebDAV.owns(local, account: 42))
+        XCTAssertFalse(BearyWebDAV.owns(nil, account: 0))
+    }
+
     #if DEBUG
     func testR24SharedDayPurgeAfterInterruptedEdit() throws {
         guard ProcessInfo.processInfo.environment["BEARY_DISPOSABLE_TEST_HOST"] == "1" else { throw XCTSkip("Requires empty isolated test host") }

@@ -588,7 +588,7 @@ final class BearyDAVTransport: BearySyncTransport {
             }
             var plan = [(Entry,Int?)]()
             for entry in entries.sorted(by:{ ($0.id ?? "") < ($1.id ?? "") }) {
-                guard let id = entry.id,!configuration.excluded.contains(id),entry.authorId == account,
+                guard let id = entry.id,!configuration.excluded.contains(id),BearyWebDAV.owns(entry.authorId,account:account),
                       (entry.createdAt ?? 0) > configuration.start,entry.isContentExposable,!entry.isDeviceOnly,
                       admission.permits(.attachment,id),entry.isLocked != true,entry.quoteId == nil,entry.quote == nil else { continue }
                 let localHash = BearyWebDAV.hash(try DAVGeneration.encode(entry))
@@ -1443,7 +1443,8 @@ extension BearyDAVTransport {
         let cleanup = BearyTombstonePropagation.CleanupAdmission.capture(account,scope:.transport)
         let lease = try DAVProcessLease(C.url(account).deletingLastPathComponent(),"round")
         defer { withExtendedLifetime(lease) {} }
-        guard initial.clearPlan == nil,let cleanup,cleanup.valid(account),try C.read(account) == initial,(localOnly || manualGrant != nil || initial.automatic == true),
+        guard manualGrant.map({ $0.account == account && $0.target == initial.target && $0.valid }) ?? true,
+              initial.clearPlan == nil,let cleanup,cleanup.valid(account),try C.read(account) == initial,(localOnly || manualGrant != nil || initial.automatic == true),
               initial.route == route,isAvailable,!initial.needsRecoveryChoice,initial.davPending == nil,initial.transaction == nil,
               let storage = initial.storage,try initial.readIdentity() == storage else { throw G.Fault.forbidden }
         let ownerBinding = try storage.binding
