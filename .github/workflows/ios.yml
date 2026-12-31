@@ -20,20 +20,46 @@ jobs:
   # 主线 CI 只占 1 个（sideload 已解耦，不再每个 main commit 都打）。单轮变长（先编约 3 分钟、后测约 4 分钟，串行约 7 分钟），
   # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
   build-test:
-    # build-test 已切 Depot CI（.depot/workflows/ios.yml，2026-12-30）；
-    # 此 job 保留作回滚，恢复时把 if 改回 push/pull_request。
-    if: false
+    # Standard GitHub-hosted CI only; keep the existing Release schedule/manual route unchanged.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-
-      # 共用前置见 .github/actions/ci-setup（SPM 缓存＋DerivedData 缓存＋
-      # beary-ui 资产校验＋Node 22＋npm ci）。
-      - name: CI setup (shared)
-        uses: ./.github/actions/ci-setup
         with:
-          cache-deriveddata: 'true'
-          deriveddata-key-prefix: deriveddata-simulator-
+          fetch-depth: 2
+
+      # Keep the validation steps identical to the reviewed Depot job during provider migration.
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: deriveddata-simulator-${{ runner.os }}-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift', '.github/workflows/ios.yml') }}
+          restore-keys: |
+            deriveddata-simulator-${{ runner.os }}-
+
+      - name: Check official beary-ui assets are complete
+        run: python3 scripts/check-beary-assets.py
+
+      - name: Check UsageDescription localizations are complete
+        run: python3 scripts/check-usage-descriptions.py
+
+      - name: Check itunes.apple.com exception registry
+        run: python3 scripts/check-itunes-exception-registry.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
 
       - name: Build for simulator (unsigned)
         run: >
@@ -55,7 +81,113 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
+          set -e
+          # Optional review footage shares the existing unsigned build and runner.
+          # No new trigger. Keep the normal test command and its exit status.
+          if [[ "$GITHUB_REF" == refs/pull/*/merge ]] && git log -1 --format=%s HEAD^2 | grep -Fq '[paper-clip]'; then
+            (
+              set -euo pipefail
+              read -r runtime model < <(xcrun simctl list devices available --json | python3 -c 'import sys,json; a=[(k,d["deviceTypeIdentifier"]) for k,devs in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in devs if d.get("isAvailable") and d["name"].startswith("iPhone") and d.get("deviceTypeIdentifier")]; print(*next((p for p in a if p[1].endswith((".iPhone-15-Pro",".iPhone-16"))),a[0]))')
+              uuid=$(xcrun simctl create "Beary-161-Clip-$GITHUB_RUN_ID" "$model" "$runtime")
+              [[ "$uuid" =~ ^[A-Fa-f0-9-]{36}$ ]]
+              cleanup() { xcrun simctl shutdown "$uuid" || true; xcrun simctl delete "$uuid" || true; }
+              trap cleanup EXIT
+              xcrun simctl boot "$uuid"
+              python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], check=True, timeout=90)' "$uuid"
+              python3 scripts/run-bounded-ci-command.py 175 python3 scripts/capture-paper-clip.py "$uuid" "$PWD/build/Build/Products/Debug-iphonesimulator/App.app" "$RUNNER_TEMP/paper-clip"
+            ) >"$RUNNER_TEMP/paper-camera.log" 2>&1 &
+            proof_pid=$!
+          fi
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
+          if [[ -n "${proof_pid:-}" ]]; then
+            if ! wait "$proof_pid"; then
+              echo "::warning::Incomplete native UI recording; check simulator evidence separately."
+            fi
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: paper-native-evidence
+          path: |
+            ${{ runner.temp }}/paper-clip/*.png
+            ${{ runner.temp }}/paper-clip/native.mov
+            ${{ runner.temp }}/paper-clip/commit.txt
+          if-no-files-found: ignore
+          retention-days: 2
+
+      # These four physical DAV tests must never run against the ordinary
+      # suite's shared -1 archive. Export an explicit plan in fresh DerivedData.
+      - name: Run targeted DAV isolated native acceptance
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 36
+        run: |
+          # One authorized acceptance on the reviewed integration, never on unrelated PRs.
+          if [[ "$GITHUB_REF" != "refs/pull/4725/merge" ]]; then exit 0; fi
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$(git rev-parse HEAD^1)" = "2caedbfef8d09da5604980c685203ffab9edf73a"
+          test "$(git hash-object scripts/run-dav-native-acceptance.py)" = "8ab448415ed4e3433324ae10034bbca6880e8997"
+          python3 scripts/run-dav-native-acceptance.py
+
+      # Only PDF changes need the real app-hosted synthetic acceptance, using
+      # the existing ScreenshotTests target and the already-built simulator app.
+      - name: Run targeted PDF native acceptance
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 18
+        run: |
+          git rev-parse --verify HEAD^1 >/dev/null
+          CHANGED_PATHS=$(git diff --name-only HEAD^1 HEAD)
+          if ! grep -Eq '(^ios/App/App/BearyPDF(Engine|Source|Studio)\.swift$|^ios/App/App/BearyScreenshotSeed\.swift$|^ios/App/BearyScreenshotTests/BearyScreenshotTests\.swift$|^scripts/(test-pdf-private-delivery-contract|run-bounded-ci-command)\.py$|^\.depot/workflows/ios\.yml$)' <<< "$CHANGED_PATHS"; then
+            echo "No PDF acceptance changes in this pull request"
+            exit 0
+          fi
+          # Never reuse any simulator that has general screenshot fixtures or user data.
+          # Create an independently identified, empty device; clean up only that new ID.
+          bounded() { python3 scripts/run-bounded-ci-command.py "$@"; }
+          read -r RUNTIME DEVICE_TYPE < <(bounded 30 xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(r+" "+v["deviceTypeIdentifier"] for r,vs in d.items() if ".iOS-" in r for v in vs if v.get("isAvailable") and v.get("name","").startswith("iPhone") and v.get("deviceTypeIdentifier")))')
+          test -n "$RUNTIME" && test -n "$DEVICE_TYPE"
+          PDF_DEVICE=$(bounded 45 xcrun simctl create "Beary-PDF-Acceptance-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$DEVICE_TYPE" "$RUNTIME")
+          [[ "$PDF_DEVICE" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
+          cleanup_pdf() {
+            status=$?
+            trap - EXIT
+            if (( status != 0 )); then
+              bounded 20 xcrun simctl list devices available || true
+            fi
+            bounded 20 xcrun simctl shutdown "$PDF_DEVICE" || true
+            bounded 20 xcrun simctl delete "$PDF_DEVICE" || exit 1
+            exit "$status"
+          }
+          trap cleanup_pdf EXIT
+          set -o pipefail
+          # Preboot explicitly; Xcode's internal launch negotiation has no
+          # reliable deadline before an XCTest method actually starts.
+          echo "Booting dedicated PDF simulator: $PDF_DEVICE"
+          bounded 120 xcrun simctl bootstatus "$PDF_DEVICE" -b
+          DESTINATION="platform=iOS Simulator,id=$PDF_DEVICE,arch=$(uname -m)"
+          bounded 420 xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "$DESTINATION" CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO build-for-testing -derivedDataPath build-pdf-native
+          XCTESTRUN=$(find build-pdf-native/Build/Products -name '*.xctestrun' -print -quit)
+          test -f "$XCTESTRUN"
+          python3 - "$XCTESTRUN" "$PDF_DEVICE" <<'PY'
+          import plistlib, sys
+          path, device = sys.argv[1:]
+          with open(path, "rb") as f:
+              root = plistlib.load(f)
+          targets = [t for c in root.get("TestConfigurations", []) for t in c.get("TestTargets", []) if t.get("BlueprintName") == "BearyScreenshotTests"]
+          if not targets:
+              targets = [v for k, v in root.items() if k == "BearyScreenshotTests" and isinstance(v, dict)]
+          if not targets:
+              raise SystemExit("PDF acceptance UI test runner missing")
+          for target in targets:
+              env = target.setdefault("EnvironmentVariables", {})
+              env["BEARY_PDF_NATIVE_ACCEPTANCE"] = device
+          with open(path, "wb") as f:
+              plistlib.dump(root, f)
+          PY
+          echo "Starting single native PDF acceptance"
+          bounded 360 xcodebuild -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 -xctestrun "$XCTESTRUN" -destination "$DESTINATION" -only-testing:BearyScreenshotTests/BearyScreenshotTests/testPDFNativeOrdinaryRenderAndFileExport -parallel-testing-enabled NO -resultBundlePath build-pdf-native/PDFNative.xcresult test-without-building
+          # A missing opt-in must not turn the dedicated acceptance into a green skip.
+          bounded 30 xcrun xcresulttool get test-results summary --path build-pdf-native/PDFNative.xcresult | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passedTests"] == 1 and d["failedTests"] == 0 and d["skippedTests"] == 0, d'
 
   # 打包解耦（2026-12-08 Li 定，按 dsh 三步走）：sideload 不再每个 main commit 都打，
   # 改每天 22:00 定时一次＋workflow_dispatch 按需打（发版时手动打）。main CI 只剩
