@@ -121,6 +121,24 @@ class SourceContract(unittest.TestCase):
             self.assertIn(required, view)
 
 
+    def test_empty_copy_is_bounded_and_nonempty_revision_is_pinned(self):
+        view = read("PDFStudio")
+        body = view.split("func probeReadCopy()", 1)[1].split('probeStage = "checking-copy"', 1)[0]
+        self.assertIn("deadline: ContinuousClock.now + .seconds(5)", view)
+        cursor = 0
+        for token in ("probePending = nil", "pending.operation == probeID, probeRetired, check(), valid()",
+                      "ContinuousClock.now < pending.deadline",
+                      "let revision = board.changeCount", "pinned != revision",
+                      "revision != pending.before", "let providers = board.itemProviders",
+                      "guard board.changeCount == revision",
+                      "if count == 0 && providers.isEmpty && pending.pinned == nil",
+                      "probePending = pending", "return", "count > 0, count == providers.count",
+                      "guard !candidates.isEmpty", "if pending.pinned == nil", "pending.pinned = revision",
+                      "probePending = pending", "return"):
+            cursor = body.index(token, cursor) + len(token)
+        self.assertEqual(body.count("probePending = pending"), 3)
+        self.assertNotIn("pending.deadline =", body)
+
     def test_system_copy_checks_all_items_at_one_revision(self):
         view = read("PDFStudio")
         probe = view.split("func probeReadCopy()", 1)[1].split("#endif", 1)[0]

@@ -159,7 +159,8 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor var probeID = UUID()
     @MainActor var probeStage = ""
     @MainActor var probeShape = ""
-    @MainActor var probePending: (before: Int, digest: SHA256.Digest, size: Int)?
+    @MainActor var probePending: (before: Int, digest: SHA256.Digest, size: Int,
+                                  operation: UUID, deadline: ContinuousClock.Instant, pinned: Int?)?
 
     @MainActor func invalidateProbe() {
         probeID = UUID()
@@ -170,12 +171,24 @@ private final class PDFGate: @unchecked Sendable {
     }
 
     @MainActor func probeReadCopy() {
-        guard let pending = probePending, check(), valid() else { return }
+        guard var pending = probePending else { return }
+        probePending = nil
+        guard pending.operation == probeID, probeRetired, check(), valid() else { return }
+        guard ContinuousClock.now < pending.deadline else {
+            probeStage = "copy-publication-timeout"
+            return
+        }
+        let operation = pending.operation
         let board = UIPasteboard.general
         let revision = board.changeCount
-        guard revision != pending.before else { return }
-        probePending = nil
-        let operation = probeID
+        if let pinned = pending.pinned, pinned != revision {
+            probeStage = "copy-replaced"
+            return
+        }
+        guard revision != pending.before else {
+            probePending = pending
+            return
+        }
         let digest = pending.digest
         let expectedSize = pending.size
         let count = board.numberOfItems
@@ -190,6 +203,12 @@ private final class PDFGate: @unchecked Sendable {
         }.joined(separator: ";")
         probeShape = " items=\(count) providers=\(providers.count) types=\(kinds)"
         guard board.changeCount == revision else { probeStage = "copy-replaced"; return }
+        // Removal also changes changeCount. Only an empty board may precede publication.
+        if count == 0 && providers.isEmpty && pending.pinned == nil {
+            probeStage = "awaiting-copy-items"
+            probePending = pending
+            return
+        }
         guard count > 0, count == providers.count else { probeStage = "item-count-mismatch"; return }
         let pdf = UTType.pdf.identifier
         let raw = UTType.data.identifier
@@ -208,6 +227,13 @@ private final class PDFGate: @unchecked Sendable {
             }
         }
         guard !candidates.isEmpty else { probeStage = "no-pdf-candidate"; return }
+        // Require the same nonempty revision on the next existing Studio timer tick.
+        if pending.pinned == nil {
+            pending.pinned = revision
+            probeStage = "confirming-copy-revision"
+            probePending = pending
+            return
+        }
         probeStage = "checking-copy"
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -397,7 +423,8 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
             return
         }
         gate.probeStage = "pasteboard-unchanged"
-        gate.probePending = (before, digest, size)
+        gate.probePending = (before, digest, size, operation: probeID,
+                             deadline: ContinuousClock.now + .seconds(5), pinned: nil)
         gate.probeReadCopy()
     }
     #endif
