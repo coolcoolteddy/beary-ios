@@ -150,11 +150,15 @@ class SourceContract(unittest.TestCase):
             self.assertNotIn(token, control)
         test = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
         cursor = 0
-        for token in ('save.tap()', 'item.tap(); selectedLocal = true', 'XCTAssertTrue(localNavigation.contains',
+        for token in ('save.tap()', 'hosts.filter { $0.state == .runningForeground }', 'row.tap(); break', 'guard saveHost.state == .runningForeground, localNavigation(saveHost)',
                       'saveAction.tap()', 'proof("|retired|file-saved"', 'share.tap()', 'copyID', 'close.tap()', 'proof("|retired"'):
             cursor = test.index(token, cursor) + len(token)
         self.assertNotIn("controlCopy.tap()", test)
         self.assertNotIn("copy.tap()", test)
+        self.assertIn('foregroundHosts().first { localNavigation($0) && $0.buttons["Save"].firstMatch.isHittable }', test)
+        self.assertIn('if localNavigation(host) { continue }', test)
+        self.assertIn('host.cells.containing(.staticText, identifier: local)', test)
+        self.assertIn('saveHost.buttons["Save"].firstMatch', test)
 
     def test_selected_sheet_only(self):
         view = read("PDFStudio")

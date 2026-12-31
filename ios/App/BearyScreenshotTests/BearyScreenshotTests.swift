@@ -532,37 +532,58 @@ final class BearyScreenshotTests: XCTestCase {
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         let hosts = [app, system, files]
+        // The picker is generally hosted inside Beary's process or a system
+        // scene, not in a separately launched Files app. Merely querying
+        // descendants of a non-running XCUIApplication fails the test.
+        func foregroundHosts() -> [XCUIApplication] {
+            hosts.filter { $0.state == .runningForeground }
+        }
         // Select only an unambiguously local location. Never save into an
         // automatically selected iCloud/third-party folder or overwrite files.
         let local = UIDevice.current.userInterfaceIdiom == .pad ? "On My iPad" : "On My iPhone"
-        func hit(_ label: String) -> XCUIElement? {
-            for host in hosts {
-                let item = host.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first { $0.isHittable }
-                if let item { return item }
-            }
-            return nil
+        func localNavigation(_ host: XCUIApplication) -> Bool {
+            guard host.state == .runningForeground else { return false }
+            return host.navigationBars[local].firstMatch.exists ||
+                host.navigationBars.containing(.staticText, identifier: local).firstMatch.exists
+        }
+        func localSaveHost() -> XCUIApplication? {
+            foregroundHosts().first { localNavigation($0) && $0.buttons["Save"].firstMatch.isHittable }
+        }
+        func localRow(_ host: XCUIApplication) -> XCUIElement? {
+            // A title isn't a row. The picker may already be on the local
+            // root; don't tap its navigation title and inadvertently leave it.
+            let rows = [host.cells.matching(NSPredicate(format: "label == %@", local)).firstMatch,
+                        host.cells.containing(.staticText, identifier: local).firstMatch]
+            return rows.first { $0.exists && $0.isHittable }
         }
         let localDeadline = Date().addingTimeInterval(30)
-        var selectedLocal = false
+        var confirmedHost: XCUIApplication?
         repeat {
-            if let item = hit(local) { item.tap(); selectedLocal = true; break }
-            if let browse = hit("Browse") { browse.tap() }
-            else if let locations = hit("Locations") { locations.tap() }
-            else if let back = hit("Back") { back.tap() }
+            confirmedHost = localSaveHost()
+            if confirmedHost != nil { break }
+            for host in foregroundHosts() {
+                if localNavigation(host) { continue } // Wait for its Save control.
+                if let row = localRow(host) { row.tap(); break }
+                let navigation = [host.navigationBars.buttons["Browse"].firstMatch,
+                                  host.tabBars.buttons["Browse"].firstMatch,
+                                  host.navigationBars.buttons["Locations"].firstMatch,
+                                  host.navigationBars.buttons["Back"].firstMatch]
+                if let button = navigation.first(where: { $0.exists && $0.isHittable }) {
+                    button.tap(); break
+                }
+            }
             sleep(1)
         } while Date() < localDeadline
-        guard selectedLocal else { diagnose(app, name: "pdf-native-local-unavailable"); XCTFail("No explicitly local Files location"); return }
-        let localNavigation = hosts.map { $0.navigationBars[local].firstMatch }
-        let localReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            localNavigation.contains { $0.exists }
-        }, object: nil)
-        guard XCTWaiter.wait(for: [localReady], timeout: 10) == .completed else {
-            diagnose(app, name: "pdf-native-local-not-confirmed"); XCTFail("Local Files destination not confirmed"); return
+        guard let saveHost = confirmedHost else {
+            diagnose(app, name: "pdf-native-local-not-confirmed"); XCTFail("No confirmed local Files root and Save action on one foreground host"); return
         }
-        // The product gives every request an independent random filename.
-        // Require the real local navigation state immediately before Save.
-        let saveAction = try XCTUnwrap(hosts.map { $0.buttons["Save"].firstMatch }.first { $0.exists && $0.isHittable }, "System Save button missing")
-        XCTAssertTrue(localNavigation.contains { $0.exists })
+        // The product gives each request a random name. Verify the same
+        // foreground host's local root immediately before Save.
+        guard saveHost.state == .runningForeground, localNavigation(saveHost) else {
+            XCTFail("Local Files destination changed before Save"); return
+        }
+        let saveAction = try XCTUnwrap(saveHost.buttons["Save"].firstMatch.isHittable ? saveHost.buttons["Save"].firstMatch : nil,
+                                       "System Save button missing from confirmed local root")
         saveAction.tap()
         // Never approve overwrite or other unexpected confirmation. The
         // receipt reads only the exact final file URL provided by the OS.
@@ -572,7 +593,7 @@ final class BearyScreenshotTests: XCTestCase {
         let listDeadline = Date().addingTimeInterval(30)
         var host: XCUIApplication?
         repeat {
-            host = [app, system].first { $0.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch.exists }
+            host = [app, system].first { $0.state == .runningForeground && $0.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch.exists }
             if host != nil { break }
             sleep(1)
         } while Date() < listDeadline
