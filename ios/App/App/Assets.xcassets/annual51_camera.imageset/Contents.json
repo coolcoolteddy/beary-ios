@@ -1,0 +1,24 @@
+{
+  "images": [
+    {
+      "idiom": "universal",
+      "filename": "camera-light.png",
+      "scale": "1x"
+    },
+    {
+      "idiom": "universal",
+      "filename": "camera-dark.png",
+      "scale": "1x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

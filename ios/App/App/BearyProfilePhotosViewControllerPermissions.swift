@@ -69,6 +69,39 @@ final class BearyProfilePhotoSource {
         }
     }
 
+    // Immutable identity-only authorization captured before worker enqueue.
+    // The retained source has no diary payload or media bytes.
+    struct PrivateMediaRead {
+        fileprivate let source: BearyProfilePhotoSource
+        fileprivate let permit: BearyAppLockReadAuthority.Permit
+        let photo: BearyProfilePhotoProof.AnnualOccurrence
+        var accountId: Int { source.owner.accountId }
+
+        // Each check is a short start admission; a running syscall cannot be
+        // recalled. The caller must check before each read/decode and delivery.
+        var mayStartStage: Bool {
+            permit.isCurrent && source.isCurrent && permit.isCurrent
+        }
+
+        func withRead(_ body: () -> UIImage?) -> UIImage? {
+            guard !Thread.isMainThread, mayStartStage else { return nil }
+            var result: UIImage?
+            source.withCurrentRead {
+                guard mayStartStage else { return }
+                result = body()
+            }
+            return mayStartStage ? result : nil
+        }
+    }
+
+    @MainActor func capturePrivateMediaRead(_ photo: BearyProfilePhotoProof.AnnualOccurrence, on window: UIWindow) -> PrivateMediaRead? {
+        guard isCurrent, proof?.permitsAnnualPhoto(photo) == true,
+              BearyCloudKitSync.isCanonicalPrivateMediaHash(photo.imageKey), let permit = BearyAppLockManager.shared.capturePrivateRead(on: window,
+                owner: BearyAppLockOwner(id: owner.accountId, generation: owner.sessionGeneration)),
+              isCurrent, permit.isCurrent else { return nil }
+        return PrivateMediaRead(source: ticketOnly, permit: permit, photo: photo)
+    }
+
     // A repeated complete read may keep the original presentation ticket
     // only when both independently proven reads are still the same authority.
     // The new ticket never re-authorizes the old proof.

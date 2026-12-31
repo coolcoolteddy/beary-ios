@@ -93,7 +93,9 @@ class SourceContract(unittest.TestCase):
         preparation = screenshot.split("static func prepareIfNeeded()", 1)[1].split("static func applyIfNeeded(", 1)[0]
         self.assertLess(preparation.index("BearyDevPreviewState.networkSimulation = .offline"),
                         preparation.index("UIView.setAnimationsEnabled(false)"))
-        fixture = preparation.split("#if targetEnvironment(simulator)", 1)[1].split("#endif", 1)[0]
+        # The annual simulator gate is separate and precedes offline setup.
+        offline = preparation.split("BearyDevPreviewState.networkSimulation = .offline", 1)[1]
+        fixture = offline.split("#if targetEnvironment(simulator)", 1)[1].split("#endif", 1)[0]
         for token in ("if isPDFNativeProbe && UIAccessibility.isReduceMotionEnabled", "UIView.setAnimationsEnabled(false)"):
             self.assertIn(token, fixture)
         self.assertEqual(screenshot.count("UIView.setAnimationsEnabled(false)"), 1)

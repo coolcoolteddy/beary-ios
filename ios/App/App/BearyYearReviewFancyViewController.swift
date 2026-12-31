@@ -103,7 +103,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// 回顾口径日历：最新一篇时区（无日记用设备时区）；每篇月/小时按各篇时区。
     private let reviewCalendar: Calendar
 
-    private let filteredEntries: [Entry]
+    private var filteredEntries: [Entry]
     private let isOwnFlag: Bool
     private let availableYearValues: [Int]
     private var selectedYear: Int
@@ -129,10 +129,21 @@ final class BearyYearReviewFancyViewController: UIViewController {
     func bindReviewSource(_ source: BearyProfilePhotoSource) {
         reviewSource = BearyReviewPresentation(self, source: source, annual: true)
         reviewSource?.onRetire = { [weak self] in
+            self?.albumRequest &+= 1
+            self?.albumJob?.cancel()
+            self?.albumJob = nil
+            self?.filteredEntries.removeAll()
+            self?.mainWordprint = nil
+            self?.heroWordprintView = nil
+            self?.heroWordprintSection = nil
+            self?.seasonsSection = nil
+            self?.seasonsRowsStack = nil
+            self?.seasonWords.removeAll()
             self?.wordprintWatchdog?.cancel()
             self?.wordprintRequest += 1
             self?.onOpenEntry = nil
             BearyReviewPresentation.clearOwnedContent(self?.viewIfLoaded)
+            self?.contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         }
     }
     private var contentColumnIsWide = false
@@ -221,6 +232,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
         button.setTitleColor(BearyColors.ink, for: .normal)
         button.tintColor = BearyColors.orange
         button.setImage(BearyIconImages.image(named: "icon_mail", pointSize: 23), for: .normal)
+        button.accessibilityIdentifier = "annual.report.capsule"
+        button.titleLabel?.lineBreakMode = .byWordWrapping
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.titleLabel?.font = BearyDynamicType.annualCappedButtonCompactFont()
         button.titleLabel?.numberOfLines = 0
         button.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -383,11 +397,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// 切年看往年回顾时胶囊仍进当季报告。指向年无篇时隐藏，
     /// 不留点不开的死入口（12 月只算到今天，未来日期篇不算）。
     private func annualReportTargetYear(now: Date = Date()) -> Int? {
+        #if DEBUG && targetEnvironment(simulator)
+        let now = BearyScreenshotSeed.annualInstant ?? now
+        #endif
         guard isOwnFlag else { return nil }
         if BearyDeveloperMode.shared.isEnabled,
            BearyDevPreviewState.annualReportForcePreview {
-            // 强开按选中年全年（假日记含未来日期，不截）；选中年无篇隐藏。
+            // 只改变选中年份。仍校验归属、日期与可见性。
             let hasEntry = filteredEntries.contains { entry in
+                guard AnnualAlbum.eligible(entry, at: now) else { return false }
                 guard let createdAt = entry.createdAt else { return false }
                 return entry.diaryCalendar.component(
                     .year, from: Date(millisecondsSince1970: createdAt)) == selectedYear
@@ -397,6 +415,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         guard let seasonYear = AnnualReportFillLogic.seasonYear(
             now: now, calendar: BearyBeijingDay.deviceCalendar) else { return nil }
         let hasEntry = filteredEntries.contains { entry in
+            guard AnnualAlbum.eligible(entry, at: now) else { return false }
             guard let createdAt = entry.createdAt else { return false }
             let date = Date(millisecondsSince1970: createdAt)
             guard entry.diaryCalendar.component(.year, from: date) == seasonYear else { return false }
@@ -418,34 +437,54 @@ final class BearyYearReviewFancyViewController: UIViewController {
         }
     }
 
-    /// 年度报告：按入口指向年进全屏故事式年度报告（只本人；免费前 4 页、
-    /// 第 5 页起模糊，完整版归 Plus，门在报告页内统一判；语料已是
-    /// visibleEntries 过滤后的本人可见集）。12 月当年只算到今天：
-    /// 未来日期篇不进报告；1 月上年与开发者强开的选中年算全年。
-    /// 指向年无篇时不打开（入口已按此隐藏，仅兜底）。
+    /// 年度报告只接收原开页凭证的本人可见篇。切年与撤权共同淘汰旧计算。
+    private var albumJob: BlockOperation?
+    private var albumRequest = 0
+
     @objc private func annualReportTapped() {
+        #if DEBUG && targetEnvironment(simulator)
+        let now = BearyScreenshotSeed.annualInstant ?? Date()
+        #else
         let now = Date()
-        guard sourceCurrent, presentedViewController == nil,
+        #endif
+        guard isOwnFlag, sourceCurrent, presentedViewController == nil,
               let targetYear = annualReportTargetYear(now: now) else { return }
-        let devForced = BearyDeveloperMode.shared.isEnabled
-            && BearyDevPreviewState.annualReportForcePreview
-        let isCurrentYearSeason = !devForced
-            && targetYear == BearyBeijingDay.deviceCalendar.component(.year, from: now)
-        let reportEntries = isCurrentYearSeason
-            ? BearyReviewCutoff.entries(filteredEntries.filter { $0.createdAt != nil }, now: now)
-            : filteredEntries
-        let yearEntries = BearyProfilePersonalLogic.yearEntries(
-            entries: reportEntries, year: targetYear, calendar: reviewCalendar)
-        guard !yearEntries.isEmpty else { return }
-        let accountKey = "local"
-        let data = AnnualReportData(entries: reportEntries, year: targetYear)
-        let report = BearyAnnualReportViewController(data: data, entries: reportEntries, accountKey: accountKey)
-        report.modalPresentationStyle = .fullScreen
-        report.reviewSource = reviewSource
-        reviewSource?.onReportRetire = { [weak report] in report?.withdrawAnnualReport() }
-        guard sourceCurrent else { return }
-        present(report, animated: BearyMotion.animated(true), completion: nil)
+        guard let source = reviewSource, source.canShareAnnualReport, albumJob == nil else { return }
+        albumRequest &+= 1
+        let request = albumRequest
+        let rows = filteredEntries
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [weak self, weak operation, weak source] in
+            guard let operation, !operation.isCancelled else { return }
+            let album = AnnualAlbum(rows, year: targetYear, now: now, cancelled: { operation.isCancelled })
+            guard !operation.isCancelled else { return }
+            DispatchQueue.main.async { [weak self, weak source] in
+                guard let self, request == self.albumRequest else { return }
+                self.albumJob = nil
+                guard let source, self.reviewSource === source, source.canShareAnnualReport,
+                      self.viewIfLoaded?.window != nil, self.presentedViewController == nil,
+                      !self.isBeingDismissed, self.annualReportTargetYear() == targetYear,
+                      let album else { return }
+                let report = BearyAnnualReportViewController(data: album.data, entries: [], accountKey: "local")
+                report.album = album
+                report.modalPresentationStyle = .fullScreen
+                let reviewSource = self.reviewSource
+                report.reviewSource = reviewSource
+                reviewSource?.onReportRetire = { [weak report] in report?.withdrawAnnualReport() }
+                guard source.canShareAnnualReport else { report.withdrawAnnualReport(); return }
+                self.present(report, animated: BearyMotion.animated(true))
+            }
+        }
+        albumJob = operation
+        Self.albumQueue.addOperation(operation)
     }
+
+    private static let albumQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
     private func setupContentScrollView() {
         view.addSubview(contentScrollView)
@@ -488,6 +527,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func selectYear(_ year: Int) {
         guard sourceCurrent, year != selectedYear, availableYearValues.contains(year) else { return }
         let direction: CGFloat = year > selectedYear ? 1 : -1
+        albumRequest &+= 1
+        albumJob?.cancel()
+        albumJob = nil
         selectedYear = year
         mainWordprint = nil
         seasonWords = [:]
@@ -1173,6 +1215,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
         stack.setCustomSpacing(10, after: sun)
         stack.setCustomSpacing(6, after: keyword)
         stack.setCustomSpacing(22, after: wave)
+        // Reuse the existing control in the scrollable, free cover. A hidden last
+        // arranged view contributes neither its height nor a separate spacer.
+        stack.addArrangedSubview(annualReportButton)
+        stack.setCustomSpacing(12, after: sub)
+        annualReportButton.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         return stack
     }
 

@@ -92,6 +92,23 @@ struct BearyProfilePhotoProof {
         }
     }
 
+    // O(1) identity and occurrence proof from the strict opening primary read.
+    // A shared hash never grants another row's photo, even in the same account.
+    // AnnualAlbum uses the raw image-array index, unlike the photo wall's
+    // per-key occurrence ordinal. Keep the two coordinate systems explicit.
+    struct AnnualOccurrence: Equatable {
+        let entryId: String
+        let imageKey: String
+        let imageIndex: Int
+    }
+    func permitsAnnualPhoto(_ id: AnnualOccurrence) -> Bool {
+        guard annualRows != nil, let row = permitted[id.entryId], row.isMine == true,
+              row.isCountable, row.isContentExposable, !row.isFaceLocked,
+              let keys = row.images, keys.indices.contains(id.imageIndex), !id.imageKey.isEmpty
+        else { return false }
+        return keys[id.imageIndex] == id.imageKey
+    }
+
     /// Return the primary body, date and live-media references. Neither a cache
     /// nor a later callback can replace them, even for identical image bytes.
     func entry(_ candidate: Entry) -> Entry? {

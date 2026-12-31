@@ -279,6 +279,8 @@ enum BearyColors {
 /// 放本文件不放 BearyNativeCommon.swift：本文件双 target 共用（见文件头 #555 注释），
 /// BearyCoreTests target 内的双 target 文件用它，#790 修红（test 找不到 BearyCorners）。
 enum BearyCorners {
+    /// Approved annual keepsake photo print corner; fixed paper coordinate.
+    static let annualPrint: CGFloat = 7
     /// 小圆角（2026-12-14 批1补档）：引用卡／小缩略图等 8 档，
     /// 此前无 token 是裸 8/9.5/10/11 散写的主因；新代码走本值，
     /// 存量散写随各页批次收口，本支不逐处迁。
@@ -294,6 +296,8 @@ enum BearyCorners {
 /// 同收本枚举，不另立 BearySpacing。原在 BearyNativeCommon.swift，
 /// R3-23 P3-01 移入本文件（双 target 共用，与 BearyCorners 同因）。
 enum BearySpace {
+    // Annual accessible-reader inset, distinct from the paper scene geometry.
+    static let annualReaderHorizontalInset: CGFloat = 20
     static let xs: CGFloat = 4
     static let sm: CGFloat = 8
     static let md: CGFloat = 12

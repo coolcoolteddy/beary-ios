@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 final class BearyReviewPresentation: NSObject {
     private weak var root: UIViewController?
-    private let ticket: BearyProfilePhotoSource
+    private var ticket: BearyProfilePhotoSource
     private let annual: Bool
     private var retired = false
     private var covers: [UIView] = []
@@ -27,12 +27,25 @@ final class BearyReviewPresentation: NSObject {
         canvas.backgroundColor = BearyReviewPaper.page
     }
 
-    var current: Bool { !retired && ticket.isCurrent && (!annual || ticket.proof?.annualRows != nil) }
+    var current: Bool { !retired && ticket.isCurrent && (!annual || ticket.proof?.annualRows != nil) && (!annual || !BearyAppLockManager.shared.isLocked) }
 
     /// Sharing requires this report's original full proof, including at the destination request.
     var canShareAnnualReport: Bool {
         annual && UIApplication.shared.applicationState == .active
             && !BearyAppLockManager.shared.isLocked && current
+    }
+
+    func captureAnnualSection(on window: UIWindow) -> BearyAppLockReadAuthority.Permit? {
+        guard canShareAnnualReport else { return nil }
+        let owner = ticket.owner
+        return BearyAppLockManager.shared.capturePrivateRead(on: window,
+            owner: BearyAppLockOwner(id: owner.accountId, generation: owner.sessionGeneration))
+    }
+
+    func captureAnnualPhoto(_ photo: AnnualAlbum.Photo, on window: UIWindow) -> BearyProfilePhotoSource.PrivateMediaRead? {
+        guard canShareAnnualReport else { return nil }
+        return ticket.capturePrivateMediaRead(.init(entryId: photo.id, imageKey: photo.key,
+                                                    imageIndex: photo.occurrence), on: window)
     }
 
     init(_ root: UIViewController, source: BearyProfilePhotoSource, annual: Bool = false) {
@@ -72,6 +85,7 @@ final class BearyReviewPresentation: NSObject {
             retired = true
             obscure()
             if first {
+                if annual { ticket = ticket.ticketOnly }
                 onReportRetire?()
                 onRetire?()
                 onReportRetire = nil
