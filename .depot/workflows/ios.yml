@@ -84,7 +84,7 @@ jobs:
           # One authorized acceptance on the reviewed integration, never on unrelated PRs.
           if [[ "$GITHUB_REF" != "refs/pull/4725/merge" ]]; then exit 0; fi
           test "$GITHUB_RUN_ATTEMPT" = "1"
-          test "$(git rev-parse HEAD^1)" = "00238e21fecaa807274ec1cb0e88b64c25b78bc4"
+          test "$(git rev-parse HEAD^1)" = "f422c71ba3696ba05ed401a54a3c59a96fcbb244"
           test "$(git hash-object scripts/run-dav-native-acceptance.py)" = "8ab448415ed4e3433324ae10034bbca6880e8997"
           python3 scripts/run-dav-native-acceptance.py
 
