@@ -87,8 +87,19 @@ class SourceContract(unittest.TestCase):
         self.assertIn('XCTAssertEqual(settings.label, "Settings")', test)
         self.assertLess(test.index('guard env["SIMULATOR_UDID"]'), test.index("try enablePDFNativeReduceMotion()"))
         self.assertLess(test.index("try enablePDFNativeReduceMotion()"), test.index("let app = launch("))
-        self.assertLess(test.index('motionSnapshot.hasSuffix(" reduceMotion=true")'), test.index("settings.tap()"))
+        self.assertLess(test.index('motionSnapshot.hasSuffix(" reduceMotion=true uiAnimations=false")'), test.index("settings.tap()"))
         self.assertIn("String(UIAccessibility.isReduceMotionEnabled)", primary)
+        self.assertIn("String(UIView.areAnimationsEnabled)", primary)
+        preparation = screenshot.split("static func prepareIfNeeded()", 1)[1].split("static func applyIfNeeded(", 1)[0]
+        self.assertLess(preparation.index("BearyDevPreviewState.networkSimulation = .offline"),
+                        preparation.index("UIView.setAnimationsEnabled(false)"))
+        fixture = preparation.split("#if targetEnvironment(simulator)", 1)[1].split("#endif", 1)[0]
+        for token in ("if isPDFNativeProbe && UIAccessibility.isReduceMotionEnabled", "UIView.setAnimationsEnabled(false)"):
+            self.assertIn(token, fixture)
+        self.assertEqual(screenshot.count("UIView.setAnimationsEnabled(false)"), 1)
+        scene = (app / "SceneDelegate.swift").read_text(encoding="utf8")
+        self.assertLess(scene.index("BearyScreenshotSeed.prepareIfNeeded()"),
+                        scene.index("BearyChromeViewController()"))
         reduce = ui.split("private func enablePDFNativeReduceMotion()", 1)[1].split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[0]
         for token in ('XCUIApplication(bundleIdentifier: "com.apple.Preferences")', 'tapRow("Accessibility")',
                       'tapRow("Motion")', 'preferences.switches["Reduce Motion"]',

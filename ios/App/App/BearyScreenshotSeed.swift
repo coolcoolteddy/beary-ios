@@ -179,7 +179,7 @@ enum BearyScreenshotSeed {
     /// 定桶），种子晚到一步，首载就按游客／旧号走了，之后 /me 成功也不重载
     /// 它们（私信列表快照只在 viewDidLoad 读一次、私信聊天 init 即定
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
-    static func prepareIfNeeded() {
+    @MainActor static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
         if isPDFNativeProbe { BearyImportOnboarding.markSeen() }
         if isReviewForegroundProbe {
@@ -206,6 +206,19 @@ enum BearyScreenshotSeed {
         case "error": BearyDevPreviewState.forcedTimeline = .error
         default: break
         }
+        #if targetEnvironment(simulator)
+        // Only the exact disposable, offline PDF functional UI fixture.
+        // Reduce Motion was genuinely enabled in Settings, yet native
+        // UITabBar and hidden views retained UIKit pacing/lens animations
+        // while XCTest's normal idle notification repeatedly timed out.
+        // Disable in-process UIKit animation before root construction;
+        // never remove layers or alter XCTest synchronization. The real
+        // controls, presentation callbacks and share/copy paths remain.
+        // Other screenshot tests and all device/release builds are untouched.
+        if isPDFNativeProbe && UIAccessibility.isReduceMotionEnabled {
+            UIView.setAnimationsEnabled(false)
+        }
+        #endif
         // Dedicated simulator uses the confirmed local guest. Never install
         // screenshot credentials, clear cookies or pump the /me run loop.
         if isPDFNativeProbe {
@@ -812,6 +825,7 @@ enum BearyScreenshotSeed {
                     let after = pdfNativeMotionSnapshot(root: chrome.view.layer)
                     paper.profile.accessibilityValue = "before=[" + before + "] after=[" + after + "]"
                         + " reduceMotion=" + String(UIAccessibility.isReduceMotionEnabled)
+                        + " uiAnimations=" + String(UIView.areAnimationsEnabled)
                     paper.profile.accessibilityIdentifier = "pdf62.native.today.settings"
                 }
             }

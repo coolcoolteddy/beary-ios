@@ -463,8 +463,8 @@ final class BearyScreenshotTests: XCTestCase {
         let motionSnapshot = settings.value as? String ?? "missing"
         XCTAssertTrue(motionSnapshot.hasPrefix("before=[") && motionSnapshot.contains("] after=["))
         print("[PDFNative] motion snapshot " + motionSnapshot)
-        guard motionSnapshot.hasSuffix(" reduceMotion=true") else {
-            XCTFail("The real Beary process did not observe the disposable simulator's Reduce Motion setting")
+        guard motionSnapshot.hasSuffix(" reduceMotion=true uiAnimations=false") else {
+            XCTFail("The real Beary process did not observe Reduce Motion and the dedicated functional animation policy")
             return
         }
         settings.tap()
