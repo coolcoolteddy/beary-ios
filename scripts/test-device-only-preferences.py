@@ -10,6 +10,12 @@ def source(name):
 
 
 class DevicePreferences(unittest.TestCase):
+    def test_comment_media_scope_does_not_filter_draft_or_attachment_offers(self):
+        lan = source("BearyLANSyncTransport")
+        for method in ("pullAttachmentBytes", "pullDraftMediaBytes"):
+            self.assertIn("self." + method + "(scope: scope, ticket: ticket, hashes: offer, index: 0", lan)
+        self.assertIn("self.pullProfileAssetBytes(scope: scope, ticket: ticket, hashes: offer.filter(Set(remote.liveCommentImageHashes).contains)", lan)
+
     def test_no_exchange_or_background_leg(self):
         code = "\n".join(p.read_text(encoding="utf-8") for p in APP.glob("*.swift"))
         for token in ("func syncSettings(", "serveSyncSettings(", "settingsAccountId:",

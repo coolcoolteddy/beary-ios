@@ -423,7 +423,7 @@ extension BearyLANSync {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success:
-                        self.pullAttachmentBytes(scope: scope, ticket: ticket, hashes: offer.filter(Set(remote.liveCommentImageHashes).contains), index: 0, peer: peer) {
+                        self.pullAttachmentBytes(scope: scope, ticket: ticket, hashes: offer, index: 0, peer: peer) {
                             self.commitAttachments(scope: scope, ticket: ticket, inventory: inventory,
                                 local: local, dicts: dicts, peer: peer,
                                 completion: completion)
@@ -662,7 +662,7 @@ extension BearyLANSync {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success:
-                        self.pullDraftMediaBytes(scope: scope, ticket: ticket, hashes: offer.filter(Set(remote.liveCommentImageHashes).contains), index: 0) {
+                        self.pullDraftMediaBytes(scope: scope, ticket: ticket, hashes: offer, index: 0) {
                             self.commitDrafts(scope: scope, ticket: ticket,
                                 local: local, dicts: dicts,
                                 completion: completion)
