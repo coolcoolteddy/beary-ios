@@ -1296,7 +1296,17 @@ final class BearyTimelineCell: UITableViewCell {
         }
     }
 
+    private var heroBinding = 0
+    private var hiddenHeroViews: [ObjectIdentifier: BearyWeakViewBox] = [:]
+
+    private func resetHeroBinding() {
+        heroBinding &+= 1
+        for box in hiddenHeroViews.values { box.resetForRebinding() }
+        hiddenHeroViews.removeAll(keepingCapacity: true)
+    }
+
     override func prepareForReuse() {
+        resetHeroBinding()
         onMeasuredHeight = nil
         BearyBatchOperations.invalidateRowPresentation(self)
         cancelSongRequests()
@@ -1549,6 +1559,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     func configure(entry: Entry, datePosition: DatePosition = .timeOnly, paper: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        resetHeroBinding()
         paperConfiguring = true
         defer {
             paperConfiguring = false
@@ -2323,6 +2334,7 @@ final class BearyTimelineCell: UITableViewCell {
         guard let entry = currentEntry, entry.id == entryId, !entry.isFaceLocked,
               let window = contentView.window else { return [] }
         let binding = lockBlurView.bindingGeneration
+        let revision = heroBinding
         var sources: [BearySharedHeroSource] = []
         func add(key: String, view: UIView, makeFlyView: @escaping () -> UIView, image: UIImage? = nil) {
             guard view.window === window else { return }
@@ -2337,10 +2349,13 @@ final class BearyTimelineCell: UITableViewCell {
                 key: key,
                 entryId: entryId,
                 frameInWindow: frame,
-                hideViews: [BearyWeakViewBox(view)],
+                hideViews: [BearyWeakViewBox(view) { [weak self] box in
+                    guard let self, self.heroBinding == revision, let view = box.view else { return }
+                    self.hiddenHeroViews[ObjectIdentifier(view)] = box
+                }],
                 makeFlyView: makeFlyView,
                 isStillValid: { [weak self] in
-                    guard let self, self.lockBlurView.bindingGeneration == binding,
+                    guard let self, self.heroBinding == revision, self.lockBlurView.bindingGeneration == binding,
                           !self.isLockFoamActive, let current = self.currentEntry else { return false }
                     return current.id == entryId && !current.isFaceLocked
                 },

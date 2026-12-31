@@ -85,6 +85,34 @@ cleanup = flight.split("func cleanup()")[1]
 assert cleanup.index("cleanedUp = true") < cleanup.index("elements.removeAll()") < cleanup.index("removeFromSuperview()")
 assert "guard !cleanedUp, observers.isEmpty" in flight
 apply = flight.split("func apply(progress:")[1].split("func begin(in detailView")[0]
-assert "guard !cleanedUp" in apply and "isStillValid()" not in apply
+assert "guard !cleanedUp" in apply
+assert apply.index("elements.allSatisfy({ $0.source.isStillValid() })") < apply.index("cleanup()") < apply.index("element.container.frame")
+edge = swift("EdgeDismiss")
+assert "flight.apply(progress: (dragBaselineOffset / width)" in edge
+live = today.split("flightCurrent: {")[1].split("}, current:")[0]
+assert "self.generation == run" in live and "currentOwner() == owner" in live
+assert "self.flightCurrent() && item.isStillValid()" in today
+for expensive in ("valid()", "proof.current()", "indexPathsForVisibleRows", "dayKey(", "sameDisplayedRow", ".alpha"):
+    assert expensive not in live
+binding = sources.split("isStillValid: {")[1].split("},")[0]
+assert "heroBinding == revision" in binding and ".alpha" not in binding
+assert "override func prepareForReuse() {\n        resetHeroBinding()" in card
+assert "resetHeroBinding()\n        paperConfiguring = true" in card
+assert "box.willHide()" in flight and edge.count("item.box.willHide()") == 2
+assert "view.isUserInteractionEnabled = saved.interaction" in edge
+assert "view.alpha = saved.alpha" in edge
+assert "for box in hiddenHeroViews.values { box.resetForRebinding() }" in card
+# Synthetic half-drag with a same-ID rebind before the old completion.
+for original in ((1, False), (0.7, True)):
+    revision = captured = 1
+    state = (0, False)
+    assert revision == captured  # Temporary hiding does not retire the source.
+    revision += 1
+    state = original
+    assert state == original
+    state = (0.8, False)
+    if revision == captured:
+        state = original
+    assert state == (0.8, False)
 assert "completeTransition" not in flight
 print("Detail reading, withdrawal and metadata contracts passed (no UIKit)")

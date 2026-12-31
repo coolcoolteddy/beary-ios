@@ -461,7 +461,17 @@ final class BearyToday: UITableViewController {
         let entry = rows[indexPath.row]
         let binding = cell.lockBlurView.bindingGeneration
         let viewport = tableView.rectForRow(at: indexPath).minY - tableView.contentOffset.y
-        let source = DetailSource(snapshot: entry, current: { [weak self] in
+        let run = generation
+        let owner = BearyBookmarkStore.currentOwner()
+        let source = DetailSource(snapshot: entry, flightCurrent: { [weak self, weak cell] in
+            // Full projection and date checks run when acquiring the source.
+            // During a drag only inspect live binding and session state.
+            guard let self, let cell, self.generation == run, self.selected, self.foreground,
+                  self.shells.isEmpty, self.batchSelect?.isActive != true, !cell.isHidden,
+                  self.rows.indices.contains(indexPath.row), self.rows[indexPath.row].id == entry.id,
+                  self.tableView.indexPath(for: cell) == indexPath else { return false }
+            return BearyBookmarkStore.currentOwner() == owner
+        }, current: { [weak self] in
             guard let self, valid(), !BearyAppLockManager.shared.isLocked,
                   self.batchSelect?.isActive != true, self.shells.isEmpty,
                   self.rows.indices.contains(indexPath.row) else { return false }
@@ -488,6 +498,7 @@ final class BearyToday: UITableViewController {
     /// One tap owns one binding. Never look up a replacement by ID after a reload.
     @MainActor struct DetailSource {
         let snapshot: Entry
+        let flightCurrent: () -> Bool
         let current: () -> Bool
         let resolve: () -> BearyTimelineCell?
         let restore: () -> Void
@@ -502,8 +513,7 @@ final class BearyToday: UITableViewController {
                 BearySharedHeroSource(key: item.key, entryId: item.entryId, frameInWindow: item.frameInWindow,
                                       hideViews: item.hideViews, makeFlyView: item.makeFlyView,
                                       isStillValid: { [weak source] in
-                                          guard let source else { return false }
-                                          return self.cell() === source && item.isStillValid()
+                                          source != nil && self.flightCurrent() && item.isStillValid()
                                       }, image: item.image)
             }
         }

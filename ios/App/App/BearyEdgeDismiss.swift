@@ -37,7 +37,28 @@ import ObjectiveC
 
 final class BearyWeakViewBox {
     weak var view: UIView?
-    init(_ view: UIView) { self.view = view }
+    private let onHide: ((BearyWeakViewBox) -> Void)?
+    private var saved: (alpha: CGFloat, interaction: Bool)?
+    init(_ view: UIView, onHide: ((BearyWeakViewBox) -> Void)? = nil) {
+        self.view = view
+        self.onHide = onHide
+    }
+
+    func willHide() {
+        guard let view, let onHide, saved == nil else { return }
+        saved = (view.alpha, view.isUserInteractionEnabled)
+        onHide(self)
+    }
+
+    func didRestore() { saved = nil }
+
+    func resetForRebinding() {
+        guard let view, let saved else { return }
+        view.layer.removeAnimation(forKey: "opacity")
+        view.alpha = saved.alpha
+        view.isUserInteractionEnabled = saved.interaction
+        didRestore()
+    }
 }
 
 /// 一个共享元素的源：key 配对、window 坐标 frame、要藏起的真元素、
@@ -170,7 +191,11 @@ final class BearySharedHeroFlight {
     func apply(progress: CGFloat) {
         self.progress = progress
         guard !cleanedUp else { return }
-        guard !BearyAppLockManager.shared.isLocked else { cleanup(); return }
+        guard !BearyAppLockManager.shared.isLocked,
+              elements.allSatisfy({ $0.source.isStillValid() }) else {
+            cleanup()
+            return
+        }
         let t = progress.clampedToUnit
         // 交叉淡化只走中段：两端定格纯源／纯目标排版，落地不跳变。
         let fade = ((t - 0.3) / 0.4).clampedToUnit
@@ -216,7 +241,10 @@ final class BearySharedHeroFlight {
             }
             element.container.addSubview(element.sourceFly)
             detailView.addSubview(element.container)
-            for box in element.source.hideViews { box.view?.alpha = 0 }
+            for box in element.source.hideViews {
+                box.willHide()
+                box.view?.alpha = 0
+            }
             for box in element.target.hideViews { box.view?.alpha = 0 }
         }
         apply(progress: progress)
@@ -242,6 +270,7 @@ final class BearySharedHeroFlight {
             }
             if element.source.isStillValid() {
                 for (index, box) in element.source.hideViews.enumerated() {
+                    box.didRestore()
                     box.view?.alpha = index < element.sourceAlphas.count ? element.sourceAlphas[index] : 1
                 }
             }
@@ -307,7 +336,8 @@ enum BearyMetaTransition {
     static func isMetaKey(_ key: String) -> Bool { metaKeys.contains(key) }
 
     struct Item {
-        weak var view: UIView?
+        let box: BearyWeakViewBox
+        var view: UIView? { box.view }
         let alpha: CGFloat
         let transform: CGAffineTransform
         let interaction: Bool
@@ -326,7 +356,7 @@ enum BearyMetaTransition {
         for (boxes, valid) in groups {
             for box in boxes {
                 guard let view = box.view, !view.isHidden, seen.insert(ObjectIdentifier(view)).inserted else { continue }
-                items.append(Item(view: view, alpha: view.alpha, transform: view.transform, interaction: view.isUserInteractionEnabled, isStillValid: valid))
+                items.append(Item(box: box, alpha: view.alpha, transform: view.transform, interaction: view.isUserInteractionEnabled, isStillValid: valid))
             }
         }
         // 逐项顺序按画面位置（上→下、左→右），不按捕获顺序乱跳。
@@ -339,7 +369,8 @@ enum BearyMetaTransition {
 
     /// 出发端提前淡出（约 100ms，转场全程 0.23s 内先消失不穿越）。
     static func fadeOut(_ items: [Item]) {
-        for item in items {
+        for item in items where item.isStillValid() {
+            item.box.willHide()
             item.view?.isUserInteractionEnabled = false
             UIView.animate(withDuration: fadeOutDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
                 item.view?.alpha = 0
@@ -349,8 +380,9 @@ enum BearyMetaTransition {
     /// 到达端预备：只藏起（alpha 0），不下移；主体动画块内
     /// applyIn 同钟只淡入（去上移，复合动效减一层）。
     static func prepareIn(_ items: [Item]) {
-        for item in items {
+        for item in items where item.isStillValid() {
             guard let view = item.view else { continue }
+            item.box.willHide()
             view.layer.removeAllAnimations()
             view.alpha = 0
             view.isUserInteractionEnabled = false
@@ -359,7 +391,7 @@ enum BearyMetaTransition {
     /// 与主体同钟淡入：调用方在主体动画块内调，元数据 alpha
     /// 随主体同一时长同一曲线插值，不再落位后延迟逐项错峰。
     static func applyIn(_ items: [Item]) {
-        for item in items {
+        for item in items where item.isStillValid() {
             item.view?.alpha = item.alpha
             item.view?.transform = item.transform
         }
@@ -371,12 +403,14 @@ enum BearyMetaTransition {
             view.alpha = item.alpha
             view.transform = item.transform
             view.isUserInteractionEnabled = item.interaction
+            item.box.didRestore()
         }
     }
     /// 幂等恢复终值（源端已复用则不动新卡）。
     static func restore(_ items: [Item]) {
         for item in items where item.isStillValid() {
             guard let view = item.view else { continue }
+            item.box.didRestore()
             view.layer.removeAllAnimations()
             view.alpha = item.alpha
             view.transform = item.transform
