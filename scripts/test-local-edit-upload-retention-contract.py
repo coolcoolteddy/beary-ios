@@ -13,11 +13,12 @@ upload = source.split("private func uploadEditMedia(_ uploads:", 1)[1].split("pr
 assert "!deviceOnly && !guestLocalEdit && hasTransport" in policy
 assert route.count("BearyGuestPublishPolicy.shouldUploadEditMedia") == 1
 assert "deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true" in route
+assert "let deviceOnly = copyRequested ||" in route
 assert route.index("let collectTransportUploads =") < route.index("let mediaSnapshot = makeEditMediaSnapshot()") < route.index("saveEditCheckpointNow")
 assert re.search(r"includePendingMedia: pendingLocal,\s+collectTransportUploads: collectTransportUploads", route)
 assert route.index("guard !isEditOriginMismatch()") < route.index("let requestOriginAccountId") < route.index("let collectTransportUploads")
 assert route.index("guard saved, attemptIsCurrent() else") < route.index("Self.assembleEditMedia(")
-assert route.index("guard attemptIsCurrent(), let assembled = assembled, let attachments,") < route.index("let transport = collectTransportUploads") < route.index("self.uploadEditMedia(")
+assert route.index("guard attemptIsCurrent(), let assembled = assembled, (copyRequested || attachments != nil),") < route.index("let transport = collectTransportUploads") < route.index("self.uploadEditMedia(")
 assert route.index("guard let self = self, self.editSaveGeneration == generation else", route.index("self.uploadEditMedia(")) < route.index("self.commitEditSave(")
 assert "if collectTransportUploads { uploads.append(upload()) }" in assembly
 assert assembly.count("uploads.append(") == 1

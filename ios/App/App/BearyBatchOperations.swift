@@ -95,6 +95,7 @@ enum BearyBatchOperations {
         private weak var presentation: SelectionPresentation?
         private let generation: UUID
         private let owner: BearyBookmarkProjection.Owner?
+        private let clear = BearyLocalClearDurableState.captureLocalMutation()
         private var dimmed: [(view: UIView, lease: RowDimLease)] = []
 
         init(entries: [Entry], visibleRows: @escaping () -> [(String, CGRect, UIView?)],
@@ -104,6 +105,14 @@ enum BearyBatchOperations {
             self.presentation = presentation
             self.generation = presentation.generation
             self.owner = presentation.owner
+        }
+
+        var mutationOwner: BearyBookmarkProjection.Owner? { owner }
+        func withMutation<T>(_ work: () -> T) -> T? {
+            BearyLocalClearDurableState.withLocalMutation(clear, work)
+        }
+        func allowsMutation() -> Bool {
+            owner == BearyBookmarkStore.currentOwner() && BearyLocalClearDurableState.acceptsLocalMutation(clear)
         }
 
         var isCurrent: Bool {
@@ -127,8 +136,7 @@ enum BearyBatchOperations {
         /// A successful toast can be undone after its own selection exits,
         /// but not while a new selection owns this page.
         var permitsUndoPresentation: Bool {
-            presentation?.generation == generation &&
-                owner == BearyBookmarkStore.currentOwner()
+            presentation?.generation == generation && allowsMutation()
         }
 
         func begin() {
@@ -281,28 +289,32 @@ enum BearyBatchOperations {
         next(0)
     }
 
-    private static func localUpsert(_ entry: Entry, completion: @escaping (Bool) -> Void) {
-        let account = accountId
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-            // 字段级写：盘上已有此篇时以盘上最新版为底，只叠批量
-            // 操作改的置顶/暗格/标签三组字段并 bump updatedAt，
-            // 列表里的旧副本不整篇覆盖本地新正文。盘上无此篇才
-            // 整篇落盘（列表篇即完整篇）。
-            var toSave = entry
-            if let entryId = entry.id, !entryId.isEmpty,
-               let existing = BearyEntrySyncStore.loadEntries(accountId: account, byIds: [entryId])?
-                .first(where: { $0.id == entryId }) {
-                toSave = existing
-                toSave.pinned = entry.pinned
-                toSave.pinnedAt = entry.pinnedAt
-                toSave.archived = entry.archived
-                toSave.archivedAt = entry.archivedAt
-                toSave.tags = entry.tags
+    // Undo never replays a stale forward write after a partial undo. Each
+    // receipt is independently checked; report partial failure and reload.
+    private static func undoFields(entries: [Entry], step: @escaping Step, completion: @escaping (Bool) -> Void) {
+        var allSucceeded = true
+        func next(_ index: Int) {
+            guard index < entries.count else { completion(allSucceeded); return }
+            step(entries[index]) { ok in
+                allSucceeded = allSucceeded && ok
+                next(index + 1)
             }
-            toSave.updatedAt = max(Date.nowMs, (toSave.updatedAt ?? 0) + 1)
-            let ok = BearyEntrySyncStore.upsertEntry(accountId: account, entry: toSave)
-            DispatchQueue.main.async { completion(ok) }
         }
+        next(0)
+    }
+
+    private static func localField(_ original: Entry, field: BearyEntrySyncStore.BatchFieldChange,
+                                   exit: BatchRowExit, completion: @escaping (Entry?) -> Void) {
+        guard let owner = exit.mutationOwner, exit.allowsMutation() else { completion(nil); return }
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId, work: {
+            guard exit.allowsMutation(), let source = BearyEntrySyncStore.RowSnapshot.capture() else { return nil as Entry? }
+            return exit.withMutation {
+                BearyEntrySyncStore.commitBatchField(accountId: owner.accountId, original: original,
+                    source: source, field: field, authorized: { exit.allowsMutation() })?.entry
+            } ?? nil
+        }, completion: { result in
+            DispatchQueue.main.async { completion(exit.allowsMutation() ? (result ?? nil) : nil) }
+        })
     }
 
     /// undo 为异步完成型（动效 A3 功能修）：删除／标签／暗格／置顶
@@ -350,6 +362,7 @@ enum BearyBatchOperations {
             done(true)
         } else {
             exit.restore(animated: true)
+            reload()
             // 批量失败 warning（与失败 toast 同发，只震一次）。
             BearyHaptics.rejectionWarning()
             BearyToast.show(in: host.view, message: BearyRepeatedCopy.operationFailedRetry)
@@ -555,19 +568,26 @@ enum BearyBatchOperations {
                                        transform: @escaping ([String]) -> [String]) {
         guard exit.isCurrent else { return }
         exit.begin()
+        var receipts: [String: Entry] = [:]
         let step: Step = { entry, completion in
-            var updated = entry
-            updated.tags = transform(entry.tags ?? [])
-            saveEntryFields(updated, original: entry, completion: completion)
+            guard let id = entry.id else { completion(false); return }
+            localField(entry, field: .tags(transform(entry.tags ?? [])), exit: exit) { saved in
+                receipts[id] = saved
+                completion(saved != nil)
+            }
         }
         let rollback: Step = { entry, completion in
-            saveEntryFields(entry, original: entry, completion: completion)
+            guard let id = entry.id, let saved = receipts[id] else { completion(false); return }
+            localField(saved, field: .tags(entry.tags), exit: exit) { restored in
+                if let restored { receipts[id] = restored }
+                completion(restored != nil)
+            }
         }
         runSequential(entries: entries, step: step, rollback: rollback) { ok in
             finish(ok: ok, host: host, reload: reload, done: done, exit: exit,
                    successMessage: countMessage("batch.tagged_format", entries.count),
                    undo: { completion in
-                       runSequential(entries: entries, step: rollback, rollback: step) { ok in
+                       undoFields(entries: entries, step: rollback) { ok in
                            completion(ok)
                        }
                    })
@@ -576,14 +596,6 @@ enum BearyBatchOperations {
 
     /// 标签等字段落盘：只落本地桶（批2 D），本地成功即成功，
     /// 不直写服务器、失败不回滚本地改动；同步路后台对账。
-    private static func saveEntryFields(_ updated: Entry, original: Entry,
-                                        completion: @escaping (Bool) -> Void) {
-        guard let entryId = updated.id, !entryId.isEmpty else { completion(false); return }
-        _ = entryId
-        localUpsert(updated) { localOk in
-            completion(localOk)
-        }
-    }
 
     // MARK: - 暗格
 
@@ -612,34 +624,27 @@ enum BearyBatchOperations {
                                     reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         guard exit.isCurrent else { return }
         exit.begin()
+        var receipts: [String: Entry] = [:]
         let step: Step = { entry, completion in
-            guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
-            var updated = entry
-            updated.archived = archived ? 1 : 0
-            updated.archivedAt = archived ? Date.nowMs : nil
-            // bump updatedAt（单调）：同步推只认 updatedAt 变大，
-            // 不 bump 批量暗格标记推不出去（单篇面板同口径）。
-            updated.updatedAt = max(Date.nowMs, (entry.updatedAt ?? 0) + 1)
-            _ = entryId
-            localUpsert(updated) { localOk in
-                completion(localOk)
+            guard let id = entry.id else { completion(false); return }
+            localField(entry, field: .archive(archived ? 1 : 0, archived ? Date.nowMs : nil), exit: exit) { saved in
+                receipts[id] = saved
+                completion(saved != nil)
             }
         }
         let rollback: Step = { entry, completion in
-            var reverted = entry
-            reverted.archived = archived ? 0 : 1
-            reverted.archivedAt = entry.archivedAt
-            // 回滚/撤销本身也是新改动：bump 让同步路推回原态，
-            // 不恢复旧 updatedAt（否则对端已收到的暗格态撤不回）。
-            reverted.updatedAt = max(Date.nowMs + 1, (entry.updatedAt ?? 0) + 2)
-            localUpsert(reverted) { _ in completion(true) }
+            guard let id = entry.id, let saved = receipts[id] else { completion(false); return }
+            localField(saved, field: .archive(entry.archived, entry.archivedAt), exit: exit) { restored in
+                if let restored { receipts[id] = restored }
+                completion(restored != nil)
+            }
         }
         runSequential(entries: entries, step: step, rollback: rollback) { ok in
             finish(ok: ok, host: host, reload: reload, done: done, exit: exit,
                    successMessage: countMessage(archived ? "batch.vaulted_format" : "batch.unvaulted_format",
                                                 entries.count),
                    undo: { completion in
-                       runSequential(entries: entries, step: rollback, rollback: step) { ok in
+                       undoFields(entries: entries, step: rollback) { ok in
                            completion(ok)
                        }
                    })
@@ -725,23 +730,23 @@ enum BearyBatchOperations {
             return
         }
         exit.begin()
+        var receipts: [String: Entry] = [:]
         let step: Step = { entry, completion in
-            guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
-            var updated = entry
-            updated.pinned = 1
-            updated.pinnedAt = Date.nowMs
-            localUpsert(updated) { localOk in
-                if localOk {
-                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: true)
-                }
-                completion(localOk)
+            guard let entryId = entry.id else { completion(false); return }
+            localField(entry, field: .pin(1, Date.nowMs), exit: exit) { saved in
+                receipts[entryId] = saved
+                if saved != nil { BearyDiaryPin.notePinResult(entryId: entryId, pinned: true) }
+                completion(saved != nil)
             }
         }
         let rollback: Step = { entry, completion in
-            guard let entryId = entry.id else { completion(true); return }
-            localUpsert(entry) { _ in
-                BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
-                completion(true)
+            guard let entryId = entry.id, let saved = receipts[entryId] else { completion(false); return }
+            localField(saved, field: .pin(entry.pinned, entry.pinnedAt), exit: exit) { restored in
+                if let restored {
+                    receipts[entryId] = restored
+                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: entry.isPinned)
+                }
+                completion(restored != nil)
             }
         }
         runSequential(entries: targets, step: step, rollback: rollback) { ok in
@@ -750,7 +755,7 @@ enum BearyBatchOperations {
                 : countMessage("batch.pinned_format", targets.count)
             finish(ok: ok, host: host, reload: reload, done: done, exit: exit, successMessage: message,
                    undo: { completion in
-                       runSequential(entries: targets, step: rollback, rollback: step) { ok in
+                       undoFields(entries: targets, step: rollback) { ok in
                            completion(ok)
                        }
                    })

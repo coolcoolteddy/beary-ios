@@ -79,6 +79,88 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), Data(added.fileName.utf8))
     }
 
+    func testConflictCopyAttachmentsAreIndependentInBothPurgeOrdersAndRetries() throws {
+        let store = BearyDiaryAttachmentStore.self
+        let account = 987654321
+        let fm = FileManager.default
+        let key = "beary.attachment.tombstones.-1"
+        let defaults = UserDefaults.standard
+        func relatedKeys() -> [String] {
+            defaults.dictionaryRepresentation().keys.filter { $0 == key || $0.hasPrefix(key + ".") }
+        }
+        let original = defaults.dictionaryRepresentation().filter { $0.key == key || $0.key.hasPrefix(key + ".") }
+        for entry in relatedKeys() { defaults.removeObject(forKey: entry) }
+        defer {
+            for entry in relatedKeys() { defaults.removeObject(forKey: entry) }
+            for (name, value) in original { defaults.set(value, forKey: name) }
+        }
+        for originalFirst in [true, false] {
+            let id = "attachment-original-" + UUID().uuidString
+            let copyID = "attachment-copy-" + UUID().uuidString
+            let oldCopyID = "attachment-old-copy-" + UUID().uuidString
+            let sourceDir = try XCTUnwrap(store.entryDirectory(entryId: id, accountId: account))
+            let copyDir = try XCTUnwrap(store.entryDirectory(entryId: copyID, accountId: account))
+            let oldCopyDir = try XCTUnwrap(store.entryDirectory(entryId: oldCopyID, accountId: account))
+            defer {
+                for dir in [sourceDir, copyDir, oldCopyDir] { try? fm.removeItem(at: dir) }
+            }
+            let bytes = Data("synthetic attachment".utf8)
+            let placement = DiaryStamp(x: 0.4, y: 0.8, width: 0.3, angle: 0.2, z: 9)
+            let item = BearyDiaryAttachment(id: UUID().uuidString, fileName: placement.name,
+                storedName: UUID().uuidString + ".pdf", size: bytes.count,
+                mimeType: "application/pdf", contentHash: BearyCrypto.sha256Hex(bytes), updatedAt: 99)
+            let manifest = try XCTUnwrap(BearyStoreSchema.encodeArray([item], encoder: JSONEncoder()))
+            try fm.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+            let sourceFile = sourceDir.appendingPathComponent(item.storedName)
+            try bytes.write(to: sourceFile)
+            try manifest.write(to: sourceDir.appendingPathComponent("meta.json"))
+            var noHash = item
+            noHash.contentHash = nil
+            XCTAssertFalse(store.copyConflictAttachments([noHash], from: id, to: copyID,
+                accountId: account, readOnly: false, authorized: { true }))
+            XCTAssertTrue(store.copyConflictAttachments([item], from: id, to: copyID,
+                accountId: account, readOnly: false, authorized: { true }))
+            let copied = try XCTUnwrap(store.completeExportAttachments(entryId: copyID, accountId: account)?.first)
+            XCTAssertEqual(copied, store.conflictAttachment(item, copyID: copyID))
+            XCTAssertNotEqual(copied.id, item.id)
+            XCTAssertNotEqual(copied.storedName, item.storedName)
+            XCTAssertEqual((copied.storedName as NSString).deletingPathExtension, copied.id)
+            XCTAssertNotNil(UUID(uuidString: copied.id))
+            XCTAssertEqual(copied.diaryStamp, item.diaryStamp)
+            XCTAssertEqual(copied.contentHash, item.contentHash)
+            let copyFile = copyDir.appendingPathComponent(copied.storedName)
+            XCTAssertEqual(try Data(contentsOf: copyFile), bytes)
+            XCTAssertEqual(try Data(contentsOf: sourceFile), bytes)
+            XCTAssertTrue(store.copyConflictAttachments([item], from: id, to: copyID,
+                accountId: account, readOnly: true, authorized: { true }))
+            XCTAssertTrue(store.copyConflictAttachments([item], from: id, to: copyID,
+                accountId: account, readOnly: false, authorized: { true }))
+            // A preexisting copy with old IDs is never rewritten or adopted.
+            try fm.createDirectory(at: oldCopyDir, withIntermediateDirectories: true)
+            let oldCopyMeta = oldCopyDir.appendingPathComponent("meta.json")
+            try manifest.write(to: oldCopyMeta)
+            try bytes.write(to: oldCopyDir.appendingPathComponent(item.storedName))
+            XCTAssertFalse(store.copyConflictAttachments([item], from: id, to: oldCopyID,
+                accountId: account, readOnly: false, authorized: { true }))
+            XCTAssertEqual(try Data(contentsOf: oldCopyMeta), manifest)
+            XCTAssertFalse(fm.fileExists(atPath: oldCopyDir.appendingPathComponent(
+                try XCTUnwrap(store.conflictAttachment(item, copyID: oldCopyID)).storedName).path))
+            let first = originalFirst ? id : copyID
+            let second = originalFirst ? copyID : id
+            let remainingFile = originalFirst ? copyFile : sourceFile
+            XCTAssertTrue(store.deleteEntryAttachmentsForVerifiedPurge(entryId: first, accountId: account, mayRemove: { true }))
+            XCTAssertEqual(try Data(contentsOf: remainingFile), bytes)
+            XCTAssertTrue(store.deleteEntryAttachmentsForVerifiedPurge(entryId: second, accountId: account, mayRemove: { true }))
+            XCTAssertTrue(store.deleteEntryAttachmentsForVerifiedPurge(entryId: first, accountId: account, mayRemove: { true }))
+            let tombstones = try XCTUnwrap(store.completeExportTombstones())
+            XCTAssertTrue(tombstones.contains { $0.entryId == id && $0.attachmentId == item.id && $0.deleted != 0 })
+            XCTAssertTrue(tombstones.contains { $0.entryId == copyID && $0.attachmentId == copied.id && $0.deleted != 0 })
+            XCTAssertFalse(store.copyConflictAttachments([item], from: id, to: copyID,
+                accountId: account, readOnly: false, authorized: { true }))
+            XCTAssertFalse(fm.fileExists(atPath: copyFile.path))
+        }
+    }
+
     func testCompleteExportTombstonesDoesNotHealOrIgnoreRecoveryEvidence() throws {
         let key = "beary.attachment.tombstones.-1"
         let defaults = UserDefaults.standard

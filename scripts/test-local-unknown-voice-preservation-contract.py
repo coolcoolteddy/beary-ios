@@ -41,7 +41,7 @@ class Contract(unittest.TestCase):
         self.assertIn("let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved", PUB)
         self.assertIn("if preserveUnknownVoice {", PUB)
         self.assertIn("commitLocalVoicePreservation(", PUB)
-        self.assertIn("} else if editVoiceRemoved || selectedDiaryDate != nil {\n            updated.voiceKey = nil", PUB)
+        self.assertIn("} else if editVoiceRemoved || (selectedDiaryDate != nil && !copyRequested) {\n            updated.voiceKey = nil", PUB)
         self.assertIn("guard removeVoice else { return true }\n                        BearyVoiceStore.deleteVoice", PUB)
 
     def test_unknown_keeps_current_primary_without_legacy_deletion(self):
@@ -60,7 +60,9 @@ class Contract(unittest.TestCase):
         self.assertNotIn("removeFromOtherDays", helper)
         self.assertIn("guard !removeFromOtherDays, dayKey == localVoicePreservation.sourceDay", STORE)
         self.assertNotIn("otherDayKey == localVoicePreservation.sourceDay", STORE)
-        self.assertIn("return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)", PUB)
+        self.assertIn("return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved, admitsEdit: admitsEdit)", PUB)
+        self.assertIn("let merged = BearyEntrySyncStore.mergeEditProposal", PUB)
+        self.assertIn("proposal: merged", PUB)
 
     def test_result_actual_not_stale_proposal(self):
         self.assertIn("savedEntry = actual", PUB)

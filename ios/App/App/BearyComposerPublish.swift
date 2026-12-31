@@ -97,6 +97,7 @@ extension BearyComposerViewController {
             bookSelectionChanged: bookSelectionChanged,
             bookId: selectedBookId,
             songIntent: editSongIntent,
+            originalEntryStamp: recoveredEditSourceUnproven ? nil : (recoveredEditSourceStamp ?? editingEntry.flatMap(BearyEntrySyncStore.editSourceStamp)),
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -359,6 +360,8 @@ extension BearyComposerViewController {
               checkpoint.accountId == editCheckpointAccountId(),
               acceptsMetadata(currentMetadataScope()) else { return }
         resetMetadataForDocumentReplacement()
+        recoveredEditSourceStamp = checkpoint.originalEntryStamp
+        recoveredEditSourceUnproven = checkpoint.originalEntryStamp == nil
         setBodyAttributedText(checkpoint.content)
         setHeadlineText(checkpoint.title)
         selectedWeather = checkpoint.weather
@@ -1237,6 +1240,8 @@ extension BearyComposerViewController {
     }
 
     func performUpdate(trimmed: String) {
+        let copyRequested = editConflictCopyRequested
+        editConflictCopyRequested = false
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         guard currentEditVideoIntent() != .unresolved else {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
@@ -1254,7 +1259,7 @@ extension BearyComposerViewController {
             return
         }
         let requestOriginAccountId = editCheckpointAccountId()
-        let deviceOnly = editingEntry?.isDeviceOnly == true || composerDeviceOnly
+        let deviceOnly = copyRequested || editingEntry?.isDeviceOnly == true || composerDeviceOnly
         let guestLocal = isGuestLocalEdit
         let pendingLocal = isPendingLocalEdit
         // The same immutable edit policy controls byte collection and route
@@ -1291,7 +1296,7 @@ extension BearyComposerViewController {
         // Do not silently overwrite an unresolved recovery receipt when the
         // user changes voice intent after a partial save. The original marker
         // must be settled or verifiably already absent first.
-        if let priorMarkerReceipt, voice?.voiceId != priorMarkerReceipt.voiceId,
+        if !copyRequested, let priorMarkerReceipt, voice?.voiceId != priorMarkerReceipt.voiceId,
            !priorMarkerReceipt.retireForChangedIntent(
                 markerAbsent: BearyEditorPreparedFile.stamp(priorMarkerReceipt.url) == .absent) {
             failEditSave()
@@ -1316,7 +1321,7 @@ extension BearyComposerViewController {
                 && SessionManager.shared.currentAuthEpoch == authEpoch
         }
         let dateMoveGate: (() -> Bool)?
-        if let selectedDiaryDate, voiceItem == nil, !editVoiceRemoved, let original = editingEntry {
+        if !copyRequested, let selectedDiaryDate, voiceItem == nil, !editVoiceRemoved, let original = editingEntry {
             let moved = Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: original.createdAt, tzName: original.tzName)
             let recoveredUnknown = editVoiceRefillUnknown
             dateMoveGate = {
@@ -1345,7 +1350,7 @@ extension BearyComposerViewController {
                 } else {
                     assembled = nil
                 }
-                let attachments = assembled.flatMap { _ in
+                let attachments = copyRequested ? nil : assembled.flatMap { _ in
                     BearyDiaryAttachmentStore.prepareEditAttachments(current: currentAttachments,
                         original: beforeAttachments, entryId: entryId, accountId: bucketAccountId,
                         priorRemoved: priorRemovalReceipt, effects: attachmentEffects,
@@ -1353,7 +1358,7 @@ extension BearyComposerViewController {
                 }
                 var recordingReference: BearyEditorVoiceMarkerReceipt?
                 let preparedVoice: BearyEditorPreparedFile? = {
-                    guard let voice, let ticket, assembled != nil, attachments != nil,
+                    guard let voice, let ticket, assembled != nil, (copyRequested || attachments != nil),
                           attemptIsCurrent(),
                           let sourceDirectory = BearyVoiceStore.readOnlyDirectory(forAccount: voiceAccountId),
                           let destinationDirectory = BearyVoiceStore.readOnlyDirectory(forAccount: bucketAccountId),
@@ -1363,7 +1368,7 @@ extension BearyComposerViewController {
                     let target = destinationDirectory.appendingPathComponent("\(BearyVoiceStore.sanitizedId(entryId)).\(voice.fileExtension)")
                     guard let proof = BearyEditorPreparedFile.prepare(source: source, target: target,
                               allowReplacement: true, isCurrent: attemptIsCurrent) else { return nil }
-                    if source != target {
+                    if !copyRequested, source != target {
                         let marker = sourceDirectory.appendingPathComponent(voice.voiceId + BearyVoiceStore.recordingReferenceSuffix)
                         guard let stamp = BearyEditorPreparedFile.stamp(marker) else { return nil }
                         if let priorMarkerReceipt, priorMarkerReceipt.voiceId == voice.voiceId,
@@ -1385,7 +1390,7 @@ extension BearyComposerViewController {
                           attemptIsCurrent(), proof.isUnchanged() else { return nil }
                     return proof
                 }()
-                let replacementRequired = sameDayEdit && (preparedVoice.map {
+                let replacementRequired = !copyRequested && sameDayEdit && (preparedVoice.map {
                     $0.source != $0.target || originalVoiceKey?.lowercased() != $0.hash
                 } == true)
                 let voiceReplacement: BearyEditorVoiceReplacementPlan? = {
@@ -1399,14 +1404,16 @@ extension BearyComposerViewController {
                 DispatchQueue.main.async {
                     guard self.editSaveGeneration == generation else { return }
                     guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
-                    guard attemptIsCurrent(), let assembled = assembled, let attachments,
+                    guard attemptIsCurrent(), let assembled = assembled, (copyRequested || attachments != nil),
                           voice == nil || preparedVoice != nil,
                           !replacementRequired || voiceReplacement != nil else {
                         self.failEditSave()
                         return
                     }
-                    self.editVoiceMarkerReceipt = committedRecordingReference
-                    self.editAttachmentRemovalReceipt = (entryId, beforeAttachments, currentAttachments, attachments.removed)
+                    if let attachments, !copyRequested {
+                        self.editVoiceMarkerReceipt = committedRecordingReference
+                        self.editAttachmentRemovalReceipt = (entryId, beforeAttachments, currentAttachments, attachments.removed)
+                    }
                     // 选路只定一次：只留本机／游客不选（不为本地
                     // 保存起 LAN 监听等副作用），其余 WebDAV>
                     // iCloud>LAN（与发布中心同口径）。
@@ -1424,7 +1431,7 @@ extension BearyComposerViewController {
                             requestOriginAccountId: requestOriginAccountId,
                             deviceOnly: deviceOnly, guestLocal: guestLocal,
                             generation: generation, attemptIsCurrent: attemptIsCurrent, dateMoveGate: dateMoveGate,
-                            attachments: attachments, voice: voice, preparedVoice: preparedVoice,
+                            attachments: attachments, copyRequested: copyRequested, voice: voice, preparedVoice: preparedVoice,
                             voiceReplacement: voiceReplacement, recordingReference: committedRecordingReference)
                     }
                 }
@@ -1435,7 +1442,170 @@ extension BearyComposerViewController {
 
     /// 编辑保存失败收尾：解冻、提示、检查点立即落盘保留，
     /// 本地文件与编辑内容原样留着可重试（失败保留不丢）。
+    private func presentEditConflictCopy(confirmedChange: Bool = false) {
+        guard !isPublishing, editDocumentClearIsCurrent, !isEditOriginMismatch(),
+              viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        let version = editorEditVersion
+        let document = draftDocumentIdentity.generation
+        let title = confirmedChange ? NSLocalizedString("composer.edit.conflict_title", comment: "")
+            : NSLocalizedString("composer.edit.conflict_unconfirmed", comment: "")
+        BearyConfirmSheet.show(from: self, title: title,
+            message: NSLocalizedString("composer.edit.conflict_kept", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.edit.conflict_save_copy", comment: ""), style: .default) { [weak self] in
+                    guard let self, !self.isPublishing, self.editDocumentClearIsCurrent,
+                          !self.isEditOriginMismatch(), !self.hasMarkedText,
+                          BearyBookmarkStore.currentOwner() == owner, self.editorEditVersion == version,
+                          self.draftDocumentIdentity.matches(document) else { return }
+                    self.editConflictCopyRequested = true
+                    self.performUpdate(trimmed: self.committedContent().trimmed)
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel)
+            ])
+    }
+
+    // An explicit copy does not consume the old checkpoint, its media, or
+    // any original diary sidecar. The deterministic ID makes interrupted
+    // copies retryable without overwriting a previously completed copy.
+    private func saveConflictCopy(proposed: Entry, original: Entry, account: Int, generation: Int,
+                                  attemptIsCurrent: @escaping () -> Bool, voice: BearyDraftVoiceItem?,
+                                  preparedVoice: BearyEditorPreparedFile?) {
+        guard let id = original.id, let checkpointAccount = editCheckpointAccountId() else { failEditSave(); return }
+        var checkpoint = buildEditCheckpoint(entryId: id, accountId: checkpointAccount)
+        checkpoint.updatedAt = 0
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let song = selectedSong
+        guard let checkpointBytes = try? encoder.encode(checkpoint),
+              let songBytes = try? encoder.encode(song) else { failEditSave(); return }
+        let stamp = BearyCrypto.sha256Hex(checkpointBytes + songBytes + Data(BearyEntrySyncStore.contentFingerprint(proposed).utf8))
+        let copyID = "edit-copy-" + String(stamp.prefix(32))
+        let ticket = editDocumentClearTicket
+        let items = attachmentItems
+        let explicitVoiceRemoval = editVoiceRemoved
+        let uncertainVoice = editVoiceRefillUnknown
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: account, work: {
+            BearyLocalClearDurableState.withLocalMutation(ticket) {
+                guard attemptIsCurrent(), let source = BearyEntrySyncStore.RowSnapshot.capture(),
+                      let live = BearyEntrySyncStore.currentEditSource(accountId: account,
+                          original: original, source: source, authorized: attemptIsCurrent),
+                      live.authorId == original.authorId,
+                      BearyTombstoneStore.publicationTombstonesAreClear(entryIds: [copyID], accountId: account, allowRestored: false)
+                else { return false }
+                let authorized = { attemptIsCurrent() && source.current() }
+                guard var copy = BearyEntrySyncStore.conflictCopyEntry(proposed: proposed, original: original,
+                              current: live, id: copyID) else { return false }
+                // All photo and video references must already be locally verified
+                // by the ordinary editor assembly, never fetched for this copy.
+                var media = copy.images ?? []
+                media += Array((copy.liveVideos ?? [:]).values)
+                if let key = copy.videoKey { media.append(key) }
+                if let key = copy.videoPosterKey { media.append(key) }
+                guard media.allSatisfy({ key in
+                    BearyCloudKitSync.isContentHash(key) && BearyCloudKitSync.localMediaFileURL(forKey: key).map {
+                        BearyEditorPreparedFile.hashFile($0, isCurrent: authorized) == key.lowercased()
+                    } == true
+                }) else { return false }
+                let existing = BearyEntrySyncStore.currentEditSource(accountId: account, original: copy,
+                    source: source, authorized: attemptIsCurrent)
+                if let existing {
+                    // A completed copy is immutable from this request; even a
+                    // later user edit must never be silently replaced on retry.
+                    guard BearyEntrySyncStore.contentFingerprint(existing) == BearyEntrySyncStore.contentFingerprint(copy),
+                          existing.authorId == copy.authorId, existing.isPublic != true, existing.visibility == "private",
+                          existing.isDeviceOnly, existing.isFaceLocked == copy.isFaceLocked,
+                          existing.isArchived == copy.isArchived, existing.createdAt == copy.createdAt else { return false }
+                } else if !BearyEntrySyncStore.localPublicationIdIsUnused(accountId: account, entryId: copyID) {
+                    return false
+                }
+                if explicitVoiceRemoval {
+                    copy.voiceKey = nil; copy.voiceDuration = nil; copy.voiceFileExtension = nil; copy.transcriptText = nil
+                } else if voice != nil || original.voiceKey != nil || original.voiceDuration != nil {
+                    guard !uncertainVoice || preparedVoice != nil else { return false }
+                    let originalVoiceID = BearyVoiceStore.sanitizedId(id)
+                    let sourceURL: URL?
+                    let expectedHash: String?
+                    if let voice, let preparedVoice {
+                        sourceURL = preparedVoice.source
+                        expectedHash = preparedVoice.hash
+                        if voice.voiceId == originalVoiceID, original.voiceKey?.lowercased() != expectedHash { return false }
+                    } else {
+                        sourceURL = original.voiceKey.flatMap { BearyCloudKitSync.localMediaFileURL(forKey: $0) }
+                            ?? BearyVoiceStore.audioURL(forEntryId: id, accountId: account)
+                        expectedHash = original.voiceKey?.lowercased()
+                    }
+                    guard let sourceURL, let expectedHash, BearyCloudKitSync.isContentHash(expectedHash),
+                          let duration = voice?.duration ?? original.voiceDuration,
+                          let ext = voice?.fileExtension ?? original.voiceFileExtension,
+                          BearyVoiceStore.supportedExtensions.contains(ext),
+                          let target = BearyVoiceStore.fileURL(forVoiceId: BearyVoiceStore.sanitizedId(copyID),
+                                                               fileExtension: ext, accountId: account),
+                          let plan = BearyEditorPreparedFile.prepare(source: sourceURL, target: target,
+                                          allowReplacement: false, isCurrent: authorized),
+                          plan.hash == expectedHash, authorized(),
+                          existing == nil || (existing?.voiceKey == expectedHash && existing?.voiceDuration == duration
+                            && existing?.voiceFileExtension == ext && plan.temporary == nil),
+                          plan.installConflictCopy(),
+                          BearyEditorPreparedFile.hashFile(target, isCurrent: authorized) == expectedHash else { return false }
+                    copy.voiceKey = expectedHash; copy.voiceDuration = duration; copy.voiceFileExtension = ext
+                    let transcriptID = voice?.voiceId ?? originalVoiceID
+                    if let transcriptSource = BearyTranscriptStore.existingSidecarURL(forKey: transcriptID, accountId: account) {
+                        guard let target = BearyTranscriptStore.conflictCopySidecarURL(forKey: copyID, accountId: account),
+                              let plan = BearyEditorPreparedFile.prepare(source: transcriptSource, target: target,
+                                            allowReplacement: false, isCurrent: authorized), authorized(),
+                              existing == nil || plan.temporary == nil,
+                              plan.installConflictCopy(), BearyEditorPreparedFile.hashFile(target, isCurrent: authorized) == plan.hash else { return false }
+                    }
+                    copy.transcriptText = BearyTranscriptStore.text(forKey: transcriptID, accountId: account)
+                        ?? (voice == nil || voice?.voiceId == originalVoiceID ? copy.transcriptText : nil)
+                } else if uncertainVoice || BearyVoiceStore.audioURL(forEntryId: id, accountId: account) != nil {
+                    return false // Unknown legacy voice evidence cannot be discarded.
+                }
+                guard existing == nil || (existing?.voiceKey == copy.voiceKey && existing?.voiceDuration == copy.voiceDuration &&
+                      existing?.voiceFileExtension == copy.voiceFileExtension && existing?.transcriptText == copy.transcriptText),
+                      authorized(), BearyDiaryAttachmentStore.copyConflictAttachments(items, from: id, to: copyID,
+                          accountId: account, readOnly: existing != nil, authorized: authorized) else { return false }
+                if existing != nil {
+                    guard let receipt = BearyPublishedSongStore.read(entryID: copyID), receipt.song == song else { return false }
+                } else if let song {
+                    guard let receipt = BearyPublishedSongStore.read(entryID: copyID) else { return false }
+                    if receipt.song != song {
+                        guard receipt.song == nil, existing == nil, authorized(),
+                              BearyPublishedSongStore.setPublished(song, entryID: copyID, isCurrent: authorized),
+                              BearyPublishedSongStore.read(entryID: copyID)?.song == song else { return false }
+                    }
+                }
+                guard authorized() else { return false }
+                if existing == nil {
+                    guard BearyEntrySyncStore.upsertEntry(accountId: account, entry: copy, admitsEdit: authorized),
+                          let actual = BearyEntrySyncStore.readCommittedEntry(accountId: account, candidate: copy),
+                          actual.id == copyID, actual.createdAt == copy.createdAt, actual.isDeviceOnly,
+                          actual.isPublic != true, actual.visibility == "private", actual.isFaceLocked == copy.isFaceLocked,
+                          actual.isArchived == copy.isArchived, actual.voiceKey == copy.voiceKey,
+                          actual.voiceDuration == copy.voiceDuration, actual.voiceFileExtension == copy.voiceFileExtension,
+                          actual.transcriptText == copy.transcriptText, actual.imgDims == copy.imgDims,
+                          BearyEntrySyncStore.contentFingerprint(actual) == BearyEntrySyncStore.contentFingerprint(copy) else { return false }
+                }
+                return attemptIsCurrent()
+            } ?? false
+        }, completion: { [weak self] saved in
+            DispatchQueue.main.async {
+                guard let self, self.editSaveGeneration == generation, attemptIsCurrent() else { return }
+                self.editConflictCopyRequested = false
+                self.isPublishing = false
+                self.updatePublishState()
+                if saved == true {
+                    self.showAlert(message: NSLocalizedString("composer.edit.conflict_copy_saved", comment: ""))
+                    BearyWidgetSnapshotWriter.refresh()
+                } else {
+                    self.showAlert(message: NSLocalizedString("composer.edit.conflict_copy_failed", comment: ""))
+                }
+            }
+        })
+    }
+
     private func failEditSave() {
+        editConflictCopyRequested = false
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         isPublishing = false
         if isEditOriginMismatch() { refreshEditOriginFreeze(); return }
@@ -1506,7 +1676,7 @@ extension BearyComposerViewController {
     /// runDiaryDiskWrite 与同步收尾同队互斥并记写盘代际，
     /// 在途同步轮次的旧快照不会盖掉本次编辑。
     private func commitEditSave(entryId: String, trimmed: String, assembled: EditMediaAssembly, bucketAccountId: Int, requestOriginAccountId: Int?, deviceOnly: Bool, guestLocal: Bool, generation: Int, attemptIsCurrent: @escaping () -> Bool, dateMoveGate: (() -> Bool)?,
-                                attachments: BearyDiaryAttachmentStore.PreparedEditAttachments,
+                                attachments: BearyDiaryAttachmentStore.PreparedEditAttachments?, copyRequested: Bool,
                                 voice: BearyDraftVoiceItem?, preparedVoice: BearyEditorPreparedFile?,
                                 voiceReplacement: BearyEditorVoiceReplacementPlan?,
                                 recordingReference: BearyEditorVoiceMarkerReceipt?) {
@@ -1520,10 +1690,20 @@ extension BearyComposerViewController {
             refreshEditOriginFreeze()
             return
         }
-        guard var updated = editingEntry else {
+        guard let original = editingEntry else {
             failEditSave()
             return
         }
+        guard copyRequested || (!recoveredEditSourceUnproven &&
+              recoveredEditSourceStamp.map({ $0 == BearyEntrySyncStore.editSourceStamp(original) }) != false) else {
+            isPublishing = false
+            updatePublishState()
+            saveEditCheckpointNow { [weak self] saved in
+                if saved { self?.presentEditConflictCopy() } else { self?.showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: "")) }
+            }
+            return
+        }
+        var updated = original
         updated.content = trimmed
         updated.updatedAt = Date.nowMs
         // 日期改选：createdAt 挪到选定日（保留原时分秒、按篇时区
@@ -1598,7 +1778,7 @@ extension BearyComposerViewController {
             updated.voiceKey = preparedVoice.hash
             updated.voiceDuration = voice.duration
             updated.voiceFileExtension = voice.fileExtension
-        } else if editVoiceRemoved || selectedDiaryDate != nil {
+        } else if editVoiceRemoved || (selectedDiaryDate != nil && !copyRequested) {
             updated.voiceKey = nil
             updated.voiceDuration = nil
             updated.voiceFileExtension = nil
@@ -1629,6 +1809,13 @@ extension BearyComposerViewController {
         // 落盘看门狗：runDiaryDiskWrite 在退出清理代次变化时
         // 会静默丢弃整段 work，回调永不回来会把编辑器冻死；
         // 超时未回即按失败保留（检查点在，可重试）。
+        if copyRequested {
+            saveConflictCopy(proposed: updated, original: original, account: bucketAccountId,
+                             generation: generation, attemptIsCurrent: attemptIsCurrent,
+                             voice: voice, preparedVoice: preparedVoice)
+            return
+        }
+        guard let attachments else { failEditSave(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             guard let self = self, self.editSaveGeneration == generation, self.isPublishing else { return }
             self.editSaveGeneration += 1
@@ -1652,6 +1839,9 @@ extension BearyComposerViewController {
         let ticket = editDocumentClearTicket
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
             var savedEntry = updated
+            var previousEntry = original
+            var conflict = false
+            var confirmedChange = false
             var savedSong: BearySongReceipt?
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
@@ -1663,18 +1853,49 @@ extension BearyComposerViewController {
                           voiceReplacement?.isUnchanged() != false,
                           songIntent.map({ BearyPublishedSongStore.canCommit($0, entryID: entryId) }) != false
                     else { return false }
+                    guard let source = BearyEntrySyncStore.RowSnapshot.capture(),
+                          let current = BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
+                              original: original, source: source, authorized: attemptIsCurrent) else {
+                        conflict = true
+                        return false
+                    }
+                    guard let merged = BearyEntrySyncStore.mergeEditProposal(original: original, proposal: updated, current: current),
+                          source.current(), attemptIsCurrent() else {
+                        confirmedChange = source.current() && attemptIsCurrent()
+                            && current.id == original.id && !BearyEntrySyncStore.sameDisplayedRow(original, current)
+                        conflict = true
+                        return false
+                    }
+                    // Media/date and sidecar commits carry their original exact receipts.
+                    // Never combine such work with a concurrent primary revision.
+                    if !BearyEntrySyncStore.sameDisplayedRow(original, current),
+                       dateMoved || preparedVoice != nil || removeVoice || writeBook || songIntent != nil || attachments.hasChanges {
+                        confirmedChange = true
+                        conflict = true
+                        return false
+                    }
+                    // Revalidate the exact read just before the publication fence begins,
+                    // after write preparation. The shared diary queue serializes these writes.
+                    let admitsEdit = {
+                        attemptIsCurrent() && source.current()
+                            && BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
+                                 original: original, source: source, authorized: attemptIsCurrent)
+                               .map({ BearyEntrySyncStore.sameDisplayedRow($0, current) }) == true
+                    }
+                    previousEntry = current
+                    savedEntry = merged
                     let committed = BearyCommitCompletion.run(primary: {
                     if preserveUnknownVoice {
                         guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
-                            accountId: bucketAccountId, proposal: updated) else { return false }
+                            accountId: bucketAccountId, proposal: merged, admitsEdit: admitsEdit) else { return false }
                         savedEntry = actual
                         return true
                     }
                     if let recordingReference {
                         guard recordingReference.beginPrimaryAttempt() else { return false }
                         let result = BearyEntrySyncStore.upsertEntry(
-                            accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved,
-                            primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
+                            accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved,
+                            admitsEdit: admitsEdit, primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
                             primaryVerifiedRows: { recordingReference.noteVerifiedRows($0) },
                             editorVoiceReplacement: writerVoiceReplacement)
                         let verifiedRecording = recordingReference.finishPrimaryAttempt()
@@ -1682,15 +1903,15 @@ extension BearyComposerViewController {
                     }
                     if let writerVoiceReplacement {
                         var verified = false
-                        let result = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated,
-                            primaryVerifiedRows: { rows in
+                        let result = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged,
+                            admitsEdit: admitsEdit, primaryVerifiedRows: { rows in
                                 let matching = rows.filter { $0.id == entryId }
                                 verified = matching.count == 1
                                     && writerVoiceReplacement.matches(matching[0], dayKey: writerVoiceReplacement.dayKey)
                             }, editorVoiceReplacement: writerVoiceReplacement)
                         return result && verified
                     }
-                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
+                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved, admitsEdit: admitsEdit)
                 }, sidecars: [
                     { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
                     { BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
@@ -1733,12 +1954,21 @@ extension BearyComposerViewController {
                 } ?? false
             } ?? false
             let committedEntry = savedEntry
+            let beforeCommit = previousEntry
+            let editConflict = conflict
+            let hasNewRevision = confirmedChange
             let committedSong = savedSong
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
                 guard complete, attemptIsCurrent() else {
-                    self.failEditSave()
+                    if editConflict {
+                        self.isPublishing = false
+                        self.updatePublishState()
+                        self.saveEditCheckpointNow { saved in
+                            if saved { self.presentEditConflictCopy(confirmedChange: hasNewRevision) } else { self.showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: "")) }
+                        }
+                    } else { self.failEditSave() }
                     return
                 }
                 self.editVoiceMarkerReceipt = nil
@@ -1751,8 +1981,8 @@ extension BearyComposerViewController {
                 // 改前版落本地快照真源；正文/标题没变不生成，
                 // 同版去重在 recordLocalSnapshot 内。Plus 门在
                 // 快照入口/星标处，本地已生成不因权益过期被扣。
-                if let old = self.editingEntry,
-                   (old.content ?? "") != trimmed || (old.title ?? "") != (committedEntry.title ?? "") {
+                let old = beforeCommit
+                if (old.content ?? "") != (committedEntry.content ?? "") || (old.title ?? "") != (committedEntry.title ?? "") {
                     BearySnapshotCache.recordLocalSnapshot(
                         accountId: bucketAccountId, entryId: entryId,
                         title: old.title, content: old.content ?? "", editClearTicket: ticket)
@@ -1774,6 +2004,8 @@ extension BearyComposerViewController {
                 }
                 self.editingEntry = committedEntry
                 self.editBaselineUpdatedAt = committedEntry.updatedAt
+                self.recoveredEditSourceStamp = nil
+                self.recoveredEditSourceUnproven = false
                 // 日期改选已落盘：清改选值（原篇日期即新日期，
                 // 不再判脏）；提醒按新归档日重算（挪离今天要把
                 // 今晚提醒排回来、挪到今天要撤掉，refreshAll

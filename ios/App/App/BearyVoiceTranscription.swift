@@ -189,6 +189,10 @@ enum BearyTranscriptStore {
 
     /// 已落盘 sidecar 文件（真备份收集用）：不存在回 nil，
     /// 不为收集而建目录／造空文件。
+    static func conflictCopySidecarURL(forKey key: String, accountId: Int?) -> URL? {
+        fileURL(forKey: key, accountId: accountId)
+    }
+
     static func existingSidecarURL(forKey key: String, accountId: Int?) -> URL? {
         guard let url = fileURL(forKey: key, accountId: accountId),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
