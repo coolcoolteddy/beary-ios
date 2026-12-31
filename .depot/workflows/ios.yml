@@ -76,7 +76,7 @@ jobs:
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
 
       # These four physical DAV tests must never run against the ordinary
-      # suite's shared -1 archive. Reuse its already-built CoreTests product.
+      # suite's shared -1 archive. Export an explicit plan in fresh DerivedData.
       - name: Run targeted DAV isolated native acceptance
         if: github.event_name == 'pull_request'
         timeout-minutes: 36
@@ -85,7 +85,7 @@ jobs:
           if [[ "$GITHUB_REF" != "refs/pull/4725/merge" ]]; then exit 0; fi
           test "$GITHUB_RUN_ATTEMPT" = "1"
           test "$(git rev-parse HEAD^1)" = "00238e21fecaa807274ec1cb0e88b64c25b78bc4"
-          test "$(git hash-object scripts/run-dav-native-acceptance.py)" = "693204868071257bf13bf24c7c65049ef1c8e00b"
+          test "$(git hash-object scripts/run-dav-native-acceptance.py)" = "8ab448415ed4e3433324ae10034bbca6880e8997"
           python3 scripts/run-dav-native-acceptance.py
 
       # Only PDF changes need the real app-hosted synthetic acceptance, using

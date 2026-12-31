@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run four physical DAV writer tests using the existing CoreTests product.
+"""Run four physical DAV writer tests using an explicit CoreTests plan.
 
 Each method gets a newly created simulator because the archive has one
 physical bucket regardless of the method's synthetic logical account.
@@ -16,7 +16,6 @@ import sys
 import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
-PRODUCTS = ROOT / "build" / "Build" / "Products"
 BOUNDED = ROOT / "scripts" / "run-bounded-ci-command.py"
 TARGET = "BearyCoreTests"
 TESTS = (
@@ -50,9 +49,22 @@ def core_targets(root):
     return targets
 
 
-def find_run():
+def build_plan(run_tag):
+    # The ordinary "test" action does not guarantee an exported .xctestrun.
+    # Never select a previous build from the cached DerivedData directory.
+    derived = ROOT / f"build-dav-native-{run_tag}"
+    derived.mkdir(exist_ok=False)
+    command(420, "xcodebuild", "-project", "ios/App/App.xcodeproj",
+            "-scheme", TARGET, "-configuration", "Debug",
+            "-destination", "generic/platform=iOS Simulator",
+            "CODE_SIGNING_ALLOWED=NO", "-parallel-testing-enabled", "NO",
+            "build-for-testing", "-derivedDataPath", derived)
+    return find_run(derived / "Build" / "Products")
+
+
+def find_run(products):
     matches = []
-    for path in PRODUCTS.glob("BearyCoreTests*.xctestrun"):
+    for path in products.glob("*.xctestrun"):
         if path.name.startswith("BearyCoreTests-DAV-disposable-"):
             continue
         with path.open("rb") as f:
@@ -128,10 +140,10 @@ def run_one(original, test, ordinal, run_tag):
 
 
 def main():
-    original = find_run()
     run_tag = f'{os.environ["GITHUB_RUN_ID"]}-{os.environ["GITHUB_RUN_ATTEMPT"]}-{uuid.uuid4().hex[:8]}'
-    if not re.fullmatch(r"[0-9]+-[0-9]+-[a-f0-9]{8}", run_tag):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}-1-[a-f0-9]{8}", run_tag):
         raise RuntimeError("Invalid CI run identity")
+    original = build_plan(run_tag)
     for ordinal, test in enumerate(TESTS, 1):
         run_one(original, test, ordinal, run_tag)
     print("DAV isolated acceptance: 4 passed, 0 failed, 0 skipped", flush=True)
