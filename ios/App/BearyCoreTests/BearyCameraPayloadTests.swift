@@ -34,6 +34,36 @@ final class BearyCameraPayloadTests: XCTestCase {
         XCTAssertNil(BearyCameraPayload.prepare(Data([0, 1, 2])))
     }
 
+    func testReviewSurvivesDuplicateInactiveEventsWithoutExposingPixels() throws {
+        var review = BearyCameraReview()
+        let value = try XCTUnwrap(BearyCameraPayload.prepare(fixture()))
+        review.receive(value)
+        XCTAssertTrue(review.suspend(valid: true))
+        XCTAssertTrue(review.suspend(valid: true))
+        XCTAssertNil(review.visible)
+        // A crop callback may arrive before the scene returns.
+        review.receive(value)
+        XCTAssertNil(review.visible)
+        XCTAssertTrue(review.resume(authorized: true))
+        XCTAssertEqual(review.visible?.data, value.data)
+        XCTAssertTrue(review.visible?.preview === value.preview)
+    }
+
+    func testInvalidReviewCannotReturnOnLaterActivation() throws {
+        var review = BearyCameraReview()
+        XCTAssertFalse(review.suspend(valid: true))
+        let value = try XCTUnwrap(BearyCameraPayload.prepare(fixture()))
+        review.receive(value)
+        XCTAssertFalse(review.suspend(valid: false))
+        XCTAssertNil(review.photo)
+        review.receive(value)
+        XCTAssertTrue(review.suspend(valid: true))
+        XCTAssertFalse(review.resume(authorized: false))
+        XCTAssertNil(review.photo)
+        XCTAssertFalse(review.resume(authorized: true))
+        XCTAssertNil(review.visible)
+    }
+
     func testSyntheticCoordinatesRemoved() throws {
         func tags(_ data: Data) throws -> [CFString: Any] {
             let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
