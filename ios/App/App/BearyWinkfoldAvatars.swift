@@ -1,5 +1,68 @@
 import CryptoKit
 import UIKit
+import ImageIO
+
+// Static artwork lives in data sets so selection stores the original PNG on every
+// display scale. The profile store's content hash identifies it without decoding
+// every bundled portrait or loading a personal photo on Today.
+enum BearyCrayonPortraits {
+    static let pack = "BearyCrayon"
+    private static let portraits: [(name: String, hash: String, key: String)] = [
+        ("beary-crayon-01", "7266342cfe1d601c62d8ea7c215fd6a7a1d14e8ad0f8246c25bd5e2541ec024e", "avatar.crayon.01"),
+        ("beary-crayon-02", "4d342c995579a8787d775245828002c02fca0e3066c51c5175ac3e025f0c5990", "avatar.crayon.02"),
+        ("beary-crayon-03", "5913d620aad8ee2d330c32f255e46c096a36b5398a90e642d2402ad54e21b086", "avatar.crayon.03"),
+        ("beary-crayon-04", "1c5bbbb7441e715eaa2f389927e2574384a5db7c6c3664cf4360ca5db915e19c", "avatar.crayon.04"),
+        ("beary-crayon-05", "08b15e38be058bb806d33b93170da4b79e82b3bc8de261cd3d04b4f86ef35257", "avatar.crayon.05"),
+        ("beary-crayon-06", "7cc97f4d09b789047b5561feeb9bf0cf5a2f39ec41dcd562ccabdae187f90ab2", "avatar.crayon.06"),
+        ("beary-crayon-07", "e31f39921d36cf28256267daed5b20066c8ba33bb954cbea48790bb7200d8c5d", "avatar.crayon.07"),
+        ("beary-crayon-08", "07c6b9d30136780920881e84cca082fa3b6f7cdd7eb3590a4414d4a50de03121", "avatar.crayon.08"),
+        ("beary-crayon-09", "ba239deb261f20517b633bbe046695be08a714aaf448612d351286802459796c", "avatar.crayon.09"),
+        ("beary-crayon-10", "de74ad9b50041575c05c6a87207b1c812121397ed346a3001319e1398b4e3f3e", "avatar.crayon.10"),
+        ("beary-crayon-11", "86fd14a6adce987a4b0a003b17ae2e459cf7475c0cc2b12445495584ca291521", "avatar.crayon.11"),
+        ("beary-crayon-12", "56fb4dc036a826e7c8b0157c0a480ab3a38540feade7542d9b4449e01b86d34e", "avatar.crayon.12"),
+        ("beary-crayon-13", "ee6e25037d5c77ce0d8ca1244be0806eabb1c45bfe21d28d03335a2c63c29dfb", "avatar.crayon.13"),
+        ("beary-crayon-14", "4637fb3a142eb1b1350a916bac5d53cc750699b73c40eddead759cc4aabe8516", "avatar.crayon.14"),
+        ("beary-crayon-15", "f545048805a45305b1291878774123b9beb293edcab8431681eb527af5330ee4", "avatar.crayon.15"),
+        ("beary-crayon-16", "82d944fa855b1b160c7bdca2ef7790488e180ff6c0ab01d0d6f2488b07c6ee37", "avatar.crayon.16"),
+        ("beary-crayon-17", "c7546cda647c783ad6c9d36b61fc9fddbfddb0ca46db30c061af1ea6a1119020", "avatar.crayon.17"),
+        ("beary-crayon-18", "bf38797f04e7bfa4522f91dc3f33e2c94d5cc07a07368b5d465fb2a123054e90", "avatar.crayon.18"),
+        ("beary-crayon-19", "48f9818bdf5608ab71ac4fb1d26fc2b3461687e66be8aa1b3018cd9eed1475b7", "avatar.crayon.19"),
+        ("beary-crayon-20", "58016c094c671e7dcd60da732c9716abf698662e9e5ceec8a131032d93f4287f", "avatar.crayon.20"),
+    ]
+    static let names = portraits.map(\.name)
+
+    static func name(forHash hash: String?) -> String? {
+        guard let hash else { return nil }
+        return portraits.first { $0.hash == hash }?.name
+    }
+
+    static func selectedName(accountId: Int) -> String? {
+        name(forHash: BearyProfileAssetsStore.set(accountId: accountId).avatar.hash)
+    }
+
+    static func label(_ name: String) -> String? {
+        guard let key = portraits.first(where: { $0.name == name })?.key else { return nil }
+        return NSLocalizedString(key, comment: "")
+    }
+
+    static func data(_ name: String) -> Data? {
+        guard names.contains(name) else { return nil }
+        return NSDataAsset(name: .init(name))?.data
+    }
+
+    // 96 pt at 3x covers the largest preview. Save the source bytes, never the thumbnail.
+    static func image(_ name: String) -> UIImage? {
+        guard let bytes = data(name) else { return nil }
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 288
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: thumbnail, scale: 3, orientation: .up).withRenderingMode(.alwaysOriginal)
+    }
+}
+
 
 // Winkfold 默认头像（@winkfold/avatars 2.3.0，MIT，见 Assets.xcassets/Winkfold/LICENSE.txt）：
 // 原样形状静态图，不加圆底不裁圆。Li 2026-12-16 定只留黄脸（Doodles 暖黄
@@ -7,8 +70,25 @@ import UIKit
 // allGroups/allAssetNames 保留 118 款全量与原顺序，只供识别已保存的存量
 // 默认头像（不套外框口径），已选其他包的用户不强制换。
 enum BearyWinkfoldAvatars {
-    /// 选择页与无头像种子只用黄脸组。
+    /// 原有黄脸组与默认种子。
     static var groups: [(title: String, slugs: [String])] { [allGroups[0]] }
+
+    // The optional pack must never participate in the account's default seed.
+    static var pickerGroups: [(title: String, slugs: [String])] {
+        groups + [(BearyCrayonPortraits.pack, BearyCrayonPortraits.names)]
+    }
+
+    static func pickerTitle(_ pack: String) -> String {
+        pack == BearyCrayonPortraits.pack ? NSLocalizedString("avatar.crayon.title", comment: "") : pack
+    }
+
+    static func pickerImage(_ name: String) -> UIImage? {
+        BearyCrayonPortraits.names.contains(name) ? BearyCrayonPortraits.image(name) : UIImage(named: name)
+    }
+
+    static func pickerData(_ name: String, image: UIImage) -> Data? {
+        BearyCrayonPortraits.names.contains(name) ? BearyCrayonPortraits.data(name) : image.pngData()
+    }
 
     /// 118 款全量（原顺序不动）：只供存量默认头像识别，勿排序/去重/过滤。
     static let allGroups: [(title: String, slugs: [String])] = [
@@ -25,7 +105,8 @@ enum BearyWinkfoldAvatars {
     }
 
     static func assetName(packTitle: String, slug: String) -> String {
-        "winkfold-\(packTitle.lowercased())-\(slug)"
+        if packTitle == BearyCrayonPortraits.pack { return slug }
+        return "winkfold-\(packTitle.lowercased())-\(slug)"
     }
 
     /// FNV-1a 种子：同账号恒定一款黄脸，游客（-1）亦稳定。
@@ -94,7 +175,8 @@ enum BearyWinkfoldAvatars {
     }
 
     static func assetName(forData data: Data) -> String? {
-        assetNameByDataHash[Data(SHA256.hash(data: data))]
+        if let portrait = BearyCrayonPortraits.name(forHash: BearyCrypto.sha256Hex(data)) { return portrait }
+        return assetNameByDataHash[Data(SHA256.hash(data: data))]
     }
 }
 
@@ -120,7 +202,7 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
         layout.minimumInteritemSpacing = BearySpace.md
         layout.minimumLineSpacing = BearySpace.md
         layout.sectionInset = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.lg, right: BearySpace.lg)
-        layout.headerReferenceSize = CGSize(width: 0, height: 36)
+        layout.headerReferenceSize = CGSize(width: 0, height: headerHeight)
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
@@ -140,8 +222,16 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
         ])
     }
 
+    private var headerHeight: CGFloat {
+        ceil(UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traitCollection).lineHeight) + BearySpace.lg
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout,
+           layout.headerReferenceSize.height != headerHeight {
+            layout.headerReferenceSize = CGSize(width: 0, height: headerHeight)
+        }
         updatePreferredContentSize()
     }
 
@@ -150,38 +240,59 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         let width = view.bounds.width > 0 ? view.bounds.width : BearySystemSheet.sheetWidth(for: self)
         collectionView.layoutIfNeeded()
-        let contentHeight = BearySpace.lg + 24 + BearySpace.sm
+        let contentHeight = collectionView.frame.minY
             + collectionView.collectionViewLayout.collectionViewContentSize.height
         BearySystemSheet.applyPreferredContentSize(
             CGSize(width: width, height: contentHeight + extraBottomInset), for: self)
     }
 
-    func numberOfSections(in collectionView: UICollectionView) -> Int { BearyWinkfoldAvatars.groups.count }
+    func numberOfSections(in collectionView: UICollectionView) -> Int { BearyWinkfoldAvatars.pickerGroups.count }
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        BearyWinkfoldAvatars.groups[section].slugs.count
+        BearyWinkfoldAvatars.pickerGroups[section].slugs.count
     }
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
         let header = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "header", for: indexPath)
         header.subviews.forEach { $0.removeFromSuperview() }
-        let label = UILabel(frame: CGRect(x: 16, y: 8, width: 200, height: 24))
-        label.text = BearyWinkfoldAvatars.groups[indexPath.section].title
-        label.font = BearyDynamicType.captionFont()
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let pack = BearyWinkfoldAvatars.pickerGroups[indexPath.section].title
+        label.text = BearyWinkfoldAvatars.pickerTitle(pack)
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.adjustsFontForContentSizeCategory = true
+        label.accessibilityTraits = .header
         label.textColor = BearyColors.ink
         header.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: BearySpace.lg),
+            label.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -BearySpace.lg),
+            label.centerYAnchor.constraint(equalTo: header.centerYAnchor)
+        ])
         return header
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "cell", for: indexPath)
         cell.contentView.subviews.forEach { $0.removeFromSuperview() }
-        let group = BearyWinkfoldAvatars.groups[indexPath.section]
-        // 选择页预览直接播动态（Li 2026-12-18）；选中保存仍静态图数据。
-        let animatedView = BearyWinkfoldAnimatedAvatarView(frame: cell.contentView.bounds)
-        animatedView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        animatedView.configure(slug: group.slugs[indexPath.item])
-        cell.contentView.addSubview(animatedView)
-        cell.accessibilityLabel = group.slugs[indexPath.item]
+        let group = BearyWinkfoldAvatars.pickerGroups[indexPath.section]
+        let slug = group.slugs[indexPath.item]
+        let preview: UIView
+        if group.title == BearyCrayonPortraits.pack {
+            let portrait = UIImageView(image: BearyCrayonPortraits.image(slug))
+            portrait.contentMode = .scaleAspectFit
+            preview = portrait
+        } else {
+            let animatedView = BearyWinkfoldAnimatedAvatarView(frame: cell.contentView.bounds)
+            animatedView.configure(slug: slug)
+            preview = animatedView
+        }
+        preview.frame = cell.contentView.bounds
+        preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        preview.isAccessibilityElement = false
+        cell.contentView.addSubview(preview)
+        cell.isAccessibilityElement = true
+        cell.accessibilityTraits = .button
+        cell.accessibilityLabel = BearyCrayonPortraits.label(slug) ?? slug
         return cell
     }
 
@@ -196,10 +307,12 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let group = BearyWinkfoldAvatars.groups[indexPath.section]
-        guard let image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: group.slugs[indexPath.item])),
-              let data = image.pngData() else { return }
-        dismiss(animated: BearyMotion.animated(true)) { [weak self] in self?.onPick?(image, data) }
+        let group = BearyWinkfoldAvatars.pickerGroups[indexPath.section]
+        let name = BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: group.slugs[indexPath.item])
+        guard let image = BearyWinkfoldAvatars.pickerImage(name),
+              let data = BearyWinkfoldAvatars.pickerData(name, image: image) else { return }
+        let callback = onPick
+        dismiss(animated: BearyMotion.animated(true)) { callback?(image, data) }
     }
 }
 

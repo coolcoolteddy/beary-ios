@@ -93,7 +93,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private var profileHeight: CGFloat = 0
     private var invalidationPending = false
     private var savedOffset: CGPoint?
-    private var choices = [UIButton]()
+    private var choices = [BearySettingsAvatarChoice]()
     private var originalName = ""
     private var initialAsset: String?
     private var selectedAsset: String?
@@ -103,8 +103,27 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private var editing: Bool { valid != nil }
     private var draft: String { (name.text ?? "").trimmed }
     private var changed: Bool { originalName != draft || initialAsset != selectedAsset }
-    private let assets = BearyWinkfoldAvatars.groups.flatMap { group in
-        group.slugs.map { BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: $0) }
+    private let groups = BearyWinkfoldAvatars.pickerGroups
+    private lazy var packControl = BearyPillSegmentedControl(
+        titles: groups.map { BearyWinkfoldAvatars.pickerTitle($0.title) }, selectedIndex: 0)
+    private var assets = [String]()
+
+    private func displayPack(_ index: Int) {
+        guard groups.indices.contains(index) else { return }
+        let group = groups[index]
+        packControl.selectedIndex = index
+        let offset = groups.prefix(index).reduce(0) { $0 + $1.slugs.count }
+        assets = group.slugs.map { BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: $0) }
+        for (item, button) in choices.enumerated() {
+            button.isHidden = !assets.indices.contains(item)
+            guard !button.isHidden else { continue }
+            button.accessibilityIdentifier = "settings.avatar.\(offset + item)"
+            let slug = group.slugs[item]
+            button.accessibilityLabel = BearyCrayonPortraits.label(slug) ?? slug
+            button.thumbnail.image = BearyWinkfoldAvatars.pickerImage(assets[item])
+            button.isEnabled = button.thumbnail.image != nil
+        }
+        updateDone()
     }
 
     func install(in controller: BearySettingsViewController) {
@@ -188,7 +207,10 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         edit.accessibilityValue = name.text
         let owner = BearyAvatarLocal.accountId
         portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: owner))
-        if edit.isEnabled, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
+        if edit.isEnabled, let asset = BearyCrayonPortraits.selectedName(accountId: owner),
+           let image = BearyCrayonPortraits.image(asset) {
+            portrait.image = image
+        } else if edit.isEnabled, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
             portrait.image = UIImage(data: data) ?? portrait.image
         } else if let id = user?.id, let url = BearyAvatarLocal.ownAvatarURL(serverPath: user?.avatar, accountId: id) {
             portrait.bearySetImage(url: url)
@@ -222,10 +244,15 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         }
         originalName = original
         name.text = original
-        initialAsset = record.hash == nil ? BearyWinkfoldAvatars.defaultAssetName(accountId: -1)
-            : BearyProfileAssetsStore.avatarData(accountId: -1).flatMap { BearyWinkfoldAvatars.assetName(forData: $0) }
+        if let hash = record.hash {
+            initialAsset = BearyCrayonPortraits.name(forHash: hash)
+                ?? BearyProfileAssetsStore.avatarData(accountId: -1).flatMap { BearyWinkfoldAvatars.assetName(forData: $0) }
+        } else {
+            initialAsset = BearyWinkfoldAvatars.defaultAssetName(accountId: -1)
+        }
         selectedAsset = initialAsset
         if choices.isEmpty { buildGrid(host) }
+        displayPack(groups.firstIndex { $0.slugs.contains(initialAsset ?? "") } ?? 0)
         picker.setContentOffset(.zero, animated: false)
         setMode(true)
     }
@@ -252,17 +279,22 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             grid.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor),
             picker.contentLayoutGuide.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor)
         ])
-        for start in stride(from: 0, to: assets.count, by: 5) {
+        grid.addArrangedSubview(packControl)
+        packControl.onSelect = { [weak self] index in
+            guard let self, self.valid?() == true, self.packControl.selectedIndex != index else { return }
+            self.name.resignFirstResponder()
+            self.displayPack(index)
+        }
+        let capacity = groups.map { $0.slugs.count }.max() ?? 0
+        for start in stride(from: 0, to: capacity, by: 5) {
             let row = UIStackView()
             row.distribution = .fillEqually
             grid.addArrangedSubview(row)
-            for index in start..<min(start + 5, assets.count) {
+            for index in start..<min(start + 5, capacity) {
                 let button = BearySettingsAvatarChoice(type: .custom)
-                button.accessibilityIdentifier = "settings.avatar.\(index)"
                 button.tag = index
-                button.accessibilityLabel = BearyWinkfoldAvatars.groups[0].slugs[index]
                 button.addTarget(self, action: #selector(selectPortrait(_:)), for: .touchUpInside)
-                let image = UIImageView(image: UIImage(named: assets[index]))
+                let image = button.thumbnail
                 image.contentMode = .scaleAspectFit
                 image.translatesAutoresizingMaskIntoConstraints = false
                 button.addSubview(image)
@@ -283,16 +315,17 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     }
 
     @objc private func selectPortrait(_ sender: UIButton) {
-        guard valid?() == true else { return }
+        guard valid?() == true, assets.indices.contains(sender.tag),
+              let image = choices[sender.tag].thumbnail.image else { return }
         name.resignFirstResponder()
         selectedAsset = assets[sender.tag]
-        portrait.image = UIImage(named: assets[sender.tag])
+        portrait.image = image
         updateDone()
     }
 
     @objc private func updateDone() {
         done.isEnabled = !editing || (changed && name.markedTextRange == nil)
-        for button in choices {
+        for button in choices where assets.indices.contains(button.tag) {
             let selected = selectedAsset == assets[button.tag]
             button.accessibilityTraits = selected ? [.button, .selected] : .button
             button.layer.borderWidth = selected ? 1 : 0
@@ -408,7 +441,10 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             BearyToast.show(in: host.view, message: NSLocalizedString("editprofile.name_too_long", comment: ""))
             return
         }
-        let data = selectedAsset == initialAsset ? nil : portrait.image?.pngData()
+        let data = selectedAsset.flatMap { asset -> Data? in
+            guard asset != initialAsset, let image = portrait.image else { return nil }
+            return BearyWinkfoldAvatars.pickerData(asset, image: image)
+        }
         guard (initialAsset == selectedAsset || data != nil), commit(draft, data) else {
             BearyToast.show(in: host.view, message: NSLocalizedString("composer.save_failed_retry", comment: ""))
             return
@@ -429,6 +465,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
 
 
 private final class BearySettingsAvatarChoice: UIButton {
+    let thumbnail = UIImageView()
+
     override func layoutSubviews() {
         super.layoutSubviews()
         layer.cornerRadius = bounds.height / 2

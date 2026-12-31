@@ -79,7 +79,7 @@ final class BearyToday: UITableViewController {
             NotificationCenter.default.addObserver(self, selector: #selector(stopArrival), name: notification, object: nil)
         }
         let names: [Notification.Name] = [
-            .bearyUserDidChange,
+            .bearyUserDidChange, BearyProfileAssetsStore.changedName,
             BearyAPI.authEpochDidChange, // local-first: allow Observe local session invalidation only, no request.
             .bearyLocalEntriesDidChange,
             .bearyPeoplePrivacySourcesDidChange, BearyLocalClearDurableState.didBeginNotification,
@@ -156,8 +156,32 @@ final class BearyToday: UITableViewController {
         receive(.bearyLocalEntriesDidChange)
     }
 
+    // Resolve only an explicitly selected built-in portrait. Never load an
+    // uploaded image, fall back to a different owner, or start a network read.
+    private func refreshPortrait() {
+        let session = SessionManager.shared
+        guard selected, foreground, !BearyAppLockManager.shared.isLocked,
+              session.isConfirmedLocalGuest || session.currentUser?.id != nil,
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
+            paper.showPortrait(nil)
+            return
+        }
+        let owner = BearyAvatarLocal.accountId
+        let portrait = BearyCrayonPortraits.selectedName(accountId: owner)
+        guard owner == BearyAvatarLocal.accountId,
+              BearyLocalClearDurableState.acceptsLocalMutation(ticket) else {
+            paper.showPortrait(nil)
+            return
+        }
+        paper.showPortrait(portrait)
+    }
+
     private func receive(_ name: Notification.Name) {
         guard selected else { return }
+        if name == BearyProfileAssetsStore.changedName {
+            refreshPortrait()
+            return
+        }
         if name == .bearyUserDidChange || name == .bearyLocalDataDidClear ||
             name == BearyLocalClearDurableState.didBeginNotification || name == .NSCalendarDayChanged ||
             name == BearyAPI.authEpochDidChange { // local-first: allow Observe local auth invalidation only.
@@ -165,7 +189,10 @@ final class BearyToday: UITableViewController {
         }
         if name == UIApplication.willResignActiveNotification { foreground = false }
         if name == UIApplication.didBecomeActiveNotification { foreground = true }
-        if name == UIApplication.didBecomeActiveNotification, valid?() == true { return }
+        if name == UIApplication.didBecomeActiveNotification, valid?() == true {
+            refreshPortrait()
+            return
+        }
         let ordinary = (name == .bearyLocalEntriesDidChange || name == .bearyPeoplePrivacySourcesDidChange)
             && foreground && lastOwner == BearyBookmarkStore.currentOwner()
             && !BearyAppLockManager.shared.isLocked
@@ -219,6 +246,7 @@ final class BearyToday: UITableViewController {
     }
 
     private func withdraw(keepingShell: Bool = false) {
+        paper.showPortrait(nil)
         readEpoch += 1
         if !keepingShell {
             clearPin()
@@ -250,6 +278,7 @@ final class BearyToday: UITableViewController {
 
     private func refresh() {
         guard selected, foreground else { return }
+        refreshPortrait()
         let now = Date()
         let day = BearyBeijingDay.dayKey(for: now, calendar: BearyBeijingDay.deviceCalendar)
         let owner = BearyBookmarkStore.currentOwner()

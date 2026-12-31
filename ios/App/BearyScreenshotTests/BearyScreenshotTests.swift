@@ -221,6 +221,52 @@ final class BearyScreenshotTests: XCTestCase {
         #endif
     }
 
+    func testV21CrayonAvatarRoundTrip() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let entry = app.buttons["settings.identity"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        entry.tap()
+        let pack = app.buttons["Crayon portraits"]
+        XCTAssertTrue(pack.waitForExistence(timeout: 5))
+        pack.tap()
+        for index in 20..<40 {
+            let portrait = app.buttons["settings.avatar.\(index)"]
+            XCTAssertTrue(portrait.exists && portrait.isEnabled)
+            XCTAssertFalse(portrait.label.isEmpty)
+        }
+        let identifier = app.buttons["settings.avatar.20"].isSelected ? "settings.avatar.21" : "settings.avatar.20"
+        let target = app.buttons[identifier]
+        let save = app.buttons["profile.localSave"]
+        XCTAssertFalse(save.isEnabled)
+        target.tap()
+        app.buttons["Doodles"].tap()
+        XCTAssertTrue(app.buttons["settings.avatar.0"].exists)
+        pack.tap()
+        XCTAssertTrue(target.isSelected)
+        app.buttons["settings.identity.back"].tap()
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        pack.tap()
+        XCTAssertFalse(target.isSelected)
+        target.tap()
+        save.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, language: "en", dark: true)
+        XCTAssertTrue(reopened.buttons["settings.identity"].waitForExistence(timeout: 30))
+        reopened.buttons["settings.identity"].tap()
+        XCTAssertTrue(reopened.buttons[identifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons[identifier].isSelected)
+        XCTAssertFalse(reopened.buttons["profile.localSave"].isEnabled)
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     // MARK: - 启动与截图
 
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
