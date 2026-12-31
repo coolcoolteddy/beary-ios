@@ -1726,6 +1726,16 @@ enum BearyBackup {
                 report.missingMedia += 1
             }
         }
+        // Never fall back to an old key after a failed import. Only an
+        // unlisted, verified local content hash can fill a legacy omission.
+        func visualMediaReady(_ keys: Set<String>) -> Bool {
+            keys.allSatisfy { key in
+                BearyEntrySyncStore.acceptsRestoreMedia(
+                    key: key, referenceCount: voiceSources.mediaRefs[key]?.count ?? 0,
+                    installed: keyMap[key],
+                    localCopyVerified: BearyCloudKitSync.ensurePersistentMedia(forKey: key.lowercased()))
+            }
+        }
         func remap(_ key: String?) -> String? {
             guard let key = key else { return nil }
             return keyMap[key] ?? key
@@ -1887,19 +1897,7 @@ enum BearyBackup {
                 entry.updatedAt = revision ?? entry.createdAt
             }
             guard diaryCounts[id]?.count == 1 else { report.failed += 1; continue }
-            let visualKeys = requiredVisualKeys(entry)
-            // A package member failed to persist: never commit a row with the
-            // previous key as a substitute. For legacy incomplete exports an
-            // existing row may only reuse a verifiable local content hash.
-            guard visualKeys.allSatisfy({ key in
-                if let refs = voiceSources.mediaRefs[key] {
-                    guard refs.count == 1, let stored = keyMap[key] else { return false }
-                    return !BearyCloudKitSync.isContentHash(key) || key.lowercased() == stored
-                }
-                if existingById[id] == nil { return true }
-                return BearyCloudKitSync.isContentHash(key) &&
-                    BearyCloudKitSync.ensurePersistentMedia(forKey: key.lowercased())
-            }) else {
+            guard visualMediaReady(requiredVisualKeys(entry)) else {
                 retainFailedDiary(id)
                 continue
             }
@@ -2136,6 +2134,18 @@ enum BearyBackup {
         for var item in payload.trash where !item.isVaulted && !item.isSample {
             guard occurrences[item.id]?.count == 1 else { report.failed += 1; continue }
             guard shouldContinue() else { report.cancelled = true; return (report, []) }
+            guard BearyEntrySyncStore.permitsTrashRestore(item, replacing: trashById[item.id]),
+                  existingById[item.id] == nil, !allDiaryIDs.contains(item.id) else {
+                report.protectedDiaries += 1
+                continue
+            }
+            var keys = Set((item.imageKeys ?? []).compactMap { $0.nonBlank })
+            if let snapshot = item.entrySnapshot { keys.formUnion(requiredVisualKeys(snapshot)) }
+            guard visualMediaReady(keys) else {
+                report.failed += 1
+                report.missingMedia += 1
+                continue
+            }
             let decision = prepareBackupVoice(entryId: item.id, entry: item.entrySnapshot,
                 kind: .trash, version: item.deletedAt, sources: voiceSources, package: package,
                 keyMap: keyMap, accountId: accountId, shouldContinue: shouldContinue)

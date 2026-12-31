@@ -4826,6 +4826,36 @@ enum BearyEntrySyncStore {
         return raw
     }
 
+    // Only the validated package mapping or a verified persistent local copy
+    // can supply a visual reference. Never fall back after a failed import.
+    static func acceptsRestoreMedia(key: String, referenceCount: Int, installed: String?,
+                                    localCopyVerified: @autoclosure () -> Bool) -> Bool {
+        if referenceCount == 0 { return isContentHashMediaKey(key) && localCopyVerified() }
+        guard referenceCount == 1, let installed, isContentHashMediaKey(installed) else { return false }
+        return !isContentHashMediaKey(key) || key.lowercased() == installed
+    }
+
+    // A private trash snapshot must never become an ordinary item through
+    // a newer deletion date, including when there is no voice to reconcile.
+    static func permitsTrashRestore(_ incoming: TrashItem, replacing current: TrashItem?) -> Bool {
+        guard !incoming.id.isEmpty, !incoming.isDeviceOnly, !incoming.isVaulted,
+              !incoming.isSample else { return false }
+        if let row = incoming.entrySnapshot {
+            guard row.id == incoming.id, !row.isDeviceOnly, !row.isArchived,
+                  !row.isPlaceholder, row.isFaceLocked == incoming.isFaceLocked,
+                  row.faceLocked == nil || row.faceLocked == 0 || row.faceLocked == 1
+            else { return false }
+        }
+        guard let current else { return true }
+        guard current.id == incoming.id, !current.isVaulted, !current.isFaceLocked,
+              !current.isDeviceOnly else { return false }
+        if let row = current.entrySnapshot {
+            guard row.id == current.id, !row.isDeviceOnly, !row.isArchived, !row.isFaceLocked,
+                  incoming.entrySnapshot != nil else { return false }
+        }
+        return true
+    }
+
     static func matchesRestoreOrigin(_ actual: Entry?, _ original: Entry?) -> Bool {
         switch (actual, original) {
         case (nil, nil): return true
@@ -4839,7 +4869,7 @@ enum BearyEntrySyncStore {
     static func permitsBackupReplacement(_ current: Entry, with incoming: Entry) -> Bool {
         guard let id = current.id, !id.isEmpty, incoming.id == id,
               !current.isArchived, !current.isDeviceOnly, !current.isPlaceholder, !current.isSample,
-              !incoming.isArchived, !incoming.isDeviceOnly, !incoming.isPlaceholder,
+              !incoming.isArchived, !incoming.isDeviceOnly, !incoming.isPlaceholder, !incoming.isSample,
               current.faceLocked == nil || current.faceLocked == 0 || current.faceLocked == 1,
               incoming.faceLocked == nil || incoming.faceLocked == 0 || incoming.faceLocked == 1
         else { return false }

@@ -571,6 +571,41 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testVoiceFreeTrashCannotReplacePrivateSnapshotsOrDropTheirProtection() {
+        let row = BearySyncTestHelpers.makeEntry(id: "private-trash", createdAtMs: 1735689600000)
+        let item = TrashItem(id: "private-trash", content: nil, createdAt: row.createdAt,
+                             publishAt: nil, deletedAt: 1735689603000, daysLeft: 10, entrySnapshot: row)
+        XCTAssertTrue(BearyEntrySyncStore.permitsTrashRestore(item, replacing: nil))
+        var local = item
+        local.isFaceLocked = true
+        XCTAssertFalse(BearyEntrySyncStore.permitsTrashRestore(item, replacing: local))
+        local = item
+        local.entrySnapshot?.deviceOnly = true
+        XCTAssertFalse(BearyEntrySyncStore.permitsTrashRestore(item, replacing: local))
+        XCTAssertFalse(BearyEntrySyncStore.permitsTrashRestore(local, replacing: nil))
+        local = item
+        local.entrySnapshot?.faceLocked = 1
+        XCTAssertFalse(BearyEntrySyncStore.permitsTrashRestore(item, replacing: local))
+        XCTAssertFalse(BearyEntrySyncStore.permitsTrashRestore(local, replacing: nil))
+        local = item
+        local.entrySnapshot = nil
+        XCTAssertFalse(BearyEntrySyncStore.permitsTrashRestore(local, replacing: item))
+    }
+
+    func testRestoreDoesNotPublishUnresolvedImageOrVideoReferences() {
+        let key = String(repeating: "a", count: 64)
+        func canPublish(_ refs: Int, _ stored: String?, _ valid: Bool) -> Bool {
+            BearyEntrySyncStore.acceptsRestoreMedia(key: key, referenceCount: refs,
+                                                    installed: stored, localCopyVerified: valid)
+        }
+        XCTAssertFalse(canPublish(0, nil, false))
+        XCTAssertTrue(canPublish(0, nil, true))
+        XCTAssertFalse(canPublish(1, nil, true))
+        XCTAssertFalse(canPublish(1, String(repeating: "b", count: 64), false))
+        XCTAssertTrue(canPublish(1, key, false))
+        XCTAssertFalse(canPublish(2, key, true))
+    }
+
     func testFailedRestoreRetryRequiresUnchangedOriginEvenAtSameRevision() {
         let row = BearySyncTestHelpers.makeEntry(id: "restore-origin", createdAtMs: 1735689600000)
         XCTAssertTrue(BearyEntrySyncStore.matchesRestoreOrigin(nil, nil))
