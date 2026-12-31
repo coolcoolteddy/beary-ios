@@ -58,8 +58,11 @@ class SheetModality(unittest.TestCase):
                         scene.index("window?.rootViewController = BearyChromeViewController()"))
         self.assertIn("BearyImportOnboarding.captureLaunchEligibility()", scene)
         onboarding = (APP / "BearyImportOnboardingSheet.swift").read_text()
-        self.assertIn("guard !defaults.bool(forKey: seenKey)", onboarding)
-        mark = onboarding.split("static func markSeen()", 1)[1].split("static func devReplay", 1)[0]
+        history = onboarding.split("private static func hasHistory", 1)[1].split("static func captureStoreBeforeLaunchWrites", 1)[0]
+        self.assertIn("defaults.bool(forKey: seenKey)", history)
+        launch = onboarding.split("static func captureLaunchEligibility()", 1)[1]
+        self.assertLess(launch.index("!hasHistory(defaults)"), launch.index("BearyCloudKitSync.isEnabled = false"))
+        mark = onboarding.split("static func markSeen()", 1)[1].split("static func presentContactFeedback", 1)[0]
         self.assertIn("UserDefaults.standard.set(true, forKey: seenKey)", mark)
         self.assertIn("UserDefaults.standard.removeObject(forKey: pendingKey)", mark)
 
