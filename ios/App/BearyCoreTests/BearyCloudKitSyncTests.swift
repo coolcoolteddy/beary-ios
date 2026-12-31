@@ -2665,7 +2665,8 @@ final class DAVRestoreAuthorityTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at:root) }
         for name in ["round","commit"] {
             let first = try DAVProcessLease(root,name)
-            withExtendedLifetime(first) { XCTAssertThrowsError(try DAVProcessLease(root,name)) }
+            defer { withExtendedLifetime(first) {} }
+            XCTAssertThrowsError(try DAVProcessLease(root,name))
         }
         let secret = Data(repeating:19,count:32)
         let marker = Store.DAVDelete(account:19,id:"fixture",token:UUID())
