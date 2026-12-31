@@ -4,9 +4,8 @@ import ImageIO
 
 private struct QuietArt {
     struct Part: Decodable {
-        let name, file: String
-        let src, dest: [CGFloat]
-        let depth: CGFloat
+        let file: String
+        let dx, dy: CGFloat
     }
     struct Scene: Decodable { let layers: [Part] }
     struct Catalog: Decodable { let scenes: [String: Scene] }
@@ -20,24 +19,20 @@ private struct QuietArt {
         guard let root = Bundle.main.resourceURL?.appendingPathComponent("QuietMotion"),
               let data = FileManager.default.contents(atPath: root.appendingPathComponent("manifest.json").path),
               let scene = (try? JSONDecoder().decode(Catalog.self, from: data))?.scenes[id] else { return nil }
-        var files = [String: CGImage]()
         func image(_ path: String) -> CGImage? {
-            if let cached = files[path] { return cached }
             let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
             guard let source = CGImageSourceCreateWithURL(root.appendingPathComponent(path) as CFURL, nil),
                   let decoded = CGImageSourceCreateImageAtIndex(source, 0, options) else { return nil }
-            files[path] = decoded
+            guard decoded.width == 824, decoded.height == 275 else { return nil }
             return decoded
         }
-        guard let edge = image("A.png") else { return nil }
+        guard scene.layers.count >= 3, let mask = image("paper.png") else { return nil }
         var parts = [(Part, CGImage)]()
         for part in scene.layers {
-            let s = part.src
-            guard s.count == 4, part.dest.count == 4,
-                  let tile = image(part.file)?.cropping(to: CGRect(x: s[0], y: s[1], width: s[2], height: s[3])) else { return nil }
+            guard let tile = image(part.file) else { return nil }
             parts.append((part, tile))
         }
-        return QuietArt(id: id, pieces: parts, edge: edge)
+        return QuietArt(id: id, pieces: parts, edge: mask)
     }
 }
 
@@ -79,20 +74,31 @@ final class QuietLandscape: UIView {
         }
         requested = id
         generation += 1
+        if art?.id == id { report(); return }
         let stamp = generation
         QuietArt.queue.async { [weak self] in
             let result = autoreleasepool { QuietArt.read(id) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == stamp else { return }
-                guard let result else { self.requested = ""; return }
+                guard let result else {
+                    self.requested = ""
+                    self.art = nil
+                    self.isAccessibilityElement = false
+                    self.refresh()
+                    return
+                }
                 let change = {
                     self.art = result
                     self.accessibilityLabel = BearyProfileViewController.FestivalTheme(rawValue: id)?.title
-                    self.isAccessibilityElement = true
+                        ?? BearyFestival(rawValue: id).map { NSLocalizedString($0.titleKey, comment: "") }
+                        ?? ["lisbon": "PT", "iceland": "IS", "morocco": "MA"][id].flatMap {
+                            Locale.current.localizedString(forRegionCode: $0)
+                        }
+                    self.isAccessibilityElement = self.accessibilityLabel != nil
                     self.refresh()
                     self.layer.displayIfNeeded()
                 }
-                if self.visible && self.art != nil && !UIAccessibility.isReduceMotionEnabled {
+                if self.visible && self.art != nil && BearyMotion.allowsPersistentAnimation && !UIAccessibility.isReduceMotionEnabled {
                     BearyMotion.crossfade(self, duration: BearyMotion.screen, changes: change)
                 } else { change() }
                 self.report()
@@ -103,7 +109,7 @@ final class QuietLandscape: UIView {
     private func report() {
         #if DEBUG && targetEnvironment(simulator)
         if let art, link == nil, !motion.isDeviceMotionActive {
-            loaded?(art.id, art.pieces.map { $0.0.name })
+            loaded?(art.id, art.pieces.map { $0.0.file })
         }
         #endif
     }
@@ -187,123 +193,57 @@ final class QuietLandscape: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let art, let g = UIGraphicsGetCurrentContext() else { return }
-        g.scaleBy(x: bounds.width / 1230, y: bounds.height / 385)
-        let value = offset.x + 0.16 * offset.y
-        let soft = 1 - 0.15 * exp(-(abs(value) - 0.85) / 0.15)
-        let r = abs(value) <= 0.85 ? value : (value < 0 ? -soft : soft)
+        // Lamps27 uses a fixed paper aperture in the coordinate space of each full plate.
+        g.scaleBy(x: bounds.width / 776, y: bounds.height / 243)
+        g.translateBy(x: -24, y: -16)
+        let plate = CGRect(x: 0, y: 0, width: 824, height: 275)
         let pulse = min(9, CGFloat(CACurrentMediaTime() - started))
-        func line(_ hex: Int, _ width: CGFloat, _ x: CGFloat, _ y: CGFloat, _ endX: CGFloat, _ endY: CGFloat) {
-            g.setStrokeColor(pigment(hex).cgColor)
-            g.setLineCap(.round)
-            g.setLineWidth(width)
-            g.move(to: CGPoint(x: x, y: y))
-            g.addLine(to: CGPoint(x: endX, y: endY))
-            g.strokePath()
-        }
-        func frame(_ part: QuietArt.Part) -> CGRect {
-            let d = part.dest
-            let vertical = min(3, abs(part.name == "train" ? 4 : part.depth) * 0.16)
-            return CGRect(x: d[0] + part.depth * r, y: d[1] + vertical * offset.y, width: d[2], height: d[3])
-        }
-        for (index, piece) in art.pieces.enumerated() {
+        for (part, cg) in art.pieces {
             g.saveGState()
             defer { g.restoreGState() }
-            let (part, cg) = piece
-            let n = part.name
+            g.translateBy(x: part.dx * offset.x, y: part.dy * offset.y)
             let image = UIImage(cgImage: cg)
-            var box = frame(part)
-            let mid = box.midX, b = box.minY
-            if n == "cabin" {
-                line(0x47332d, 2, 0, b - 0.065 * mid, 1230, b + 0.065 * (1230 - mid))
-            } else if n == "kite" {
-                line(0x654735, 1.4, mid, b + box.height * 0.6, 1021 + 8 * r, 314 + 1.28 * offset.y)
-            } else if n == "bell" || n == "lamp" {
-                let bell = n == "bell"
-                let top: CGFloat = bell ? 50 : 0
-                let amplitude = direction * (bell ? 0.165 : 0.085) * sin(pulse * (bell ? 9 : 6.8))
-                let swing = amplitude * exp(-pulse * 2.7) * min(1, max(0, (1.6 - pulse) * 4))
-                g.translateBy(x: mid, y: top)
-                g.rotate(by: swing)
-                g.translateBy(x: -mid, y: -top)
-                line(bell ? 0x665039 : 0x75341c, bell ? 1.6 : 2, mid, top, mid, b + 9)
-            } else if n == "post" {
-                g.translateBy(x: box.maxX, y: b)
-                g.rotate(by: .pi / 2)
-                box = CGRect(x: 0, y: 0, width: box.height, height: box.width)
-            } else if n == "silk" {
-                g.translateBy(x: 615, y: 193)
-                g.rotate(by: 0.13)
-                g.translateBy(x: -615, y: -193)
-            } else if n == "lotus" {
-                g.saveGState()
-                g.translateBy(x: 0, y: 337)
-                g.scaleBy(x: 1, y: -0.34)
-                g.translateBy(x: 0, y: -337)
-                g.clip(to: CGRect(x: 0, y: 194, width: 1230, height: 143))
-                g.setAlpha(0.65)
-                g.beginTransparencyLayer(auxiliaryInfo: nil)
-                for (other, tile) in art.pieces.prefix(index) {
-                    UIImage(cgImage: tile).draw(in: frame(other))
+            switch part.file {
+            case "15_15-veranda.png" where pulse < 1.6:
+                swing(image, in: g, plate: plate, pivot: CGPoint(x: 560, y: 57),
+                      area: CGRect(x: 518, y: 57, width: 76, height: 103), pulse: pulse, bell: true)
+            case "27_27-lantern.png" where pulse < 1.6:
+                swing(image, in: g, plate: plate, pivot: CGPoint(x: 643, y: 63),
+                      area: CGRect(x: 581, y: 63, width: 124, height: 145), pulse: pulse, bell: false)
+            default:
+                image.draw(in: plate)
+                if part.file == "20_20-room.png", pulse < 2.35 {
+                    snow(g, CGRect(x: 580, y: 13, width: 114, height: 114), pulse)
                 }
-                g.endTransparencyLayer()
-                g.restoreGState()
-                g.saveGState()
-                g.translateBy(x: box.minX, y: box.maxY - 1)
-                g.scaleBy(x: 1, y: -0.58)
-                image.draw(in: CGRect(x: 0, y: -box.height, width: box.width, height: box.height), blendMode: .normal, alpha: 0.51)
-                g.restoreGState()
-            }
-            let alpha: CGFloat = n == "shadow" ? 0.78 : n == "flame" ? 0.24 : n == "sky" && art.id == "spring" ? 0.42 : 1
-            image.draw(in: box, blendMode: .normal, alpha: alpha)
-            if n == "sky" { wash(g, art.id, box) }
-            if n == "globe" && pulse < 2.35 { snow(g, box, pulse) }
-            if n == "rabbit" || n == "pink" {
-                g.move(to: CGPoint(x: box.minX, y: box.maxY))
-                for k in stride(from: CGFloat.zero, through: box.width, by: 2) {
-                    let y = box.maxY - 5 - 3 * sin(1.8 * k) - 2 * cos(0.48 * k)
-                    g.addLine(to: CGPoint(x: box.minX + k, y: y))
-                }
-                g.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
-                g.closePath()
-                g.clip()
-                let grass = art.pieces[1]
-                UIImage(cgImage: grass.1).draw(in: frame(grass.0))
             }
         }
-        let shift = CGFloat(art.id == "canada" ? 0 : art.id.count % 4)
-        let edge = CGRect(x: -3 * shift, y: 0, width: 1230 + 5 * shift, height: 385)
-        UIImage(cgImage: art.edge).draw(in: edge, blendMode: .destinationIn, alpha: 1)
+        UIImage(cgImage: art.edge).draw(in: plate, blendMode: .destinationIn, alpha: 1)
     }
 
-    // Pigments belong to the illustration, independent of the surrounding UI palette.
-    private func pigment(_ rgb: Int) -> UIColor {
-        UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-                blue: CGFloat(rgb & 255) / 255, alpha: 1)
-    }
-
-    private func wash(_ g: CGContext, _ id: String, _ rect: CGRect) {
-        let rgb: Int
-        let stops: [CGFloat]
-        switch id {
-        case "china": rgb = 0xe9dfcf; stops = [255, 232, 156]
-        case "christmas": rgb = 0x05101d; stops = [240, 205, 24]
-        case "halloween": rgb = 0x020517; stops = [250, 236, 148]
-        default: return
-        }
-        let colors = stops.map { pigment(rgb).withAlphaComponent($0 / 255).cgColor }
-        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray,
-                                        locations: [0, 0.42, 1]) else { return }
-        g.clip(to: rect)
-        g.setBlendMode(.sourceAtop)
-        g.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 1230, y: 0), options: [])
+    // The cut runs through transparent space except for the stationary hanging point.
+    private func swing(_ image: UIImage, in g: CGContext, plate: CGRect, pivot: CGPoint,
+                       area: CGRect, pulse: CGFloat, bell: Bool) {
+        g.saveGState()
+        g.addRect(plate)
+        g.addRect(area)
+        g.clip(using: .evenOdd)
+        image.draw(in: plate)
+        g.restoreGState()
+        let amplitude = direction * (bell ? 0.165 : 0.085) * sin(pulse * (bell ? 9 : 6.8))
+        let angle = amplitude * exp(-pulse * 2.7) * min(1, max(0, (1.6 - pulse) * 4))
+        g.translateBy(x: pivot.x, y: pivot.y)
+        g.rotate(by: angle)
+        g.translateBy(x: -pivot.x, y: -pivot.y)
+        g.clip(to: area)
+        image.draw(in: plate)
     }
 
     private func snow(_ g: CGContext, _ box: CGRect, _ pulse: CGFloat) {
         let w = box.width, h = box.height
         g.translateBy(x: box.minX, y: box.minY)
-        g.addEllipse(in: CGRect(x: 0.16 * w, y: 0.423 * h - 0.34 * w, width: 0.68 * w, height: 0.68 * w))
+        g.addEllipse(in: CGRect(x: 0.16 * w, y: 0.423 * h - 0.34 * w, width: 0.68 * w, height: 0.58 * w))
         g.clip()
-        g.setFillColor(pigment(0xfffdf1).cgColor)
+        g.setFillColor(UIColor.white.cgColor)
         for i in 0..<19 {
             let j = CGFloat(i)
             let f = (pulse - 0.025 * j) / (1.35 + 0.085 * CGFloat(i % 7))
