@@ -171,6 +171,31 @@ class SourceContract(unittest.TestCase):
         self.assertEqual(handoff.count("self.allowed?() == true"), 2)
 
 
+    def test_public_blank_placeholder_cannot_satisfy_selected_copy(self):
+        import base64
+        view = read("PDFStudio")
+        placeholder_method = view.split("func activityViewControllerPlaceholderItem(", 1)[1].split("nonisolated func activityViewController(", 1)[0]
+        encoded = re.search(r'let placeholder = "([A-Za-z0-9+/=]+)"', placeholder_method).group(1)
+        blank = base64.b64decode(encoded, validate=True)
+        self.assertTrue(blank.startswith(b"%PDF-1.4\n"))
+        self.assertTrue(blank.endswith(b"%%EOF\n"))
+        self.assertIn(b"/Count 1", blank)
+        self.assertIn(b"/Length 0", blank)
+        offset = int(re.search(rb"startxref\n(\d+)", blank).group(1))
+        self.assertEqual(blank[offset:offset+4], b"xref")
+        for i, offset in enumerate(re.findall(rb"(\d{10}) 00000 n ", blank), 1):
+            self.assertTrue(blank[int(offset):].startswith(f"{i} 0 obj".encode()))
+        for forbidden in ("delivery", "gate", "source", "PDFNATIVEFIRST", "PDFNATIVESECOND"):
+            # Comments aside, the placeholder has no access to any diary state.
+            self.assertNotIn(forbidden, placeholder_method.split("let placeholder =", 1)[1])
+        self.assertNotIn(b"PDFNATIVEFIRST", blank)
+        self.assertNotIn(b"PDFNATIVESECOND", blank)
+        self.assertIn("SHA256.hash(data: bytes) == digest", view)
+        self.assertIn('text.contains("PDFNATIVEFIRST"), text.contains("PDFNATIVESECOND")', view)
+        self.assertIn('let label = self.probingRetirement ? "retire-check"', view)
+        self.assertIn('self.recordCallback(label + (returned ? "-returned" : "-denied"))', view)
+        self.assertIn('recordCallback(completed && destination == .copyToPasteboard ? "copy-complete"', view)
+
     def test_pdf_copy_completion_survives_dismantle(self):
         view = read("PDFStudio")
         activity = view.split("private struct Activity62", 1)[1].split("struct Viewer62", 1)[0]

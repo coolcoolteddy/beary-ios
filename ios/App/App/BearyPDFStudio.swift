@@ -159,12 +159,14 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor var probeID = UUID()
     @MainActor var probeStage = ""
     @MainActor var probeShape = ""
+    @MainActor var probeCallbacks: [String] = []
     @MainActor var probePending: (before: Int, digest: SHA256.Digest, size: Int,
                                   operation: UUID, deadline: ContinuousClock.Instant, pinned: Int?)?
 
     @MainActor func invalidateProbe() {
         probeID = UUID()
         probeShape = ""
+        probeCallbacks = []
         probePending = nil
         probeRetired = false
         probeStage = ""
@@ -368,6 +370,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
         if BearyScreenshotSeed.isPDFNativeProbe {
             gate.probeID = probeID
             gate.probeShape = ""
+            gate.probeCallbacks = []
             gate.probePending = nil
             gate.probeRetired = false
             gate.probeStage = "opened"
@@ -400,11 +403,18 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
     private var probeReturnedDigest: SHA256.Digest?
     private var probeReturnedSize: Int?
     private var probePasteboardBefore: Int?
+    private var probingRetirement = false
+    private func recordCallback(_ step: String) {
+        guard BearyScreenshotSeed.isPDFNativeProbe, let gate, gate.probeID == probeID else { return }
+        if gate.probeCallbacks.count < 24 { gate.probeCallbacks.append(step) }
+    }
     func probeFinished(_ activity: UIActivityViewController?, completed: Bool? = nil,
                        destination: UIActivity.ActivityType? = nil) {
         guard BearyScreenshotSeed.isPDFNativeProbe, let gate, gate.probeID == probeID else { return }
         // Dismantling proves denial only. UIKit alone reports the destination.
         if let activity {
+            probingRetirement = true
+            defer { probingRetirement = false }
             guard self.activityViewController(activity, itemForActivityType: .copyToPasteboard) == nil else {
                 gate.probeStage = "denial-failed"
                 return
@@ -416,6 +426,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
             return
         }
         guard let completed else { return }
+        recordCallback(completed && destination == .copyToPasteboard ? "copy-complete" : "other-completion")
         guard completed else { gate.probeStage = "cancel-or-error"; return }
         guard destination == .copyToPasteboard else { gate.probeStage = "other-destination"; return }
         guard let digest = probeReturnedDigest, let size = probeReturnedSize, let before = probePasteboardBefore else {
@@ -430,7 +441,13 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
     #endif
 
     nonisolated func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
-        NSData()
+        // UIKit uses the placeholder to determine which destination accepts
+        // the data. Zero-length NSData can be treated as an empty item by the
+        // system service. This fixed, blank, 72pt one-page PDF is only type
+        // metadata: it contains no diary bytes, text or personal metadata,
+        // and cannot satisfy the selected-delivery SHA/PDFKit receipt.
+        let placeholder = "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA3MiA3Ml0gL0NvbnRlbnRzIDQgMCBSID4+CmVuZG9iago0IDAgb2JqCjw8IC9MZW5ndGggMCA+PgpzdHJlYW0KCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDUKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjAwIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNSAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKMjQ5CiUlRU9GCg=="
+        return (Data(base64Encoded: placeholder) ?? Data()) as NSData
     }
 
     nonisolated func activityViewController(_ activityViewController: UIActivityViewController,
@@ -447,6 +464,12 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
                                             itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
         guard activityType != nil, Thread.isMainThread else { return nil }
         let data = MainActor.assumeIsolated { () -> Data? in
+            #if DEBUG && targetEnvironment(simulator)
+            let label = self.probingRetirement ? "retire-check" : (activityType == .copyToPasteboard ? "copy-request" : "other-request")
+            self.recordCallback(label)
+            var returned = false
+            defer { self.recordCallback(label + (returned ? "-returned" : "-denied")) }
+            #endif
             guard self.sheet === activityViewController, let gate = self.gate,
                   gate.active === self, let scene = gate.window?.windowScene,
                   activityViewController.viewIfLoaded?.window?.windowScene === scene else { return nil }
@@ -460,6 +483,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
                   let bytes = self.delivery.take(), gate.active === self,
                   gate.valid(), self.allowed?() == true, gate.check() else { return nil }
             #if DEBUG && targetEnvironment(simulator)
+            returned = true
             if BearyScreenshotSeed.isPDFNativeProbe, activityType == .copyToPasteboard {
                 self.probePasteboardBefore = UIPasteboard.general.changeCount
                 self.probeReturnedDigest = SHA256.hash(data: bytes)
@@ -968,6 +992,7 @@ private struct Studio62: View {
             if BearyScreenshotSeed.isPDFNativeProbe {
                 gate.probeReadCopy()
                 nativeShareProof = (gate.probeRetired ? "retired|" : "") + gate.probeStage + gate.probeShape
+                    + " callbacks=" + gate.probeCallbacks.joined(separator: ",")
             }
             #endif
         }
