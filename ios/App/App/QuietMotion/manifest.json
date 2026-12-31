@@ -1,0 +1,1218 @@
+{
+  "scenes": {
+    "usa": {
+      "name": "美国",
+      "layers": [
+        {
+          "name": "city",
+          "file": "assets/city.png",
+          "src": [
+            0,
+            0,
+            1254,
+            290
+          ],
+          "dest": [
+            0,
+            0,
+            1230,
+            330
+          ],
+          "depth": -3
+        },
+        {
+          "name": "brick",
+          "file": "assets/brick.png",
+          "src": [
+            0,
+            0,
+            421,
+            301
+          ],
+          "dest": [
+            16,
+            33,
+            305,
+            195
+          ],
+          "depth": 2
+        },
+        {
+          "name": "train",
+          "file": "assets/train.png",
+          "src": [
+            0,
+            0,
+            1144,
+            211
+          ],
+          "dest": [
+            280,
+            100.5,
+            692,
+            127
+          ],
+          "depth": 31
+        },
+        {
+          "name": "bridge",
+          "file": "assets/bridge.png",
+          "src": [
+            0,
+            0,
+            1254,
+            240
+          ],
+          "dest": [
+            0,
+            213,
+            1230,
+            172
+          ],
+          "depth": 4
+        }
+      ]
+    },
+    "china": {
+      "name": "中国",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/china.png",
+          "src": [
+            8,
+            77,
+            1238,
+            225
+          ],
+          "dest": [
+            -155.0,
+            -10.889999999999986,
+            1540,
+            279.89
+          ],
+          "depth": -3
+        },
+        {
+          "name": "water",
+          "file": "plates/china.png",
+          "src": [
+            9,
+            801,
+            1237,
+            147
+          ],
+          "dest": [
+            -150.0,
+            220.18,
+            1530,
+            181.82
+          ],
+          "depth": 5
+        },
+        {
+          "name": "house",
+          "file": "plates/china.png",
+          "src": [
+            105,
+            392,
+            1040,
+            294
+          ],
+          "dest": [
+            709.0,
+            137.26,
+            558,
+            157.74
+          ],
+          "depth": 2
+        },
+        {
+          "name": "boat",
+          "file": "plates/china.png",
+          "src": [
+            210,
+            1045,
+            829,
+            143
+          ],
+          "dest": [
+            509.0,
+            313.54,
+            194,
+            33.46
+          ],
+          "depth": 24
+        }
+      ]
+    },
+    "japan": {
+      "name": "日本",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/japan.png",
+          "src": [
+            10,
+            107,
+            1232,
+            213
+          ],
+          "dest": [
+            -300.0,
+            -11.389999999999986,
+            1830,
+            316.39
+          ],
+          "depth": -3
+        },
+        {
+          "name": "sea",
+          "file": "plates/japan.png",
+          "src": [
+            12,
+            481,
+            1230,
+            94
+          ],
+          "dest": [
+            -230.0,
+            267.85,
+            1690,
+            129.15
+          ],
+          "depth": 3
+        },
+        {
+          "name": "beam",
+          "file": "plates/japan.png",
+          "src": [
+            15,
+            739,
+            1224,
+            85
+          ],
+          "dest": [
+            -50.0,
+            -0.35999999999999943,
+            1330,
+            92.36
+          ],
+          "depth": 9
+        },
+        {
+          "name": "post",
+          "file": "plates/japan.png",
+          "src": [
+            161,
+            783,
+            856,
+            15
+          ],
+          "dest": [
+            1154,
+            48,
+            32,
+            300
+          ],
+          "depth": 9
+        },
+        {
+          "name": "deck",
+          "file": "plates/japan.png",
+          "src": [
+            161,
+            783,
+            856,
+            15
+          ],
+          "dest": [
+            -30,
+            335,
+            1290,
+            37
+          ],
+          "depth": 9
+        },
+        {
+          "name": "bench",
+          "file": "plates/japan.png",
+          "src": [
+            163,
+            1081,
+            437,
+            114
+          ],
+          "dest": [
+            810.0,
+            259.7,
+            304,
+            79.3
+          ],
+          "depth": 9
+        },
+        {
+          "name": "bell",
+          "file": "plates/japan.png",
+          "src": [
+            909,
+            937,
+            113,
+            263
+          ],
+          "dest": [
+            865.0,
+            66.41999999999999,
+            72,
+            167.58
+          ],
+          "depth": 20
+        }
+      ]
+    },
+    "germany": {
+      "name": "德国",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/germany.png",
+          "src": [
+            12,
+            79,
+            1230,
+            224
+          ],
+          "dest": [
+            -265.0,
+            -12.519999999999982,
+            1760,
+            320.52
+          ],
+          "depth": -3
+        },
+        {
+          "name": "water",
+          "file": "plates/germany.png",
+          "src": [
+            11,
+            817,
+            1232,
+            101
+          ],
+          "dest": [
+            -215.0,
+            261.90999999999997,
+            1660,
+            136.09
+          ],
+          "depth": 6
+        },
+        {
+          "name": "homes",
+          "file": "plates/germany.png",
+          "src": [
+            307,
+            394,
+            642,
+            341
+          ],
+          "dest": [
+            -98.0,
+            67.18,
+            540,
+            286.82
+          ],
+          "depth": 2
+        },
+        {
+          "name": "cabin",
+          "file": "plates/germany.png",
+          "src": [
+            541,
+            998,
+            170,
+            221
+          ],
+          "dest": [
+            703.5,
+            89.7,
+            71,
+            92.3
+          ],
+          "depth": 27
+        }
+      ]
+    },
+    "canada": {
+      "name": "加拿大",
+      "layers": [
+        {
+          "name": "peak",
+          "file": "assets/peak.png",
+          "src": [
+            0,
+            0,
+            1254,
+            310
+          ],
+          "dest": [
+            0,
+            0,
+            1230,
+            270
+          ],
+          "depth": -3
+        },
+        {
+          "name": "forest",
+          "file": "assets/forest.png",
+          "src": [
+            0,
+            0,
+            1254,
+            120
+          ],
+          "dest": [
+            0,
+            184,
+            1230,
+            94
+          ],
+          "depth": 1
+        },
+        {
+          "name": "lake",
+          "file": "assets/lake.png",
+          "src": [
+            0,
+            0,
+            1254,
+            186
+          ],
+          "dest": [
+            0,
+            258,
+            1230,
+            127
+          ],
+          "depth": 5
+        },
+        {
+          "name": "plane",
+          "file": "assets/plane.png",
+          "src": [
+            0,
+            0,
+            560,
+            266
+          ],
+          "dest": [
+            545,
+            212,
+            241,
+            116
+          ],
+          "depth": 23
+        },
+        {
+          "name": "pine",
+          "file": "assets/pine.png",
+          "src": [
+            0,
+            0,
+            490,
+            365
+          ],
+          "dest": [
+            7,
+            -5,
+            237,
+            189
+          ],
+          "depth": 17
+        }
+      ]
+    },
+    "korea": {
+      "name": "韩国",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/korea.png",
+          "src": [
+            21,
+            42,
+            1214,
+            212
+          ],
+          "dest": [
+            -415.0,
+            -10.740000000000009,
+            2060,
+            359.74
+          ],
+          "depth": -3
+        },
+        {
+          "name": "ridge",
+          "file": "plates/korea.png",
+          "src": [
+            17,
+            372,
+            1220,
+            88
+          ],
+          "dest": [
+            -200.0,
+            280.43,
+            1630,
+            117.57
+          ],
+          "depth": 2
+        },
+        {
+          "name": "hall",
+          "file": "plates/korea.png",
+          "src": [
+            290,
+            531,
+            699,
+            363
+          ],
+          "dest": [
+            867.5,
+            48.120000000000005,
+            641,
+            332.88
+          ],
+          "depth": 8
+        },
+        {
+          "name": "kite",
+          "file": "plates/korea.png",
+          "src": [
+            488,
+            954,
+            271,
+            273
+          ],
+          "dest": [
+            709.0,
+            85.2,
+            108,
+            108.8
+          ],
+          "depth": 24
+        }
+      ]
+    },
+    "qixi": {
+      "name": "七夕",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/qixi.png",
+          "src": [
+            12,
+            55,
+            1229,
+            212
+          ],
+          "dest": [
+            -710.0,
+            -42.120000000000005,
+            2650,
+            457.12
+          ],
+          "depth": -4
+        },
+        {
+          "name": "silk",
+          "file": "plates/qixi.png",
+          "src": [
+            19,
+            334,
+            1197,
+            203
+          ],
+          "dest": [
+            -60.0,
+            86.05000000000001,
+            1350,
+            228.95
+          ],
+          "depth": 3
+        },
+        {
+          "name": "left",
+          "file": "plates/qixi.png",
+          "src": [
+            346,
+            568,
+            481,
+            289
+          ],
+          "dest": [
+            572.5,
+            275.27,
+            151,
+            90.73
+          ],
+          "depth": 11
+        },
+        {
+          "name": "right",
+          "file": "plates/qixi.png",
+          "src": [
+            301,
+            921,
+            629,
+            288
+          ],
+          "dest": [
+            980.0,
+            46.08,
+            168,
+            76.92
+          ],
+          "depth": 11
+        }
+      ]
+    },
+    "christmas": {
+      "name": "圣诞",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/christmas.png",
+          "src": [
+            37,
+            27,
+            1180,
+            235
+          ],
+          "dest": [
+            -535.0,
+            -48.05000000000001,
+            2300,
+            458.05
+          ],
+          "depth": -3
+        },
+        {
+          "name": "mantel",
+          "file": "plates/christmas.png",
+          "src": [
+            297,
+            324,
+            661,
+            287
+          ],
+          "dest": [
+            497.0,
+            144.58999999999997,
+            708,
+            307.41
+          ],
+          "depth": 3
+        },
+        {
+          "name": "red",
+          "file": "plates/christmas.png",
+          "src": [
+            316,
+            653,
+            152,
+            262
+          ],
+          "dest": [
+            579.0,
+            189,
+            82,
+            141.34
+          ],
+          "depth": 3
+        },
+        {
+          "name": "green",
+          "file": "plates/christmas.png",
+          "src": [
+            548,
+            652,
+            155,
+            263
+          ],
+          "dest": [
+            901.0,
+            189,
+            82,
+            139.14
+          ],
+          "depth": 3
+        },
+        {
+          "name": "blue",
+          "file": "plates/christmas.png",
+          "src": [
+            784,
+            652,
+            157,
+            263
+          ],
+          "dest": [
+            997.0,
+            189,
+            82,
+            137.36
+          ],
+          "depth": 3
+        },
+        {
+          "name": "globe",
+          "file": "plates/christmas.png",
+          "src": [
+            482,
+            951,
+            278,
+            289
+          ],
+          "dest": [
+            766.5,
+            31.370000000000005,
+            117,
+            121.63
+          ],
+          "depth": 3
+        }
+      ]
+    },
+    "newyear": {
+      "name": "元旦",
+      "layers": [
+        {
+          "name": "night",
+          "file": "assets/night.png",
+          "src": [
+            0,
+            0,
+            1774,
+            212
+          ],
+          "dest": [
+            -150,
+            -48,
+            1530,
+            479
+          ],
+          "depth": -3
+        },
+        {
+          "name": "bursts",
+          "file": "assets/bursts.png",
+          "src": [
+            0,
+            0,
+            1003,
+            268
+          ],
+          "dest": [
+            642,
+            9,
+            510,
+            220
+          ],
+          "depth": 1
+        },
+        {
+          "name": "roofs",
+          "file": "assets/roofs.png",
+          "src": [
+            0,
+            0,
+            1190,
+            160
+          ],
+          "dest": [
+            427,
+            261,
+            807,
+            112
+          ],
+          "depth": 5
+        },
+        {
+          "name": "slim",
+          "file": "assets/slim.png",
+          "src": [
+            0,
+            0,
+            1230,
+            186
+          ],
+          "dest": [
+            -50,
+            -37,
+            1330,
+            457
+          ],
+          "depth": 0
+        }
+      ]
+    },
+    "easter": {
+      "name": "复活节",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/easter.png",
+          "src": [
+            0,
+            0,
+            1254,
+            331
+          ],
+          "dest": [
+            -140.0,
+            -67.57,
+            1510,
+            398.57
+          ],
+          "depth": -3
+        },
+        {
+          "name": "grass",
+          "file": "plates/easter.png",
+          "src": [
+            12,
+            388,
+            1230,
+            121
+          ],
+          "dest": [
+            -190.0,
+            243.62,
+            1610,
+            158.38
+          ],
+          "depth": 12
+        },
+        {
+          "name": "rabbit",
+          "file": "plates/easter.png",
+          "src": [
+            364,
+            550,
+            530,
+            362
+          ],
+          "dest": [
+            578.0,
+            91.62,
+            390,
+            266.38
+          ],
+          "depth": 12
+        },
+        {
+          "name": "pink",
+          "file": "plates/easter.png",
+          "src": [
+            294,
+            977,
+            214,
+            261
+          ],
+          "dest": [
+            577.0,
+            270.5,
+            66,
+            80.5
+          ],
+          "depth": 12
+        }
+      ]
+    },
+    "lantern": {
+      "name": "元宵",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/lantern.png",
+          "src": [
+            16,
+            51,
+            1223,
+            234
+          ],
+          "dest": [
+            -525.0,
+            -37.24000000000001,
+            2280,
+            436.24
+          ],
+          "depth": -3
+        },
+        {
+          "name": "town",
+          "file": "plates/lantern.png",
+          "src": [
+            18,
+            368,
+            1221,
+            179
+          ],
+          "dest": [
+            -145.0,
+            153.17,
+            1520,
+            222.83
+          ],
+          "depth": 2
+        },
+        {
+          "name": "hall",
+          "file": "plates/lantern.png",
+          "src": [
+            261,
+            601,
+            732,
+            361
+          ],
+          "dest": [
+            777.5,
+            23.100000000000023,
+            673,
+            331.9
+          ],
+          "depth": 9
+        },
+        {
+          "name": "lotus",
+          "file": "plates/lantern.png",
+          "src": [
+            483,
+            1021,
+            289,
+            197
+          ],
+          "dest": [
+            245.0,
+            319.46,
+            58,
+            39.54
+          ],
+          "depth": 20
+        }
+      ]
+    },
+    "midautumn": {
+      "name": "中秋",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/midautumn.png",
+          "src": [
+            32,
+            94,
+            1190,
+            243
+          ],
+          "dest": [
+            -255.0,
+            -50.31,
+            1740,
+            355.31
+          ],
+          "depth": -3
+        },
+        {
+          "name": "lake",
+          "file": "plates/midautumn.png",
+          "src": [
+            17,
+            442,
+            1220,
+            132
+          ],
+          "dest": [
+            -567.0,
+            205.92,
+            1840,
+            199.08
+          ],
+          "depth": 4
+        },
+        {
+          "name": "moon",
+          "file": "plates/midautumn.png",
+          "src": [
+            226,
+            651,
+            262,
+            259
+          ],
+          "dest": [
+            830.5,
+            115.72999999999999,
+            151,
+            149.27
+          ],
+          "depth": 4
+        },
+        {
+          "name": "branch",
+          "file": "plates/midautumn.png",
+          "src": [
+            157,
+            948,
+            985,
+            242
+          ],
+          "dest": [
+            1039.0,
+            65.67,
+            388,
+            95.33
+          ],
+          "depth": 16
+        }
+      ]
+    },
+    "muertos": {
+      "name": "亡灵节",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/muertos.png",
+          "src": [
+            16,
+            50,
+            1222,
+            201
+          ],
+          "dest": [
+            -830.0,
+            -49.360000000000014,
+            2890,
+            475.36
+          ],
+          "depth": -3
+        },
+        {
+          "name": "flags",
+          "file": "plates/muertos.png",
+          "src": [
+            30,
+            334,
+            1197,
+            201
+          ],
+          "dest": [
+            759.0,
+            14.599999999999994,
+            586,
+            98.4
+          ],
+          "depth": 4
+        },
+        {
+          "name": "flags",
+          "file": "plates/muertos.png",
+          "src": [
+            30,
+            334,
+            1197,
+            201
+          ],
+          "dest": [
+            -241,
+            18,
+            430,
+            72.2
+          ],
+          "depth": 4
+        },
+        {
+          "name": "skull",
+          "file": "plates/muertos.png",
+          "src": [
+            470,
+            909,
+            308,
+            316
+          ],
+          "dest": [
+            535.0,
+            201.05,
+            152,
+            155.95
+          ],
+          "depth": 14
+        },
+        {
+          "name": "flowers",
+          "file": "plates/muertos.png",
+          "src": [
+            21,
+            600,
+            1214,
+            233
+          ],
+          "dest": [
+            -80.0,
+            191.22000000000003,
+            1390,
+            266.78
+          ],
+          "depth": 14
+        }
+      ]
+    },
+    "halloween": {
+      "name": "万圣",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/halloween.png",
+          "src": [
+            18,
+            55,
+            1219,
+            224
+          ],
+          "dest": [
+            -600.0,
+            -25.529999999999973,
+            2430,
+            446.53
+          ],
+          "depth": -4
+        },
+        {
+          "name": "shadow",
+          "file": "assets/beary-tilt-halloween-groundShadow.png",
+          "src": [
+            0,
+            0,
+            292,
+            79
+          ],
+          "dest": [
+            728.0,
+            299.53767123287673,
+            410,
+            110.92465753424658
+          ],
+          "depth": 12
+        },
+        {
+          "name": "pumpkin",
+          "file": "plates/halloween.png",
+          "src": [
+            415,
+            594,
+            426,
+            345
+          ],
+          "dest": [
+            753.0,
+            76.63,
+            382,
+            309.37
+          ],
+          "depth": 12
+        },
+        {
+          "name": "flame",
+          "file": "assets/beary-tilt-halloween-flame.png",
+          "src": [
+            0,
+            0,
+            24,
+            26
+          ],
+          "dest": [
+            916.5,
+            297.375,
+            27,
+            29.25
+          ],
+          "depth": 12
+        }
+      ]
+    },
+    "spring": {
+      "name": "春节",
+      "layers": [
+        {
+          "name": "sky",
+          "file": "plates/spring.png",
+          "src": [
+            14,
+            50,
+            1226,
+            229
+          ],
+          "dest": [
+            -1335.0,
+            -30.470000000000027,
+            3900,
+            728.47
+          ],
+          "depth": -3
+        },
+        {
+          "name": "town",
+          "file": "plates/spring.png",
+          "src": [
+            20,
+            360,
+            1222,
+            227
+          ],
+          "dest": [
+            735.0,
+            247.81,
+            1110,
+            206.19
+          ],
+          "depth": 3
+        },
+        {
+          "name": "lamp",
+          "file": "plates/spring.png",
+          "src": [
+            501,
+            646,
+            248,
+            345
+          ],
+          "dest": [
+            823.5,
+            16.170000000000016,
+            199,
+            276.83
+          ],
+          "depth": 15
+        },
+        {
+          "name": "branch",
+          "file": "plates/spring.png",
+          "src": [
+            392,
+            1018,
+            838,
+            204
+          ],
+          "dest": [
+            1091.0,
+            68.64,
+            326,
+            79.36
+          ],
+          "depth": 20
+        }
+      ]
+    }
+  }
+}
