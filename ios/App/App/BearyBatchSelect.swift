@@ -86,6 +86,15 @@ private final class BearyBatchCountPillHost: UIView {
 
 final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, BearyBatchRowInvalidationOwner {
 
+    // PaperFinal: the bar, count and check are separate tracks, not one generic spring.
+    private enum PaperTiming {
+        static let header: TimeInterval = 0.29
+        static let toolbar: TimeInterval = 0.26
+        static let check: TimeInterval = 0.265
+        static let count: TimeInterval = 0.185
+        static let dismiss: TimeInterval = 0.145
+    }
+
     struct Config {
         var actions: [BearyBatchAction]
         var allowsSelectAll: Bool
@@ -225,6 +234,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         guard entryGesture == nil, let host = host else { return }
         let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleEntryLongPress(_:)))
         gesture.minimumPressDuration = usesPaperMenu ? 0.41 : 0.45
+        if usesPaperMenu { gesture.allowableMovement = 7 }
         gesture.delegate = self
         host.view.addGestureRecognizer(gesture)
         entryGesture = gesture
@@ -496,18 +506,23 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
                 self.actionBar.alpha = 0
+                if self.usesPaperMenu {
+                    self.actionBar.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+                }
             }, completion: { [weak self] _ in
                 guard let self = self, !self.isActive, self.overlayGeneration == generation else { return }
                 self.topBar.removeFromSuperview()
                 self.actionBar.removeFromSuperview()
                 self.topBar.alpha = 1
                 self.actionBar.alpha = 1
+                self.actionBar.transform = .identity
             })
         } else {
             topBar.removeFromSuperview()
             actionBar.removeFromSuperview()
             topBar.alpha = 1
             actionBar.alpha = 1
+            actionBar.transform = .identity
         }
         // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
         // 不再要求 host 是容器直属页：多选期间 setBarsVisible 仲裁会拦下
@@ -717,7 +732,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             foldButton.removeTarget(nil, action: nil, for: .allEvents)
             foldButton.addTarget(self, action: #selector(foldPapers), for: .touchUpInside)
             foldButton.tintColor = BearyColors.ink
-            foldButton.titleLabel?.font = BearyDynamicType.captionSemiboldFont()
+            foldButton.titleLabel?.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedDigitSystemFont(ofSize: 16, weight: .semibold))
             foldButton.titleLabel?.adjustsFontForContentSizeCategory = true
             foldButton.titleLabel?.adjustsFontSizeToFitWidth = true
             foldButton.translatesAutoresizingMaskIntoConstraints = false
@@ -752,7 +767,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             button.accessibilityIdentifier = "batch." + action.key
             button.tag = actionButtons.count
             let color = action.isDestructive ? BearyColors.destructiveText : BearyColors.ink
-            button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 24), for: .normal)
+            button.setImage(BearyIconImages.image(named: action.iconName, pointSize: usesPaperMenu ? 22 : 24), for: .normal)
             button.setTitle(action.title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.captionFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -841,13 +856,29 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         // 首次进入（栏刚挂上、alpha 为终值 1）才先置透明再淡入。
         if BearyMotion.animated(true), container.window != nil {
             if topBar.alpha >= 1 { topBar.alpha = 0 }
-            if actionBar.alpha >= 1 { actionBar.alpha = 0 }
+            let freshBar = actionBar.alpha >= 1
+            if freshBar {
+                actionBar.alpha = 0
+                if usesPaperMenu { actionBar.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) }
+            }
             topBar.transform = .identity
-            actionBar.transform = .identity
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
-                self.topBar.alpha = 1
-                self.actionBar.alpha = 1
-            })
+            if usesPaperMenu {
+                UIView.animate(withDuration: PaperTiming.header, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.topBar.alpha = 1
+                }
+                UIView.animate(withDuration: PaperTiming.toolbar, delay: freshBar ? 0.105 : 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.actionBar.alpha = 1
+                    self.actionBar.transform = .identity
+                }
+            } else {
+                actionBar.transform = .identity
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                    self.topBar.alpha = 1
+                    self.actionBar.alpha = 1
+                })
+            }
         } else {
             topBar.alpha = 1
             actionBar.alpha = 1
@@ -1204,11 +1235,30 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
                 checkY = min(marked ? 29 : 25, cell.bounds.midY)
                 if cell.effectiveUserInterfaceLayoutDirection == .rightToLeft { checkX = cell.bounds.width - checkX }
                 if let dot = view.subviews.first as? UIImageView {
+                    let wasMarked = dot.image != nil
                     dot.backgroundColor = marked ? BearyColors.orange : BearyColors.surface1Warm
-                    dot.layer.borderWidth = marked ? 0 : 1.5
-                    dot.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.gray, 0.6)
+                    dot.layer.borderWidth = marked ? 1 : 1.55
+                    dot.layer.bearyDynamicBorderColor = marked ? BearyColors.orange : BearyColors.alpha(BearyColors.gray, 0.6)
                     dot.image = marked ? UIImage(systemName: "checkmark", withConfiguration:
                         UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)) : nil
+                    if view === previous, marked != wasMarked {
+                        dot.layer.removeAllAnimations()
+                        dot.transform = .identity
+                        if BearyMotion.animated(true), dot.window != nil {
+                            dot.transform = CGAffineTransform(scaleX: marked ? 0.82 : 0.85,
+                                                              y: marked ? 0.82 : 0.85)
+                            let peak: CGFloat = marked ? 1.09 : 1.015
+                            UIView.animateKeyframes(withDuration: PaperTiming.check, delay: 0,
+                                options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+                                    UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.55) {
+                                        dot.transform = CGAffineTransform(scaleX: peak, y: peak)
+                                    }
+                                    UIView.addKeyframe(withRelativeStartTime: 0.55, relativeDuration: 0.45) {
+                                        dot.transform = .identity
+                                    }
+                                })
+                        }
+                    }
                 }
             }
             view.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
@@ -1240,10 +1290,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             return
         }
         guard let ticket = binding.beginFade() else { return }
-        UIView.animate(withDuration: exiting ? BearyMotion.normal : BearyMotion.micro, delay: 0,
-                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+        let paperExit = usesPaperMenu && exiting
+        UIView.animate(withDuration: paperExit ? PaperTiming.dismiss : (exiting ? BearyMotion.normal : BearyMotion.micro), delay: 0,
+                       options: [paperExit ? .curveEaseIn : .curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
             view.alpha = 0
-            if !exiting { view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92) }
+            if paperExit { view.transform = CGAffineTransform(scaleX: 0.78, y: 0.78) }
+            else if !exiting { view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92) }
         }, completion: { [weak binding] _ in binding?.finishFade(ticket) })
     }
 
@@ -1271,7 +1323,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         let view = UIView()
         view.tag = Self.checkViewTag
         if usesPaperMenu {
-            let dot = UIImageView(frame: CGRect(x: 1, y: 1, width: 22, height: 22))
+            let dot = UIImageView(frame: CGRect(x: 0.5, y: 0.5, width: 23, height: 23))
             dot.backgroundColor = BearyColors.orange
             dot.layer.cornerRadius = dot.bounds.height / 2
             dot.contentMode = .center
@@ -1352,7 +1404,21 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
                 foldButton.accessibilityValue = UIAccessibility.isReduceMotionEnabled ? "system.rm" : "system.normal"
             }
             #endif
-            foldButton.setTitle(String(format: NSLocalizedString("paper.count", comment: ""), selected.count), for: .normal)
+            let countTitle = String(format: NSLocalizedString("paper.count", comment: ""), selected.count)
+            if foldButton.title(for: .normal) != countTitle {
+                foldButton.setTitle(countTitle, for: .normal)
+                if let previous = lastAnnouncedCount, previous != selected.count,
+                   BearyMotion.animated(true), let label = foldButton.titleLabel, label.window != nil {
+                    label.layer.removeAllAnimations()
+                    label.alpha = 0.4
+                    label.transform = CGAffineTransform(translationX: 0, y: selected.count > previous ? 5 : -5)
+                    UIView.animate(withDuration: PaperTiming.count, delay: 0,
+                                   options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                        label.alpha = 1
+                        label.transform = .identity
+                    }
+                }
+            }
             foldButton.accessibilityLabel = String(format: NSLocalizedString("batch.selected_count_format", comment: ""), selected.count)
             foldButton.accessibilityHint = NSLocalizedString(order.folded ? "wishwall.expand" : "wishwall.collapse", comment: "")
             foldButton.isEnabled = !selected.isEmpty && !isExecuting

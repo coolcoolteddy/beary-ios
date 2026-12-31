@@ -13,11 +13,15 @@ enum BearyColors {
     static var diaryPaper: UIColor { UIColor { traits in
         if traits.accessibilityContrast == .high { return surface1Warm.resolvedColor(with: traits) }
         return traits.userInterfaceStyle == .dark
-            ? UIColor(red: 41/255, green: 40/255, blue: 35/255, alpha: 1)
+            ? UIColor(red: 48/255, green: 46/255, blue: 43/255, alpha: 1)
             : UIColor(red: 1, green: 254/255, blue: 250/255, alpha: 1)
     } }
     static var identityPaper: UIColor { UIColor(red: 238/255, green: 223/255, blue: 197/255, alpha: 1) }
-    static var diaryGrain: UIColor { UIColor(red: 166/255, green: 146/255, blue: 117/255, alpha: 40/255) }
+    static var diaryGrain: UIColor { UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 224/255, green: 212/255, blue: 187/255, alpha: 32/255)
+            : UIColor(red: 166/255, green: 146/255, blue: 117/255, alpha: 45/255)
+    } }
     static var diaryShadow: UIColor { UIColor(red: 65/255, green: 41/255, blue: 16/255, alpha: 1) }
 
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.92, alpha: 1) : .black } }

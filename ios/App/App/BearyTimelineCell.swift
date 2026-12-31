@@ -86,6 +86,14 @@ final class BearyTimelineCell: UITableViewCell {
         static let tagMinimum: CGFloat = 28
         static let titleLines = 2
         static let titleSpacing: CGFloat = 0.24
+
+        // Scope the two final paper-title hierarchies to this card family.
+        // The body, global title token and selected stack are unchanged.
+        static func paperTitleFont(today: Bool) -> UIFont {
+            let base = UIFont.systemFont(ofSize: today ? 20 : 21, weight: today ? .bold : .heavy)
+            return BearyDynamicType.scaledFont(for: today ? base : BearyDynamicType.serifDesign(for: base), textStyle: .headline)
+        }
+
         let title: String
         let imageKeys: [String]
         let layout: BearyImageLayout
@@ -1170,8 +1178,14 @@ final class BearyTimelineCell: UITableViewCell {
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
         let titleParagraph = NSMutableParagraphStyle()
         let baseTitleFont = BearyDynamicType.cardTitleFont()
-        let paperTitleFont = sheet == nil && paperFace != nil
-            ? BearyDynamicType.serifDesign(for: baseTitleFont) : baseTitleFont
+        let paperTitleFont: UIFont
+        if reuseIdentifier == "Beary.SelectedPaper" {
+            paperTitleFont = BearyDynamicType.serifDesign(for: baseTitleFont)
+        } else if paperFace != nil {
+            paperTitleFont = Geometry.paperTitleFont(today: sheet != nil)
+        } else {
+            paperTitleFont = baseTitleFont
+        }
         titleParagraph.lineSpacing = paperTitleFont.lineHeight * Geometry.titleSpacing
         titleParagraph.lineBreakMode = .byTruncatingTail
         titleLabel.font = paperTitleFont

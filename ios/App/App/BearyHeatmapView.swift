@@ -166,7 +166,26 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
     /// 涟漪态同单月满行高。UI 审查二轮第 28 项：轴高/单月名行高按字号动态算，
     /// 画布高把超出默认值的部分补上，点阵行距不被大字号挤压；默认不变。
+    // The inline year overview is a month atlas, not a second full-screen heatmap.
+    private var usesPaperAtlas: Bool {
+        isPaperEmbedded && scope == .year && monthsList.count > 1
+    }
+    private var paperAtlasColumns: Int {
+        traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 2 : 3
+    }
+    private var paperAtlasPitch: CGFloat {
+        traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 16 : 12
+    }
+    private var paperAtlasLabelHeight: CGFloat {
+        BearyDynamicType.captionFont().lineHeight.rounded(.up) + 3
+    }
+    private var paperAtlasTileHeight: CGFloat { paperAtlasLabelHeight + 4 * paperAtlasPitch }
+
     private func adaptiveCanvasHeight(monthCount: Int) -> CGFloat {
+        if isPaperEmbedded && scope == .year && monthCount > 1 {
+            let rows = (monthCount + paperAtlasColumns - 1) / paperAtlasColumns
+            return CGFloat(rows) * paperAtlasTileHeight + CGFloat(rows - 1) * 15
+        }
         if isFullscreen {
             return scope == .month
                 ? singleLabelHeight + CGFloat(singleMonthRows) * 64
@@ -174,7 +193,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
         switch monthCount {
         case ...1:
-            if isPaperEmbedded && monthCount == 1 && scope == .month {
+            if isPaperEmbedded && monthCount == 1 {
                 return CGFloat(singleMonthRows) * max(57, axisHeight + 32)
             }
             return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 44
@@ -189,7 +208,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 单月档月份名行高：最小 24，caption 行高 + 8 更大时随字长。
     private var singleLabelHeight: CGFloat {
         // 本月小热力的摘要已经包含月份，不重复画第二个月份名。
-        if isPaperEmbedded && scope == .month && monthsList.count == 1 { return 0 }
+        if isPaperEmbedded && monthsList.count == 1 { return 0 }
         return max(24, BearyDynamicType.captionFont().lineHeight.rounded(.up) + 8)
     }
 
@@ -208,6 +227,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     var isFullscreen = false
 
     private let calendarMark = BearyReviewPaper.glyph("icon_calendar")
+    private var paperExpandButton: UIButton?
     private let titleLabel: UILabel = {
         #if DEBUG
         let label: UILabel = BearyScreenshotSeed.isHeatmapTraceProbe ? BearyHeatmapProbeTitleLabel() : UILabel()
@@ -552,7 +572,27 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         #if DEBUG
         installHeatmapTraceProbe()
         #endif
-        calendarMark.image = BearyReviewPaper.TitleGlyph.heat.image
+        calendarMark.image = BearyIconImages.image(named: "icon_expand", pointSize: 17)
+            ?? UIImage(systemName: "arrow.up.right.and.arrow.down.left",
+                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        calendarMark.contentMode = .center
+        // Draw the preview's small expand mark without making its touch target
+        // small. Opening uses the same guarded full-screen route as the grid.
+        if paperExpandButton == nil {
+            let button = BearyHit44Button(type: .system)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
+            button.accessibilityIdentifier = "review.heatmap.expand"
+            button.addTarget(self, action: #selector(openPaperHeatmap), for: .touchUpInside)
+            addSubview(button)
+            NSLayoutConstraint.activate([
+                button.leadingAnchor.constraint(equalTo: calendarMark.leadingAnchor),
+                button.centerYAnchor.constraint(equalTo: calendarMark.centerYAnchor),
+                button.widthAnchor.constraint(equalToConstant: 44),
+                button.heightAnchor.constraint(equalToConstant: 44),
+            ])
+            paperExpandButton = button
+        }
         for name in BearyProfilePhotoSource.invalidations {
             NotificationCenter.default.addObserver(self, selector: #selector(hideExpiredRead), name: name, object: nil)
         }
@@ -561,6 +601,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         layer.cornerRadius = 0
         clipsToBounds = false
         cardInsetConstraints.forEach { $0.constant = 0 }
+    }
+
+    @objc private func openPaperHeatmap() {
+        guard !monthsList.isEmpty, !isHidden, !canvas.isHidden else { return }
+        _ = presentFullscreen()
     }
 
     /// Only the inline Review places its legend alongside the two lifetime counts.
@@ -825,6 +870,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     /// 每月排数：单月按实际行数（singleMonthRows）、2–5 月 2 排、6 月起 1 排。
     private var rowsPerMonth: Int {
+        if usesPaperAtlas { return 4 }
         switch monthsList.count {
         case 1: return singleMonthRows
         case 2...5: return 2
@@ -834,6 +880,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     /// 每排列数：单月 8 列、2–5 月 16 列、6 月起 31 列。
     private var columnsPerRow: Int {
+        if usesPaperAtlas { return 8 }
         switch monthsList.count {
         case 1: return 8
         case 2...5: return 16
@@ -858,17 +905,43 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         var rowPitch: CGFloat
         var topInset: CGFloat
         var scale: CGFloat
+        var atlas: AtlasGeometry? = nil
+    }
+
+    private struct AtlasGeometry {
+        let columns: Int
+        let tileWidth: CGFloat
+        let tileHeight: CGFloat
+        let labelHeight: CGFloat
+        let gapX: CGFloat
+        let gapY: CGFloat
+        var strideX: CGFloat { tileWidth + gapX }
+        var strideY: CGFloat { tileHeight + gapY }
+        func origin(_ index: Int) -> CGPoint {
+            CGPoint(x: CGFloat(index % columns) * strideX, y: CGFloat(index / columns) * strideY)
+        }
     }
 
     private func geometry(width: CGFloat, height: CGFloat) -> Geometry {
         let count = max(monthsList.count, 1)
+        if usesPaperAtlas {
+            let columns = paperAtlasColumns
+            let gapX: CGFloat = 17
+            let tileWidth = max(8, (width - CGFloat(columns - 1) * gapX) / CGFloat(columns))
+            let pitchX = tileWidth / 8
+            let atlas = AtlasGeometry(columns: columns, tileWidth: tileWidth,
+                tileHeight: paperAtlasTileHeight, labelHeight: paperAtlasLabelHeight, gapX: gapX, gapY: 15)
+            return Geometry(originX: pitchX / 2, pitchX: pitchX, blockHeight: atlas.tileHeight,
+                rowPitch: paperAtlasPitch, topInset: atlas.labelHeight,
+                scale: min(pitchX, paperAtlasPitch) / 17, atlas: atlas)
+        }
         if count == 1 {
             let pitchX = width / CGFloat(columnsPerRow)
             let rowPitch = (height - singleLabelHeight) / CGFloat(rowsPerMonth)
             return Geometry(originX: pitchX / 2, pitchX: pitchX,
                             blockHeight: height - singleLabelHeight,
                             rowPitch: rowPitch, topInset: singleLabelHeight,
-                            scale: isPaperEmbedded && scope == .month ? 1.4 : min(min(pitchX, rowPitch) / 17, 2.6))
+                            scale: isPaperEmbedded ? 1.4 : min(min(pitchX, rowPitch) / 17, 2.6))
         }
         let labelWidth = monthLabelWidth
         let available = width - labelWidth - 8
@@ -884,6 +957,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private func center(monthIndex: Int, day: Int, geo: Geometry) -> CGPoint {
         let row = (day - 1) / columnsPerRow
         let column = (day - 1) % columnsPerRow
+        if let atlas = geo.atlas {
+            let origin = atlas.origin(monthIndex)
+            return CGPoint(x: origin.x + (CGFloat(column) + 0.5) * geo.pitchX,
+                           y: origin.y + atlas.labelHeight + (CGFloat(row) + 0.5) * geo.rowPitch)
+        }
         return CGPoint(
             x: geo.originX + CGFloat(column) * geo.pitchX,
             y: geo.topInset + CGFloat(monthIndex) * geo.blockHeight
@@ -988,7 +1066,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     private func inkPoint(_ index: Int, _ day: Int, geo: Geometry) -> CGPoint {
         var point = center(monthIndex: index, day: day, geo: geo)
-        if isPaperEmbedded && scope == .month && monthsList.count == 1 {
+        if isPaperEmbedded && monthsList.count == 1 {
             point.y -= geo.rowPitch / 2 - 12
             point.y += Self.jitter(seed: seed(monthsList[index], day: day, layer: 7, vertex: 0)) * 3
         }
@@ -1005,7 +1083,19 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         let ink = BearyColors.ink
         let monthFont = BearyDynamicType.captionFont()
         // 月份名：单月档在顶部左，其余在左侧逐月。
-        if monthsList.count == 1, let ref = monthsList.first {
+        if let atlas = geo.atlas {
+            for (index, ref) in monthsList.enumerated() {
+                let origin = atlas.origin(index)
+                let text = monthString(ref) as NSString
+                let size = text.size(withAttributes: [.font: monthFont])
+                let scale = min(1, atlas.tileWidth / max(1, size.width))
+                context.saveGState()
+                context.translateBy(x: origin.x, y: origin.y)
+                context.scaleBy(x: scale, y: scale)
+                text.draw(at: .zero, withAttributes: [.font: monthFont, .foregroundColor: BearyColors.gray])
+                context.restoreGState()
+            }
+        } else if monthsList.count == 1, let ref = monthsList.first {
             if singleLabelHeight > 0 {
                 let text = monthString(ref) as NSString
                 text.draw(at: CGPoint(x: 0, y: 2),
@@ -1048,8 +1138,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 }
             }
         }
-        let dated = isPaperEmbedded && scope == .month && monthsList.count == 1
+        let dated = isPaperEmbedded && monthsList.count == 1
+        let paper = dated || geo.atlas != nil
         func hasSegment(monthIndex: Int, day: Int) -> Bool {
+            if isPaperEmbedded && scope == .year { return false }
             let days = gridDays[monthIndex]
             return (day - 1) % columnsPerRow != columnsPerRow - 1
                 && !days[day].future && days[day - 1].count > 0 && days[day].count > 0
@@ -1107,16 +1199,16 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                     context.restoreGState()
                 }
                 if n == 0 {
-                    let path = handDotPath(center: c, radius: dated ? 1.75 : 1.0 * geo.scale, wobble: 0.15 * geo.scale,
+                    let path = handDotPath(center: c, radius: dated ? 1.75 : (geo.atlas != nil ? 1.8 : 1.0 * geo.scale), wobble: 0.15 * geo.scale,
                                            ref: ref, day: day, layer: 0)
                     context.addPath(path)
-                    context.setFillColor(BearyColors.alpha(ink, dated ? 0.26 : 0.18).cgColor)
+                    context.setFillColor(BearyColors.alpha(ink, paper ? 0.26 : 0.18).cgColor)
                     context.fillPath()
                     continue
                 }
                 let radius: CGFloat = [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1] * geo.scale
                 let wobble: CGFloat = [0.35, 0.45, 0.5, 0.5][min(n, 4) - 1] * geo.scale
-                let alpha: CGFloat = dated ? 0.94 : [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
+                let alpha: CGFloat = paper ? 0.94 : [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
                 let main = handDotPath(center: c, radius: radius, wobble: wobble,
                                        ref: ref, day: day, layer: 1)
                 context.addPath(main)
@@ -1157,7 +1249,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
         // 底部日期轴：6 月起 31 列档标 1／10／20／31；单月档只标 1／31。
         let axisFont = BearyDynamicType.captionFont()
-        if monthsList.count >= 6 {
+        if geo.atlas == nil && monthsList.count >= 6 {
             let axisY = rect.height - axisHeight + 2
             for day in [1, 10, 20, 31] {
                 let text = "\(day)" as NSString
@@ -1365,12 +1457,27 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func visitMood(at point: CGPoint, geo: Geometry) {
-        let row = Int(floor((point.y - geo.topInset) / geo.rowPitch))
-        let column = Int(floor((point.x - geo.originX) / geo.pitchX + 0.5))
-        let index = row / rowsPerMonth
-        let day = row % rowsPerMonth * columnsPerRow + column + 1
-        guard canvas.bounds.contains(point), row >= 0, monthsList.indices.contains(index),
-              (0..<columnsPerRow).contains(column),
+        guard canvas.bounds.contains(point) else { leaveMood(); return }
+        let index: Int, day: Int
+        if let atlas = geo.atlas {
+            let tileX = Int(floor(point.x / atlas.strideX))
+            let tileY = Int(floor(point.y / atlas.strideY))
+            guard (0..<atlas.columns).contains(tileX), tileY >= 0 else { leaveMood(); return }
+            index = tileY * atlas.columns + tileX
+            let origin = atlas.origin(index)
+            let x = point.x - origin.x, y = point.y - origin.y - atlas.labelHeight
+            guard x >= 0, x < atlas.tileWidth, y >= 0, y < geo.rowPitch * 4 else {
+                leaveMood(); return
+            }
+            day = Int(y / geo.rowPitch) * 8 + Int(x / geo.pitchX) + 1
+        } else {
+            let row = Int(floor((point.y - geo.topInset) / geo.rowPitch))
+            let column = Int(floor((point.x - geo.originX) / geo.pitchX + 0.5))
+            guard row >= 0, (0..<columnsPerRow).contains(column) else { leaveMood(); return }
+            index = row / rowsPerMonth
+            day = row % rowsPerMonth * columnsPerRow + column + 1
+        }
+        guard monthsList.indices.contains(index),
               let key = writingDayKey(monthsList[index], day: day), let mood = dayEmoteKeys[key] else {
             leaveMood()
             return
@@ -1536,8 +1643,18 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             ? monthSummary(monthsList[0])
             : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
                      rangeTotal(), longestStreak()))
-        if isPaperEmbedded && scope == .month {
-            titleLabel.text = monthsList.first.map { paperMonthSummary($0) } ?? NSLocalizedString("profile.heatmap.title", comment: "")
+        if isPaperEmbedded {
+            if scope == .month {
+                titleLabel.text = monthsList.first.map { paperMonthSummary($0) } ?? NSLocalizedString("profile.heatmap.title", comment: "")
+            } else if let first = monthsList.first, let last = monthsList.last {
+                let range = monthsList.count == 1 ? monthString(first)
+                    : monthString(first) + "–" + monthString(last)
+                let total = NSString.localizedStringWithFormat(
+                    NSLocalizedString("profile.stats.total_value", comment: "") as NSString, rangeTotal()) as String
+                titleLabel.text = range + " · " + total
+            } else {
+                titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
+            }
             summaryLabel.text = nil
         } else {
             titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
@@ -1970,4 +2087,3 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
         } completion: { _ in complete() }
     }
 }
-

@@ -1675,6 +1675,10 @@ final class BearyProfilePersonalModulesCard: UIView {
         titleLabel.font = BearyDynamicType.titleBoldFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.numberOfLines = 0
+        // The flexible spacer must absorb surplus width before the reading
+        // title, including a memory card with its "another entry" action.
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = title
         titleLabel.accessibilityTraits.insert(.header)
@@ -1685,6 +1689,9 @@ final class BearyProfilePersonalModulesCard: UIView {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let collapse = spacer.widthAnchor.constraint(equalToConstant: 0)
+        collapse.priority = .defaultLow
+        collapse.isActive = true
         headerStack.addArrangedSubview(spacer)
         if showsChevron {
             let chevron = BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
@@ -1729,7 +1736,7 @@ final class BearyProfilePersonalModulesCard: UIView {
         guard headerAction == nil else { return }
         headerAction = action
         action.setContentHuggingPriority(.required, for: .horizontal)
-        action.setContentCompressionResistancePriority(.required, for: .horizontal)
+        action.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         headerStack.addArrangedSubview(action)
     }
 
@@ -1791,4 +1798,3 @@ final class BearyProfilePersonalModulesCard: UIView {
         return label
     }
 }
-

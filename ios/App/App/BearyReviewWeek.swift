@@ -198,19 +198,29 @@ final class BearyReviewWeekRail: UIView {
         context.translateBy(x: 0, y: 14)
         BearyReviewInk.path(days.map { $0.ids.count }, width: bounds.width, in: context)
         for (i, day) in days.enumerated() {
-            if flight?.slot == i { continue }
+            let ringInFlight = flight?.slot == i
             let active = i == selected
             let c = CGPoint(x: (CGFloat(i) + 0.5) * bounds.width / 7, y: BearyReviewInk.lift[i])
-            if day.ids.isEmpty {
+            if ringInFlight {
+                // The flying orange circle and mark own these pixels. The
+                // date stays in the real page's normal crossfade.
+            } else if day.ids.isEmpty {
                 // The preview's gray seed distinguishes a blank day from missing UI.
                 context.setFillColor(BearyColors.gray.withAlphaComponent(0.44).cgColor)
                 context.fillEllipse(in: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7))
             } else {
                 let sizes: [CGFloat] = [0, 7, 10.5, 14, 17]
-                BearyReviewInk.drop(at: c, size: active ? 38 : sizes[min(4, day.ids.count)],
-                                    hollow: false, in: context)
                 if active {
-                    Self.stamp(for: day)?.draw(in: CGRect(x: c.x - 10.5, y: c.y - 10.5, width: 21, height: 21))
+                    context.setFillColor(BearyColors.orange.cgColor)
+                    context.fillEllipse(in: CGRect(x: c.x - 19.5, y: c.y - 19.5, width: 39, height: 39))
+                    if let stamp = Self.stamp(for: day), stamp.size.width > 0, stamp.size.height > 0 {
+                        let scale = min(21 / stamp.size.width, 21 / stamp.size.height)
+                        let size = CGSize(width: stamp.size.width * scale, height: stamp.size.height * scale)
+                        stamp.draw(in: CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2,
+                                              width: size.width, height: size.height))
+                    }
+                } else {
+                    BearyReviewInk.drop(at: c, size: sizes[min(4, day.ids.count)], hollow: false, in: context)
                 }
             }
             if flight?.movingSlots.contains(i) == true { continue }
@@ -222,4 +232,3 @@ final class BearyReviewWeekRail: UIView {
         context.restoreGState()
     }
 }
-

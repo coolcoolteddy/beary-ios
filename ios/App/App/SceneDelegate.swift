@@ -1553,7 +1553,7 @@ final class BearyChromeViewController: UIViewController {
         // 否则 transform 仍是旧高度、顶栏会露出半截。
         // 高 = 安全区顶 + 60 + 顶边推出量：底边仍为安全区顶 + 60 不变。
         if let heightConstraint = topHeightConstraint {
-            let corrected = view.safeAreaInsets.top + 60 + topGlassTopOvershoot
+            let corrected = view.safeAreaInsets.top + BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom) + topGlassTopOvershoot
             if heightConstraint.constant != corrected { heightConstraint.constant = corrected }
             // 收起位移认统一进度（只走 60pt 行程），安全区变化后
             // 按当前进度重落位，不再整高上移。

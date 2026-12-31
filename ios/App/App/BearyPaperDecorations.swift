@@ -122,14 +122,19 @@ final class PaperMarks {
 /// Cache one small tile per pitch, not a bitmap the height of every entry.
 @MainActor
 final class BearyDiaryLeaf: UIView {
-    private static let grain: [UIColor] = (14...16).map { pitch in
-        let side = CGFloat(pitch)
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            BearyColors.diaryGrain.setFill()
-            UIBezierPath(ovalIn: CGRect(x: side / 2 - 0.8, y: side / 2 - 0.8, width: 1.6, height: 1.6)).fill()
+    private static func makeGrains(for style: UIUserInterfaceStyle) -> [UIColor] {
+        let pigment = BearyColors.diaryGrain.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+        return (14...16).map { pitch in
+            let side = CGFloat(pitch)
+            let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+                pigment.setFill()
+                UIBezierPath(ovalIn: CGRect(x: side / 2 - 0.8, y: side / 2 - 0.8, width: 1.6, height: 1.6)).fill()
+            }
+            return UIColor(patternImage: image)
         }
-        return UIColor(patternImage: image)
     }
+    private static let lightGrains = makeGrains(for: .light)
+    private static let darkGrains = makeGrains(for: .dark)
     private let texture = UIView()
 
     // Explicit treatment per host; never infer the grain view from layer order.
@@ -137,6 +142,18 @@ final class BearyDiaryLeaf: UIView {
         texture.alpha = max(0, min(1, opacity))
     }
     private var lastSize = CGSize.zero
+    private var grainIndex = 0
+
+    private func updateGrain() {
+        let grains = traitCollection.userInterfaceStyle == .dark ? Self.darkGrains : Self.lightGrains
+        texture.backgroundColor = grains[grainIndex]
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        updateGrain()
+    }
 
     func apply(seed: UInt32) {
         backgroundColor = BearyColors.diaryPaper
@@ -146,7 +163,8 @@ final class BearyDiaryLeaf: UIView {
             texture.frame = bounds
             insertSubview(texture, at: 0)
         }
-        texture.backgroundColor = Self.grain[Int(seed % 3)]
+        grainIndex = Int(seed % 3)
+        updateGrain()
         let tilt = (seed % 2 == 1 ? 1.0 : -1.0) * (0.48 + Double(seed % 5) * 0.10)
         transform = CGAffineTransform(rotationAngle: CGFloat(tilt * .pi / 180))
         layer.cornerRadius = BearyCorners.diaryLeaf
