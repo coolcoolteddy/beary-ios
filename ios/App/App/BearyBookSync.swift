@@ -350,7 +350,8 @@ final class BearyBookSync {
     static func merge(
         books: [BearyBookSyncRecord],
         assignments: [BearyBookAssignmentRecord],
-        localState: BearyDiaryBookStore.State
+        localState: BearyDiaryBookStore.State,
+        retainDAVUnassignments: Set<String> = []
     ) -> BearyBookSyncMergeOutcome {
         var outcome = BearyBookSyncMergeOutcome()
         var localById: [String: BearyDiaryBook] = [:]
@@ -408,6 +409,16 @@ final class BearyBookSync {
                         outcome.forcePushAssignmentIds.insert(record.entryId)
                     } else {
                         outcome.assignmentChanges.append(BearyBookAssignmentChange(entryId: record.entryId, bookId: nil, updatedAt: record.updatedAt))
+                    }
+                } else if retainDAVUnassignments.contains(record.entryId),
+                          record.deleted == 1, record.bookId == nil, record.updatedAt > 0 {
+                    // DAV installs a complete authenticated generation. An
+                    // already-absent assignment still needs the deletion stamp
+                    // so future peers cannot resurrect an older relationship.
+                    if localTs < record.updatedAt {
+                        outcome.assignmentChanges.append(BearyBookAssignmentChange(entryId: record.entryId, bookId: nil, updatedAt: record.updatedAt))
+                    } else if localTs > record.updatedAt {
+                        outcome.forcePushAssignmentIds.insert(record.entryId)
                     }
                 }
                 continue
@@ -611,8 +622,10 @@ final class BearyBookSync {
     private func applyExchangeResult(_ returned: BearyBookSyncSet, accountId: Int,
                                      owner: Owner, sentPending: [String: Int64],
                                      pendingAtStart: [String: Int64],
-                                     observedDeletes: [String: Int64] = [:]) -> Bool {
-        guard owner.isCurrent, Self.validBookRecords(returned.books),
+                                     observedDeletes: [String: Int64] = [:],
+                                     retainDAVUnassignments: Set<String> = [],
+                                     davAdmissionCurrent: () -> Bool = { true }) -> Bool {
+        guard owner.isCurrent && davAdmissionCurrent(), Self.validBookRecords(returned.books),
               let admission = BearyDiaryBookStore.editorAdmission(),
               var state = loadState(accountId: accountId),
               let localState = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return false }
@@ -621,18 +634,19 @@ final class BearyBookSync {
         let retained = Self.mergeDeletionStamps(state.allDeletes,
             Self.mergeDeletionStamps(incomingDeletes, observedDeletes))
         state.retainedDeletes = retained
-        guard owner.isCurrent, saveState(state, accountId: accountId), owner.isCurrent else { return false }
+        guard owner.isCurrent && davAdmissionCurrent(), saveState(state, accountId: accountId), owner.isCurrent && davAdmissionCurrent() else { return false }
         let fenced = Self.mergedSet(local: Self.deletionSet(retained), remote: set)
-        let outcome = Self.merge(books: fenced.books, assignments: fenced.assignments, localState: localState)
+        let outcome = Self.merge(books: fenced.books, assignments: fenced.assignments, localState: localState,
+                                 retainDAVUnassignments: retainDAVUnassignments)
         guard let covers = Self.coverApplications(set: fenced, outcome: outcome, baseline: localState,
             readCover: { BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: $0) }),
-            owner.isCurrent, BearyDiaryBookStore.applySyncedBooks(
+            owner.isCurrent && davAdmissionCurrent(), BearyDiaryBookStore.applySyncedBooks(
                 bookUpserts: outcome.bookUpserts,
                 deletedBookIds: outcome.deletedBookIds,
                 assignmentChanges: outcome.assignmentChanges,
                 forAccount: accountId, expectedBaseline: localState, verifiedCovers: covers,
-                admission: admission, ownerIsCurrent: { owner.isCurrent }), owner.isCurrent else { return false }
-        guard owner.isCurrent, var latest = loadState(accountId: accountId),
+                admission: admission, ownerIsCurrent: { owner.isCurrent && davAdmissionCurrent() }), owner.isCurrent && davAdmissionCurrent() else { return false }
+        guard owner.isCurrent && davAdmissionCurrent(), var latest = loadState(accountId: accountId),
               let actual = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return false }
         let absent = Set(latest.pendingDeletes.keys).subtracting(actual.books.map(\.id))
         let settled = Self.settledDeletionIds(current: latest.pendingDeletes, sent: sentPending,
@@ -643,7 +657,7 @@ final class BearyBookSync {
         let maxMs = (set.books.map { $0.updatedAt } + set.assignments.map { $0.updatedAt }).max() ?? 0
         latest.lastPullMs = max(latest.lastPullMs, maxMs)
         latest.lastPushMs = max(latest.lastPushMs, maxMs)
-        guard owner.isCurrent, saveState(latest, accountId: accountId), owner.isCurrent else { return false }
+        guard davAdmissionCurrent(), owner.isCurrent, saveState(latest, accountId: accountId), owner.isCurrent, davAdmissionCurrent() else { return false }
         return true
     }
 
@@ -1119,5 +1133,44 @@ final class BearyBookSync {
                 completion(false)
             }
         }
+    }
+}
+
+extension BearyBookSync {
+    func davSnapshot(_ account:Int) -> BearyBookSyncSet? {
+        let gate = BearyPaths.restoreAdmission,permit = BearyPaths.restoreAdmission.davPermit
+        return queue.sync { gate.carryingDAV(permit) { localSnapshot(accountId:account) } }
+    }
+    func davInstall(_ set:BearyBookSyncSet,prior:BearyBookSyncSet,account:Int,authorized:() -> Bool) -> Bool {
+        let owner = Owner.capture(account)
+        let permit = BearyPaths.restoreAdmission.davPermit
+        return queue.sync { BearyPaths.restoreAdmission.carryingDAV(permit) {
+            guard authorized(),owner.isCurrent,let local = localSnapshot(accountId:account) else { return false }
+            for book in set.books {
+                let value = local.books.filter { $0.bookId == book.bookId }.map(DAVGeneration.localBookContent)
+                let previous = prior.books.filter { $0.bookId == book.bookId }.map(DAVGeneration.localBookContent)
+                guard value == [DAVGeneration.localBookContent(book)] || value == previous else { return false }
+            }
+            for a in set.assignments {
+                let value = local.assignments.filter { $0.entryId == a.entryId }
+                guard value == [a] || value == prior.assignments.filter({ $0.entryId == a.entryId }) else { return false }
+            }
+            let merged = Self.mergedSet(local:local,remote:set)
+            let deleted = Dictionary(uniqueKeysWithValues:set.books.filter { $0.deleted == 1 }.map { ($0.bookId,$0.updatedAt) })
+            // The day writer has installed the owners before this step.
+            // Admission must be current here; never persist a tombstone for
+            // a locked/device-only/purged or otherwise inadmissible entry.
+            guard authorized(),let proof = BearyEntrySync.diaryAdmission(accountId:account),
+                  set.assignments.allSatisfy({ proof.permits(.assignment,$0.entryId) }),
+                  proof.current else { return false }
+            let unbound = Set(set.assignments.filter { $0.deleted == 1 && $0.bookId == nil && $0.updatedAt > 0 }.map(\.entryId))
+            guard authorized(),proof.current,
+                  applyExchangeResult(merged,accountId:account,owner:owner,sentPending:[:],pendingAtStart:[:],observedDeletes:deleted,
+                                      retainDAVUnassignments:unbound,davAdmissionCurrent:{ authorized() && proof.current }),
+                  authorized(),owner.isCurrent,let read = localSnapshot(accountId:account) else { return false }
+            let actualBooks = read.books.map(DAVGeneration.localBookContent)
+            return set.books.allSatisfy { actualBooks.contains(DAVGeneration.localBookContent($0)) } &&
+                   set.assignments.allSatisfy { read.assignments.contains($0) }
+        } }
     }
 }

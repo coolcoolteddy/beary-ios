@@ -1,4 +1,5 @@
 import CloudKit
+import Darwin
 import CryptoKit
 import Foundation
 import ObjectiveC
@@ -1114,6 +1115,24 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 外部文件（iCloud asset／LAN 组装）校验装入持久目录：
     /// 期望哈希对不上不装、源文件不动。返回是否已就绪。
     @discardableResult
+    static func installDAVMedia(from source:URL,hash:String,admit:(_ commit:() -> Bool) -> Bool) -> Bool {
+        guard isContentHash(hash),BearyPaths.appSupport != nil,
+              verifyMediaFile(at:source,expectedHash:hash) else { return false }
+        let generation = currentMediaPurgeGeneration(),dest = mediaCacheDirectory().appendingPathComponent(hash)
+        let existing = verifyMediaFile(at:dest,expectedHash:hash)
+        let committed = admit {
+            mediaFileLock.withLock {
+                guard generation == mediaPurgeGeneration else { return false }
+                if existing { return true }
+                // APFS clone is exclusive; no independent cleartext copy temp.
+                return source.path.withCString { src in dest.path.withCString { dst in
+                    clonefile(src,dst,UInt32(CLONE_NOFOLLOW)) == 0
+                } }
+            }
+        }
+        return committed && verifyMediaFile(at:dest,expectedHash:hash) && DAVRestoreJournal.syncFile(dest)
+    }
+
     static func installMediaFile(from source: URL, expectedHash: String) -> Bool {
         guard isContentHash(expectedHash) else { return false }
         let generation = currentMediaPurgeGeneration()

@@ -4035,6 +4035,24 @@ final class BearySampleInstallTests: XCTestCase {
             beforeCreate: beforeCreate, beforeRevision: beforeRevision)
     }
 
+    func testDAVEmptyArchiveUsesExistingFencedPublicationOnly() throws {
+        func empty(allowed: Bool = true) throws -> Int? {
+            Store.testSamples(in:live,backup:backup,samples:[],force:false,blocked:[],
+                source:try snapshot(),fence:fence,authorized:{_ in allowed},didInstall:{},emptyOnly:true)
+        }
+        XCTAssertNil(try empty(allowed:false))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:marker.path))
+        try FileManager.default.createDirectory(at:backup,withIntermediateDirectories:false)
+        XCTAssertNil(try empty())
+        try FileManager.default.removeItem(at:backup)
+        let value = try XCTUnwrap(empty())
+        XCTAssertEqual(value,fence.current())
+        let proof = try Data(contentsOf:marker)
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from:proof)?.entryCount,0)
+        XCTAssertEqual(try empty(),value)
+        XCTAssertEqual(try Data(contentsOf:marker),proof)
+    }
+
     func testFirstInstallAndNoOpReceiptWithMissingDirectory() throws {
         try FileManager.default.removeItem(at: live)
         let installed = try XCTUnwrap(runSeed())

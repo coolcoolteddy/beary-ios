@@ -1,3 +1,4 @@
+import Darwin
 import CryptoKit
 import XCTest
 
@@ -1744,4 +1745,1378 @@ private final class StubICloudTransport: BearySyncTransport {
     ) {
         completion(.failure(.network(NSError(domain: "BearyCloudKitSyncTests", code: 0, userInfo: nil))))
     }
+}
+
+final class BearyDAVR9Tests: XCTestCase {
+    func testSealedIntentSurvivesReopenAndRejectsWrongScope() throws {
+        let bytes = Data("fixture".utf8)
+        let digest = BearyWebDAV.hash(bytes)
+        var tx = BearyWebDAV.Config.Transaction(version:2,owner:"round",tip:digest,expected:[:],rows:[],installed:[])
+        tx.binding = "library"
+        tx.objects[digest] = bytes
+        tx.sent.insert(digest)
+        var restarted = try JSONDecoder().decode(BearyWebDAV.Config.Transaction.self,from:JSONEncoder().encode(tx))
+        XCTAssertNoThrow(try restarted.validate("round","library"))
+        XCTAssertThrowsError(try restarted.validate("round","other"))
+        XCTAssertThrowsError(try restarted.validate("other","library"))
+        restarted.objects[digest] = Data("different".utf8)
+        XCTAssertThrowsError(try restarted.validate("round","library"))
+    }
+
+    func testDAVTransactionReopenPartialAndWrongKey() throws {
+        var config = BearyWebDAV.Config(account:91,endpoint:"https://fixture.invalid/dav/",user:"fixture",password:"fixture",key:Data(repeating:7,count:32),create:false)
+        let note = BearyWebDAV.Note(id:"fixture",born:1,edited:2,title:nil,body:"synthetic")
+        config.transaction = .init(version:1,owner:"original",tip:"tip",expected:[note.id:"ref"],rows:[note],installed:[])
+        var payload = config
+        payload.key = Data()
+        payload.password = ""
+        let bytes = try config.journalBytes(payload,key:config.key)
+        let reopened = try config.decodeJournal(bytes)
+        XCTAssertEqual(reopened.transaction,config.transaction)
+        XCTAssertTrue(reopened.key.isEmpty)
+        XCTAssertTrue(reopened.password.isEmpty)
+        config.key = Data(repeating:8,count:32)
+        XCTAssertThrowsError(try config.decodeJournal(bytes))
+    }
+
+    func testDAVRawSiblingAndEnvelopeRetention() throws {
+        let bytes = Data(#"{"schemaVersion":1,"extra":17,"items":[{"id":"a","content":"old","created_at":100,"future":true},{"id":"b","created_at":101,"nested":{"x":42}}]}"#.utf8)
+        let row = BearySyncTestHelpers.makeEntry(id:"a",createdAtMs:100,updatedAtMs:102,content:"new")
+        let patched = try XCTUnwrap(BearyEntrySyncStore.davPatch(bytes,row:row,adding:false))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with:patched) as? [String:Any])
+        let items = try XCTUnwrap(object["items"] as? [[String:Any]])
+        XCTAssertEqual(object["extra"] as? Int,17)
+        XCTAssertEqual(items[0]["future"] as? Bool,true)
+        XCTAssertEqual(items[1]["nested"] as? [String:Int],["x":42])
+        XCTAssertNil(BearyEntrySyncStore.davPatch(bytes,row:row,adding:true))
+    }
+
+    func testDAVIntentRestartAndRouteSeparation() throws {
+        var config = BearyWebDAV.Config(account:91,endpoint:"https://fixture.invalid/dav/",user:"fixture",password:"fixture",key:Data(repeating:2,count:32),create:false)
+        config.receipt = "committed"
+        config.intent = "pending"
+        config.cleanup = ["unconfirmed"]
+        config.originalScope = "first-round"
+        let restarted = try JSONDecoder().decode(BearyWebDAV.Config.self,from:JSONEncoder().encode(config))
+        XCTAssertEqual(restarted,config)
+        XCTAssertNotEqual(restarted.intent,restarted.receipt)
+        config.route = UUID()
+        XCTAssertNotEqual(restarted,config)
+    }
+
+    func testTwoDeviceRevisionsAndDeletionConflict() throws {
+        typealias DAV = BearyWebDAV
+        let first = DAV.Note(id:"fixture",born:100,edited:100,title:nil,body:"one")
+        let second = DAV.Note(id:"fixture",born:100,edited:200,title:nil,body:"two")
+        let a = try first.revision(), b = try second.revision()
+        XCTAssertEqual(try DAV.decide(a,nil,nil),.send)
+        XCTAssertEqual(try DAV.decide(nil,a,nil),.receive)
+        XCTAssertEqual(try DAV.decide(a,b,a),.receive)
+        XCTAssertEqual(try DAV.decide(b,a,a),.send)
+        XCTAssertThrowsError(try DAV.decide(b,"other",a))
+        XCTAssertThrowsError(try DAV.decide(nil,a,a))
+        XCTAssertThrowsError(try DAV.decide(a,nil,a))
+        XCTAssertEqual(try DAV.decide(b,b,a),.equal)
+    }
+    func testEncryptedRevisionAndPrivateExclusions() throws {
+        var c = BearyWebDAV.Config(account:91,endpoint:"https://fixture.invalid/dav/",user:"fixture",password:"fixture",key:Data(repeating:3,count:32),create:true)
+        c.start = 10
+        let note = BearyWebDAV.Note(id:"a",born:100,edited:100,title:nil,body:"one")
+        let box = try c.seal(note,"note|a")
+        XCTAssertEqual(try c.open(box,"note|a") as BearyWebDAV.Note,note)
+        XCTAssertThrowsError(try c.open(box,"note|b") as BearyWebDAV.Note)
+        var e = BearySyncTestHelpers.makeEntry(id:"a",createdAtMs:100)
+        e.authorId = 91
+        XCTAssertTrue(BearyWebDAV.eligible(e,c))
+        e.deviceOnly = true
+        XCTAssertFalse(BearyWebDAV.eligible(e,c))
+        e.deviceOnly = false
+        e.images = ["fixture"]
+        XCTAssertFalse(BearyWebDAV.eligible(e,c))
+    }
+}
+
+final class DAVRouteTests: XCTestCase {
+    func testIndependentRouteAndCursorTie() {
+        let rows = ["b","a","c"].map { BearySyncTestHelpers.makeEntry(id:$0,createdAtMs:100) }
+        XCTAssertEqual(BearyDAVTransport.page(rows,before:nil,id:nil,limit:2).compactMap { $0.id },["c","b"])
+        XCTAssertEqual(BearyDAVTransport.page(rows,before:100,id:"b",limit:2).compactMap { $0.id },["a"])
+        XCTAssertFalse(BearySyncRouter.allowsBearyServerSync(kind:.webDAV))
+    }
+}
+
+final class DAVGenerationTests: XCTestCase {
+    func testStandaloneBooksStopPreservesCompleteRemoteAndProjectsOnlyAdmittedInstall() throws {
+        typealias G = DAVGeneration
+        var remote = G.empty()
+        let associated = BearyBookSyncRecord(bookId:"used",name:"used",coverTheme:"plain",sortOrder:0,updatedAt:10,deleted:0)
+        let old = BearyBookSyncRecord(bookId:"old",name:"standalone",coverTheme:"plain",coverHash:"cover",sortOrder:1,updatedAt:10,deleted:0)
+        let removed = BearyBookSyncRecord(bookId:"removed",name:"",coverTheme:"",sortOrder:2,updatedAt:20,deleted:1)
+        let a = BearyBookAssignmentRecord(entryId:"entry",bookId:"used",updatedAt:10,deleted:0)
+        remote["book"] = [try G.Row("old",old,["cover"]),try G.Row("used",associated),try G.Row("removed",removed)]
+        remote["assignment"] = [try G.Row("entry",a)]
+        remote["entry"] = [try G.Row("entry",BearySyncTestHelpers.makeEntry(id:"entry",createdAtMs:100))]
+        remote["media"] = [try G.Row("cover","opaque")]
+        let on = G.BookScope(standalone:true,legacy:[],associated:[],denied:[])
+        XCTAssertEqual(try G.bookProjection(remote,scope:on),remote)
+        let stop = G.BookScope(standalone:false,legacy:["old"],associated:["removed"],denied:[])
+        let projected = try G.bookProjection(remote,scope:stop)
+        XCTAssertEqual(Set(projected["book",default:[]].map(\.id)),["used","removed"])
+        XCTAssertEqual(projected["assignment"],remote["assignment"])
+        XCTAssertTrue(projected["media",default:[]].isEmpty)
+        XCTAssertEqual(Set(remote["book",default:[]].map(\.id)),["old","used","removed"])
+        XCTAssertEqual(remote["media",default:[]].map(\.id),["cover"])
+        var changedLocal = remote
+        var edited = old; edited.name = "local only"; edited.updatedAt = 99
+        changedLocal["book"] = [try G.Row("old",edited,["cover"]),try G.Row("used",associated),try G.Row("removed",removed)]
+        let stoppedLocal = try G.bookProjection(changedLocal,scope:stop)
+        let merged = try G.merge(stoppedLocal,remote,base:try G.stamps(remote))
+        XCTAssertEqual(try G.stamps(merged),try G.stamps(remote))
+        XCTAssertEqual(try G.stamps(G.bookProjection(merged,scope:stop)),try G.stamps(projected))
+        // The original complete generation and a pinned local policy survive
+        // serialization/restart; replay does not reinterpret false as nil/true.
+        let encoded = try G.encode(stop)
+        let resumed = try JSONDecoder().decode(G.BookScope.self,from:encoded)
+        XCTAssertEqual(try G.bookProjection(remote,scope:resumed),projected)
+        let legacy = G.BookScope(standalone:nil,legacy:["old"],associated:[],denied:[])
+        XCTAssertTrue(try G.bookProjection(remote,scope:legacy)["book",default:[]].contains(where:{$0.id == "old"}))
+        let protected = G.BookScope(standalone:true,legacy:["old"],associated:[],denied:["old","used"])
+        let denied = try G.bookProjection(remote,scope:protected)
+        XCTAssertTrue(denied["media",default:[]].isEmpty)
+        XCTAssertTrue(denied["assignment",default:[]].isEmpty)
+        XCTAssertFalse(denied["book",default:[]].contains(where:{$0.id == "old" || $0.id == "used"}))
+    }
+
+    func testDAVLocalBookOffsetDoesNotChangeRemoteGenerationOrResumePlan() throws {
+        typealias G = DAVGeneration
+        let scope = G.BookScope(standalone:false,legacy:[],associated:[],denied:[])
+        for (remoteOffset,localOffset) in [(1,0),(0,1)] {
+            var remote = G.empty()
+            let used = BearyBookSyncRecord(bookId:"used",name:"Used",coverTheme:"plain",
+                                           sortOrder:remoteOffset,updatedAt:10,deleted:0)
+            let old = BearyBookSyncRecord(bookId:"old",name:"Standalone",coverTheme:"plain",
+                                          sortOrder:1-remoteOffset,updatedAt:10,deleted:0)
+            remote["book"] = [try G.Row("old",old),try G.Row("used",used)]
+            remote["entry"] = [try G.Row("entry",BearySyncTestHelpers.makeEntry(id:"entry",createdAtMs:100))]
+            remote["assignment"] = [try G.Row("entry",BearyBookAssignmentRecord(entryId:"entry",bookId:"used",updatedAt:10,deleted:0))]
+            let projected = try G.bookProjection(remote,scope:scope)
+            var physical = projected
+            var actual = used;actual.sortOrder = localOffset
+            physical["book"] = [try G.Row("used",actual)]
+            XCTAssertNotEqual(try G.stamps(projected),try G.stamps(physical))
+            XCTAssertEqual(G.localBookContent(used),G.localBookContent(actual))
+            XCTAssertEqual(try G.localReadbackStamps(projected),try G.localReadbackStamps(physical))
+            // On the next round the local ordinal differs, but equal content
+            // and version retain the authenticated remote order, avoiding churn.
+            let next = try G.merge(physical,remote,base:G.stamps(remote))
+            XCTAssertEqual(next,remote)
+            let resumed = try JSONDecoder().decode(G.Inventory.self,from:G.encode(remote))
+            XCTAssertEqual(try G.stamps(resumed),try G.stamps(remote))
+            XCTAssertEqual(try G.localReadbackStamps(G.bookProjection(resumed,scope:scope)),
+                           try G.localReadbackStamps(physical))
+            var changes = [BearyBookSyncRecord]()
+            var changed = actual;changed.name = "Changed";changes.append(changed)
+            changed = actual;changed.updatedAt += 1;changes.append(changed)
+            changed = actual;changed.deleted = 1;changes.append(changed)
+            changed = actual;changed.coverHash = String(repeating:"a",count:64);changes.append(changed)
+            for changed in changes {
+                physical["book"] = [try G.Row("used",changed)]
+                XCTAssertNotEqual(G.localBookContent(used),G.localBookContent(changed))
+                XCTAssertNotEqual(try G.localReadbackStamps(projected),try G.localReadbackStamps(physical))
+            }
+            physical["book"] = [try G.Row("used",actual,["different-dependency"])]
+            XCTAssertNotEqual(try G.localReadbackStamps(projected),try G.localReadbackStamps(physical))
+        }
+    }
+
+    func testTwoDevicesMissingChunkAndCompetingHead() throws {
+        var files = [String:Data]()
+        let io:DAVGeneration.IO = { name,body,tag in
+            let old = files[name]
+            let etag = old.map { "\"" + BearyWebDAV.hash($0) + "\"" }
+            if let body {
+                guard tag == (etag ?? "*") else { return .init(status:412,bytes:Data(),tag:"") }
+                files[name] = body
+                return .init(status:201,bytes:Data(),tag:"")
+            }
+            return .init(status:old == nil ? 404:200,bytes:old ?? Data(),tag:etag ?? "")
+        }
+        let secret = Data(repeating:13,count:32)
+        let a = DAVGeneration(library:"fixture",key:.init(data:secret),io:io)
+        let b = DAVGeneration(library:"fixture",key:.init(data:secret),io:io)
+        XCTAssertThrowsError(try b.read())
+        var input = [Data([1,2]),Data([3])].makeIterator()
+        let media = try a.upload(mime:"application/pdf",revision:"a") { input.next() }
+        var rows = Dictionary(uniqueKeysWithValues:DAVGeneration.kinds.map { ($0,[DAVGeneration.Row]()) })
+        let entry = BearySyncTestHelpers.makeEntry(id:"historic",createdAtMs:100)
+        rows["entry"] = [try .init("historic",entry)]
+        rows["media"] = [media]
+        let doc = BearyAttachmentSyncRecord(attachmentId:"doc",entryId:"historic",contentHash:media.id,fileName:"a.pdf",storedName:"a.pdf",size:3,mimeType:"application/pdf",updatedAt:10,deleted:0)
+        rows["attachment"] = [try .init("doc",doc,[media.id])]
+        let first = try a.publish(rows,revision:"a",base:nil)
+        XCTAssertEqual(try b.read().rows,rows)
+        XCTAssertThrowsError(try b.publish(rows,revision:"a",base:nil))
+        XCTAssertEqual(try b.read().tip,first.tip)
+        var locked = entry; locked.faceLocked = 1
+        rows["entry"] = [try .init("historic",locked)]
+        XCTAssertThrowsError(try a.publish(rows,revision:"a",base:first))
+        let chunks = try media.value(DAVGeneration.Media.self).chunks
+        files.removeValue(forKey:"beary14-"+chunks[0])
+        XCTAssertThrowsError(try b.read())
+    }
+}
+
+final class DAVRoundReplayTests: XCTestCase {
+    typealias G = DAVGeneration
+    private final class Server {
+        var files = [String:Data]()
+        var authorized = true
+        var cutAfterCAS = false
+        func device() -> G {
+            G(library:"mixed",key:.init(data:Data(repeating:41,count:32))) { [self] name,data,condition in
+                guard authorized else { throw G.Fault.forbidden }
+                let previous = files[name]
+                let tag = previous.map { "\"" + BearyWebDAV.hash($0) + "\"" }
+                if let data {
+                    guard condition == (tag ?? "*") else { return .init(status:412,bytes:Data(),tag:"") }
+                    files[name] = data
+                    if name == "beary14-head" && cutAfterCAS { cutAfterCAS = false;throw G.Fault.incomplete }
+                    return .init(status:201,bytes:Data(),tag:"")
+                }
+                return .init(status:previous == nil ? 404:200,bytes:previous ?? Data(),tag:tag ?? "")
+            }
+        }
+    }
+    func testR18PagedAttachmentRestoreCannotRebindToLaterHead() throws {
+        let server = Server(),a = server.device(),b = server.device()
+        var catalog = G.empty()
+        catalog["entry"] = try (0..<1025).map { index in
+            let id = String(format:"fixture-%05d",index)
+            return try G.Row(id,BearySyncTestHelpers.makeEntry(id:id,createdAtMs:1000+index))
+        }
+        let id = "restoring",row = BearySyncTestHelpers.makeEntry(id:id,createdAtMs:17)
+        var trash = BearySyncTestHelpers.makeTrashItem(id:id,deletedAtMs:20)
+        trash.createdAt = 17;trash.entrySnapshot = row
+        catalog["trash"] = [try G.Row(id,trash)]
+        let bytes = Data(repeating:58,count:1048577)
+        var parts = [Data(bytes.prefix(1<<20)),Data(bytes.suffix(1))].makeIterator()
+        let blob = try a.upload(mime:"application/pdf",revision:"A") { parts.next() }
+        let doc = BearyAttachmentSyncRecord(attachmentId:"attachment",entryId:id,contentHash:blob.id,fileName:"fixture.pdf",storedName:UUID().uuidString+".pdf",size:Int64(bytes.count),mimeType:"application/pdf",updatedAt:18,deleted:0)
+        catalog["media"] = [blob];catalog["attachment"] = [try G.Row(doc.attachmentId,doc,[blob.id])]
+        let initial = try a.publish(catalog,revision:"A",base:nil)
+        XCTAssertEqual(initial.roots["entry"]?.pages.count,33)
+        let remote = try b.read()
+        var live = remote.rows;live["trash"] = [];live["entry",default:[]].append(try G.Row(id,row))
+        let restored = try b.publish(live,revision:"B",base:remote)
+        let observed = try a.read()
+        XCTAssertEqual(try G.merge(catalog,observed.rows,base:G.stamps(initial.rows)),live)
+        let hashes = try DAVRestoreJournal.fingerprints(trash,row)
+        XCTAssertEqual(hashes.0,try G.stamps(initial.rows)["trash/"+id])
+        XCTAssertEqual(hashes.1,try G.stamps(observed.rows)["entry/"+id])
+        let marker = BearyTombstoneStore.DAVDelete(account:18,id:id,token:UUID()),route = UUID()
+        func binding(_ tip:String) -> DAVRestoreJournal.Binding {
+            .init(marker:marker,owner:"synthetic-A",clear:1,route:route,tip:tip,trash:hashes.0,target:hashes.1)
+        }
+        let root = FileManager.default.temporaryDirectory,secret = Data(repeating:38,count:32)
+        let intent = try DAVRestoreJournal(root:root,binding:binding(observed.tip),secret:secret)
+        defer { try? FileManager.default.removeItem(at:intent.url) }
+        XCTAssertTrue(intent.advance(.prepared,count:1025,authorized:{true}))
+        var downloaded = Data()
+        try a.verify(blob,observed.revision) { downloaded.append($0) }
+        XCTAssertEqual(downloaded,bytes)
+        let latest = try b.publish(live,revision:"C",base:restored)
+        XCTAssertThrowsError(try DAVRestoreJournal(root:root,binding:binding(latest.tip),secret:secret))
+        let reopened = try DAVRestoreJournal(root:root,binding:binding(observed.tip),secret:secret)
+        XCTAssertEqual(reopened.phase,.prepared)
+        server.authorized = false
+        XCTAssertFalse(reopened.advance(.day,authorized:{server.authorized}))
+        XCTAssertThrowsError(try a.read())
+    }
+    func testLargeCatalogPagesAndCompetingRestoreWithAttachment() throws {
+        let server = Server(),a = server.device(),b = server.device()
+        var catalog = G.empty()
+        let history = try (0..<1025).map { i -> G.Row in
+            let id = String(format:"e%05d",i)
+            return try G.Row(id,BearySyncTestHelpers.makeEntry(id:id,createdAtMs:100+i))
+        }
+        catalog["entry"] = history
+        let id = "recycle"
+        var e = BearySyncTestHelpers.makeEntry(id:id,createdAtMs:10,updatedAtMs:11)
+        var trash = BearySyncTestHelpers.makeTrashItem(id:id,deletedAtMs:12)
+        trash.createdAt = 10;trash.entrySnapshot = e
+        catalog["trash"] = [try G.Row(id,trash)]
+        let data = Data(repeating:42,count:65537)
+        var blocks = [Data(data.prefix(65536)),Data(data.suffix(1))].makeIterator()
+        let m = try a.upload(mime:"application/pdf",revision:"one") { blocks.next() }
+        catalog["media"] = [m]
+        let attachment = BearyAttachmentSyncRecord(attachmentId:"file",entryId:id,contentHash:m.id,fileName:"paper.pdf",storedName:UUID().uuidString+".pdf",size:Int64(data.count),mimeType:"application/pdf",updatedAt:11,deleted:0)
+        catalog["attachment"] = [try G.Row("file",attachment,[m.id])]
+        let initial = try a.publish(catalog,revision:"one",base:nil)
+        XCTAssertEqual(initial.roots["entry"]?.pages.count,33)
+        let seen = try b.read()
+        var next = seen.rows
+        next["trash"] = []
+        e.updatedAt = 13
+        next["entry",default:[]].append(try G.Row(id,e))
+        let updated = try b.publish(next,revision:"two",base:seen)
+        XCTAssertEqual(initial.roots["entry"]?.pages.first?.hash,updated.roots["entry"]?.pages.first?.hash)
+        let merged = try G.merge(catalog,a.read().rows,base:G.stamps(initial.rows))
+        XCTAssertEqual(merged,next)
+        var read = Data()
+        try a.verify(m,updated.revision) { read.append($0) }
+        XCTAssertEqual(read,data)
+        var permanent = G.empty()
+        permanent["purge"] = [try G.Row(id,BearyPurgeSyncRecord(entryId:id,purgedAt:14,deviceId:"A"))]
+        let rejected = try G.merge(permanent,merged,base:G.stamps(initial.rows))
+        XCTAssertEqual(rejected["entry"],history)
+        XCTAssertEqual(rejected["attachment"],[])
+        XCTAssertEqual(rejected["media"],[])
+    }
+    func testMixedHistoryEmptyPeerAndReturnEdit() throws {
+        let server = Server(),a = server.device(),b = server.device(),route = UUID()
+        let start = try a.publish(G.empty(),revision:"initial",base:nil)
+        let pdf = Data("fixture document".utf8),photo = Data("fixture raw photo".utf8)
+        let pending = try a.prepare(base:start,route:route,clear:3,inputs:[:]) { spool,rev in
+            var local = G.empty()
+            var source = [pdf].makeIterator()
+            let doc = try spool.upload(mime:"application/pdf",revision:rev) { source.next() }
+            var images = [photo].makeIterator()
+            let image = try spool.upload(mime:"image/heic",revision:rev) { images.next() }
+            local["media"] = [image,doc]
+            var e = BearySyncTestHelpers.makeEntry(id:"historic",createdAtMs:100,updatedAtMs:110)
+            e.images = [image.id];e.pinned = 1
+            local["entry"] = [try G.Row("historic",e,[image.id])]
+            var trash = BearySyncTestHelpers.makeTrashItem(id:"recycled",deletedAtMs:180)
+            trash.entrySnapshot = BearySyncTestHelpers.makeEntry(id:"recycled",createdAtMs:60)
+            local["trash"] = [try G.Row(trash.id,trash)]
+            let attachment = BearyAttachmentSyncRecord(attachmentId:"doc",entryId:"historic",contentHash:doc.id,fileName:"fixture.pdf",storedName:UUID().uuidString+".pdf",size:Int64(pdf.count),mimeType:"application/pdf",updatedAt:130,deleted:0)
+            local["attachment"] = [try G.Row("doc",attachment,[doc.id])]
+            local["book"] = [try G.Row("book",BearyBookSyncRecord(bookId:"book",name:"fixture",coverTheme:"paper",sortOrder:0,updatedAt:120,deleted:0))]
+            local["assignment"] = [try G.Row("historic",BearyBookAssignmentRecord(entryId:"historic",bookId:"book",updatedAt:120,deleted:0))]
+            local["bookmark"] = [try G.Row("historic",BearyBookmarkSyncRecord(entryId:"historic",bookmarkedAt:120,deleted:0))]
+            local["purge"] = [try G.Row("gone",BearyPurgeSyncRecord(entryId:"gone",purgedAt:125,deviceId:"A"))]
+            return try G.merge(local,start.rows,base:[:])
+        }
+        let sealed = try G.encode(pending)
+        server.cutAfterCAS = true
+        XCTAssertThrowsError(try a.replay(pending) { _ in })
+        let reopened = try JSONDecoder().decode(G.RoundJournal.self,from:sealed)
+        XCTAssertNoThrow(try reopened.requireOwner(route,3,[:]))
+        XCTAssertThrowsError(try reopened.requireOwner(route,4,[:]))
+        XCTAssertThrowsError(try reopened.requireOwner(UUID(),3,[:]))
+        XCTAssertThrowsError(try reopened.requireOwner(route,3,["entry/historic":"changed"]))
+        let committed = try server.device().replay(reopened) { _ in }
+        let remote = try b.read()
+        var installed = try G.merge(G.empty(),remote.rows,base:[:])
+        XCTAssertEqual(installed,committed.rows)
+        var bytes = [String:Data]()
+        for row in installed["media",default:[]] {
+            try b.verify(row,remote.revision) { bytes[row.id,default:Data()].append($0) }
+        }
+        XCTAssertEqual(bytes[BearyWebDAV.hash(photo)],photo)
+        XCTAssertEqual(bytes[BearyWebDAV.hash(pdf)],pdf)
+        let row = try XCTUnwrap(installed["entry"]?.first)
+        var changed = try row.value(Entry.self)
+        XCTAssertEqual(changed.pinned,1)
+        changed.content = "edited B";changed.updatedAt = 222
+        installed["entry"] = [try G.Row(row.id,changed,row.dependencies)]
+        let plan = try b.prepare(base:remote,route:UUID(),clear:3,inputs:G.stamps(installed)) { _,_ in
+            try G.merge(installed,remote.rows,base:G.stamps(remote.rows))
+        }
+        let stale = try a.prepare(base:remote,route:route,clear:3,inputs:[:]) { _,_ in remote.rows }
+        _ = try b.replay(plan) { _ in }
+        XCTAssertThrowsError(try a.replay(stale) { _ in })
+        let back = try G.merge(committed.rows,a.read().rows,base:G.stamps(committed.rows))
+        XCTAssertEqual(back,installed)
+        var withdrawal = G.empty()
+        withdrawal["withdrawal"] = [try G.Row("historic","historic")]
+        let removed = try G.merge(withdrawal,back,base:G.stamps(back))
+        for name in ["entry","assignment","attachment","bookmark","media"] { XCTAssertEqual(removed[name],[]) }
+        changed.deviceOnly = true
+        installed["entry"] = [try G.Row(row.id,changed,row.dependencies)]
+        XCTAssertThrowsError(try b.validate(installed,remote.revision))
+        server.authorized = false
+        XCTAssertThrowsError(try b.read())
+    }
+}
+
+final class DAVTerminalReceiptTests: XCTestCase {
+    func testVerifiedBarrierAndReceiptFailureNeverAuthorizeCleanup() throws {
+        let name = "DAVFixture-"+UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { defaults.removePersistentDomain(forName:name) }
+        let id = "record",account = 510016
+        let p = BearyPurgeSyncRecord(entryId:id,purgedAt:111,deviceId:"A")
+        var admitted = false
+        func write(_ retained:Set<String>,persist:Bool) -> Bool {
+            BearyTombstoneStore.verifyDAVBarrier(p,account:account,retaining:retained,authorized:{ admitted },defaults:defaults,persist:{ _ in persist })
+        }
+        XCTAssertFalse(write([],persist:true))
+        admitted = true
+        XCTAssertFalse(write([id],persist:true))
+        XCTAssertFalse(write([],persist:false))
+        XCTAssertFalse(BearyTombstoneStore.hasDAVBarrier(p,account:account,defaults:defaults))
+        XCTAssertTrue(write([],persist:true))
+        let key = Data(repeating:77,count:32)
+        var plan = BearyWebDAV.Config.InstallPlan(account:account,route:UUID(),clear:4,tip:"root",before:[:],image:[:],retaining:[],after:[:],documents:[id:[]],attachmentDeletes:[])
+        XCTAssertFalse(plan.verified(p,key:key))
+        plan.receipts[id] = try plan.signingKey(key).signature(for:plan.message(p))
+        let replay = try JSONDecoder().decode(BearyWebDAV.Config.InstallPlan.self,from:DAVGeneration.encode(plan))
+        XCTAssertTrue(replay.verified(p,key:key))
+        XCTAssertFalse(replay.verified(p,key:Data(repeating:19,count:32)))
+        XCTAssertFalse(replay.verified(.init(entryId:id,purgedAt:112,deviceId:"A"),key:key))
+        admitted = false
+        XCTAssertFalse(write([],persist:true))
+    }
+
+    // Only the disposable test-host container may run the single-bucket writer.
+    func testSharedWriterRejectsStaleRowAndTrash() throws {
+        try DAVDisposableFixture.prepare(account:510016,test:self)
+        let account = 510016
+        let dayHost = try DAVDayTestHost(account)
+        let days = try dayHost.open()
+        defer { withExtendedLifetime(dayHost) {} }
+        guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
+            throw DAVDisposableFixture.Failure.initialization
+        }
+        let done = expectation(description:"serialized writer")
+        DispatchQueue.global().async {
+            defer { done.fulfill() }
+            let id = UUID().uuidString
+            var entry = BearySyncTestHelpers.makeEntry(id:id,createdAtMs:1700000000000,content:"fixture")
+            entry.authorId = account
+            func commit(_ before:Entry?,_ after:Entry?,allowed:Bool = true) -> Bool {
+                BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:account) {
+                    BearyEntrySyncStore.compareDAVDay(days:days,account:account,id:id,prior:before,next:after,authorized:{ allowed })
+                }
+            }
+            XCTAssertFalse(commit(nil,entry,allowed:false))
+            XCTAssertTrue(commit(nil,entry))
+            var edit = entry;edit.content = "concurrent";edit.updatedAt = 1700000005000
+            XCTAssertTrue(commit(entry,edit))
+            XCTAssertFalse(commit(entry,nil))
+            XCTAssertEqual(BearyEntrySyncStore.readCommittedEntry(accountId:account,candidate:edit)?.content,"concurrent")
+            var bin = BearySyncTestHelpers.makeTrashItem(id:UUID().uuidString,deletedAtMs:1700000000000)
+            let first = bin
+            func trash(_ before:TrashItem?,_ after:TrashItem?) -> Bool {
+                BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:account) {
+                    BearyTrashSyncStore.compareDAVTrash(account:account,id:first.id,prior:before,next:after,authorized:{ true })
+                }
+            }
+            XCTAssertTrue(trash(nil,first))
+            let changedTitle = UUID().uuidString
+            bin.title = changedTitle
+            XCTAssertTrue(trash(first,bin))
+            XCTAssertFalse(trash(first,nil))
+            XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId:account)?.first?.title,changedTitle)
+        }
+        wait(for:[done],timeout:15)
+    }
+}
+
+final class DAVRestoreAuthorityTests: XCTestCase {
+    typealias Store = BearyTombstoneStore
+    func testPurgeAfterCaptureAndABARejectBeforePublication() throws {
+        let name = "DAVRestore-"+UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { defaults.removePersistentDomain(forName:name) }
+        let account = 510017,id = "fixture"
+        func revision() -> Int { Store.currentPeopleExposureRevision() }
+        XCTAssertTrue(Store.establishDAVDelete(account:account,id:id,revision:revision(),authorized:{true},defaults:defaults))
+        let old = try XCTUnwrap(Store.captureDAVDelete(account:account,id:id,revision:revision(),defaults:defaults))
+        var writes = 0
+        func attempt(_ lease:Store.DAVDelete,_ allowed:Bool) -> Bool {
+            Store.withDAVDelete(lease,revision:revision(),finish:false,defaults:defaults,authorized:{allowed}) { writes += 1;return true }
+        }
+        XCTAssertFalse(attempt(old,false))
+        let newer = try XCTUnwrap(Store.captureDAVDelete(account:account,id:id,revision:revision(),defaults:defaults))
+        XCTAssertFalse(attempt(old,true))
+        let purge = BearyPurgeSyncRecord(entryId:id,purgedAt:12345,deviceId:"other")
+        XCTAssertTrue(Store.verifyDAVBarrier(purge,account:account,retaining:[],authorized:{true},defaults:defaults))
+        XCTAssertFalse(attempt(newer,true))
+        XCTAssertNil(Store.captureDAVDelete(account:account,id:id,revision:revision(),defaults:defaults))
+        XCTAssertTrue(Store.hasDAVBarrier(purge,account:account,defaults:defaults))
+        XCTAssertEqual(writes,0)
+    }
+    func testRecoverAfterDayOrTrashCommitAndClearExactlyOnce() throws {
+        let name = "DAVResume-"+UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:name))
+        defer { defaults.removePersistentDomain(forName:name) }
+        func rev() -> Int { Store.currentPeopleExposureRevision() }
+        XCTAssertTrue(Store.establishDAVDelete(account:17,id:"a",revision:rev(),authorized:{true},defaults:defaults))
+        let marker = try XCTUnwrap(Store.captureDAVDelete(account:17,id:"a",revision:rev(),defaults:defaults))
+        let resumed = try JSONDecoder().decode(Store.DAVDelete.self,from:DAVGeneration.encode(marker))
+        XCTAssertTrue(Store.withDAVDelete(marker,revision:rev(),finish:false,defaults:defaults,authorized:{true},apply:{true}))
+        XCTAssertFalse(Store.withDAVDelete(resumed,revision:rev(),finish:true,defaults:defaults,authorized:{true},apply:{false}))
+        XCTAssertEqual(Store.strictBackupVoiceTombstones(accountId:17,defaults:defaults)?["a"],.delete)
+        XCTAssertTrue(Store.withDAVDelete(resumed,revision:rev(),finish:true,allowCompleted:true,defaults:defaults,authorized:{true},apply:{true}))
+        XCTAssertNil(Store.strictBackupVoiceTombstones(accountId:17,defaults:defaults)?["a"])
+        XCTAssertTrue(Store.withDAVDelete(resumed,revision:rev(),finish:true,allowCompleted:true,defaults:defaults,authorized:{true},apply:{true}))
+        XCTAssertFalse(Store.withDAVDelete(resumed,revision:rev(),finish:false,defaults:defaults,authorized:{true},apply:{true}))
+    }
+    func testSharedQueueRestoreInterruptionAndPermanentDelete() throws {
+        try DAVDisposableFixture.prepare(account:510017,test:self)
+        let account = 510017
+        let dayHost = try DAVDayTestHost(account)
+        let days = try dayHost.open()
+        defer { withExtendedLifetime(dayHost) {} }
+        guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
+            throw DAVDisposableFixture.Failure.initialization
+        }
+        let done = expectation(description:"restore on the actual diary writer")
+        DispatchQueue.global().async {
+            defer { done.fulfill() }
+            for permanent in [true,false] {
+                let id = UUID().uuidString
+                var row = BearySyncTestHelpers.makeEntry(id:id,createdAtMs:1700000000000,updatedAtMs:1700000001000)
+                row.authorId = account;row.isMine = true
+                var removed = BearySyncTestHelpers.makeTrashItem(id:id,deletedAtMs:1700000002000)
+                removed.createdAt = row.createdAt;removed.entrySnapshot = row
+                let ran = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:account) {
+                    guard BearyTrashSyncStore.compareDAVTrash(account:account,id:id,prior:nil,next:removed,authorized:{true}),
+                          BearyTrashSyncStore.confirmDAVDelete(removed,account:account,revision:Store.currentPeopleExposureRevision(),authorized:{true}),
+                          let marker = Store.captureDAVDelete(account:account,id:id,revision:Store.currentPeopleExposureRevision()),
+                          let source = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                    let proof = BearyEntrySyncStore.DAVRestore(marker:marker,expected:removed,source:source,admit:{ $0() })
+                    if permanent {
+                        Store.record(.purge,entryId:id,accountId:account)
+                        XCTAssertFalse(BearyEntrySyncStore.compareDAVDay(days:days,account:account,id:id,prior:nil,next:row,restore:proof,authorized:{true}))
+                        guard let fresh = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                        let rebound = BearyEntrySyncStore.DAVRestore(marker:marker,expected:removed,source:fresh,admit:{ $0() })
+                        XCTAssertFalse(BearyEntrySyncStore.compareDAVDay(days:days,account:account,id:id,prior:nil,next:row,restore:rebound,authorized:{true}))
+                        XCTAssertEqual(Store.strictBackupVoiceTombstones(accountId:account)?[id],.purge)
+                        return BearyEntrySyncStore.strictReceiptEntries(accountId:account,matching:[id])?.isEmpty == true
+                    }
+                    guard BearyEntrySyncStore.compareDAVDay(days:days,account:account,id:id,prior:nil,next:row,restore:proof,authorized:{true}) else { return false }
+                    XCTAssertEqual(Store.strictBackupVoiceTombstones(accountId:account)?[id],.delete)
+                    XCTAssertFalse(BearyTrashSyncStore.withDAVRestore(proof,finish:true,authorized:{false},action:{true}))
+                    guard let serialized = try? DAVGeneration.encode(marker),let reopened = try? JSONDecoder().decode(Store.DAVDelete.self,from:serialized),
+                          let retry = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                    let replay = BearyEntrySyncStore.DAVRestore(marker:reopened,expected:removed,source:retry,admit:{ _ in XCTFail("duplicate day write");return false })
+                    guard BearyEntrySyncStore.compareDAVDay(days:days,account:account,id:id,prior:nil,next:row,restore:replay,authorized:{true}),
+                          BearyTrashSyncStore.withDAVRestore(replay,finish:true,authorized:{true},action:{
+                              BearyEntrySyncStore.strictReceiptEntries(accountId:account,matching:[id])?.count == 1
+                          }) else { return false }
+                    return Store.strictBackupVoiceTombstones(accountId:account)?[id] == nil &&
+                        BearyTrashSyncStore.completeExportItems(accountId:account)?.contains(where:{ $0.id == id }) == false
+                }
+                XCTAssertTrue(ran)
+            }
+        }
+        wait(for:[done],timeout:30)
+    }
+    #if DEBUG
+    func testR18EveryPhysicalCutOnSharedWriter() throws {
+        try DAVDisposableFixture.prepare(account:510018,test:self)
+        let account = 510018
+        let dayHost = try DAVDayTestHost(account)
+        let days = try dayHost.open()
+        defer { withExtendedLifetime(dayHost) {} }
+        guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else { throw DAVDisposableFixture.Failure.initialization }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        let done = expectation(description:"shared writer redo")
+        DispatchQueue.global().async {
+            defer { done.fulfill() }
+            for cut in DAVRestoreJournal.Cut.allCases {
+                let id = UUID().uuidString,secret = Data(repeating:42,count:32)
+                var row = BearySyncTestHelpers.makeEntry(id:id,createdAtMs:1700000000000,updatedAtMs:1700000001000)
+                row.authorId = account;row.isMine = true
+                var removed = BearySyncTestHelpers.makeTrashItem(id:id,deletedAtMs:1700000002000)
+                removed.createdAt = row.createdAt;removed.entrySnapshot = row
+                let result = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:account) {
+                    guard BearyTrashSyncStore.compareDAVTrash(account:account,id:id,prior:nil,next:removed,authorized:{true}),
+                          BearyTrashSyncStore.confirmDAVDelete(removed,account:account,revision:Store.currentPeopleExposureRevision(),authorized:{true}),
+                          let marker = Store.captureDAVDelete(account:account,id:id,revision:Store.currentPeopleExposureRevision()),
+                          let hashes = try? DAVRestoreJournal.fingerprints(removed,row) else { return false }
+                    let binding = DAVRestoreJournal.Binding(marker:marker,owner:"fixture",clear:1,route:UUID(),tip:"tip",trash:hashes.0,target:hashes.1)
+                    var fired = false
+                    func attempt(_ stop:Bool,_ allowed:Bool) -> Bool {
+                        guard let journal = try? DAVRestoreJournal(root:root,binding:binding,secret:secret),
+                              let source = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                        journal.stop = { point in
+                            if stop && cut == point { fired = true;return true };return false
+                        }
+                        let proof = BearyEntrySyncStore.DAVRestore(marker:marker,expected:removed,source:source,journal:journal,admit:{ $0() })
+                        guard BearyEntrySyncStore.recoverDAVDay(days,authorized:{allowed}) else { return false }
+                        return BearyEntrySyncStore.restoreDAV(row,days:days,proof:proof,authorized:{allowed})
+                    }
+                    guard !attempt(true,true),fired,!attempt(false,false) else { return false }
+                    if cut == .intent {
+                        // Force the inverse side of the split using this synthetic row only.
+                        guard BearyTrashSyncStore.compareDAVTrash(account:account,id:id,prior:removed,next:nil,authorized:{true}),
+                              !attempt(false,true),
+                              BearyTrashSyncStore.completeExportItems(accountId:account)?.contains(where:{ $0.id == id }) == true,
+                              Store.strictBackupVoiceTombstones(accountId:account)?[id] == .delete else { return false }
+                    }
+                    guard attempt(false,true),attempt(false,true),
+                          let live = BearyEntrySyncStore.strictSyncOwners(accountId:account),live.filter({$0.id == id}).count == 1,
+                          let trash = BearyTrashSyncStore.completeExportItems(accountId:account),!trash.contains(where:{$0.id == id}),
+                          let table = Store.strictBackupVoiceTombstones(accountId:account),table[id] == nil else { return false }
+                    return true
+                }
+                XCTAssertTrue(result,"cut \(cut)")
+            }
+        }
+        wait(for:[done],timeout:120)
+    }
+    func testR18TornTablesRejectPurgeRevokeAndWrongKey() throws {
+        for cut in [DAVRestoreJournal.Cut.primaryWrite,.primaryReceipt,.backupWrite,.backupReceipt,.tokenWrite] {
+            let suite = "DAV18-"+UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+            defer { defaults.removePersistentDomain(forName:suite) }
+            let id = UUID().uuidString,secret = Data(repeating:18,count:32),root = FileManager.default.temporaryDirectory
+            func rev() -> Int { Store.currentPeopleExposureRevision() }
+            XCTAssertTrue(Store.establishDAVDelete(account:18,id:id,revision:rev(),authorized:{true},defaults:defaults))
+            let m = try XCTUnwrap(Store.captureDAVDelete(account:18,id:id,revision:rev(),defaults:defaults))
+            let binding = DAVRestoreJournal.Binding(marker:m,owner:"A",clear:1,route:UUID(),tip:"v1",trash:"trash",target:"day")
+            let j = try DAVRestoreJournal(root:root,binding:binding,secret:secret)
+            defer { try? FileManager.default.removeItem(at:j.url) }
+            XCTAssertTrue(j.advance(.prepared,count:0,authorized:{true}))
+            XCTAssertTrue(j.advance(.day,authorized:{true}))
+            j.stop = { $0 == cut }
+            XCTAssertFalse(Store.withDAVDelete(m,revision:rev(),finish:true,defaults:defaults,journal:j,authorized:{true},apply:{true}))
+            XCTAssertThrowsError(try DAVRestoreJournal(root:root,binding:binding,secret:Data(repeating:0,count:32)))
+            let replay = try DAVRestoreJournal(root:root,binding:binding,secret:secret)
+            XCTAssertFalse(Store.withDAVDelete(m,revision:rev(),finish:true,allowCompleted:true,defaults:defaults,journal:replay,authorized:{false},apply:{XCTFail();return true}))
+            if cut == .primaryWrite || cut == .primaryReceipt {
+                // A fresh purge on just the still-present backup must stop redo.
+                let domain = try XCTUnwrap(defaults.persistentDomain(forName:suite))
+                let field = try XCTUnwrap(domain.first { ($0.value as? [String:String])?[id] == "delete" }?.key)
+                var oneSide = try XCTUnwrap(defaults.dictionary(forKey:field) as? [String:String])
+                oneSide[id] = "purge|100|new"
+                defaults.set(oneSide,forKey:field)
+                XCTAssertFalse(Store.withDAVDelete(m,revision:rev(),finish:true,allowCompleted:true,defaults:defaults,journal:replay,authorized:{true},apply:{XCTFail();return true}))
+                XCTAssertEqual((defaults.dictionary(forKey:field) as? [String:String])?[id],"purge|100|new")
+                continue
+            }
+            let p = BearyPurgeSyncRecord(entryId:id,purgedAt:100,deviceId:"new")
+            // A split pair must be repaired before the strict permanent-delete writer can run.
+            if Store.strictBackupVoiceTombstones(accountId:18,defaults:defaults) == nil {
+                XCTAssertTrue(Store.withDAVDelete(m,revision:rev(),finish:true,allowCompleted:true,defaults:defaults,journal:replay,authorized:{true},apply:{true}))
+            }
+            XCTAssertTrue(Store.verifyDAVBarrier(p,account:18,retaining:[],authorized:{true},defaults:defaults))
+            XCTAssertFalse(Store.withDAVDelete(m,revision:rev(),finish:true,allowCompleted:true,defaults:defaults,journal:replay,authorized:{true},apply:{XCTFail();return true}))
+            XCTAssertTrue(Store.hasDAVBarrier(p,account:18,defaults:defaults))
+        }
+    }
+    #endif
+    #if DEBUG
+    func testR23WorkerCrashMatrixAndReplay() throws {
+        typealias C = BearyWebDAV.Config
+        enum Interrupted:Error { case cut }
+        for point in DAVStageOwner.Point.allCases {
+            for replay in [false,true] {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at:root) }
+                try FileManager.default.createDirectory(at:root.appendingPathComponent("beary_entry_sync_-1"),withIntermediateDirectories:true)
+                let gate = BearyRestoreAdmission(url:root.appendingPathComponent("ordinary"))
+                var a = C(account:101,endpoint:"https://fixture.invalid/dav/",user:"A",password:"",key:Data(repeating:23,count:32),create:false)
+                let identity = try DAVStorageIdentity.identity(root,account:a.account,route:a.route,destination:"fixture-A",create:true)
+                a.storage = identity;a.sequence = UUID()
+                let data = Data(repeating:65,count:4097),hash = BearyWebDAV.hash(data)
+                let stage = C.Stage(operation:UUID(),binding:try identity.binding,hashes:[hash])
+                let dir = DAVClearPlan.stage(root,stage.operation),final = dir.appendingPathComponent(hash)
+                let reservation = try DAVStageOwner.reserve(root,config:a,identity:identity,stage:stage,valid:{true})
+                a.staged = stage;a.installBinding = stage.binding;a.sequence = UUID()
+                if replay { a.singleMedia = hash }
+                try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.protectionKey:FileProtectionType.complete])
+                var writer = try reservation.pin(root,key:a.key,valid:{true})
+                var fired = false
+                XCTAssertThrowsError(try writer.receive(root,key:a.key,hash:hash,size:Int64(data.count),valid:{true},checkpoint:{ step in
+                    if step == point { fired = true;throw Interrupted.cut }
+                }) { sink in
+                    try sink(Data(data.prefix(4096)));try sink(Data(data.suffix(1)))
+                })
+                XCTAssertTrue(fired,"unreached cut: \(point)")
+                let reopened = try XCTUnwrap(DAVStageOwner.inspect(root,config:a,identity:identity))
+                var owner:Int? = 202,authorized = true,sweeps = 0
+                var b = C(account:202,endpoint:a.endpoint,user:"B",password:"",key:Data(repeating:22,count:32),create:false)
+                b.storage = try DAVStorageIdentity.identity(root,account:b.account,route:b.route,destination:"fixture-B",create:false)
+                func clear(_ failure:Int = 0) -> Int {
+                    let original = owner
+                    return DAVExplicitClear(account:owner,authorized:{authorized && original == owner && owner != nil}).worker(root:root,gate:gate,enabled:true,
+                        load:{ $0 == 101 ? a:b },resolve:{ try XCTUnwrap($0.storage) },save:{ c in
+                            XCTAssertEqual(c.account,101);c.sequence = UUID();a = c
+                        },drained:{true},retire:{},ordinary:{ sweeps += 1;return failure })
+                }
+                DAVStageOwner.switchingOwner(root)
+                XCTAssertEqual(clear(),1);owner = nil;XCTAssertEqual(clear(),1)
+                owner = 101;authorized = false;XCTAssertEqual(clear(),1);authorized = true
+                XCTAssertEqual(sweeps,0);XCTAssertEqual(try DAVStageOwner.read(root,key:a.key),reopened)
+                if replay {
+                    var resumed = reopened
+                    try resumed.receive(root,key:a.key,hash:hash,size:Int64(data.count),valid:{true}) { try $0(data) }
+                    try resumed.receive(root,key:a.key,hash:hash,size:Int64(data.count),valid:{true}) { _ in XCTFail("duplicate stream") }
+                    XCTAssertEqual(try Data(contentsOf:final),data)
+                }
+                if point == .chunk && !replay {
+                    let part = dir.appendingPathComponent(try XCTUnwrap(reopened.partial).name)
+                    XCTAssertEqual(try Data(contentsOf:part),Data(data.prefix(4096)))
+                    let alias = root.appendingPathComponent("alias")
+                    try FileManager.default.linkItem(at:part,to:alias)
+                    XCTAssertEqual(clear(),1);XCTAssertEqual(sweeps,0)
+                    try FileManager.default.removeItem(at:alias)
+                    let original = root.appendingPathComponent("original")
+                    try FileManager.default.moveItem(at:part,to:original)
+                    try FileManager.default.createSymbolicLink(at:part,withDestinationURL:original)
+                    XCTAssertEqual(clear(),1);XCTAssertEqual(sweeps,0)
+                    try FileManager.default.removeItem(at:part)
+                    try Data(data.prefix(4096)).write(to:part,options:.withoutOverwriting)
+                    XCTAssertEqual(clear(),1);XCTAssertEqual(sweeps,0)
+                    try FileManager.default.removeItem(at:part)
+                    try FileManager.default.moveItem(at:original,to:part)
+                }
+                XCTAssertEqual(clear(1),1);XCTAssertNotNil(a.clearPlan)
+                XCTAssertTrue(FileManager.default.fileExists(atPath:dir.path))
+                XCTAssertEqual(clear(),0,"clear after \(point)")
+                XCTAssertFalse(try DAVStageOwner.pending(root));XCTAssertFalse(FileManager.default.fileExists(atPath:dir.path))
+            }
+        }
+    }
+    func testR22ReservationCrashAndUnknownLegacyDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        var c = BearyWebDAV.Config(account:11,endpoint:"https://fixture.invalid/dav/",user:"owner",password:"",key:Data(repeating:9,count:32),create:false)
+        let identity = DAVStorageIdentity(account:11,route:c.route,store:UUID(),cut:UUID(),directory:31,destination:"fixture")
+        c.storage = identity;c.sequence = UUID()
+        let stage = BearyWebDAV.Config.Stage(operation:UUID(),binding:try identity.binding,hashes:[])
+        let initial = try DAVStageOwner.reserve(root,config:c,identity:identity,stage:stage,valid:{true})
+        // Reopen with the original encrypted config, which has no staged field yet.
+        XCTAssertNil(c.staged)
+        let reopened = try XCTUnwrap(DAVStageOwner.inspect(root,config:c,identity:identity))
+        XCTAssertEqual(initial,reopened)
+        XCTAssertThrowsError(try reopened.retire(root,key:c.key,valid:{false}))
+        XCTAssertThrowsError(try DAVStageOwner.read(root,key:Data(repeating:10,count:32)))
+        try reopened.retire(root,key:c.key,valid:{true})
+        XCTAssertFalse(try DAVStageOwner.pending(root))
+        let unknown = DAVClearPlan.stage(root,UUID())
+        try FileManager.default.createDirectory(at:unknown,withIntermediateDirectories:false)
+        XCTAssertTrue(try DAVStageOwner.pending(root))
+        XCTAssertThrowsError(try DAVStageOwner.inspect(root,config:c,identity:identity))
+        let isolated = BearyRestoreAdmission(url:root.appendingPathComponent("ordinary"))
+        let failures = DAVExplicitClear(account:11,authorized:{true}).worker(root:root,gate:isolated,enabled:true,
+            load:{ _ in c },resolve:{ _ in identity },save:{ _ in XCTFail() },drained:{true},retire:{ XCTFail() },ordinary:{ XCTFail();return 0 })
+        XCTAssertEqual(failures,1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath:unknown.path))
+    }
+    func testR22InterruptedStageOwnerSwitchAndClearWorker() throws {
+        typealias C = BearyWebDAV.Config
+        for legacy in [false,true] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at:root) }
+            try FileManager.default.createDirectory(at:root.appendingPathComponent("beary_entry_sync_-1"),withIntermediateDirectories:true)
+            let gate = BearyRestoreAdmission(url:root.appendingPathComponent("ordinary"))
+            var a = C(account:101,endpoint:"https://fixture.invalid/dav/",user:"A",password:"",key:Data(repeating:1,count:32),create:false)
+            a.sequence = UUID()
+            let identity = try DAVStorageIdentity.identity(root,account:a.account,route:a.route,destination:"test",create:true)
+            a.storage = identity
+            let data = Data(repeating:0x5a,count:8193),hash = BearyWebDAV.hash(data)
+            let stage = C.Stage(operation:UUID(),binding:try identity.binding,hashes:[hash])
+            let dir = DAVClearPlan.stage(root,stage.operation),file = dir.appendingPathComponent(hash)
+            var b = C(account:202,endpoint:a.endpoint,user:"B",password:"",key:Data(repeating:2,count:32),create:false)
+            b.storage = try DAVStorageIdentity.identity(root,account:b.account,route:b.route,destination:"test-B",create:false)
+            var owner:Int? = a.account,ordinaryRuns = 0,retirements = 0
+            func clear(_ failures:Int = 0) -> Int {
+                DAVExplicitClear(account:owner,authorized:{owner != nil}).worker(root:root,gate:gate,enabled:true,
+                    load:{ $0 == 101 ? a:b },resolve:{ config in
+                        try DAVStorageIdentity.identity(root,account:config.account,route:config.route,destination:"test",create:false)
+                    },save:{ candidate in
+                        XCTAssertEqual(candidate.account,101);candidate.sequence = UUID();a = candidate
+                    },drained:{true},retire:{retirements += 1},ordinary:{ ordinaryRuns += 1;return failures })
+            }
+            let claim:DAVStageOwner?
+            if legacy { claim = nil }
+            else { claim = try DAVStageOwner.reserve(root,config:a,identity:identity,stage:stage,valid:{ true }) }
+            if claim != nil {
+                owner = nil;XCTAssertEqual(clear(),1);owner = 101
+                XCTAssertFalse(FileManager.default.fileExists(atPath:dir.path))
+            }
+            a.staged = stage;a.installBinding = stage.binding;a.sequence = UUID()
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+            var pinned = try claim?.pin(root,key:a.key,valid:{true})
+            if legacy { try data.write(to:file,options:.withoutOverwriting) }
+            else { try pinned?.receive(root,key:a.key,hash:hash,size:Int64(data.count),valid:{true}) { try $0(data) } }
+            XCTAssertTrue(DAVRestoreJournal.syncFile(file))
+            XCTAssertFalse(FileManager.default.fileExists(atPath:DAVPublicationCut.url(root).path))
+            if legacy { XCTAssertTrue(DAVStorageIdentity.retire(root)) }
+            DAVStageOwner.switchingOwner(root)
+            owner = 202;XCTAssertEqual(clear(),1)
+            owner = nil;XCTAssertEqual(clear(),1)
+            XCTAssertEqual(ordinaryRuns,0);XCTAssertEqual(retirements,0)
+            XCTAssertEqual(try Data(contentsOf:file),data)
+            owner = 101
+            XCTAssertEqual(try DAVStageOwner.inspect(root,config:a,identity:identity),pinned)
+            let unknown = dir.appendingPathComponent("unowned")
+            try data.write(to:unknown);XCTAssertEqual(clear(),1);XCTAssertEqual(ordinaryRuns,0)
+            try FileManager.default.removeItem(at:unknown)
+            do {
+                let lease = try DAVProcessLease(root,"round")
+                withExtendedLifetime(lease) { DAVStageOwner.switchingOwner(root);XCTAssertEqual(clear(),1) }
+            }
+            XCTAssertEqual(clear(1),1);XCTAssertNotNil(a.clearPlan)
+            XCTAssertEqual(try Data(contentsOf:file),data)
+            owner = 202;XCTAssertEqual(clear(),1);owner = 101
+            let retained = root.appendingPathComponent("before")
+            try FileManager.default.moveItem(at:file,to:retained)
+            try data.write(to:file,options:.withoutOverwriting)
+            XCTAssertEqual(clear(),1);XCTAssertEqual(try Data(contentsOf:file),data)
+            try FileManager.default.removeItem(at:file)
+            try FileManager.default.moveItem(at:retained,to:file)
+            XCTAssertEqual(clear(),0);XCTAssertEqual(retirements,1)
+            XCTAssertFalse(try DAVStageOwner.pending(root));XCTAssertNil(a.clearPlan)
+            XCTAssertFalse(FileManager.default.fileExists(atPath:file.path))
+            XCTAssertNil(a.staged);XCTAssertEqual(a.automatic,false)
+        }
+    }
+    func testR21ColdKickManualAndRevokedOwnerDispatch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let id = DAVStorageIdentity(account:21,route:UUID(),store:UUID(),cut:UUID(),directory:1,destination:"fixture")
+        var c = BearyWebDAV.Config(account:21,endpoint:"https://fixture.invalid/dav/",user:"fixture",password:"",key:Data(repeating:21,count:32),create:false)
+        c.storage = id;c.route = id.route;c.automatic = true;c.roundTip = "confirmed";c.installBinding = try id.binding
+        let cut = DAVPublicationCut(binding:try id.binding,operation:UUID(),tip:"confirmed",digest:"fixture")
+        c.publication = cut
+        try cut.begin(root,key:c.key)
+        var allowed = false,owner = 21,attempts = [DAVLocalDispatch.Trigger](),releases = 0
+        DAVLocalDispatch.synthetic = .init(root:root,configuration:c,identity:id,authorized:{ allowed && owner == c.account },
+            attempted:{ attempts.append($0) },commit:{ exact in try exact.finish(root,key:c.key);releases += 1 })
+        defer { DAVLocalDispatch.synthetic = nil }
+        BearyEntrySync.shared.kickForCurrentUser(reason:.launch)
+        XCTAssertTrue(try cut.check(root,key:c.key))
+        allowed = true;owner = 22
+        BearyEntrySync.shared.syncNow()
+        XCTAssertTrue(try cut.check(root,key:c.key))
+        owner = 21
+        DAVLocalDispatch.suspend(root)
+        BearyEntrySync.shared.kickAll(userId:21,force:true,settingsAccountId:nil)
+        XCTAssertTrue(try cut.check(root,key:c.key))
+        DAVLocalDispatch.intercept(.reauthorize,account:21)
+        XCTAssertFalse(try cut.check(root,key:c.key))
+        BearyEntrySync.shared.syncNow()
+        XCTAssertEqual(attempts,[.launch,.manual,.kick,.reauthorize,.manual]);XCTAssertEqual(releases,1)
+    }
+    func testR21ExplicitClearRetryAndExactScope() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let identity = DAVStorageIdentity(account:21,route:UUID(),store:UUID(),cut:UUID(),directory:3,destination:"fixture")
+        var c = BearyWebDAV.Config(account:21,endpoint:"https://fixture.invalid/dav/",user:"fixture",password:"",key:Data(repeating:42,count:32),create:false)
+        c.storage = identity;c.route = identity.route;c.roundTip = "a";c.installBinding = try identity.binding
+        let cut = DAVPublicationCut(binding:try identity.binding,operation:UUID(),tip:"a",digest:"fixture")
+        c.publication = cut
+        try cut.begin(root,key:c.key)
+        let blob = Data([1,2,3]),hash = BearyWebDAV.hash(blob)
+        let stage = DAVClearPlan.stage(root,cut.operation),foreign = DAVClearPlan.stage(root,UUID())
+        try FileManager.default.createDirectory(at:stage,withIntermediateDirectories:false)
+        try blob.write(to:stage.appendingPathComponent(hash));try blob.write(to:foreign)
+        c.roundBase = ["media/"+hash:"fixture"]
+        let plan = try DAVClearPlan.prepare(c,root:root,identity:identity)
+        var commits = 0,valid = false
+        func clear(_ failures:Int) throws -> Int {
+            var claim = DAVExplicitClear(account:21,authorized:{ valid })
+            claim.fixture = { ordinary in
+                do { return try DAVExplicitClear.execute(root:root,plan:plan,valid:{valid},ordinary:ordinary,commit:{commits += 1}) }
+                catch { return -1 }
+            }
+            let result = claim.perform { failures }
+            guard result >= 0 else { throw DAVGeneration.Fault.competing }
+            return result
+        }
+        XCTAssertEqual(try clear(0),1)
+        valid = true
+        XCTAssertEqual(try clear(1),1);XCTAssertEqual(commits,0)
+        XCTAssertTrue(try cut.check(root,key:c.key))
+        let unknown = stage.appendingPathComponent("unowned")
+        try blob.write(to:unknown)
+        XCTAssertThrowsError(try clear(0));XCTAssertTrue(FileManager.default.fileExists(atPath:unknown.path))
+        try FileManager.default.removeItem(at:unknown)
+        DAVLocalDispatch.suspend(root)
+        XCTAssertThrowsError(try clear(0))
+        let retry = try DAVClearPlan.prepare(c,root:root,identity:identity)
+        XCTAssertEqual(try DAVExplicitClear.execute(root:root,plan:retry,valid:{true},ordinary:{0},commit:{commits += 1}),0)
+        XCTAssertEqual(commits,1);XCTAssertFalse(try cut.check(root,key:c.key))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:stage.path));XCTAssertEqual(try Data(contentsOf:foreign),blob)
+    }
+    #endif
+    func testR20DurableOwnerReopenAndClearABA() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let dir = root.appendingPathComponent(BearyEntrySyncStore.directoryPrefix+"_-1")
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        let route = UUID()
+        func open(_ account:Int,_ new:Bool = false) throws -> DAVStorageIdentity {
+            try DAVStorageIdentity.identity(root,account:account,route:route,destination:"synthetic",create:new)
+        }
+        let a = try open(101,true),encoded = try DAVGeneration.encode(a)
+        let reopened = try JSONDecoder().decode(DAVStorageIdentity.self,from:encoded)
+        XCTAssertEqual(try reopened.binding,try open(101).binding)
+        XCTAssertEqual(try reopened.generation,try open(101).generation)
+        XCTAssertNotEqual(try open(102).binding,try a.binding)
+        XCTAssertNotEqual(try DAVStorageIdentity.identity(root,account:101,route:UUID(),destination:"synthetic",create:false),a)
+        XCTAssertNotEqual(try DAVStorageIdentity.identity(root,account:101,route:route,destination:"foreign",create:false),a)
+        try FileManager.default.moveItem(at:dir,to:root.appendingPathComponent("old"))
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        let replacement = try open(101)
+        XCTAssertNotEqual(replacement,a)
+        XCTAssertTrue(DAVStorageIdentity.retire(root))
+        XCTAssertNotEqual(try open(101),replacement)
+    }
+    func testR20CommittedCutAcrossReopenAndConcurrentReader() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let path = root.appendingPathComponent("ordinary"),gate = BearyRestoreAdmission(url:path)
+        let cut = DAVPublicationCut(binding:"A",operation:UUID(),tip:"a1",digest:"image")
+        let key = Data(repeating:42,count:32)
+        let reader = try XCTUnwrap(gate.beginAttachmentRead())
+        XCTAssertThrowsError(try gate.withDAVPublication { XCTFail() })
+        gate.endAttachmentRead()
+        try gate.withDAVPublication {
+            try cut.begin(root,key:key)
+            XCTAssertFalse(gate.blocked)
+            let done = DispatchSemaphore(value:0)
+            DispatchQueue.global().async {
+                XCTAssertTrue(gate.blocked)
+                XCTAssertNil(gate.resolve(root))
+                XCTAssertNil(gate.beginAttachmentRead())
+                XCTAssertFalse(gate.enter(UUID()))
+                done.signal()
+            }
+            XCTAssertEqual(done.wait(timeout:.now()+5),.success)
+        }
+        XCTAssertTrue(gate.blocked)
+        let reopened = BearyRestoreAdmission(url:path)
+        XCTAssertNil(reopened.resolve(root))
+        let foreign = DAVPublicationCut(binding:"B",operation:cut.operation,tip:cut.tip,digest:cut.digest)
+        XCTAssertThrowsError(try foreign.finish(root,key:key))
+        XCTAssertThrowsError(try cut.finish(root,key:Data(repeating:43,count:32)))
+        XCTAssertTrue(reopened.blocked)
+        try reopened.withDAVPublication {
+            try cut.begin(root,key:key)
+            try cut.finish(root,key:key)
+            try cut.finish(root,key:key)
+        }
+        XCTAssertFalse(reopened.blocked)
+        XCTAssertNil(gate.beginAttachmentRead(matching:reader))
+        XCTAssertEqual(gate.resolve(root),root)
+    }
+    func testR20EncryptedInstallReopenRejectsReplacementOwner() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        try FileManager.default.createDirectory(at:dir.appendingPathComponent("beary_entry_sync_-1"),withIntermediateDirectories:true)
+        let key = Data(repeating:20,count:32),route = UUID()
+        func identity(_ account:Int) throws -> DAVStorageIdentity {
+            try .identity(dir,account:account,route:route,destination:"test",create:true)
+        }
+        let owner = try identity(20)
+        let original = BearyWebDAV.Config(account:20,endpoint:"https://fixture.invalid/storage/",user:"synthetic",password:"",key:key,create:false)
+        var legacy = original
+        legacy.installTip = "legacy";legacy.installBinding = "process-only"
+        XCTAssertTrue(legacy.needsRecoveryChoice)
+        var payload = original
+        payload.key = Data();payload.route = route;payload.storage = owner
+        payload.installBinding = try owner.binding;payload.installClear = try owner.generation
+        payload.installTip = "A";payload.localTarget = DAVGeneration.empty()
+        let cut = DAVPublicationCut(binding:try owner.binding,operation:UUID(),tip:"A",digest:BearyWebDAV.hash(try DAVGeneration.encode(payload.localTarget)))
+        payload.publication = cut
+        let bytes = try original.journalBytes(payload,key:key)
+        try cut.begin(dir,key:key)
+        let resumed = try original.decodeJournal(bytes)
+        XCTAssertEqual(resumed.storage,try identity(20))
+        XCTAssertEqual(resumed.installBinding,try identity(20).binding)
+        XCTAssertTrue(try XCTUnwrap(resumed.publication).check(dir,key:key))
+        XCTAssertNotEqual(resumed.installBinding,try identity(21).binding)
+        XCTAssertTrue(DAVStorageIdentity.retire(dir))
+        XCTAssertNotEqual(resumed.storage,try identity(20))
+        let changed = DAVPublicationCut(binding:try identity(20).binding,operation:cut.operation,tip:cut.tip,digest:cut.digest)
+        XCTAssertThrowsError(try changed.finish(dir,key:key))
+        XCTAssertTrue(try cut.check(dir,key:key))
+    }
+    func testR19IndependentOpenersAndStaleJournal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        for name in ["round","commit"] {
+            let first = try DAVProcessLease(root,name)
+            defer { withExtendedLifetime(first) {} }
+            XCTAssertThrowsError(try DAVProcessLease(root,name))
+        }
+        let secret = Data(repeating:19,count:32)
+        let marker = Store.DAVDelete(account:19,id:"fixture",token:UUID())
+        let binding = DAVRestoreJournal.Binding(marker:marker,owner:"fixture",clear:2,route:UUID(),tip:"tip",trash:"old",target:"new")
+        let a = try DAVRestoreJournal(root:root,binding:binding,secret:secret)
+        XCTAssertTrue(a.advance(.prepared,count:3,authorized:{true}))
+        let b = try DAVRestoreJournal(root:root,binding:binding,secret:secret)
+        XCTAssertTrue(a.advance(.day,authorized:{true}))
+        XCTAssertFalse(b.advance(.day,authorized:{true}))
+        XCTAssertFalse(a.advance(.trash,authorized:{false}))
+        XCTAssertEqual(try DAVRestoreJournal(root:root,binding:binding,secret:secret).phase,.day)
+    }
+    func testR19MultistatusPropertyIsolation() throws {
+        let base = try BearyDAVWire.directory("https://storage.invalid:5006/dav/My%20Library/")
+        func response(_ code:Int,_ extra:String,_ href:String = "/dav/My%20Library/") -> Bool {
+            let text = "<D:multistatus xmlns:D=\"DAV:\" xmlns:X=\"urn:fixture\"><D:response><D:href>\(href)</D:href>\(extra)<D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 \(code) status</D:status></D:propstat></D:response></D:multistatus>"
+            return BearyDAVCollection.verify(Data(text.utf8),base:base)
+        }
+        let other = "<D:propstat><D:prop><X:thumbnail/></D:prop><D:status>HTTP/1.1 404 Missing</D:status></D:propstat>"
+        XCTAssertTrue(response(200,other))
+        XCTAssertFalse(response(403,other.replacingOccurrences(of:"404",with:"200")))
+        XCTAssertFalse(response(200,other,"/wrong/"))
+        XCTAssertFalse(response(200,other.replacingOccurrences(of:"X:thumbnail",with:"D:resourcetype")))
+        XCTAssertThrowsError(try BearyDAVWire.directory("https://storage.invalid/dav/%2E%2E/"))
+        XCTAssertThrowsError(try BearyDAVWire.directory("https://storage.invalid/dav/x%2Fy/"))
+    }
+    #if DEBUG
+    private final class OfflineDAV:URLProtocol {
+        override class func canInit(with request:URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            guard let url = request.url,url.host == "fixture.invalid",request.value(forHTTPHeaderField:"Authorization") == nil else {
+                client?.urlProtocol(self,didFailWithError:URLError(.badURL));return
+            }
+            let match = request.value(forHTTPHeaderField:"If-Match"),create = request.value(forHTTPHeaderField:"If-None-Match")
+            var status = 400,headers = [String:String](),body = Data()
+            switch request.httpMethod {
+            case "PROPFIND" where request.value(forHTTPHeaderField:"Depth") == "0":
+                status = 207
+                body = Data("<multistatus xmlns=\"DAV:\"><response><href>/dav/</href><propstat><prop><resourcetype><collection/></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>".utf8)
+            case "PUT" where create == "*" && match == nil:status = 201
+            case "PUT" where match != nil && create == nil:status = match == "\"current\"" ? 204 : 412
+            case "GET":status = 200;headers["ETag"] = "W/\"current\"";body = Data([1])
+            case "DELETE" where match == "\"current\"":status = 204
+            default:break
+            }
+            guard let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:headers) else {
+                client?.urlProtocol(self,didFailWithError:URLError(.badServerResponse));return
+            }
+            client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+            if !body.isEmpty { client?.urlProtocol(self,didLoad:body) }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    func testR19OfflineRequestAndPreconditions() throws {
+        func wire(_ method:String,_ tag:String? = nil) throws -> BearyDAVWire.Reply {
+            try BearyDAVWire.fixture(OfflineDAV.self,method:method,body:["PROPFIND","PUT"].contains(method) ? Data([1]):nil,condition:tag)
+        }
+        let list = try wire("PROPFIND")
+        XCTAssertEqual(list.status,207)
+        XCTAssertTrue(try BearyDAVCollection.verify(list.data,base:BearyDAVWire.directory("https://fixture.invalid/dav/")))
+        XCTAssertEqual(try wire("PUT","*").status,201)
+        XCTAssertEqual(try wire("PUT","\"old\"").status,412)
+        XCTAssertEqual(try wire("PUT","\"current\"").status,204)
+        XCTAssertEqual(try wire("DELETE","\"current\"").status,204)
+        XCTAssertThrowsError(try wire("PUT"))
+        XCTAssertThrowsError(try wire("DELETE","*"))
+        XCTAssertThrowsError(try wire("PUT","W/\"old\""))
+        XCTAssertThrowsError(try wire("GET").strong())
+    }
+    #endif
+    func testNASContractWithoutNetwork() throws {
+        let base = try BearyDAVWire.directory("https://storage.invalid:5006/dav/beary/")
+        let xml = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/dav/beary/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+        XCTAssertTrue(BearyDAVCollection.verify(Data(xml.utf8),base:base))
+        XCTAssertFalse(BearyDAVCollection.verify(Data(xml.replacingOccurrences(of:"200 OK",with:"403 Forbidden").utf8),base:base))
+        XCTAssertThrowsError(try BearyDAVWire.Reply(status:200,data:Data(),etag:"W/\"v1\"").strong())
+        XCTAssertThrowsError(try BearyDAVWire.directory("http://storage.invalid/dav/"))
+    }
+}
+// These four tests exercise the single physical -1 bucket. Only a freshly
+// created simulator identified by the dedicated CI runner may run them.
+// Never clear, replace or reuse an existing archive to satisfy the fixture.
+private enum DAVDisposableFixture {
+    enum Failure:Error { case wrongHost,existingStore,initialization }
+    static func prepare(account:Int,test:XCTestCase) throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["BEARY_DISPOSABLE_TEST_HOST"] == "1" else {
+            throw XCTSkip("Requires a dedicated empty test-host simulator")
+        }
+        #if targetEnvironment(simulator) && BEARY_HOSTLESS_RECEIPTS
+        guard let expected = env["BEARY_DAV_DISPOSABLE_SIMULATOR"],
+              let id = UUID(uuidString:expected),
+              env["SIMULATOR_UDID"]?.uppercased() == id.uuidString,
+              let root = BearyPaths.appSupport,
+              let library = BearyPaths.library,
+              root.deletingLastPathComponent().standardizedFileURL.path == library.standardizedFileURL.path,
+              library.deletingLastPathComponent().standardizedFileURL.path == URL(fileURLWithPath:NSHomeDirectory()).standardizedFileURL.path else {
+            throw Failure.wrongHost
+        }
+        let local = SessionManager.localAccountId
+        func absent(_ url:URL?) -> Bool {
+            guard let url else { return false }
+            var info = stat()
+            return Darwin.lstat(url.path,&info) != 0 && errno == ENOENT
+        }
+        // Check the actual shared physical paths, not a synthetic account ID
+        // or a count-only marker. Absence must be conclusive on the new host.
+        guard absent(BearyEntrySyncStore.accountDir(accountId:local)),
+              absent(BearyEntrySyncStore.backupDir(accountId:local)),
+              absent(BearyEntrySyncStore.stagingDir(accountId:local)),
+              absent(BearyEntrySyncStore.stateFileURL(accountId:local)),
+              absent(BearyTrashSyncStore.accountDir(accountId:local)),
+              absent(BearyTrashSyncStore.stateFileURL(accountId:local)),
+              !BearyPaths.restoreAdmission.blocked,
+              BearyTombstoneStore.strictBackupVoiceTombstones(accountId:local)?.isEmpty == true,
+              BearyTombstoneStore.strictBackupVoiceTombstones(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
+            throw Failure.existingStore
+        }
+        let ready = test.expectation(description:"initialize exact empty disposable archive")
+        DispatchQueue.global().async {
+            defer { ready.fulfill() }
+            let initialized = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:local) {
+                guard let source = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                return BearyEntrySyncStore.initializeDAVEmptyArchive(accountId:local,source:source,authorized:{
+                    ProcessInfo.processInfo.environment["SIMULATOR_UDID"]?.uppercased() == id.uuidString
+                })
+            }
+            XCTAssertTrue(initialized)
+        }
+        test.wait(for:[ready],timeout:15)
+        guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
+            throw Failure.initialization
+        }
+        #else
+        throw Failure.wrongHost
+        #endif
+    }
+}
+
+private final class DAVDayTestHost {
+    let root:URL
+    var config:BearyWebDAV.Config
+    let gate:BearyRestoreAdmission
+    init(_ account:Int) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        root = dir;gate = BearyRestoreAdmission(url:dir.appendingPathComponent("ordinary"))
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        var c = BearyWebDAV.Config(account:account,endpoint:"https://fixture.invalid/dav/",user:"A",password:"",key:Data(repeating:24,count:32),create:false)
+        let identity = DAVStorageIdentity(account:account,route:c.route,store:UUID(),cut:UUID(),directory:24,destination:"test")
+        c.sequence = UUID();c.storage = identity
+        let stage = BearyWebDAV.Config.Stage(operation:UUID(),binding:try identity.binding,hashes:[])
+        let reservation = try DAVStageOwner.reserve(dir,config:c,identity:identity,stage:stage,valid:{true})
+        c.staged = stage;c.installBinding = stage.binding;c.roundBase = [:];c.roundTip = "fixture"
+        try FileManager.default.createDirectory(at:DAVClearPlan.stage(dir,stage.operation),withIntermediateDirectories:false,attributes:[.protectionKey:FileProtectionType.complete])
+        _ = try reservation.pin(dir,key:c.key,valid:{true})
+        let cut = DAVPublicationCut(binding:stage.binding,operation:stage.operation,tip:"fixture",digest:"test")
+        try cut.begin(dir,key:c.key);c.publication = cut;config = c
+    }
+    func open(_ valid:@escaping () -> Bool = {true}) throws -> DAVDayWriter {
+        let claim = try XCTUnwrap(DAVStageOwner.read(root,key:config.key))
+        return try DAVDayWriter(root:root,key:config.key,claim:claim,authorized:valid)
+    }
+    func clear(_ owner:Int?,allowed:Bool = true) -> Int {
+        DAVExplicitClear(account:owner,authorized:{allowed}).worker(root:root,gate:gate,enabled:true,
+            load:{ _ in self.config },resolve:{ try XCTUnwrap($0.storage) },save:{ self.config = $0 },
+            drained:{true},retire:{},ordinary:{0})
+    }
+    deinit { try? FileManager.default.removeItem(at:root) }
+}
+
+final class DAVDayPublicationTests:XCTestCase {
+    func testDAVPlaintextProtectionRequiresExactCompleteBridge() {
+        let complete = FileProtectionType.complete
+        XCTAssertTrue(DAVPlaintextProtection.isComplete(complete))
+        XCTAssertTrue(DAVPlaintextProtection.isComplete(complete.rawValue))
+        XCTAssertTrue(DAVPlaintextProtection.isComplete(complete.rawValue as NSString))
+        for invalid in [nil,FileProtectionType.completeUntilFirstUserAuthentication,"unknown",NSNull()] as [Any?] {
+            XCTAssertFalse(DAVPlaintextProtection.isComplete(invalid))
+        }
+        #if DEBUG && BEARY_HOSTLESS_RECEIPTS && targetEnvironment(simulator)
+        XCTAssertTrue(DAVPlaintextProtection.simulatorUnobservable(nil,written:nil,assigned:nil))
+        for present in [complete,FileProtectionType.completeUntilFirstUserAuthentication,NSNull()] as [Any] {
+            XCTAssertFalse(DAVPlaintextProtection.simulatorUnobservable(present,written:nil,assigned:nil))
+            XCTAssertFalse(DAVPlaintextProtection.simulatorUnobservable(nil,written:present,assigned:nil))
+            XCTAssertFalse(DAVPlaintextProtection.simulatorUnobservable(nil,written:nil,assigned:present))
+        }
+        #endif
+    }
+    func testManualDAVPasswordSingleCommitAndRevokedGrant() throws {
+        var allowed = false
+        var writes = 0, reads = 0
+        func attempt(_ mutate:() -> Bool) throws {
+            try BearyWebDAV.Config.commitPasswordChange(current:{allowed},commit:{writes += 1; return mutate()},
+                verify:{reads += 1; return true})
+        }
+        XCTAssertThrowsError(try attempt { true })
+        XCTAssertEqual(writes,0);XCTAssertEqual(reads,0)
+        allowed = true
+        XCTAssertThrowsError(try attempt { false })
+        XCTAssertEqual(writes,1);XCTAssertEqual(reads,0)
+        XCTAssertThrowsError(try attempt { allowed = false; return true })
+        XCTAssertEqual(writes,2);XCTAssertEqual(reads,0)
+        allowed = true
+        try attempt { true }
+        XCTAssertEqual(writes,3);XCTAssertEqual(reads,1)
+    }
+
+    func testManualDAVLocalRowOwnershipDoesNotAcceptForeignAuthor() {
+        let local = SessionManager.localAccountId
+        XCTAssertTrue(BearyWebDAV.owns(nil, account: local))
+        XCTAssertTrue(BearyWebDAV.owns(local, account: local))
+        XCTAssertFalse(BearyWebDAV.owns(42, account: local))
+        XCTAssertFalse(BearyWebDAV.owns(nil, account: 42))
+        XCTAssertTrue(BearyWebDAV.owns(42, account: 42))
+        XCTAssertFalse(BearyWebDAV.owns(local, account: 42))
+        XCTAssertFalse(BearyWebDAV.owns(nil, account: 0))
+    }
+
+    func testManualDAVDatePreflightPreservesBothVersionsBeforePublication() throws {
+        var old = BearySyncTestHelpers.makeEntry(id:"date-fixture",createdAtMs:1700000000000)
+        old.tzName = "UTC"
+        var new = old;new.createdAt = 1700000001000
+        func inventory(_ entry:Entry) throws -> DAVGeneration.Inventory {
+            var rows = DAVGeneration.empty()
+            rows["entry"] = [try DAVGeneration.Row("date-fixture",entry)]
+            return rows
+        }
+        let prior = try inventory(old)
+        XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new)))
+        new.createdAt = 1700100000000
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new))) { error in
+            guard let fault = error as? DAVGeneration.Fault,case .unsupportedDateMove = fault else {
+                return XCTFail("Expected date conflict, not an install failure")
+            }
+        }
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:inventory(new),to:prior))
+        XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:DAVGeneration.empty(),to:inventory(new)))
+        new.createdAt = nil
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new)))
+        var trash = DAVGeneration.empty()
+        var item = BearySyncTestHelpers.makeTrashItem(id:"date-fixture",deletedAtMs:1700000009000)
+        item.entrySnapshot = old
+        trash["trash"] = [try DAVGeneration.Row("date-fixture",item)]
+        new = old
+        XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:trash,to:inventory(new)))
+        new.createdAt = 1700000001000
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:trash,to:inventory(new)))
+        item.entrySnapshot = nil
+        trash["trash"] = [try DAVGeneration.Row("date-fixture",item)]
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:trash))
+    }
+
+    #if DEBUG
+    func testR24SharedDayPurgeAfterInterruptedEdit() throws {
+        try DAVDisposableFixture.prepare(account:510024,test:self)
+        let account = 510024
+        guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else { throw DAVDisposableFixture.Failure.initialization }
+        let host = try DAVDayTestHost(account),done = expectation(description:"serialized DAV purge")
+        DispatchQueue.global().async {
+            defer { done.fulfill() }
+            let ok = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:account) {
+                guard let writer = try? host.open() else { return false }
+                var first = BearySyncTestHelpers.makeEntry(id:"remove24",createdAtMs:1700000000000,content:"old text")
+                var second = BearySyncTestHelpers.makeEntry(id:"keep24",createdAtMs:1700000000001,content:"same-day sibling")
+                first.authorId = account;second.authorId = account;first.isMine = true;second.isMine = true
+                func commit(_ w:DAVDayWriter,_ id:String,_ before:Entry?,_ after:Entry?,_ allowed:Bool = true) -> Bool {
+                    BearyEntrySyncStore.compareDAVDay(days:w,account:account,id:id,prior:before,next:after,authorized:{ allowed })
+                }
+                guard commit(writer,"remove24",nil,first),commit(writer,"keep24",nil,second) else { return false }
+                var edit = second;edit.content = "unfinished";edit.updatedAt = 1700000005000
+                var fired = false
+                writer.stop = { if $0 == .partial { fired = true;return true };return false }
+                guard !commit(writer,"keep24",second,edit),fired,let reopened = try? host.open(),
+                      !BearyEntrySyncStore.recoverDAVDay(reopened,authorized:{false}),
+                      BearyEntrySyncStore.recoverDAVDay(reopened,authorized:{true}) else { return false }
+                // A changed time in the same physical day must use the same
+                // durable CAS, and a cross-day change must not touch either row.
+                var sameDay = second;sameDay.createdAt = 1700000001001;sameDay.updatedAt = 1700000005001
+                var crossDay = second;crossDay.createdAt = 1700100000001
+                guard !commit(reopened,"keep24",second,crossDay),
+                      !commit(reopened,"keep24",second,sameDay,false),
+                      commit(reopened,"keep24",second,sameDay),
+                      commit(reopened,"keep24",second,sameDay),
+                      let both = BearyEntrySyncStore.strictSyncOwners(accountId:account),both.count == 2,
+                      both.first(where:{$0.id == first.id})?.createdAt == first.createdAt,
+                      both.first(where:{$0.id == second.id})?.createdAt == sameDay.createdAt,
+                      both.first(where:{$0.id == second.id})?.content == second.content else { return false }
+                let purge = BearyPurgeSyncRecord(entryId:"remove24",purgedAt:1700000006000,deviceId:"synthetic")
+                guard BearyTombstoneStore.verifyDAVBarrier(purge,account:account,retaining:[],authorized:{true}),
+                      commit(reopened,"remove24",first,nil),
+                      let rows = BearyEntrySyncStore.strictSyncOwners(accountId:account),rows.count == 1,
+                      rows.first?.id == second.id,rows.first?.content == second.content,
+                      rows.first?.createdAt == sameDay.createdAt,
+                      let names = try? FileManager.default.contentsOfDirectory(atPath:reopened.dir.path) else { return false }
+                return names.isEmpty && BearyTombstoneStore.hasDAVBarrier(purge,account:account)
+            }
+            XCTAssertTrue(ok)
+        }
+        wait(for:[done],timeout:45)
+    }
+    func testR24DeletePreservesOtherRowsUnknownFields() throws {
+        let previous = Data(#"[{"id":"old","content":"removed"},{"id":"other","content":"sibling","future":{"flag":true}}]"#.utf8)
+        let rows = try XCTUnwrap(BearyStoreSchema.decodeArrayForCompleteExport(Entry.self,from:previous,decoder:BearyJSON.decoder))
+        let output = try XCTUnwrap(BearyEntrySyncStore.davDayBytes(previous,rows:[rows[1]],id:"old"))
+        let result = try XCTUnwrap(JSONSerialization.jsonObject(with:output) as? [[String:Any]])
+        XCTAssertEqual(result.count,1)
+        XCTAssertEqual(result.first?["id"] as? String,"other")
+        XCTAssertEqual((result.first?["future"] as? [String:Bool])?["flag"],true)
+        var changed = rows[1];changed.content = "unexpected"
+        XCTAssertNil(BearyEntrySyncStore.davDayBytes(previous,rows:[changed],id:"old"))
+    }
+    func testR24EveryCutPreservesSiblingAndRejectsForeignClear() throws {
+        for point in DAVDayWriter.Point.allCases {
+            for clear in [true,false] {
+                let host = try DAVDayTestHost(101)
+                let primary = host.root.appendingPathComponent("2026-12-31.json")
+                let old = Data("[\"removed\",\"sibling\"]".utf8),next = Data("[\"sibling\"]".utf8)
+                try old.write(to:primary)
+                let writer = try host.open();var hit = false
+                writer.stop = { if $0 == point { hit = true;return true };return false }
+                do {
+                    let intent = try writer.prepare(primary:primary,previous:old,bytes:next,count:2,nextCount:1)
+                    let dir = Darwin.open(host.root.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+                    guard dir >= 0 else { XCTFail();return };defer { Darwin.close(dir) }
+                    XCTAssertEqual(writer.rename(intent,to:dir,name:primary.lastPathComponent,create:false),0)
+                    if writer.pass(.renamed) { try writer.recover(primary:primary) { _,_ in true } }
+                } catch { XCTAssertTrue(hit,"unexpected error: \(error)") }
+                XCTAssertTrue(hit)
+                let committed = [DAVDayWriter.Point.renamed,.verified,.retired].contains(point)
+                XCTAssertEqual(try Data(contentsOf:primary),committed ? next:old)
+                let reopened = try host.open()
+                if committed { XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath:reopened.dir.path).isEmpty) }
+                XCTAssertEqual(host.clear(102),1);XCTAssertEqual(host.clear(nil),1);XCTAssertEqual(host.clear(101,allowed:false),1)
+                if !clear {
+                    var authorized = true
+                    let retry = try host.open { authorized };authorized = false
+                    XCTAssertThrowsError(try retry.recover(primary:primary) { _,_ in true })
+                    try reopened.recover(primary:primary) { $0 == 2 && $1 == 1 }
+                    try reopened.recover(primary:primary) { _,_ in XCTFail();return false }
+                    XCTAssertNil(try reopened.state().day)
+                }
+                XCTAssertEqual(host.clear(101),0,"\(point)")
+                XCTAssertFalse(try DAVStageOwner.pending(host.root))
+                XCTAssertEqual(try Data(contentsOf:primary),committed ? next:old)
+            }
+        }
+    }
+    func testR24RejectsAliasReplacementAndNeverReplaysOldDay() throws {
+        let host = try DAVDayTestHost(101),writer = try host.open()
+        let url = host.root.appendingPathComponent("2026-12-31.json")
+        let old = Data("old".utf8),replacement = Data("edited sibling".utf8)
+        try old.write(to:url)
+        let intent = try writer.prepare(primary:url,previous:old,bytes:Data("candidate".utf8),count:2,nextCount:1)
+        let staged = writer.dir.appendingPathComponent(intent.name),alias = host.root.appendingPathComponent("alias")
+        try FileManager.default.linkItem(at:staged,to:alias)
+        XCTAssertEqual(host.clear(101),1)
+        try FileManager.default.removeItem(at:alias)
+        try FileManager.default.moveItem(at:staged,to:alias)
+        try Data("candidate".utf8).write(to:staged)
+        XCTAssertEqual(host.clear(101),1)
+        try FileManager.default.removeItem(at:staged)
+        try FileManager.default.moveItem(at:alias,to:staged)
+        try replacement.write(to:url,options:.atomic)
+        try writer.recover(primary:url) { _,_ in XCTFail();return false }
+        XCTAssertEqual(try Data(contentsOf:url),replacement)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:staged.path))
+    }
+    #endif
 }

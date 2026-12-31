@@ -8,6 +8,7 @@ import UIKit
 private enum BearyClearLocalDataState {
     static var isRunning = false
     static var requestGeneration: UInt64 = 0
+    static var davClear:DAVExplicitClear?
 }
 
 /// 只绑定一次 UI 清除选择及会话，不能用作存储写入票据。
@@ -15,6 +16,7 @@ private enum BearyClearLocalDataState {
 struct BearyLocalClearIntent {
     fileprivate let generation: UInt64
     fileprivate let authEpoch: Int
+    fileprivate let davClear = DAVExplicitClear.capture()
     let requiresFreshConfirmation: Bool
 }
 
@@ -293,6 +295,7 @@ extension BearySettingsViewController {
         }
         // 同一请求只消费一次；原选择/认证回包不能被下一笔清除复用。
         BearyClearLocalDataState.requestGeneration += 1
+        BearyClearLocalDataState.davClear = intent.davClear
         BearyClearLocalDataState.isRunning = true
         BearyLocalClearDurableState.markUnresolved()
         BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)
@@ -303,6 +306,7 @@ extension BearySettingsViewController {
             BearyLocalClearDurableState.drainAdmittedLocalMutations()
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
+                BearyClearLocalDataState.davClear = nil
                 BearyClearLocalDataState.isRunning = false
                 // 清净才删持久标记；失败保留明确未完成状态，不再用此布尔重扫新数据。
                 if failures == 0 {
@@ -323,6 +327,11 @@ extension BearySettingsViewController {
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
     /// 所有入口经 performClearLocalDataShared 单一防重入/失败标记，清除范围不变。
     private static func clearSingleBucketLocalData() -> Int {
+        guard let claim = BearyClearLocalDataState.davClear else { return 1 }
+        return claim.perform { clearAuthorizedLocalBucket() }
+    }
+
+    private static func clearAuthorizedLocalBucket() -> Int {
         guard BearyLocalClearDurableState.explicitClearDrained,
               let intentURL = BearyPaths.restoreIntent,
               let prior = BearyEditorPreparedFile.stamp(intentURL) else { return 1 }
