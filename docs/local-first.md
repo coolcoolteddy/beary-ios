@@ -84,3 +84,14 @@
 
 - On action or restart, only the marked read in BearyRecordingRecovery.localReferenceData reads local recording markers, single-use unpublished capture proofs, retirement receipts or editor checkpoints. It requires a file URL under the local store supplied by the caller. No network request, download or upload. Unknown or unreadable evidence leaves the marker and audio in place.
 - BearyDraftStore.CommitFiles.existingRows reads only the current local draft file under the write lock before bulk replacement. Recording retirement receipts live beside the local voice directory under its existing clear prefix. They contain only the random capture identifier.
+
+## Direct exception for verified Apple membership
+
+MembershipTransport in BearyRevenueCat.swift uses a separate ephemeral HTTPS session for
+POST https://teddyhn.com/mcp/membership/v1/resolve. User-initiated restore or
+purchase establishes the binding. Only an existing binding can trigger silent
+revalidation on launch, foreground, StoreKit changes or lease refresh. A passive
+check never invokes AppStore.sync. Send one locally verified transactionJWS or
+appTransactionJWS. Do not attach cookies, credentials, UID, profile or diary
+data. Reject redirects and disable caching. Never persist or log the proof.
+New anonymous purchases remain disabled pending service and end-to-end review.

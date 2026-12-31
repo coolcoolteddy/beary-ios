@@ -667,7 +667,7 @@ private final class MembershipTransport: NSObject, URLSessionTaskDelegate {
         let source: String
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask,
+    func urlSession(_ session: URLSession, task: URLSessionTask, // local-first: allow isolated Apple membership proof (docs/local-first.md)
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -680,10 +680,10 @@ private final class MembershipTransport: NSObject, URLSessionTaskDelegate {
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForResource = 20
-        let client = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        let client = URLSession(configuration: configuration, delegate: self, delegateQueue: nil) // local-first: allow isolated Apple membership proof (docs/local-first.md)
         defer { client.invalidateAndCancel() }
         let endpoint = URL(string: "https://teddyhn.com/mcp/membership/v1/resolve")!
-        var request = URLRequest(url: endpoint)
+        var request = URLRequest(url: endpoint) // local-first: allow isolated Apple membership proof (docs/local-first.md)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let key = store ? "transactionJWS" : "appTransactionJWS"
