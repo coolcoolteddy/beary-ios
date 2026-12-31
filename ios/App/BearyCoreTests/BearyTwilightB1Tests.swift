@@ -66,6 +66,12 @@ final class BearyTwilightB1Tests: XCTestCase {
         XCTAssertEqual(frame(0.58).sky, 3.6, accuracy: 0.001)
         XCTAssertEqual(frame(0.65).mark, 0, accuracy: 0.001)
         XCTAssertEqual(frame(0.72).y, -17, accuracy: 0.001)
+        // .4575 is 25% through the approved .37-.72 crown segment.
+        XCTAssertEqual(frame(0.4575).y, 205.064, accuracy: 0.02)
+        XCTAssertEqual(frame(0.4575).x, -26.704, accuracy: 0.02)
+        XCTAssertEqual(frame(0.51).overflow, 900, accuracy: 0.001)
+        XCTAssertEqual(frame(0.76).overflow, 450, accuracy: 0.001)
+        XCTAssertEqual(frame(0.94).overflow, 0, accuracy: 0.001)
         XCTAssertEqual(frame(0.9).rise, -6, accuracy: 0.001)
         XCTAssertEqual(frame(1).rise, 0, accuracy: 0.001)
         XCTAssertEqual(frame(1).sky, 1, accuracy: 0.001)

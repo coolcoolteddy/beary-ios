@@ -148,11 +148,13 @@ final class BearyPlusPageViewController: UIViewController {
             BearyTwilightPaywall.Quote(id: plan, title: BearyTwilightCopy.planTitle(plan),
                                       price: effectivePrice(for: plan)?.display)
         }
-        let benefits = BearyPlusBenefitsStore.shared.visibleBenefits
+        let store = BearyPlusBenefitsStore.shared
+        let benefits = store.currentBenefits
         let upgrade = membershipState == .storeSubscription && !isConfirmingEntitlement
             ? ownedSubscriptionPlan.flatMap { BearyRevenueCat.shared.upgradeIntent(from: $0) } : nil
         let state = BearyTwilightPaywall.Snapshot(
             visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
+            hasPlannedBenefits: !store.plannedBenefits.isEmpty,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
             busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
             comparisonLines: comparisonLines(),
@@ -475,11 +477,7 @@ final class BearyPlusPageViewController: UIViewController {
         guard presentedViewController == nil else { return }
         let vc = BearyPlusBenefitsViewController()
         vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss。
-        let subpageEdgeDismiss = BearyEdgeDismissController()
-        subpageEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = subpageEdgeDismiss
-        self.subpageEdgeDismiss = subpageEdgeDismiss
+        vc.transitioningDelegate = vc
         present(vc, animated: BearyMotion.animated(true))
     }
 
