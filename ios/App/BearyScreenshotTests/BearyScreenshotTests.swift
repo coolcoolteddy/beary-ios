@@ -381,6 +381,30 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "12-search")
     }
 
+    // Use the actual OS accessibility setting on the workflow's fresh
+    // simulator. Unlike forcing XCTest's idle gate off, this exercises the
+    // app's supported accessibility flow and retains real UI actions.
+    private func enablePDFNativeReduceMotion() throws {
+        let preferences = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        preferences.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        preferences.launch()
+        defer { preferences.terminate() }
+        func tapRow(_ label: String) throws {
+            let row = preferences.staticTexts[label].firstMatch
+            for _ in 0..<5 where !row.isHittable { preferences.swipeUp() }
+            _ = try XCTUnwrap(row.isHittable ? row : nil, "System Settings row not reachable: " + label)
+            row.tap()
+        }
+        try tapRow("Accessibility")
+        try tapRow("Motion")
+        let reduce = preferences.switches["Reduce Motion"].firstMatch
+        _ = try XCTUnwrap(reduce.waitForExistence(timeout: 10) && reduce.isHittable ? reduce : nil,
+                          "Reduce Motion switch not reachable")
+        if reduce.value as? String != "1" { reduce.tap() }
+        XCTAssertEqual(reduce.value as? String, "1", "System Reduce Motion must be on")
+        print("[PDFNative] system Reduce Motion enabled before app launch")
+    }
+
     // Real app/PDFKit on an offline synthetic simulator. The same method
     // runs on iPhone and iPad. It does not claim to exercise physical printing.
     func testPDFNativeOrdinaryRenderAndShareRetirement() throws {
@@ -388,7 +412,12 @@ final class BearyScreenshotTests: XCTestCase {
         guard let dedicatedDevice = env["BEARY_PDF_NATIVE_ACCEPTANCE"] else {
             throw XCTSkip("Only run on a newly created disposable PDF acceptance simulator")
         }
-        XCTAssertEqual(env["SIMULATOR_UDID"]?.uppercased(), dedicatedDevice.uppercased())
+        // Never change system preferences on a shared or ordinary simulator.
+        guard env["SIMULATOR_UDID"]?.uppercased() == dedicatedDevice.uppercased() else {
+            XCTFail("PDF acceptance requires the exact disposable simulator")
+            return
+        }
+        try enablePDFNativeReduceMotion()
         let app = launch(page: "settings", seeded: true, language: "en",
                          extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"],
                          extraEnvironment: ["BEARY_PDF_NATIVE_ACCEPTANCE": dedicatedDevice])
@@ -404,6 +433,10 @@ final class BearyScreenshotTests: XCTestCase {
         let motionSnapshot = settings.value as? String ?? "missing"
         XCTAssertTrue(motionSnapshot.hasPrefix("before=[") && motionSnapshot.contains("] after=["))
         print("[PDFNative] motion snapshot " + motionSnapshot)
+        guard motionSnapshot.hasSuffix(" reduceMotion=true") else {
+            XCTFail("The real Beary process did not observe the disposable simulator's Reduce Motion setting")
+            return
+        }
         settings.tap()
         // Match the actual button accessibility labels, not the visually
         // drawn title alone. BearySheetCardView.makeActionRow combines a

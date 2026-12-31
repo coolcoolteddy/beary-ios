@@ -85,6 +85,15 @@ class SourceContract(unittest.TestCase):
         self.assertLess(test.index("pdf62.native.seed.ready"), test.index('settings.tap()'))
         self.assertIn('app.buttons["pdf62.native.today.settings"]', test)
         self.assertIn('XCTAssertEqual(settings.label, "Settings")', test)
+        self.assertLess(test.index('guard env["SIMULATOR_UDID"]'), test.index("try enablePDFNativeReduceMotion()"))
+        self.assertLess(test.index("try enablePDFNativeReduceMotion()"), test.index("let app = launch("))
+        self.assertLess(test.index('motionSnapshot.hasSuffix(" reduceMotion=true")'), test.index("settings.tap()"))
+        self.assertIn("String(UIAccessibility.isReduceMotionEnabled)", primary)
+        reduce = ui.split("private func enablePDFNativeReduceMotion()", 1)[1].split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[0]
+        for token in ('XCUIApplication(bundleIdentifier: "com.apple.Preferences")', 'tapRow("Accessibility")',
+                      'tapRow("Motion")', 'preferences.switches["Reduce Motion"]', 'reduce.tap()',
+                      'XCTAssertEqual(reduce.value as? String, "1"'):
+            self.assertIn(token, reduce)
         self.assertLess(primary.index('guard status == "ready"'), primary.index("chrome.showPage(.today)"))
         self.assertNotIn("chrome.ensureTimelineVC().reloadTimeline()", primary)
         self.assertNotIn("chrome.presentSettings()", primary)

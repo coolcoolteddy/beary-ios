@@ -811,6 +811,7 @@ enum BearyScreenshotSeed {
                           let paper = chrome.todayVC?.tableView.tableHeaderView as? TodayPaper else { return }
                     let after = pdfNativeMotionSnapshot(root: chrome.view.layer)
                     paper.profile.accessibilityValue = "before=[" + before + "] after=[" + after + "]"
+                        + " reduceMotion=" + String(UIAccessibility.isReduceMotionEnabled)
                     paper.profile.accessibilityIdentifier = "pdf62.native.today.settings"
                 }
             }
