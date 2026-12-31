@@ -9,9 +9,30 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
 
+    private var firstWeekday = BearyBeijingDay.localeFirstWeekday
+
+    @objc private nonisolated func refreshWeekStart() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { publishWeekStartIfNeeded() }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.publishWeekStartIfNeeded() }
+        }
+    }
+
+    private func publishWeekStartIfNeeded() {
+        let current = BearyBeijingDay.localeFirstWeekday
+        guard current != firstWeekday else { return }
+        firstWeekday = current
+        BearyBroadcast.post(name: BearyBeijingDay.weekStartChanged, object: nil)
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         _ = BearyPaths.restoreAdmission.blocked
         BearyImportOnboarding.captureStoreBeforeLaunchWrites()
+        for name in [NSLocale.currentLocaleDidChangeNotification, UIApplication.didBecomeActiveNotification,
+                     BearyBeijingDay.weekChoiceChanged] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshWeekStart), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(retryPendingRestore),
                                                name: BearyPaths.retryRestore, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(retryPendingRestore),

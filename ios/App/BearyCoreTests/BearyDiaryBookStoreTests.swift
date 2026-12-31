@@ -285,6 +285,13 @@ final class BearyDiaryBookStoreTests: XCTestCase {
                 publish: { _, proposed in state = proposed; return .confirmed },
                 readCover: { files[$0] }, didCommit: { _ in }))
         }
+        let themes = ["halloween", "spring", "china", "usa", "japan", "germany", "canada",
+                      "korea", "qixi", "christmas", "newyear", "easter", "lantern", "midautumn", "muertos"]
+        XCTAssertEqual(BearyDiaryBookStore.allThemeRawValues, ["none"] + themes)
+        for theme in themes {
+            let old = BearyDiaryBook(id: "fixture", name: "old", coverTheme: theme, createdAt: 1)
+            XCTAssertEqual(try save(old, .theme, plus: false).coverTheme, theme)
+        }
         var photo = BearyDiaryBook(id: "fixture", name: "old", coverTheme: "china", createdAt: 1)
         photo.customCoverImageKey = "remote"
         XCTAssertEqual(try save(photo, .preserve, plus: false).customCoverImageKey, "remote")
@@ -292,6 +299,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         let retained = try save(photo, .preserve, plus: false)
         XCTAssertEqual(retained.customCoverImageFileName, "local.jpg")
         XCTAssertEqual(retained.customCoverImageKey, "remote")
+        XCTAssertEqual(try save(photo, .color("#123456"), plus: false).customCoverColorHex, "#123456")
         let replacement = try save(photo, .image(Data([1])), plus: true)
         XCTAssertNotNil(replacement.customCoverImageFileName)
         XCTAssertNotEqual(replacement.customCoverImageFileName, "local.jpg")
@@ -922,6 +930,8 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))
         var books = BearyDiaryBookStore.loadBooks(accountId: testAccountId)
         XCTAssertEqual(books.count, 2)
+        XCTAssertTrue(books.allSatisfy { $0.coverTheme == "none" })
+        XCTAssertEqual(Set(books.compactMap { $0.customCoverColorHex }), ["#F3E7D7", "#A8C3BC"])
         XCTAssertEqual(Set(books.map { $0.id }),
                        [BearyDiaryBookStore.defaultLifeBookId, BearyDiaryBookStore.defaultWorkBookId])
         XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))

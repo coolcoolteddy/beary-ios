@@ -2449,10 +2449,17 @@ private final class BearyYearReviewMiniHeatmapView: UIView {
     private var windowStart: (year: Int, month: Int, day: Int)?
     private var todayNumber: Int?
     private var dayCounts: [String: Int] = [:]
+    private var projection: (earliestMs: Int?, year: Int, timeZone: TimeZone)?
+
+    @objc private func refreshWeekStart() {
+        guard let projection else { return }
+        configure(dayCounts: dayCounts, earliestMs: projection.earliestMs, year: projection.year, timeZone: projection.timeZone)
+    }
     private var heightConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshWeekStart), name: BearyBeijingDay.weekStartChanged, object: nil)
         for _ in 0..<(Self.maxColumns * Self.rows) {
             let dot = UIView()
             dot.translatesAutoresizingMaskIntoConstraints = false
@@ -2470,12 +2477,13 @@ private final class BearyYearReviewMiniHeatmapView: UIView {
     }
 
     private static func regionFirstWeekday() -> Int {
-        // 首日跟系统地区走、大陆档也不固定周一（本地化规范 §五），
+        // 首日默认跟系统，可在本机覆盖。
         // 与时间线月历同一入口，免得两处周列错位一格。
         BearyBeijingDay.localeFirstWeekday
     }
 
     func configure(dayCounts: [String: Int], earliestMs: Int?, year: Int, timeZone: TimeZone = TimeZone.current) {
+        projection = (earliestMs, year, timeZone)
         self.dayCounts = dayCounts
         guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone),
               let todayNum = BearyBeijingDay.dayNumber(year: today.year, month: today.month, day: today.day) else { return }
