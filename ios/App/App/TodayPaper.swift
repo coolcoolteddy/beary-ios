@@ -28,15 +28,43 @@ final class TodayPaper: UIView {
         salutation.text = String(format: NSLocalizedString("today.hiNamed", comment: ""), name)
     }
     private var greetingHour = 12
-    var isConfirmedEmpty: Bool { !write.isHidden }
+    private(set) var isConfirmedEmpty = false
+    private(set) var isHoldingEmptyAppearance = false
+    private let blankNote = TodayBlankNote()
     private var writeHeight: NSLayoutConstraint?
+
+    // Geometry only; never capture the note's pixels or the editor's contents.
+    func confirmedEmptyFrameInWindow() -> CGRect? {
+        guard isConfirmedEmpty, !write.isHidden, let window = blankNote.window,
+              blankNote.bounds.width > 0, blankNote.bounds.height > 0 else { return nil }
+        let frame = blankNote.convert(blankNote.bounds, to: nil)
+        guard window.bounds.contains(frame) else { return nil }
+        return frame
+    }
+
+    // A first-write notification retires the old empty proof. Until its real
+    // local projection arrives, preserve only the benign empty paper appearance.
+    func holdEmptyAppearance() {
+        isConfirmedEmpty = false
+        isHoldingEmptyAppearance = true
+        write.isHidden = false
+        write.isUserInteractionEnabled = false
+        write.accessibilityElementsHidden = true
+        write.isAccessibilityElement = false
+        updateGreeting()
+    }
 
     func setViewportHeight(_ height: CGFloat) {
         guard height > 0 else { return }
         writeHeight?.constant = min(236, max(140, height * 0.24))
     }
     func showEntries(_ present: Bool?) {
-        write.isHidden = present != false
+        isHoldingEmptyAppearance = false
+        isConfirmedEmpty = present == false
+        write.isHidden = !isConfirmedEmpty
+        write.isUserInteractionEnabled = isConfirmedEmpty
+        write.accessibilityElementsHidden = !isConfirmedEmpty
+        write.isAccessibilityElement = isConfirmedEmpty
         updateGreeting()
     }
 
@@ -135,7 +163,7 @@ final class TodayPaper: UIView {
         boundary.addSubview(picture)
         picture.isUserInteractionEnabled = false
 
-        let note = TodayBlankNote()
+        let note = blankNote
         note.isUserInteractionEnabled = false
         note.contentMode = .redraw
         note.isOpaque = false
@@ -153,7 +181,13 @@ final class TodayPaper: UIView {
         write.addSubview(note)
         let caption = UILabel()
         caption.text = NSLocalizedString("today.compose", comment: "")
-        caption.textColor = BearyColors.ink
+        // MetaFinishPaper's ink on the empty note is warm, not pure black.
+        caption.textColor = UIColor { traits in
+            if traits.accessibilityContrast == .high { return BearyColors.ink.resolvedColor(with: traits) }
+            return traits.userInterfaceStyle == .dark
+                ? UIColor(red: 238/255, green: 233/255, blue: 222/255, alpha: 1)
+                : UIColor(red: 85/255, green: 72/255, blue: 57/255, alpha: 1)
+        }
         caption.font = BearyDynamicType.diaryBodyFont()
         caption.adjustsFontForContentSizeCategory = true
         caption.numberOfLines = 0

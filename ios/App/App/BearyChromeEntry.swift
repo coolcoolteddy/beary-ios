@@ -772,6 +772,18 @@ extension BearyChromeViewController {
         c.publishToken = publishToken
         let originOwner = BearyBookmarkStore.currentOwner()
         let originTicket = BearyLocalClearDurableState.captureLocalMutation()
+        if todayOrigin, currentPage == .today, presentedViewController == nil {
+            todayVC?.beginFirstComposeReturn(token: publishToken, sheetActive: { [weak c] in
+                guard let c else { return false }
+                return c.presentingViewController != nil || c.isBeingPresented || c.isBeingDismissed
+            })
+            // The same editor's actual dismissal, not keyboard dismissal or
+            // a picker covering the sheet, supplies the second visual gate.
+            c.onTodayFirstPaperSheetClosed = { [weak self] handedOff in
+                guard let self, self.latestPublishToken == publishToken, self.currentPage == .today else { return }
+                self.todayVC?.firstComposeSheetClosed(token: publishToken, handedOff: handedOff)
+            }
+        }
         c.onPublished = { [weak self] entryId, token in
             guard let self = self else { return }
             if todayOrigin {
@@ -817,6 +829,7 @@ extension BearyChromeViewController {
             }
             if todayOrigin {
                 guard token == self.latestPublishToken, self.currentPage == .today else { return }
+                self.todayVC?.firstComposePublished(token: token, entryID: entryId)
                 self.todayVC?.refreshAfterWriting()
                 if self.presentedViewController == nil {
                     BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: self)
@@ -844,6 +857,7 @@ extension BearyChromeViewController {
         }
         // 第 25 轮 18 项：发布失败“打开草稿重试”入口——编辑器已退场时由容器打开草稿箱。
         c.onOpenDraft = { [weak self] in
+            if todayOrigin { self?.todayVC?.retireFirstComposeReturn(token: publishToken) }
             self?.presentDraftBoxFromChrome()
         }
         if todayOrigin {

@@ -407,6 +407,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// Only the admitted detail → editor sheet pair installs this hook. Its
     /// return value confirms that the editor itself, not a child modal, closed.
     var onDetailPaperSheetDidClose: (() -> Bool)?
+    // Purely visual, one-shot receipt for the actual Today composer sheet exit.
+    var onTodayFirstPaperSheetClosed: ((Bool) -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         // 先收键盘再关页面（Li 2026-12-21 定 A）：键盘还立着时
@@ -2049,6 +2051,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || parent?.isBeingDismissed == true || navigationController?.isBeingDismissed == true {
+            let callback = onTodayFirstPaperSheetClosed
+            onTodayFirstPaperSheetClosed = nil
+            callback?(publishedCurrentDraft)
             SceneDelegate.composerClosedForLanguageRefresh()
         }
         if DiaryStamp.enabled, isBeingDismissed || isMovingFromParent { stampBoard.reset() }
