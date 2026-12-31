@@ -97,6 +97,7 @@ extension BearyComposerViewController {
             bookSelectionChanged: bookSelectionChanged,
             bookId: selectedBookId,
             songIntent: editSongIntent,
+            originalEntryStamp: recoveredEditSourceUnproven ? nil : (recoveredEditSourceStamp ?? editingEntry.flatMap(BearyEntrySyncStore.editSourceStamp)),
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -359,6 +360,8 @@ extension BearyComposerViewController {
               checkpoint.accountId == editCheckpointAccountId(),
               acceptsMetadata(currentMetadataScope()) else { return }
         resetMetadataForDocumentReplacement()
+        recoveredEditSourceStamp = checkpoint.originalEntryStamp
+        recoveredEditSourceUnproven = checkpoint.originalEntryStamp == nil
         setBodyAttributedText(checkpoint.content)
         setHeadlineText(checkpoint.title)
         selectedWeather = checkpoint.weather
@@ -1518,10 +1521,20 @@ extension BearyComposerViewController {
             refreshEditOriginFreeze()
             return
         }
-        guard var updated = editingEntry else {
+        guard let original = editingEntry else {
             failEditSave()
             return
         }
+        guard !recoveredEditSourceUnproven,
+              recoveredEditSourceStamp.map({ $0 == BearyEntrySyncStore.editSourceStamp(original) }) != false else {
+            isPublishing = false
+            updatePublishState()
+            saveEditCheckpointNow { [weak self] saved in
+                self?.showAlert(message: NSLocalizedString(saved ? "composer.edit.conflict_kept" : "composer.save_failed_retry", comment: ""))
+            }
+            return
+        }
+        var updated = original
         updated.content = trimmed
         updated.updatedAt = Date.nowMs
         // 日期改选：createdAt 挪到选定日（保留原时分秒、按篇时区
@@ -1650,6 +1663,8 @@ extension BearyComposerViewController {
         let ticket = editDocumentClearTicket
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
             var savedEntry = updated
+            var previousEntry = original
+            var conflict = false
             var savedSong: BearySongReceipt?
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
@@ -1661,18 +1676,43 @@ extension BearyComposerViewController {
                           voiceReplacement?.isUnchanged() != false,
                           songIntent.map({ BearyPublishedSongStore.canCommit($0, entryID: entryId) }) != false
                     else { return false }
+                    guard let source = BearyEntrySyncStore.RowSnapshot.capture(),
+                          let current = BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
+                              original: original, source: source, authorized: attemptIsCurrent),
+                          let merged = BearyEntrySyncStore.mergeEditProposal(original: original, proposal: updated, current: current),
+                          source.current(), attemptIsCurrent() else {
+                        conflict = true
+                        return false
+                    }
+                    // Media/date and sidecar commits carry their original exact receipts.
+                    // Never combine such work with a concurrent primary revision.
+                    if !BearyEntrySyncStore.sameDisplayedRow(original, current),
+                       dateMoved || preparedVoice != nil || removeVoice || writeBook || songIntent != nil || attachments.hasChanges {
+                        conflict = true
+                        return false
+                    }
+                    // Revalidate the exact read just before the publication fence begins,
+                    // after write preparation. The shared diary queue serializes these writes.
+                    let admitsEdit = {
+                        attemptIsCurrent() && source.current()
+                            && BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
+                                 original: original, source: source, authorized: attemptIsCurrent)
+                               .map({ BearyEntrySyncStore.sameDisplayedRow($0, current) }) == true
+                    }
+                    previousEntry = current
+                    savedEntry = merged
                     let committed = BearyCommitCompletion.run(primary: {
                     if preserveUnknownVoice {
                         guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
-                            accountId: bucketAccountId, proposal: updated) else { return false }
+                            accountId: bucketAccountId, proposal: merged, admitsEdit: admitsEdit) else { return false }
                         savedEntry = actual
                         return true
                     }
                     if let recordingReference {
                         guard recordingReference.beginPrimaryAttempt() else { return false }
                         let result = BearyEntrySyncStore.upsertEntry(
-                            accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved,
-                            primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
+                            accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved,
+                            admitsEdit: admitsEdit, primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
                             primaryVerifiedRows: { recordingReference.noteVerifiedRows($0) },
                             editorVoiceReplacement: writerVoiceReplacement)
                         let verifiedRecording = recordingReference.finishPrimaryAttempt()
@@ -1680,15 +1720,15 @@ extension BearyComposerViewController {
                     }
                     if let writerVoiceReplacement {
                         var verified = false
-                        let result = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated,
-                            primaryVerifiedRows: { rows in
+                        let result = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged,
+                            admitsEdit: admitsEdit, primaryVerifiedRows: { rows in
                                 let matching = rows.filter { $0.id == entryId }
                                 verified = matching.count == 1
                                     && writerVoiceReplacement.matches(matching[0], dayKey: writerVoiceReplacement.dayKey)
                             }, editorVoiceReplacement: writerVoiceReplacement)
                         return result && verified
                     }
-                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
+                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved, admitsEdit: admitsEdit)
                 }, sidecars: [
                     { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
                     { BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
@@ -1731,12 +1771,20 @@ extension BearyComposerViewController {
                 } ?? false
             } ?? false
             let committedEntry = savedEntry
+            let beforeCommit = previousEntry
+            let editConflict = conflict
             let committedSong = savedSong
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
                 guard complete, attemptIsCurrent() else {
-                    self.failEditSave()
+                    if editConflict {
+                        self.isPublishing = false
+                        self.updatePublishState()
+                        self.saveEditCheckpointNow { saved in
+                            self.showAlert(message: NSLocalizedString(saved ? "composer.edit.conflict_kept" : "composer.save_failed_retry", comment: ""))
+                        }
+                    } else { self.failEditSave() }
                     return
                 }
                 self.editVoiceMarkerReceipt = nil
@@ -1749,8 +1797,8 @@ extension BearyComposerViewController {
                 // 改前版落本地快照真源；正文/标题没变不生成，
                 // 同版去重在 recordLocalSnapshot 内。Plus 门在
                 // 快照入口/星标处，本地已生成不因权益过期被扣。
-                if let old = self.editingEntry,
-                   (old.content ?? "") != trimmed || (old.title ?? "") != (committedEntry.title ?? "") {
+                let old = beforeCommit
+                if (old.content ?? "") != (committedEntry.content ?? "") || (old.title ?? "") != (committedEntry.title ?? "") {
                     BearySnapshotCache.recordLocalSnapshot(
                         accountId: bucketAccountId, entryId: entryId,
                         title: old.title, content: old.content ?? "", editClearTicket: ticket)
@@ -1772,6 +1820,8 @@ extension BearyComposerViewController {
                 }
                 self.editingEntry = committedEntry
                 self.editBaselineUpdatedAt = committedEntry.updatedAt
+                self.recoveredEditSourceStamp = nil
+                self.recoveredEditSourceUnproven = false
                 // 日期改选已落盘：清改选值（原篇日期即新日期，
                 // 不再判脏）；提醒按新归档日重算（挪离今天要把
                 // 今晚提醒排回来、挪到今天要撤掉，refreshAll

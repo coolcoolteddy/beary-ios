@@ -2619,6 +2619,7 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil,
                         admitsDay: (URL) -> Bool = { _ in true },
+                        admitsEditBeforePublication: () -> Bool = { true },
                         primaryWriteAttempt: (() -> Void)? = nil,
                         primaryVerifiedRows: (([Entry]) -> Void)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
@@ -2773,6 +2774,7 @@ enum BearyEntrySyncStore {
         }
         // Ordinary callers retain their existing full publication path. MCP
         // uses the same fence's exact file CAS, after the same model resolution.
+        guard admitsEditBeforePublication() else { return false }
         if inboxDay == nil { BearyPeoplePublicationFence.shared.begin() }
         defer { if inboxDay == nil { BearyPeoplePublicationFence.shared.end() } }
         if let inboxDay {
@@ -3042,6 +3044,84 @@ enum BearyEntrySyncStore {
             didInstall: { bumpRevision(accountId: accountId) })
     }
 
+    enum BatchFieldChange {
+        case tags([String]?)
+        case pin(Int?, Int?)
+        case archive(Int?, Int?)
+    }
+
+    // The edit writer already owns the diary queue and durable clear claim.
+    // Read only unique, current primary data; never revive a backup or tombstone.
+    static func currentEditSource(accountId: Int, original: Entry, source: RowSnapshot,
+                                  authorized: () -> Bool) -> Entry? {
+        guard !Thread.isMainThread, let id = original.id,
+              let directory = admittedDirectory(accountId: accountId, original: original,
+                                                source: source, authorized: authorized),
+              let rows = strictReceiptEntries(in: directory, matching: [id], allowMissing: false),
+              rows.count == 1, source.current(), authorized() else { return nil }
+        var current = rows[0]
+        guard current.isMine != false, !current.isPlaceholder, !current.isSample else { return nil }
+        current.isMine = true
+        current.placeholder = nil
+        return current
+    }
+
+    static func editSourceStamp(_ original: Entry) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(original) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // Three-way merge of editor-owned fields. Any conflicting field rejects
+    // the save, so the original edit checkpoint and the newer diary survive.
+    static func mergeEditProposal(original: Entry, proposal: Entry, current: Entry) -> Entry? {
+        guard let id = original.id, !id.isEmpty, proposal.id == id, current.id == id,
+              original.authorId == current.authorId, !current.isPlaceholder, !current.isSample,
+              current.isMine != false, current.createdAt == original.createdAt,
+              current.tzName == original.tzName,
+              current.archived == original.archived, current.archivedAt == original.archivedAt,
+              current.faceLocked == original.faceLocked, current.faceLockedAt == original.faceLockedAt,
+              current.deviceOnly == original.deviceOnly, current.isLocked == original.isLocked,
+              let revision = current.updatedAt ?? current.createdAt, revision < Int.max,
+              revision >= (original.updatedAt ?? original.createdAt ?? 0) else { return nil }
+        if revision == (original.updatedAt ?? original.createdAt ?? 0),
+           !sameDisplayedRow(original, current) { return nil }
+        var merged = current
+        func apply<T: Equatable>(_ path: WritableKeyPath<Entry, T>) -> Bool {
+            let old = original[keyPath: path], new = proposal[keyPath: path], live = current[keyPath: path]
+            guard new != old else { return true }
+            guard live == old || live == new else { return false }
+            merged[keyPath: path] = new
+            return true
+        }
+        guard apply(\.content), apply(\.title), apply(\.createdAt), apply(\.images),
+              apply(\.liveVideos), apply(\.imgDims), apply(\.videoKey), apply(\.videoPosterKey),
+              apply(\.videoDuration), apply(\.videoUrl), apply(\.videoPosterUrl),
+              apply(\.voiceKey), apply(\.voiceDuration), apply(\.voiceFileExtension),
+              apply(\.weather), apply(\.tags), apply(\.temperatureC), apply(\.locationName),
+              apply(\.locationDistrict), apply(\.locationLatitude), apply(\.locationLongitude),
+              apply(\.locationCountry), apply(\.locationRegion), apply(\.locationCity),
+              apply(\.locationStreet), apply(\.quoteId), apply(\.deviceOnly) else { return nil }
+        if merged.quoteId != current.quoteId { merged.quote = nil }
+        if proposal.isLocalOrigin { merged.localOrigin = true }
+        if merged.serverBaselineFingerprint == nil, proposal.serverBaselineFingerprint != nil {
+            merged.serverBaselineFingerprint = contentFingerprint(current)
+        }
+        merged.updatedAt = max(Date.nowMs, revision + 1)
+        return merged
+    }
+
+    static func commitBatchField(accountId: Int, original: Entry, source: RowSnapshot,
+                                 field: BatchFieldChange, authorized: () -> Bool) -> RowReceipt? {
+        guard !Thread.isMainThread, !original.isPlaceholder, !original.isSample,
+              let directory = admittedDirectory(accountId: accountId, original: original,
+                                                source: source, authorized: authorized) else { return nil }
+        return installChange(.batch(field), in: directory, original: original, source: source,
+                             fence: .shared, authorized: { authorized() && source.current() },
+                             didInstall: { bumpRevision(accountId: accountId) })
+    }
+
     private static func admittedDirectory(accountId: Int, original: Entry, source: RowSnapshot,
                                           authorized: () -> Bool) -> URL? {
         guard let directory = accountDir(accountId: accountId), let id = original.id, !id.isEmpty,
@@ -3114,6 +3194,7 @@ enum BearyEntrySyncStore {
         case response(String?)
         case historicalMedia([String: String])
         case unlock
+        case batch(BatchFieldChange)
     }
 
     // Apply only references that still belong to the verified primary. Two old
@@ -3197,6 +3278,18 @@ enum BearyEntrySyncStore {
             var kept = objects.indices.filter { prior[$0].mine != true }.map { objects[$0] }
             if let mine { kept.append(["emote": mine, "count": 1, "mine": true]) }
             items[index]["emotes"] = kept
+        case .batch(let field):
+            switch field {
+            case .tags(let tags): items[index]["tags"] = tags
+            case .pin(let value, let time):
+                guard items[index]["pinnedAt"] == nil else { return nil }
+                items[index]["pinned"] = value
+                items[index]["pinned_at"] = time
+            case .archive(let value, let time):
+                guard items[index]["archivedAt"] == nil else { return nil }
+                items[index]["archived"] = value
+                items[index]["archived_at"] = time
+            }
         case .unlock:
             guard items[index]["faceLocked"] == nil, items[index]["faceLockedAt"] == nil,
                   items[index]["face_locked"] as? Int == 1 else { return nil }
@@ -3211,6 +3304,24 @@ enum BearyEntrySyncStore {
               let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder),
               sameModels(rows, expected) else { return nil }
         return data
+    }
+
+    static func applyBatchField(_ field: BatchFieldChange, to row: inout Entry) -> Bool {
+        guard !row.isPlaceholder, !row.isSample, !row.isFaceLocked,
+              row.isMine != false else { return false }
+        switch field {
+        case .tags(let tags):
+            guard !row.isArchived else { return false }
+            row.tags = tags
+        case .pin(let value, let time):
+            guard !row.isArchived else { return false }
+            row.pinned = value
+            row.pinnedAt = time
+        case .archive(let value, let time):
+            row.archived = value
+            row.archivedAt = time
+        }
+        return true
     }
 
     private static func installUnarchive(in directory: URL, original: Entry, source: RowSnapshot,
@@ -3254,6 +3365,8 @@ enum BearyEntrySyncStore {
                 kept.append(EmoteCount(emote: mine, count: 1, mine: true))
             }
             rows[index].emotes = kept
+        case .batch(let field):
+            guard applyBatchField(field, to: &rows[index]) else { return nil }
         case .unlock:
             guard original.isFaceLocked, rows[index].isFaceLocked else { return nil }
             rows[index].faceLocked = 0
@@ -3291,6 +3404,16 @@ enum BearyEntrySyncStore {
 
     #if DEBUG
     // The core test target compiles this file directly, without the UI.
+    static func testBatchField(in directory: URL, original: Entry, field: BatchFieldChange,
+                               source: RowSnapshot, fence: BearyPeoplePublicationFence,
+                               authorized: () -> Bool) -> RowReceipt? {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/"),
+              fence !== BearyPeoplePublicationFence.shared else { return nil }
+        return installChange(.batch(field), in: directory, original: original, source: source,
+                             fence: fence, authorized: authorized, didInstall: {})
+    }
+
     static func testHistoricalMedia(in directory: URL, original: Entry, replacements: [String: String],
                                     source: RowSnapshot, fence: BearyPeoplePublicationFence,
                                     authorized: () -> Bool) -> RowReceipt? {
@@ -5508,7 +5631,8 @@ enum BearyEntrySyncStore {
     /// Same-day unknown local recording refill only. Date migration has its
     /// own existing writer/retry behavior; do not introduce a new cross-day
     /// transaction or a duplicate-source admission requirement here.
-    static func commitLocalVoicePreservation(accountId: Int, proposal: Entry) -> Entry? {
+    static func commitLocalVoicePreservation(accountId: Int, proposal: Entry,
+                                             admitsEdit: () -> Bool = { true }) -> Entry? {
         guard let id = proposal.id, let created = proposal.createdAt,
               let day = BearyBeijingDay.dayKey(ofMs: created, tzName: proposal.tzName),
               let before = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
@@ -5518,7 +5642,7 @@ enum BearyEntrySyncStore {
         let clamped = BearyClockClamp.entry(intended)
         guard let committedMs = clamped.createdAt,
               BearyBeijingDay.dayKey(ofMs: committedMs, tzName: clamped.tzName) == day,
-              upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation),
+              upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation, admitsEdit: admitsEdit),
               let rows = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
               rows.count == 1, preservation.matches(rows[0]) else { return nil }
         // The actual resolved primary includes other existing overlay policy.
@@ -5533,6 +5657,7 @@ enum BearyEntrySyncStore {
     /// 返回 false 仅当无法归日或写盘失败。
     @discardableResult
     static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false, localVoicePreservation: LocalVoicePreservation? = nil,
+                             admitsEdit: () -> Bool = { true },
                              primaryWriteAttempt: (() -> Void)? = nil,
                              primaryVerifiedRows: (([Entry]) -> Void)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
@@ -5560,7 +5685,7 @@ enum BearyEntrySyncStore {
             return (a.id ?? "") > (b.id ?? "")
         }
         guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation,
-                      primaryWriteAttempt: primaryWriteAttempt, primaryVerifiedRows: primaryVerifiedRows,
+                      admitsEditBeforePublication: admitsEdit, primaryWriteAttempt: primaryWriteAttempt, primaryVerifiedRows: primaryVerifiedRows,
                       editorVoiceReplacement: editorVoiceReplacement, inboxDay: restoreDay) else { return false }
         // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
         // （removeFromOtherDays），批量导入／同步补拉等同日

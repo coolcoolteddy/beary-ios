@@ -4745,6 +4745,68 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
         return result?.entry
     }
 
+    func testBatchFieldRejectsNewVaultAndNeverRewritesOtherFields() throws {
+        typealias Store = BearyEntrySyncStore
+        var entry = original
+        entry.updatedAt = 1735689600010
+        entry.pinned = 1
+        let source = Store.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+                                      tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        var vault = entry
+        vault.archived = 1
+        vault.updatedAt = 1735689600020
+        let vaultBytes = try BearyJSON.encoder.encode([vault])
+        try vaultBytes.writeAtomically(to: file)
+        XCTAssertNil(Store.testBatchField(in: root, original: entry, field: .tags(["new"]),
+                                          source: source, fence: fence, authorized: { true }))
+        XCTAssertNil(Store.testBatchField(in: root, original: entry, field: .pin(0, nil),
+                                          source: source, fence: fence, authorized: { true }))
+        XCTAssertEqual(try Data(contentsOf: file), vaultBytes)
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: BearyJSON.encoder.encode(entry)) as? [String: Any])
+        raw["future_field"] = "keep"
+        try JSONSerialization.data(withJSONObject: [raw]).writeAtomically(to: file)
+        let tagged = try XCTUnwrap(Store.testBatchField(in: root, original: entry, field: .tags(["new"]),
+                                                       source: source, fence: fence, authorized: { true }))
+        XCTAssertEqual(tagged.entry.tags, ["new"])
+        XCTAssertTrue(tagged.entry.isPinned)
+        XCTAssertEqual(tagged.entry.content, entry.content)
+        let objects = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        XCTAssertEqual(objects.first?["future_field"] as? String, "keep")
+        let undoSource = Store.RowSnapshot(publication: tagged.publication, trash: 0,
+                                          tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        let undo = try XCTUnwrap(Store.testBatchField(in: root, original: tagged.entry, field: .tags(entry.tags),
+                                                     source: undoSource, fence: fence, authorized: { true }))
+        XCTAssertEqual(undo.entry.tags, entry.tags)
+        XCTAssertTrue(undo.entry.isPinned)
+    }
+
+    func testEditThreeWayMergePreservesNewBodyAndRejectsConflictingBody() throws {
+        typealias Store = BearyEntrySyncStore
+        var old = original
+        old.updatedAt = 1735689600010
+        var current = old
+        current.content = "newer body"
+        current.updatedAt = 1735689600020
+        current.pinned = 1
+        XCTAssertNotEqual(Store.editSourceStamp(old), Store.editSourceStamp(current))
+        XCTAssertNotNil(Store.editSourceStamp(old))
+        var proposed = old
+        proposed.tags = ["editor tag"]
+        let merged = try XCTUnwrap(Store.mergeEditProposal(original: old, proposal: proposed, current: current))
+        XCTAssertEqual(merged.content, current.content)
+        XCTAssertEqual(merged.tags, proposed.tags)
+        XCTAssertTrue(merged.isPinned)
+        XCTAssertGreaterThan(merged.updatedAt ?? 0, current.updatedAt ?? 0)
+        proposed.content = "different editor text"
+        XCTAssertNil(Store.mergeEditProposal(original: old, proposal: proposed, current: current))
+        proposed.content = old.content
+        current.archived = 1
+        XCTAssertNil(Store.mergeEditProposal(original: old, proposal: proposed, current: current))
+        current.archived = old.archived
+        current.updatedAt = old.updatedAt
+        XCTAssertNil(Store.mergeEditProposal(original: old, proposal: proposed, current: current))
+    }
+
     func testHistoricalFetchReloadAfterResponseOrDeleteTombstone() throws {
         typealias Store = BearyEntrySyncStore
         let account = 987654388

@@ -60,7 +60,9 @@ class Contract(unittest.TestCase):
         self.assertNotIn("removeFromOtherDays", helper)
         self.assertIn("guard !removeFromOtherDays, dayKey == localVoicePreservation.sourceDay", STORE)
         self.assertNotIn("otherDayKey == localVoicePreservation.sourceDay", STORE)
-        self.assertIn("return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)", PUB)
+        self.assertIn("return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved, admitsEdit: admitsEdit)", PUB)
+        self.assertIn("let merged = BearyEntrySyncStore.mergeEditProposal", PUB)
+        self.assertIn("proposal: merged", PUB)
 
     def test_result_actual_not_stale_proposal(self):
         self.assertIn("savedEntry = actual", PUB)
