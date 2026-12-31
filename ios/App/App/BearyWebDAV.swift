@@ -233,6 +233,18 @@ enum BearyWebDAV {
             guard pin.current(),admission.valid(account) else { throw F.stale }
             try reset.save(add:false,owner:Owner(webDAV:grant),source:pin)
         }
+        // A cheap snapshot check for the settings menu; the durable operation
+        // still acquires both process leases and verifies the current journal.
+        var canIncludeExistingEntries: Bool {
+            automatic != true && roundJournal == nil && installTip == nil
+        }
+        var canEditStandaloneBookEnrollment: Bool {
+            canIncludeExistingEntries && davInstall == nil && publication == nil && staged == nil
+        }
+        var canDisconnect: Bool {
+            staged == nil && clearPlan == nil && publication == nil && transaction == nil
+                && roundJournal == nil && installTip == nil && cleanup?.isEmpty != false
+        }
         func disconnect() throws {
             let root = try Self.url(account).deletingLastPathComponent()
             let round = try DAVProcessLease(root,"round");defer { withExtendedLifetime(round) {} }
@@ -240,11 +252,9 @@ enum BearyWebDAV {
             let lease = try DAVProcessLease(root,"commit")
             defer { withExtendedLifetime(lease) {} }
             Self.journalLock.lock(); defer { Self.journalLock.unlock() }
-            guard staged == nil,clearPlan == nil,publication == nil,try Self.read(account) == self, transaction == nil,roundJournal == nil,installTip == nil else { throw F.conflict }
+            guard canDisconnect, try Self.read(account) == self else { throw F.conflict }
             let journal = try Self.url(account)
-            if cleanup?.isEmpty == false {
-                throw F.conflict
-            } else { try FileManager.default.removeItem(at:journal) }
+            try FileManager.default.removeItem(at:journal)
             guard SecItemDelete(Self.query(account) as CFDictionary) == errSecSuccess else { throw F.denied }
         }
         var target: String { hash(Data("DAV9|\(account)|\(endpoint)|\(hash(key))".utf8)) }

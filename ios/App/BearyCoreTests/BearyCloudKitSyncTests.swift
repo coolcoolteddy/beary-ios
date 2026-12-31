@@ -1748,6 +1748,39 @@ private final class StubICloudTransport: BearySyncTransport {
 }
 
 final class BearyDAVR9Tests: XCTestCase {
+    func testSettingsActionsRejectKnownInFlightStateBeforeWork() {
+        let ready = BearyWebDAV.Config(account:91,endpoint:"https://fixture.invalid/dav/",user:"fixture",password:"fixture",key:Data(repeating:7,count:32),create:false)
+        XCTAssertTrue(ready.canIncludeExistingEntries)
+        XCTAssertTrue(ready.canEditStandaloneBookEnrollment)
+        XCTAssertTrue(ready.canDisconnect)
+
+        var automatic = ready
+        automatic.automatic = true
+        XCTAssertFalse(automatic.canIncludeExistingEntries)
+        XCTAssertFalse(automatic.canEditStandaloneBookEnrollment)
+
+        var installing = ready
+        installing.installTip = "fixture"
+        XCTAssertFalse(installing.canIncludeExistingEntries)
+        XCTAssertFalse(installing.canEditStandaloneBookEnrollment)
+        XCTAssertFalse(installing.canDisconnect)
+
+        var staged = ready
+        staged.staged = .init(operation:UUID(),binding:"fixture",hashes:[])
+        XCTAssertFalse(staged.canEditStandaloneBookEnrollment)
+        XCTAssertFalse(staged.canDisconnect)
+
+        var transaction = ready
+        transaction.transaction = .init(version:2,owner:"fixture",tip:"fixture",expected:[:],rows:[],installed:[])
+        XCTAssertFalse(transaction.canDisconnect)
+
+        var cleaning = ready
+        cleaning.cleanup = ["fixture"]
+        XCTAssertFalse(cleaning.canDisconnect)
+        cleaning.cleanup = []
+        XCTAssertTrue(cleaning.canDisconnect)
+    }
+
     func testSealedIntentSurvivesReopenAndRejectsWrongScope() throws {
         let bytes = Data("fixture".utf8)
         let digest = BearyWebDAV.hash(bytes)
