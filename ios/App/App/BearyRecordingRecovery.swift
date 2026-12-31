@@ -380,15 +380,27 @@ extension BearyRecordingRecovery {
             return (id, directory.appendingPathComponent(id + "." + ext))
         }
 
+        private static func hasReadableAudio(_ url: URL) -> Bool {
+            guard let player = try? AVAudioPlayer(contentsOf: url),
+                  player.duration.isFinite, player.duration > 0 else { return false }
+            return true
+        }
+
         static func importAudio(from source: URL, accountId: Int?, origin: Origin,
                                 clearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
                                 directory: () -> URL?) -> (voiceId: String, fileExtension: String)? {
             let ext = source.pathExtension.lowercased()
             guard source.isFileURL, origin.action == .imported, BearyVoiceFileNaming.supportedExtensions.contains(ext),
-                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
-            let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+                  let size = BearyDiaryAttachmentStore.regularFileSize(at: source), size > 0,
+                  hasReadableAudio(source) else { return nil }
+            let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
             defer { try? FileManager.default.removeItem(at: staged) }
             do { try FileManager.default.copyItem(at: source, to: staged) } catch { return nil }
+            // Only validated private bytes get a recoverable voice id. A
+            // source extension or an earlier successful read is not proof.
+            guard BearyDiaryAttachmentStore.regularFileSize(at: staged) == size,
+                  hasReadableAudio(staged) else { return nil }
             return BearyLocalClearDurableState.withLocalMutation(clearTicket) { () -> (String, String)? in
                 guard let directory = directory(),
                       let file = reserve(in: directory, accountId: accountId, origin: origin, ext: ext) else { return nil }
