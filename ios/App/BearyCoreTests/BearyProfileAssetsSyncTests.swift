@@ -294,6 +294,11 @@ final class BearyProfileAssetsSyncTests: XCTestCase {
         // 远古空集不覆盖已有真头像。
         XCTAssertFalse(BearyProfileAssetsStore.applyRemote(.empty, accountId: accountId))
         XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar.hash, "aaa")
+        XCTAssertEqual(BearyProfileAssetsStore.syncSet(accountId: accountId).avatar, .empty)
+        let removal = BearyProfileAssetsSet(avatar: .init(hash: nil, updatedAt: 2000, deviceId: "old"), comments: [])
+        XCTAssertFalse(BearyProfileAssetsStore.applyRemote(removal, accountId: accountId, commentsOnly: true))
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: accountId).avatar, remote.avatar)
+        XCTAssertEqual(BearyProfileAssetsSet.merge(local: remote, remote: removal.diaryOnly).avatar, remote.avatar)
     }
 
     func testStoreAssetDataVerifiesHashAndLandsInPersistentDirectory() {

@@ -387,6 +387,12 @@ final class SessionManager {
         return nil
     }
 
+    // Presentation only. Never feed the nickname into the credential snapshot,
+    // diary author metadata or a /me response.
+    var localPresentationUser: MeUser? {
+        BearyLocalDisplayName.presenting(currentUser, owner: handoffLocalOwner())
+    }
+
     private func expireCloudSession(token: String?, authorityAlreadyInvalidated: Bool, resolveExpiry: Bool) {
         let wasExpired = cloudSessionExpired
         cloudSessionExpired = true
@@ -581,7 +587,11 @@ final class SessionManager {
     private func applyRefreshMeResult(_ result: Result<MeUser?, APIError>, previousUserId: Int?,
                                       scope: BearyMeRequestScope, expiresAtMs: Double?,
                                       completion: ((Result<MeUser?, APIError>) -> Void)?) {
-        switch result {
+        // Read the local value at delivery, including edits during /me.
+        let localResult = result.map { response in
+            response.map { BearyLocalDisplayName.retainingLocalProfile($0, current: self.currentUser) }
+        }
+        switch localResult {
         case .success(let user) where user == nil && previousUserId != nil:
             // /me 401 被映射为 success(nil)：此前有用户时这是会话
             // 过期，不是游客确认——保留本地用户态，只标云端过期。
@@ -709,21 +719,13 @@ final class SessionManager {
             }
         }
 
-    /// 编辑资料保存成功后统一更新当前用户快照（名字 / 用户名 / 头像）：
-    /// 只覆盖调用方传入的已提交值（displayName / handle 传快照里的完整当前值，
-    /// avatar 只在换图时传新 dataURL、未换图传 nil 保持原值），不碰 id /
-    /// 邮箱 / Plus 等其他字段；无实际变化时不发通知。随后走现行 onUserChanged
-    /// 通知（容器按 id 去重：id 未变不触发换号分支，只刷新顶栏与个人页；
-    /// 信息流刷新仍由编辑页容器的 onSaved 接线负责）。保管库快照同步刷新，
-    /// 使设置页账号列表里的名字 / 头像不滞后。封面不在 MeUser 字段里
-    /// （只有 coverVer，且 PUT 回包不下发新 ver），故这里不碰封面——封面
-    /// 改动时由 finishSavingSuccess 立即调 refreshMe 同步新 ver
-    /// （第八轮审计 05），不再等下一次 refreshMe。
-    func applyEditedProfile(displayName: String, handle: String, avatarDataURL: String?) {
+    /// An explicit local edit supersedes the legacy name. Do not duplicate
+    /// it in the credential vault or publish it as diary author metadata.
+    func applyEditedProfile(localNameChanged: Bool, handle: String, avatarDataURL: String?) {
         guard var user = currentUser else { return }
         var changed = false
-        if user.displayName != displayName {
-            user.displayName = displayName
+        if localNameChanged {
+            user.displayName = nil
             changed = true
         }
         if user.handle != handle {
@@ -801,6 +803,7 @@ final class SessionManager {
     /// 用户自己 iCloud 里的数据不在此清，注销 toast 文案已按此收口，
     /// 不再说全部删除。
     func clearLocalDataForDeletedAccount(accountId: Int) {
+        BearyLocalDisplayName.removeAccountName(accountId)
         // 单桶（2026-12-15）：注销只删服务器账号与登录态，本地日记
         // 不动（日记不认账号）。这里只清账号资产：转录同意/额度、
         // 小组件与本地通知归属、资料缓存、MCP key 元数据缓存与

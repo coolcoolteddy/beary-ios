@@ -399,6 +399,7 @@ extension BearySettingsViewController {
             failures += 1
         }
         let defaults = UserDefaults.standard
+        if !BearyLocalDisplayName.clearAccountNames() { failures += 1 }
         if !BearyBookmarkSyncStore.clearLocalBookmarkTables() { failures += 1 }
         // Songs attached to entries and drafts are diary data. Recent
         // catalog selections are intentionally outside this clear scope.

@@ -70,7 +70,7 @@ assert incoming.index('remoteAdmission()') < incoming.index('BearyLANJSON.decode
 assert 'commitIfAuthorized:' in incoming and 'self.transportLifetime.performIfActive' in incoming
 assert 'self.currentConnection === connection' in incoming and 'authEpoch == ownerEpoch' in incoming
 assert 'currentSessionGeneration == ownerGeneration' in incoming
-server = (r / 'BearyLANLocalStoreServer.swift').read_text().split('func serveSyncBookmarks',1)[1].split('func serveSyncSettings',1)[0]
+server = (r / 'BearyLANLocalStoreServer.swift').read_text().split('func serveSyncBookmarks',1)[1].split('func serveSyncDrafts',1)[0]
 assert 'mergeRemote(' in server and 'admission: admission' in server
 assert 'remoteAdmissionIsCurrent(admission)' in server and 'syncRecordsIfReadable' in server
 assert 'SessionManager.localAccountId) == self.accountId' in server

@@ -1,5 +1,60 @@
 import Foundation
 
+// Local profile presentation. These values are never part of the sync payload.
+enum BearyLocalDisplayName {
+    private static let key = "beary.user.displayName"
+    static var value: String { UserDefaults.standard.string(forKey: key) ?? "" }
+    static var hasValue: Bool { UserDefaults.standard.object(forKey: key) != nil }
+
+    // Only explicit edits belong here. Never copy a server or credential profile.
+    private static let ownerPrefix = key + ".owner."
+
+    static func retainingLocalProfile(_ response: MeUser, current: MeUser?) -> MeUser {
+        var local = response
+        let prior = current.flatMap { $0.id != nil && $0.id == response.id ? $0 : nil }
+        local.displayName = prior?.displayName
+        local.avatar = prior?.avatar
+        return local
+    }
+
+    static func presenting(_ user: MeUser?, owner: Int?, defaults: UserDefaults = .standard) -> MeUser? {
+        guard var local = user, let id = owner, id > 0, local.id == id,
+              let name = defaults.string(forKey: ownerPrefix + String(id)) else { return user }
+        local.displayName = name
+        return local
+    }
+
+    static func saveAccountName(_ name: String, owner: Int,
+                                ticket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                defaults: UserDefaults = .standard) -> Bool {
+        guard owner > 0 else { return false }
+        let slot = ownerPrefix + String(owner)
+        return BearyLocalClearDurableState.withLocalMutation(ticket) {
+            defaults.set(name, forKey: slot)
+            return defaults.string(forKey: slot) == name
+        } == true
+    }
+
+    static func removeAccountName(_ owner: Int, defaults: UserDefaults = .standard) {
+        guard owner > 0 else { return }
+        defaults.removeObject(forKey: ownerPrefix + String(owner))
+    }
+
+    static func clearAccountNames(defaults: UserDefaults = .standard) -> Bool {
+        let slots = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(ownerPrefix) }
+        for slot in slots { defaults.removeObject(forKey: slot) }
+        return slots.allSatisfy { defaults.object(forKey: $0) == nil }
+    }
+
+    @discardableResult
+    static func save(_ name: String, ticket: BearyLocalClearDurableState.LocalMutationTicket?) -> Bool {
+        BearyLocalClearDurableState.withLocalMutation(ticket) {
+            UserDefaults.standard.set(name, forKey: key)
+            return UserDefaults.standard.string(forKey: key) == name
+        } == true
+    }
+}
+
 /// Component revisions distinguish later input even when the user types
 /// back to the exact same string. A changed anchor keeps the new context.
 struct BearyCommentInputVersions: Equatable {
@@ -704,6 +759,9 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
+    // Zero version loses to every saved legacy avatar, including removals.
+    var diaryOnly: Self { Self(avatar: .empty, comments: comments) }
+
     var isAvatarOnly: Bool {
         guard comments.isEmpty, avatar.updatedAt > 0 else { return false }
         guard let hash = avatar.hash else { return true }
@@ -1260,7 +1318,7 @@ enum BearyProfileAssetsStore {
 
     /// 合并对端全集进本地（腿的收尾）：有变化才写盘＋广播。
     @discardableResult
-    static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int) -> Bool {
+    static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int, commentsOnly: Bool = false) -> Bool {
         // D24：入库前钳未来时间戳（合并算法不动）。
         let remote = BearyClockClamp.profileAssets(remote)
         guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
@@ -1271,7 +1329,8 @@ enum BearyProfileAssetsStore {
         // 接远端会丢本地独有评论与全部墓碑（已删评论复活），
         // 原值已隔离；下轮同步面对真空/恢复态再合并。
         guard let local = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return false }
-        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        var merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        if commentsOnly { merged.avatar = local.avatar }
         guard merged != local else { return false }
         guard save(merged, accountId: accountId, readTicket: readTicket) else { return false }
         postChanged()
@@ -1960,6 +2019,7 @@ enum BearyProfileAssetsStore {
         // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
         // 不会把损坏推成远端清空；原值已隔离并提示。
         guard var result = setStrict(accountId: accountId) else { return .empty }
+        result.avatar = .empty
         result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
         guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else {

@@ -326,24 +326,6 @@ final class BearyAPI {
     }
 
 
-    // MARK: - 设置同步（2026-12-07）：GET/POST /api/account/settings（账号 Worker）
-    // per-user key-value，per-key LWW。
-
-    struct UserSettingsEntry: Decodable {
-        var key: String?
-        var value: String?
-        var updatedAt: Int64?
-    }
-
-    struct UserSettingsResponse: Decodable {
-        var ok: Bool?
-        var settings: [UserSettingsEntry]?
-        var applied: [String]?
-        var rejected: [String?]?
-    }
-
-
-
     // MARK: - 旧服务端评论（切片 3 迁移只读下回，评论本体已本地化）
 
     struct DiaryNote: Codable, Equatable {

@@ -39,18 +39,8 @@ protocol BearyLANPeerServing: AnyObject {
                             commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
                             completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
 
-    /// One profile-assets exchange: merge the caller's full set into
-    /// this peer's store and return this peer's merged full set.
-    /// avatarData carries the caller's avatar bytes when it has them
-    /// (avatar-sized asset, inline fill); the reply's avatarData
-    /// carries this peer's avatar bytes likewise. Both sides verify
-    /// bytes against the record hash and land them in the persistent
-    /// small-asset directory.
+    /// Comment exchange. Legacy avatar slots stay nil in both directions.
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void)
-
-    /// One settings exchange: merge the caller's whitelisted set into
-    /// this peer's settings and return the merged full set.
-    func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void)
 
     /// One draft exchange phase: negotiate returns the merged
     /// preview plus media want/offer hash lists (bytes move over
@@ -107,12 +97,6 @@ extension BearyLANPeerServing {
     /// fail loudly instead of silently dropping the set.
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "profile-assets sync is not supported by this peer"]))))
-    }
-
-    /// Default for peers that do not sync settings (test fakes):
-    /// fail loudly instead of silently dropping the set.
-    func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
-        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "settings sync is not supported by this peer"]))))
     }
 
     /// Default for peers that do not sync drafts (test fakes):

@@ -1321,6 +1321,56 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
 
+    func testPreferenceNamespaceExcludesProtocolMarkerAndDiary() {
+        for key in BearySettingsSyncKeys.bucketed.union(["future", "beary.localNotifications.pastSelfDelivery"]) {
+            XCTAssertTrue(BearyCloudKitSync.isDevicePreference("setting-" + key))
+        }
+        XCTAssertFalse(BearyCloudKitSync.isDevicePreference("setting-__e2e__"))
+        XCTAssertFalse(BearyCloudKitSync.isDevicePreference("entry-setting-demo"))
+        XCTAssertNil(BearySyncLeg(rawValue: "settings"))
+    }
+
+    func testLegacyPreferenceExchangeIsEmptyAndDiaryStillTransfers() throws {
+        let entry = BearySyncTestHelpers.makeEntry(id: "local-prefs", createdAtMs: 1735660800000)
+        let harness = makeLoopbackHarness(serverEntries: [entry])
+        defer { harness.teardown() }
+        let key = "beary_sound_enabled"
+        let before = UserDefaults.standard.object(forKey: key) as? Bool
+        let remote = BearySettingsSyncEntry(key: key, value: before == false ? "true" : "false",
+                                            updatedAtMs: Int64(Date.nowMs))
+        guard let rows = BearyLANJSON.array(from: [remote]) else { return XCTFail("fixture") }
+        let reply = expectation(description: "old peer gets no preferences")
+        let blocked = expectation(description: "updated client cannot request preferences")
+        harness.client.sendRequest(op: "syncSettings", payload: ["settings": rows]) { result in
+            defer { blocked.fulfill() }
+            guard case .failure(.cancelled) = result else { return XCTFail("outbound not blocked") }
+        }
+        wait(for: [blocked], timeout: 5)
+        // Emulate the old binary at the wire boundary on the authenticated fixture.
+        let socket = try XCTUnwrap(harness.client.liveConnection())
+        var request = BearyLANMessage(id: UUID().uuidString, kind: BearyLANMessage.Kind.request,
+                                      op: "syncSettings", payload: ["settings": rows])
+        request.submission = harness.client.exportSubmission(on: socket, rows: false)
+        socket.request(request) { result in
+            defer { reply.fulfill() }
+            guard case .success(let message) = result,
+                  let list = message.decodePayload(BearySettingsSyncList.self) else {
+                return XCTFail("legacy response must decode")
+            }
+            XCTAssertTrue(list.settings.isEmpty)
+        }
+        wait(for: [reply], timeout: 5)
+        let diary = expectation(description: "same session still serves diary")
+        harness.client.fetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil,
+                                    since: nil, sinceId: nil, vis: nil, forceRefresh: false) { result in
+            defer { diary.fulfill() }
+            guard case .success(let page) = result else { return XCTFail("diary unavailable") }
+            XCTAssertEqual(page.entries?.map { $0.id }, ["local-prefs"])
+        }
+        wait(for: [diary], timeout: 30)
+        XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Bool, before)
+    }
+
     func testLoopbackPurgeFailureStopsFirstPage() {
         let harness = makeLoopbackHarness(serverEntries: [
             BearySyncTestHelpers.makeEntry(id: "denied", createdAtMs: 1735689600000)
@@ -1513,9 +1563,63 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
     #if DEBUG
-    private enum ProfileBoundary { case valid, delayed, commit, legacy, fetch, promotion }
+    private enum ProfileBoundary { case valid, validComment, delayed, commit, legacy, fetch, promotion }
 
-    func testProfileValidCommitStoresAvatar() throws { try exerciseProfileBoundary(.valid) }
+    func testLocalNicknameSurvivesCredentialRemovalOnlyForBoundOwner() throws {
+        let suite = "local-name-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let late = try JSONDecoder().decode(MeUser.self, from: Data(#"{"id":17,"displayName":"remote"}"#.utf8))
+        let fresh = BearyLocalDisplayName.retainingLocalProfile(late, current: nil)
+        XCTAssertFalse(BearyLocalDisplayName.saveAccountName("bad", owner: 17, ticket: nil, defaults: defaults))
+        XCTAssertTrue(BearyLocalDisplayName.saveAccountName("mine", owner: 17, ticket: ticket, defaults: defaults))
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        func name(_ owner: Int?) -> String? {
+            BearyLocalDisplayName.presenting(fresh, owner: owner, defaults: reopened)?.displayName
+        }
+        XCTAssertNil(name(nil))
+        XCTAssertNil(name(18))
+        XCTAssertEqual(name(17), "mine")
+        XCTAssertNil(fresh.displayName)
+        BearyLocalDisplayName.removeAccountName(18, defaults: reopened)
+        XCTAssertEqual(name(17), "mine")
+        BearyLocalDisplayName.removeAccountName(17, defaults: reopened)
+        XCTAssertNil(name(17))
+        XCTAssertTrue(BearyLocalDisplayName.saveAccountName("", owner: 17, ticket: ticket, defaults: reopened))
+        XCTAssertEqual(name(17), "")
+        XCTAssertTrue(BearyLocalDisplayName.clearAccountNames(defaults: reopened))
+        XCTAssertNil(name(17))
+    }
+
+    func testMixedLegacyRecordPreservesRemoteAvatarAndLocalIdentity() throws {
+        let avatar = BearyAvatarSyncRecord(hash: String(repeating: "a", count: 64), updatedAt: 12, deviceId: "remote")
+        let old = BearyProfileAssetsSet(avatar: avatar, comments: [])
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(forProfileAssets: old))
+        let comment = BearyCommentSyncRecord(uuid: "c", entryId: "e", content: "fixture", imageHash: nil, createdAt: 1, deleted: false)
+        XCTAssertTrue(BearyCloudKitRecord.replaceComments(in: record, with: .init(avatar: .empty, comments: [comment])))
+        let decoded = try XCTUnwrap(BearyCloudKitRecord.profileAssets(from: record))
+        XCTAssertEqual(decoded.avatar, avatar)
+        XCTAssertEqual(decoded.comments, [comment])
+        XCTAssertTrue(BearyCloudKitSync.isDevicePreference(BearyCloudKitRecord.avatarRecordName))
+        XCTAssertFalse(BearyCloudKitSync.isDevicePreference(BearyCloudKitRecord.profileAssetsRecordName))
+
+        var prior = try JSONDecoder().decode(MeUser.self, from: Data(#"{"id":1}"#.utf8))
+        prior.displayName = "local"
+        prior.avatar = "local-image"
+        var late = prior
+        late.displayName = "remote"
+        late.avatar = nil
+        let kept = BearyLocalDisplayName.retainingLocalProfile(late, current: prior)
+        XCTAssertEqual(kept.displayName, prior.displayName)
+        XCTAssertEqual(kept.avatar, prior.avatar)
+        late.id = 2
+        XCTAssertNil(BearyLocalDisplayName.retainingLocalProfile(late, current: prior).displayName)
+        XCTAssertNil(BearyLocalDisplayName.retainingLocalProfile(late, current: prior).avatar)
+    }
+
+    func testProfileValidCommentStillStoresImage() throws { try exerciseProfileBoundary(.validComment) }
+    func testProfileValidCommitIgnoresLegacyAvatar() throws { try exerciseProfileBoundary(.valid) }
     func testProfileLateCommitAfterClear() throws { try exerciseProfileBoundary(.delayed) }
     func testProfileClearInsideCommitReply() throws { try exerciseProfileBoundary(.commit) }
     func testProfileClearInsideLegacyReply() throws { try exerciseProfileBoundary(.legacy) }
@@ -1544,7 +1648,9 @@ final class BearyLANSyncTests: XCTestCase {
             }
         }
         let avatar = BearyAvatarSyncRecord(hash: hash, updatedAt: 1, deviceId: "fixture")
-        let remote = BearyProfileAssetsSet(avatar: avatar, comments: [])
+        let comment = BearyCommentSyncRecord(uuid: "c", entryId: "e", content: "fixture", imageHash: hash, createdAt: 1, deleted: false)
+        let hasComment = mode == .fetch || mode == .validComment
+        let remote = BearyProfileAssetsSet(avatar: avatar, comments: hasComment ? [comment] : [])
         let dict = try XCTUnwrap(BearyLANJSON.dictionary(from: remote))
         if mode == .promotion {
             XCTAssertEqual(BearyCloudKitSync.cacheMediaData(bytes), hash)
@@ -1564,7 +1670,7 @@ final class BearyLANSyncTests: XCTestCase {
         BearyLANSync.queue.sync {
             socket.testBeforeProfileMutation = {
                 boundaries += 1
-                if mode != .valid && mode != .delayed { retire() }
+                if mode != .valid && mode != .validComment && mode != .delayed { retire() }
             }
             peer.onMessage = { [weak peer] request in
                 func reply(_ payload: [String: Any]) {
@@ -1572,14 +1678,17 @@ final class BearyLANSyncTests: XCTestCase {
                                                      op: request.op, payload: payload))
                 }
                 if request.op == BearyLANSync.opFetchProfileAsset {
-                    XCTAssertEqual(mode, .fetch)
+                    XCTAssertTrue(hasComment)
                     reply(["dataBase64": bytes.base64EncodedString(), "hash": hash])
                     return
                 }
                 guard request.op == BearyLANSync.opSyncProfileAssets else { return receive(request) }
+                XCTAssertNil(request.payload?["avatarDataBase64"])
+                let wire = request.payload?["profileAssets"] as? [String: Any] ?? [:]
+                XCTAssertEqual(BearyLANJSON.decode(BearyProfileAssetsSet.self, from: wire)?.avatar, BearyAvatarSyncRecord.empty)
                 if request.payload?["phase"] as? String == "negotiate" && mode != .legacy {
                     reply(["profileAssets": dict, "wantHashes": [String](),
-                           "offerHashes": mode == .fetch ? [hash] : [String]()])
+                           "offerHashes": [hash]])
                     return
                 }
                 XCTAssertFalse(mode == .fetch || mode == .promotion)
@@ -1590,14 +1699,25 @@ final class BearyLANSyncTests: XCTestCase {
                 } else { respond() }
             }
         }
-        let local = BearyProfileAssetsSet(avatar: mode == .promotion ? avatar : .empty, comments: [])
-        harness.client.syncProfileAssets(local) { result in
-            switch result {
-            case .success: XCTAssertEqual(mode, .valid)
-            case .failure(.cancelled): XCTAssertNotEqual(mode, .valid)
-            default: XCTFail("unexpected profile terminal")
+        if mode == .promotion {
+            BearyLANSync.queue.sync {
+                let scope = BearyLANSync.MediaAdmission(harness.client, profile: true)
+                XCTAssertNil(scope.profileData(for: hash, on: harness.client))
             }
             done.fulfill()
+        } else {
+            let local = BearyProfileAssetsSet(avatar: avatar, comments: [])
+            harness.client.syncProfileAssets(local) { result in
+                switch result {
+                case .success(let received):
+                    XCTAssertTrue(mode == .valid || mode == .validComment)
+                    XCTAssertEqual(received.avatar, .empty)
+                    XCTAssertEqual(received.comments, remote.comments)
+                case .failure(.cancelled): XCTAssertFalse(mode == .valid || mode == .validComment)
+                default: XCTFail("unexpected profile terminal")
+                }
+                done.fulfill()
+            }
         }
         if mode == .delayed {
             wait(for: [held], timeout: 8)
@@ -1607,16 +1727,16 @@ final class BearyLANSyncTests: XCTestCase {
         wait(for: [done], timeout: 12)
         BearyLANSync.queue.sync {
             socket.testBeforeProfileMutation = nil
-            XCTAssertEqual(boundaries, mode == .delayed ? 0 : 1)
+            XCTAssertEqual(boundaries, mode == .delayed ? 0 : (mode == .validComment ? 2 : 1))
         }
-        if mode == .valid {
+        if mode == .validComment {
             let url = try XCTUnwrap(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
             XCTAssertEqual(try Data(contentsOf: url), bytes)
         } else {
             XCTAssertNil(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
         }
         XCTAssertEqual(BearyCloudKitSync.localMediaData(forKey: hash),
-                       mode == .valid || mode == .promotion ? bytes : nil)
+                       mode == .validComment || mode == .promotion ? bytes : nil)
     }
 
     private enum DraftBoundary { case valid, negotiateClear, sessionABA, queuedFile, betweenFiles }

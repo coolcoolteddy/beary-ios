@@ -290,12 +290,11 @@ extension BearyLANSync {
             }
         case Self.opSyncProfileAssets:
             guard let setDict = payload["profileAssets"] as? [String: Any],
-                  let set = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
+                  let received = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            let avatarData = (payload["avatarDataBase64"] as? String)
-                .flatMap { Data(base64Encoded: $0) }
+            let set = received.diaryOnly
             if payload["phase"] as? String == "negotiate" {
                 // 协商阶段（评论图字节）：
                 // 只算合并预览、不落记录。wantHashes＝合并后
@@ -330,42 +329,23 @@ extension BearyLANSync {
                 ], errorCode: nil, on: connection)
                 return
             }
-            peerServer.serveSyncProfileAssets(set, avatarData: avatarData) { [weak self] result in
+            peerServer.serveSyncProfileAssets(set, avatarData: nil) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let merged):
-                    guard let dict = BearyLANJSON.dictionary(from: merged.set) else {
+                    guard let dict = BearyLANJSON.dictionary(from: merged.set.diaryOnly) else {
                         self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
                         return
                     }
-                    var replyPayload: [String: Any] = ["profileAssets": dict]
-                    if let data = merged.avatarData {
-                        replyPayload["avatarDataBase64"] = data.base64EncodedString()
-                    }
+                    let replyPayload: [String: Any] = ["profileAssets": dict]
                     self.reply(to: message, payload: replyPayload, errorCode: nil, on: connection)
                 case .failure(let error):
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
         case Self.opSyncSettings:
-            guard let dicts = payload["settings"] as? [[String: Any]],
-                  let list = BearyLANJSON.decode(BearySettingsSyncList.self, from: ["settings": dicts]) else {
-                reply(to: message, payload: nil, errorCode: "failed", on: connection)
-                return
-            }
-            peerServer.serveSyncSettings(list.settings) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success(let merged):
-                    guard let dicts = BearyLANJSON.array(from: merged) else {
-                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
-                        return
-                    }
-                    self.reply(to: message, payload: ["settings": dicts], errorCode: nil, on: connection)
-                case .failure(let error):
-                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
-                }
-            }
+            // Legacy peers expect a full list. Empty means no values to merge.
+            reply(to: message, payload: ["settings": [[String: Any]]()], errorCode: nil, on: connection)
         case Self.opSyncDrafts:
             let owner = BearyDraftExchangeOwner(accountId: accountId)
             guard owner.isCurrent(), let dicts = payload["drafts"] as? [[String: Any]],
@@ -741,6 +721,10 @@ extension BearyLANSync {
         op: String, submission: BearyLANMessage.Submission? = nil, expectedConnection: BearyLANConnection? = nil, payload: [String: Any],
         completion: @escaping (Result<BearyLANMessage, APIError>) -> Void
     ) {
+        guard op != Self.opSyncSettings else {
+            completion(.failure(.cancelled))
+            return
+        }
         guard let connection = liveConnection(), expectedConnection == nil || expectedConnection === connection else {
             completion(.failure(.network(URLError(.notConnectedToInternet))))
             return

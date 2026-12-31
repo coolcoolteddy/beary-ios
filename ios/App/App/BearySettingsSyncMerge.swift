@@ -1,5 +1,6 @@
 import Foundation
 
+// 旧协议离线兼容测试，运行时只为显式备份提供键和数据类型。
 // ===== 设置同步：纯合并逻辑（2026-12-07）=====
 // 与服务端 beary_user_settings 同款 per-key last-write-wins（updated_at 毫秒）：
 //   - 远端新 → 拉下来应用；本地新 → 推上去；时间戳相等且值不同 → 内容键字典序大者胜
@@ -16,13 +17,6 @@ struct BearySettingsSyncEntry: Codable, Equatable {
     let updatedAtMs: Int64
 }
 
-/// 可同步键注册表——须与服务端 USER_SETTINGS_KEYS 保持一致（服务端是最终白名单）。
-/// beary_image_layout：图片排版偏好已在 App 落地（横列／九宫格／轮播三档），
-/// BearySettingsSync 的快照与应用里均已接线，改档即记账同步。
-/// 本地化批4支18：全部可同步值与记账 meta 按账号分桶（见
-/// BearySettingsSync.setAccount）；主题 beary_theme_mode 与回收站
-/// 到期提醒 trashExpiry 入分桶、快照、应用与记账，服务端白名单
-/// 已同批补两键并部署，两键已开通上传／应用。
 /// 不在此列的键：
 //   - 设备绑定：push token、设备 id、通知授权／迁移标记、后台刷新记账、角标水位；
 //   - 设备安全：beary_biometric_lock_enabled（生物识别锁）、beary_privacy_mask_enabled（隐私遮罩）；
@@ -34,7 +28,7 @@ enum BearySettingsSyncKeys {
     /// 回收站到期提醒键。
     static let trashExpiryKey = "beary.localNotifications.trashExpiry"
 
-    /// 已与服务端白名单对齐、可真正上传／应用的键。
+    /// 历史协议键名，保留备份格式兼容。
     static let syncable: Set<String> = [
         "beary_upload_quality",
         "beary_live_photo_autoplay_enabled",
@@ -93,13 +87,6 @@ enum BearySettingsBucketPlan {
 /// opSyncSettings 共用；键名经各路编码器转 snake_case）。
 struct BearySettingsSyncList: Codable {
     var settings: [BearySettingsSyncEntry]
-}
-
-/// LAN peer 设置交换钩子：快照／应用在 App-only 的
-/// BearySettingsSync 里，本文件（双 target）只留注册口，
-/// BearySettingsSync.init 注册；未注册时 peer 响亮失败、下轮重试。
-enum BearySettingsSyncExchangeHook {
-    static var handler: (([BearySettingsSyncEntry], Int) -> [BearySettingsSyncEntry]?)?
 }
 
 /// 同毫秒冲突确定性次序（第三轮专家 L2，Li 已批准）：日记／草稿／

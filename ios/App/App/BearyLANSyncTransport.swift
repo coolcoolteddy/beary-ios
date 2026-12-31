@@ -620,25 +620,6 @@ extension BearyLANSync {
         }
     }
 
-    func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
-        guard let dicts = BearyLANJSON.array(from: local) else {
-            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncSettings local entries do not encode")))))
-            return
-        }
-        sendRequest(op: Self.opSyncSettings, payload: ["settings": dicts]) { result in
-            switch result {
-            case .success(let reply):
-                guard let list = reply.decodePayload(BearySettingsSyncList.self) else {
-                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncSettings reply does not decode")))))
-                    return
-                }
-                completion(.success(list.settings))
-            case .failure(let error):
-                completion(.failure(error))
-            }
-        }
-    }
-
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
         let scope = MediaAdmission(self)
         guard scope.allows(self), let connection = scope.connection else { return completion(.failure(.cancelled)) }
@@ -864,14 +845,14 @@ extension BearyLANSync {
                   local.comments.allSatisfy({ proof.permits(.comment, $0.entryId) }), proof.current
             else { completion(.failure(.cancelled)); return }
         }
-        guard let dict = BearyLANJSON.dictionary(from: local) else {
+        guard let dict = BearyLANJSON.dictionary(from: local.diaryOnly) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))
             return
         }
         // 两阶段（评论图字节）：先 negotiate 算合并预览与
         // want/offer 清单，字节补齐（推走媒体会话、拉逐份 fetch，
         // 都先落盘验哈希）后再 commit 正式合并。
-        // 头像字节小（256px JPEG）仍随 commit 内联。旧对端忽略
+        // 旧对端忽略
         // phase 直接合并、回包无 want/offer，按旧路收尾。
         // present 清单字段名沿用 presentEmojiHashes（旧对端兼容，
         // 内容只剩评论图哈希）。
@@ -896,15 +877,8 @@ extension BearyLANSync {
                 }
                 guard let want = replyPayload["wantHashes"] as? [String],
                       let offer = replyPayload["offerHashes"] as? [String] else {
-                    // 旧对端已直接合并：头像字节照旧路落盘收尾。
-                    if let base64 = replyPayload["avatarDataBase64"] as? String,
-                       let data = Data(base64Encoded: base64),
-                       let hash = remote.avatar.hash {
-                        guard scope.withProfileAsset(on: self, {
-                            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
-                        }) else { return completion(.failure(.cancelled)) }
-                    }
-                    completion(.success(remote))
+                    guard scope.admitsProfileReply(on: self) else { return completion(.failure(.cancelled)) }
+                    completion(.success(remote.diaryOnly))
                     return
                 }
                 self.pushProfileAssetBytes(scope: scope, ticket: ticket, hashes: want, index: 0) { pushResult in
@@ -912,7 +886,7 @@ extension BearyLANSync {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success:
-                        self.pullProfileAssetBytes(scope: scope, ticket: ticket, hashes: offer, index: 0) {
+                        self.pullProfileAssetBytes(scope: scope, ticket: ticket, hashes: offer.filter(Set(remote.liveCommentImageHashes).contains), index: 0) {
                             self.commitProfileAssets(scope: scope, ticket: ticket, local: local, dict: dict, completion: completion)
                         }
                     }
@@ -921,8 +895,7 @@ extension BearyLANSync {
         }
     }
 
-    /// commit 阶段：字节已补齐，正式交换全集＋头像内联字节；
-    /// 对端回带的头像字节先验哈希落盘，再把记录集交腿合并。
+    /// Only comment references cross the commit boundary.
     private func commitProfileAssets(
         scope: MediaAdmission,
         ticket: BearyLANMessage.Submission,
@@ -935,11 +908,7 @@ extension BearyLANSync {
                   local.comments.allSatisfy({ proof.permits(.comment, $0.entryId) }), proof.current
             else { completion(.failure(.cancelled)); return }
         }
-        var payload: [String: Any] = ["profileAssets": dict, "phase": "commit"]
-        if let hash = local.avatar.hash,
-           let data = scope.profileData(for: hash, on: self) {
-            payload["avatarDataBase64"] = data.base64EncodedString()
-        }
+        let payload: [String: Any] = ["profileAssets": dict, "phase": "commit"]
         guard scope.allows(self) else { return completion(.failure(.cancelled)) }
         sendRequest(op: Self.opSyncProfileAssets, submission: ticket, payload: payload) { [weak self] result in
             guard let self, scope.allows(self) else { return completion(.failure(.cancelled)) }
@@ -953,14 +922,8 @@ extension BearyLANSync {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets commit reply does not decode")))))
                     return
                 }
-                if let base64 = replyPayload["avatarDataBase64"] as? String,
-                   let data = Data(base64Encoded: base64),
-                   let hash = remote.avatar.hash {
-                    guard scope.withProfileAsset(on: self, {
-                        _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
-                    }) else { return completion(.failure(.cancelled)) }
-                }
-                completion(.success(remote))
+                guard scope.admitsProfileReply(on: self) else { return completion(.failure(.cancelled)) }
+                completion(.success(remote.diaryOnly))
             }
         }
     }

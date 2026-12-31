@@ -1102,6 +1102,23 @@ enum BearyCloudKitRecord {
         return record
     }
 
+    // Old readers share one JSON object. Keep even unknown remote fields and
+    // the original (unclamped) avatar timestamp. Never assign avatar CKAssets.
+    static func replaceComments(in record: CKRecord, with set: BearyProfileAssetsSet) -> Bool {
+        guard record.recordType == RecordType.profileAssets,
+              record.recordID.recordName == profileAssetsRecordName,
+              decryptRecordInPlace(record), profileAssets(from: record) != nil,
+              let payload = string(record, "payload"),
+              var fields = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+              let encoded = try? JSONEncoder().encode(set.comments),
+              let comments = try? JSONSerialization.jsonObject(with: encoded) else { return false }
+        fields.updateValue(comments, forKey: "comments")
+        guard let bytes = try? JSONSerialization.data(withJSONObject: fields),
+              let updated = String(data: bytes, encoding: .utf8) else { return false }
+        writeFields(["payload": updated], into: record)
+        return true
+    }
+
     /// 已有记录就地更新（带 server change token）：payload 全量重写；
     /// 头像变墓碑／空时清 avatarHash 与旧 asset，防旧字节残留被
     /// 另一台设备当现行头像落盘。asset 挂接由引擎在更新后做。

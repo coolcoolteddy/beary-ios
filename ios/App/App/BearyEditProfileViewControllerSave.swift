@@ -71,6 +71,10 @@ extension BearyEditProfileViewController {
             saveLocalProfile()
             return
         }
+        let session = SessionManager.shared
+        guard let owner = currentAccountId, session.currentUser?.id == owner,
+              session.currentSessionGeneration == openingGeneration, session.currentAuthEpoch == openingEpoch,
+              BearyLocalClearDurableState.acceptsLocalMutation(localProfileTicket) else { return }
         let nameValue = (nameField.text ?? "").trimmed
         let handleValue = effectiveHandle // UID 不可更改，保存永不提交 handle 步
         if !nameValue.isEmpty && nameValue.utf16.count > 30 {
@@ -93,7 +97,6 @@ extension BearyEditProfileViewController {
         // 身份未确认（非游客又无账号 id）分不了桶时才回旧口径 toast，
         // 不把记录塞进游客桶冒充。
         let needsServer = handleValue != effectiveHandle
-            || nameValue != (committedDisplayName ?? "")
             || signatureHasChange
         let bucketId = BearyPendingProfileEdit.bucketId(isGuest: isGuestProfile, accountId: currentAccountId)
         let queueOffline = needsServer && BearyConnectivity.isOffline
@@ -122,7 +125,14 @@ extension BearyEditProfileViewController {
                 presentSimpleAlert(message: NSLocalizedString("editprofile.avatar_save_failed", comment: ""))
                 return
             }
-            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
+        }
+        if snapshot.nameChanged {
+            guard session.handoffLocalOwner() == owner,
+                  (session.localPresentationUser?.displayName ?? "") == (committedDisplayName ?? ""),
+                  BearyLocalDisplayName.saveAccountName(nameValue, owner: owner, ticket: localProfileTicket) else {
+                presentSimpleAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+                return
+            }
         }
         savingSnapshot = snapshot
         // 已有 queued 记录且本次文字与排队意图一致（进页填回后直接点
@@ -131,7 +141,6 @@ extension BearyEditProfileViewController {
         if !needsServer, let bucketId = bucketId,
            let queuedRecord = BearyPendingProfileEdit.load(accountId: bucketId),
            queuedRecord.queued == true,
-           queuedRecord.displayName == nameValue,
            queuedRecord.handle == handleValue,
            !queuedRecord.signatureChanged || queuedRecord.signature == signatureValue {
             applyOptimisticProfile(snapshot: snapshot)
@@ -150,16 +159,16 @@ extension BearyEditProfileViewController {
         // 仅文字有改动时记；保存成功才清。离线记 queued=true，联网
         // 自动提交；在线记 queued=false，被杀／中途断网时进页恢复或
         // 转 queued（见 finishSavingWithError）。游客 -1 桶与登录分开。
-        if snapshot.nameChanged || snapshot.handleChanged || snapshot.signatureChanged,
+        if snapshot.handleChanged || snapshot.signatureChanged,
            let bucketId = bucketId {
             BearyPendingProfileEdit.record(BearyPendingProfileEdit.Record(
-                displayName: nameValue,
+                displayName: "",
                 handle: handleValue,
                 signature: signatureValue,
-                nameChanged: snapshot.nameChanged,
+                nameChanged: false,
                 handleChanged: snapshot.handleChanged,
                 signatureChanged: snapshot.signatureChanged,
-                baseDisplayName: committedDisplayName ?? "",
+                baseDisplayName: "",
                 baseHandle: effectiveHandle,
                 baseSignature: initialSignature ?? "",
                 accountId: bucketId,
@@ -182,7 +191,7 @@ extension BearyEditProfileViewController {
         updateSaveButtonState()
         profileRetryUsed = false
         // 乐观保存：先把新值写进 currentUser 快照并调 onSaved，个人页立刻变新；
-        // 旧值已留进 optimisticBackup，失败写回（见 finishSavingWithError）。
+        // 本机昵称不随签名提交失败回滚。
         applyOptimisticProfile(snapshot: snapshot)
         saveProfile(snapshot: snapshot)
     }
@@ -192,33 +201,16 @@ extension BearyEditProfileViewController {
     /// 的底层落点、再自持本页到保存落定（关页后请求闭包只持 weak self，
     /// 不自持则失败回滚跑不到）。
     func applyOptimisticProfile(snapshot: SaveSnapshot) {
-        let user = SessionManager.shared.currentUser
-        optimisticBackup = OptimisticProfileBackup(
-            displayName: user?.displayName ?? initialDisplayName ?? "",
-            handle: effectiveHandle)
         optimisticToastContainer = presentingViewController?.view
         optimisticSaveRetainer = self
         // 头像已落本地记录，currentUser.avatar 不再写 dataURL；
         // 显示侧读本地哈希（BearyAvatarLocal）。
         SessionManager.shared.applyEditedProfile(
-            displayName: snapshot.displayName,
+            localNameChanged: snapshot.nameChanged,
             handle: snapshot.handle,
             avatarDataURL: nil)
         optimisticDismissed = onSaved != nil
         onSaved?()
-    }
-
-    /// 乐观回滚：把点按前留下的旧值写回 currentUser 快照（顶栏/信息流不再
-    /// 顶着没落库的新值）。旧头像为 nil 时 applyEditedProfile 无法清回（只在
-    /// 非 nil 时覆盖）：个人页本身按服务端资料渲染、显示仍正确，顶栏/信息流
-    /// 里的头像待下次 /me 回包收敛，属瞬时残留。
-    func restoreOptimisticProfile() {
-        guard let backup = optimisticBackup else { return }
-        optimisticBackup = nil
-        SessionManager.shared.applyEditedProfile(
-            displayName: backup.displayName,
-            handle: backup.handle,
-            avatarDataURL: nil)
     }
 
     /// 5xx/超时才后台重试一次；4xx/401/解析失败立刻回滚，不重试。
@@ -286,17 +278,7 @@ extension BearyEditProfileViewController {
     /// 第二步资料保存：只读点按时定格的快照，不读输入框、不读待存标记。
     func saveProfile(snapshot: SaveSnapshot) {
         var body: [String: Any] = [:]
-        if snapshot.nameChanged {
-            body["display_name"] = snapshot.displayName
-        }
-        // 头像不再 PUT（本地哈希记录＋通用同步腿）；display_name／
-        // signature 保存路不变。
-        // 批 D 签名：与名字/头像同走 PUT /api/account/profile，字段名
-        // signature，清空发 null（与原个人页弹框口径一致）；只在有改动时发，
-        // 未改动不发，避免无意义写。服务端已存 signature（2026-10-31 批）：
-        // PUT 写 users.signature、回包前回读当前行原样 echo；回包未原样带回
-        // 时走 finishSavingSuccess 的诚实分支（不写已提交态、只给中性提示），
-        // 不本地谎报已改。
+        // The local nickname never joins a signature request.
         if snapshot.signatureChanged {
             if snapshot.signatureValue.isEmpty {
                 body["signature"] = NSNull()
@@ -308,8 +290,6 @@ extension BearyEditProfileViewController {
             finishSavingSuccess()
             return
         }
-        // F9：头像随 PUT 一起发——发前亮对应行内进度条（保存逻辑与
-        // 失败态不动，回包仍走 finishSavingSuccess／finishSavingWithError）。
         showUploadProgress(for: snapshot)
         requestProfileSave(body: body, snapshot: snapshot)
     }
@@ -401,10 +381,6 @@ extension BearyEditProfileViewController {
             }
             avatarChanged = false
             pendingAvatarData = nil
-            SessionManager.shared.applyEditedProfile(
-                displayName: snapshot.displayName,
-                handle: snapshot.handle,
-                avatarDataURL: nil)
             savingSnapshot = nil
             isSaving = false
             hideUploadProgress()
@@ -498,7 +474,6 @@ extension BearyEditProfileViewController {
         // toast 一句说明保存失败、可重试（通用失败即“保存失败，请重试”；
         // 页已关，旧 alert/shake 无处贴，不再走）。登录失效仍走 onRequireLogin
         // （见 profileErrorMessage）。
-        restoreOptimisticProfile()
         if optimisticDismissed {
             let container = backgroundToastContainer
             optimisticDismissed = false

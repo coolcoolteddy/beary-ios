@@ -31,9 +31,6 @@ extension BearyEditProfileViewController {
             BearyPendingProfileEdit.clear(accountId: bucketId)
             return
         }
-        if record.nameChanged {
-            nameField.text = record.displayName
-        }
         if record.signatureChanged {
             signatureField.text = record.signature
             signatureEdited = true

@@ -2594,7 +2594,7 @@ final class DAVRestoreAuthorityTests: XCTestCase {
         XCTAssertTrue(try cut.check(root,key:c.key))
         owner = 21
         DAVLocalDispatch.suspend(root)
-        BearyEntrySync.shared.kickAll(userId:21,force:true,settingsAccountId:nil)
+        BearyEntrySync.shared.kickAll(userId:21,force:true)
         XCTAssertTrue(try cut.check(root,key:c.key))
         DAVLocalDispatch.intercept(.reauthorize,account:21)
         XCTAssertFalse(try cut.check(root,key:c.key))

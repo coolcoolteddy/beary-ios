@@ -438,14 +438,6 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(merged))
     }
 
-    func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
-        guard let merged = BearySettingsSyncExchangeHook.handler?(entries, accountId) else {
-            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "settings bucket owner mismatch"]))))
-            return
-        }
-        completion(.success(merged))
-    }
-
     func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String],
                          owner: BearyDraftExchangeOwner, completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         if phase == "negotiate" {
@@ -579,20 +571,9 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     }
 
     func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
-        // 先落字节再合并记录：字节哈希与对端记录对不上即丢弃字节
-        // （记录照常合并，显示走首字母占位，等下一轮补齐）。
-        if let avatarData, let hash = set.avatar.hash {
-            _ = BearyProfileAssetsStore.storeAssetData(avatarData, expectedHash: hash)
-        }
-        _ = BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId)
         _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId)
-        _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
-        // 回去的是合并后外发集（只留本机篇评论滤掉，与收藏腿
-        // syncRecords 同口径）＋合并后头像的本机字节。
-        let merged = BearyProfileAssetsStore.syncSet(accountId: accountId)
-        // 调用方凭它补齐自己缺的字节，一次往返双向收敛。
-        let replyData = merged.avatar.hash.flatMap { BearyProfileAssetsStore.assetData(forHash: $0) }
-        completion(.success((set: merged, avatarData: replyData)))
+        _ = BearyProfileAssetsStore.applyRemote(set.diaryOnly, accountId: accountId, commentsOnly: true)
+        completion(.success((set: BearyProfileAssetsStore.syncSet(accountId: accountId), avatarData: nil)))
     }
 
     /// created_at for a LAN-published entry: the "date" field (YYYY-MM-DD)

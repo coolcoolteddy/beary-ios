@@ -24,7 +24,7 @@ extension BearySettingsViewController {
             subview.removeFromSuperview()
         }
         // /me 的旧回包不能在退出后重新显示上一个账号。
-        let user = SessionManager.shared.currentUser
+        let user = SessionManager.shared.localPresentationUser
         profileGroupTitle?.text = NSLocalizedString(profileGroupKey, comment: "")
         let hasLiveAccount = user?.id != nil
         if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }

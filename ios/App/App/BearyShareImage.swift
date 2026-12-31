@@ -919,7 +919,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     static func nickname(for entry: Entry) -> String? {
         let fromEntry = (entry.authorName ?? "").trimmed
         if !fromEntry.isEmpty { return fromEntry }
-        let fromAccount = (SessionManager.shared.currentUser?.displayName ?? "").trimmed
+        let fromAccount = (SessionManager.shared.localPresentationUser?.displayName ?? "").trimmed
         if !fromAccount.isEmpty { return fromAccount }
         let handle = (SessionManager.shared.currentUser?.handle ?? "").trimmed
         return handle.nilIfEmpty
