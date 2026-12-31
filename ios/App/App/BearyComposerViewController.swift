@@ -2439,7 +2439,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 天气只作正文背后的短暂装饰，不加入 arrangedSubviews，不参与排版或触摸。
     private var weatherIntroFrame: CGRect {
         var frame = textView.frame
-        frame.size.height = min(frame.height, 120)
+        let hint = placeholderLabel.frame
+        frame.size.height = min(frame.height, BearyComposerWeatherIntro.requiredSceneHeight(
+            width: frame.width, hintWidth: hint.maxX, hintBottom: hint.maxY))
         return frame
     }
 
