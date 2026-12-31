@@ -147,6 +147,14 @@ enum BearyBackup {
             let stagedBytes = stagedFiles.reduce(Int64(0)) {
                 $0 + (FileManager.default.fileSize(at: $1.source) ?? 0)
             }
+            // Manifest and metadata are mandatory alongside every staged media file.
+            guard BearyBackupPackage.classicStoredZipCanFitEntries(stagedFiles.count + 2),
+                  stagedBytes <= Int64(UInt32.max) else {
+                cleanup()
+                BearyPerf.end(interval)
+                completion(.failure(ExportError.buildFailed))
+                return
+            }
             guard hasDiskSpace(forBytes: stagedBytes) else {
                 cleanup()
                 BearyPerf.end(interval)
