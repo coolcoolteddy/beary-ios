@@ -350,11 +350,21 @@ extension BearyTimelineViewController {
         return filtered
     }
 
+    // Same paper layout for the selected day as the rest of the diary.
+    // A retained selection outside the visible calendar still needs its full date.
+    func usesDiaryPaper(section: Int, in sections: [DaySection]) -> Bool {
+        guard isDayPanelSection(section, in: sections) else { return true }
+        guard sections.indices.contains(section),
+              let (year, month, day) = BearyBeijingDay.parseDayKey(sections[section].dayKey) else { return false }
+        return !isSelectedDayOutsideCalendarView(year: year, month: month, day: day)
+    }
+
     func datePosition(section: Int, row: Int, in sections: [DaySection]) -> BearyTimelineCell.DatePosition {
         if isPinnedSection(section, in: sections) { return .pinned(first: row == 0) }
         guard row == 0 else { return .timeOnly }
         if isDayPanelSection(section, in: sections) {
             let parts = dayPanelDateParts(key: sections[section].dayKey)
+            if usesDiaryPaper(section: section, in: sections) { return .day(parts.head) }
             return .panelFirst(parts.head, parts.weekday)
         }
         return .day(sections[section].title)
@@ -558,7 +568,7 @@ extension BearyTimelineViewController {
                   let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
                   entryRow < sections[indexPath.section].entries.count else { continue }
             timelineCell.updateDatePosition(datePosition(section: indexPath.section, row: entryRow, in: sections),
-                                            paper: !isDayPanelSection(indexPath.section, in: sections))
+                                            paper: usesDiaryPaper(section: indexPath.section, in: sections))
         }
         // 追加项二：数据重载后重算悬浮头（滚动事件未必触发时仍跟随）。
         updateStickyHeader()
