@@ -125,6 +125,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     private var awaitingPapers = false
     private var emptyPaths = Set<IndexPath>()
     private var savedPaperInset: CGFloat?
+    private var hasPendingUnfoldRows = false
     private weak var paperPan: UIPanGestureRecognizer?
     private var turn: (from: BearyTimelineCell, to: BearyTimelineCell, destination: String, direction: CGFloat)?
     private let foldButton = UIButton(type: .system)
@@ -181,7 +182,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     /// displayLink 强持有 target，弱代理防控制器被 link 吊住不释放。
     private final class RefreshTarget {
         weak var owner: BearyBatchSelectController?
-        @objc func tick() { owner?.layoutChecks() }
+        @objc func tick() {
+            owner?.revealUnfoldRowsIfClear()
+            owner?.layoutChecks()
+        }
     }
     private let refreshTarget = RefreshTarget()
     /// 任一多选控制器是否在多选态：时间线/九宫格实况长按凭此让位，
@@ -449,6 +453,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             SceneDelegate.chrome?.setBarsVisible(false, animated: true)
         }
         config.onActiveChanged?(true)
+        (host as? BearyTimelineViewController)?.updateFooter()
         publishPapers(animated: true, reveal: entryId)
         if paperTable != nil { layoutChecks() }
         UIAccessibility.post(notification: .announcement,
@@ -468,6 +473,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         isExecuting = false
         if usesPaperMenu { (paperTable?.tableHeaderView as? TodayPaper)?.setPickingPapers(false) }
         config.onActiveChanged?(false)
+        (host as? BearyTimelineViewController)?.updateFooter()
         lastAnnouncedCount = nil
         for binding in visibleBindings { binding.clearActions() }
         let releasesGlobal = Self.activeSelector === self && Self.activeActivation == activation
@@ -1033,6 +1039,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
 
     private func rowId(at point: CGPoint) -> String? {
         for (entryId, original, rowView) in config.visibleRows() {
+            if (rowView as? BearyTimelineCell)?.paperUnfoldPending == true { continue }
             var frame = original
             if paperTable != nil, let rowView, rowView.layer.animation(forKey: "paper.move") != nil,
                let live = rowView.layer.presentation() {
@@ -1489,6 +1496,7 @@ extension BearyBatchSelectController {
         turn = nil
         paperPan?.isEnabled = enabled
         guard !enabled, ownsGlobalSelection, !retiringPapers, !awaitingPapers else { return }
+        clearPendingUnfoldRows()
         for cell in paperTable?.visibleCells ?? [] {
             for key in ["paper.move", "paper.edge", "paper.lift"] { cell.layer.removeAnimation(forKey: key) }
         }
@@ -1619,8 +1627,38 @@ extension BearyBatchSelectController {
         return cell
     }
 
-    private func publishPapers(animated: Bool, reveal: String? = nil, moving: String? = nil) {
+    private func clearPendingUnfoldRows() {
+        hasPendingUnfoldRows = false
+        for case let cell as BearyTimelineCell in paperTable?.visibleCells ?? [] {
+            cell.setPaperUnfoldPending(false, animated: false)
+        }
+    }
+
+    // The existing selection display link reveals an unfolded row only when
+    // the moving front sheet has cleared that row's actual presentation frame.
+    // No timer or fixed delay; an interrupted spring / Reduce Motion is safe.
+    private func revealUnfoldRowsIfClear() {
+        guard hasPendingUnfoldRows, let table = paperTable else { return }
+        let cells = table.visibleCells.compactMap { $0 as? BearyTimelineCell }
+        let animating = cells.filter { !$0.paperUnfoldPending && $0.layer.animation(forKey: "paper.move") != nil }
+        // The spring may have been scheduled but not presented on the first tick.
+        guard animating.allSatisfy({ $0.layer.presentation() != nil }) else { return }
+        let moving = animating.compactMap { $0.layer.presentation()?.frame }
+        for cell in cells where cell.paperUnfoldPending {
+            let blocked = moving.contains { frame in
+                let overlap = frame.intersection(cell.frame)
+                return !overlap.isNull && overlap.height > 0.5 && overlap.width > 0.5
+            }
+            if !blocked {
+                cell.setPaperUnfoldPending(false, animated: permitsPaperMotion)
+            }
+        }
+        hasPendingUnfoldRows = cells.contains { $0.paperUnfoldPending }
+    }
+
+    private func publishPapers(animated: Bool, reveal: String? = nil, moving: String? = nil, unfolding: Bool = false) {
         guard let table = paperTable, let source = paperSource else { return }
+        clearPendingUnfoldRows()
         let previous = order.focus
         let oldOffset = table.contentOffset
         var positions = [String: CGRect]()
@@ -1674,7 +1712,14 @@ extension BearyBatchSelectController {
         }
         guard move else { return }
         for case let cell as BearyTimelineCell in table.visibleCells {
-            guard let id = cell.displayedEntryId, let y = positions.removeValue(forKey: id) else { continue }
+            guard let id = cell.displayedEntryId else { continue }
+            guard let y = positions.removeValue(forKey: id) else {
+                if unfolding, selected.contains(id) {
+                    cell.setPaperUnfoldPending(true, animated: false)
+                    hasPendingUnfoldRows = true
+                }
+                continue
+            }
             let delta = y.minY + table.contentOffset.y - cell.frame.minY
             guard abs(delta) > 0.5 || abs(y.height - cell.bounds.height) > 0.5 else { continue }
             cell.animatePaperMove(from: delta, previousHeight: y.height, lifted: id == (moving ?? reveal))
@@ -1688,9 +1733,10 @@ extension BearyBatchSelectController {
                 table.rectForRow(at: $0.key).minY - table.contentOffset.y
             }
         }
+        let unfolding = order.folded
         order.folded.toggle()
         updateChrome()
-        publishPapers(animated: true, reveal: order.folded ? order.shown.last : order.focus)
+        publishPapers(animated: true, reveal: order.folded ? order.shown.last : order.focus, unfolding: unfolding)
         layoutChecks()
     }
 

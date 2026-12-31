@@ -941,7 +941,7 @@ extension BearyChromeViewController {
         composer.modalPresentationStyle = .pageSheet
         composer.isModalInPresentation = true
         composer.sheetPresentationController?.detents = [.large()]
-        composer.sheetPresentationController?.prefersGrabberVisible = true
+        composer.sheetPresentationController?.prefersGrabberVisible = false
         composer.sheetPresentationController?.preferredCornerRadius = 19
         composer.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
         composer.presentationController?.delegate = composer

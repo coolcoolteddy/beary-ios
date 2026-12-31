@@ -3,7 +3,7 @@ import UIKit
 // ===== 底部 sheet：系统 UISheetPresentationController（自研容器退役）=====
 // 全 App 底部 sheet 的唯一呈现入口（2026-11-20 移植支）：自研容器
 // 整类删除，各 sheet 只留内容 VC＋show()，呈现一律走本文件。
-// 保留的行为：抓手下滑关闭、点外面收起、关闭有退场动画（系统默认）；
+// 保留的行为：下滑关闭、点外面收起、关闭有退场动画（系统默认）；抓手统一隐藏。
 // 一律不要 ×（各 sheet 自带 closeButton 已删，登录页自身的关闭行除外）；
 // 上滑不动（单 detent，无可扩档）；高度自动适配内容；列表 sheet 间隙仍按
 // BearySheetChrome 的 8/6/10/8（各页内容不动）。
@@ -29,7 +29,7 @@ import UIKit
 // 阴影背板 path 与点外判定同走上 37 下同心轮廓，
 // 宿主已内缩时不再二次内缩（见 FloatingShadowHandler）；
 // 不包容器 VC，内容约束／
-// 量高／抓手／点外／下滑／键盘／iPad 居中／不可关闭路径一律原样；
+// 量高／点外／下滑／键盘／iPad 居中／不可关闭路径一律原样；
 // 出现/消失走系统弹簧，不再是 0.38s/damping 0.7 定制弹簧；iPad 宽屏 600
 // iPad 宽屏 600 居中靠 widthFollowsPreferredContentSizeWhenEdgeAttached 保证。
 // 部署目标 iOS 16.0。
@@ -64,8 +64,8 @@ enum BearySystemSheet {
     /// 调用方 show() 原有的 loadViewIfNeeded／frame／layout／updatePreferredContentSize
     /// 由本方法统一做，不再各写一套。completion 在 present 完成回调里调
     /// （草稿箱编辑器侧的 isDraftBoxPresenting 防重入旗靠它复位，见调用点）。
-    /// dismissable=false 时：isModalInPresentation=true（禁下滑关闭）、不挂点外关闭手势、
-    /// 抓手隐藏——供确需禁关的 sheet 用（强更已可关闭、不走此路）；
+    /// dismissable=false 时：isModalInPresentation=true（禁下滑关闭）、不挂点外关闭手势；
+    /// 抓手无论能否下滑关闭都隐藏。禁关仅供确需禁关的 sheet 用（强更已可关闭、不走此路）；
     /// 其余 sheet 一律默认 true。
     /// 返回是否真的发起了 present：守卫吞掉时回 false，调用方据此
     /// 决定要不要记「已展示」（B18：先记后弹失败会把公告烧掉）。
@@ -148,13 +148,14 @@ enum BearySystemSheet {
 
     /// 审查批3-45：整页 pageSheet 呈现变体（年度回顾／词汇指纹详情原三处
     /// 各自 .pageSheet 直 present）。与内容高底部 sheet 不同：不设 detent／
-    /// 抓手／底色，页面自带底色与关闭钮；呈现动画与原写法一致
+    /// 底色，页面自带底色与关闭钮；抓手统一隐藏，呈现动画与原写法一致
     /// （BearyMotion.animated(true)）。presented 守卫仍归调用方。
     /// 整页不做悬浮留边（2026-12-13 悬浮圆角只管底部弹窗），保持原样。
     static func presentPageSheet(_ sheet: UIViewController, from presenter: UIViewController) {
         sheet.loadViewIfNeeded()
         sheet.view.accessibilityViewIsModal = true
         sheet.modalPresentationStyle = .pageSheet
+        sheet.sheetPresentationController?.prefersGrabberVisible = false
         presenter.present(sheet, animated: BearyMotion.animated(true), completion: nil)
     }
 
@@ -180,7 +181,7 @@ enum BearySystemSheet {
         installAccessibilityFocusHandoff(for: sheet, presenter: sheet.presentingViewController)
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
-        spc.prefersGrabberVisible = dismissable
+        spc.prefersGrabberVisible = false
         // 上两角 37、下两角屏幕同心（2026-12-20 Li 定 C 版）：
         // 150 真机实测 preferredCornerRadius 单值四角全 37、下角
         // 没跟屏幕同心（17 Pro 应 54＝62－8）。先试 spc.corner

@@ -131,7 +131,7 @@ extension BearyChromeViewController {
         let vc = BearySettingsViewController()
         vc.modalPresentationStyle = .pageSheet
         vc.sheetPresentationController?.detents = [.large()]
-        vc.sheetPresentationController?.prefersGrabberVisible = true
+        vc.sheetPresentationController?.prefersGrabberVisible = false
         vc.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
         vc.presentationController?.delegate = vc
         vc.onClose = { [weak vc] in vc?.dismiss(animated: BearyMotion.animated(true)) }

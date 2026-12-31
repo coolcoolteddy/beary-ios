@@ -298,7 +298,21 @@ final class BearyI18nCatalogTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(at: appDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         XCTAssertGreaterThan(files.count, 100, "扫到的 Swift 文件太少，路径可能失效：\(appDir.path)")
-        let pattern = try NSRegularExpression(pattern: #"(?:NSLocalizedString|String\(localized:)\s*\(\s*"([^"\\]+)""#)
+        let drawerURL = appDir.appendingPathComponent("BookDrawer.xcstrings")
+        let drawerJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: drawerURL)) as? [String: Any])
+        let drawer = try XCTUnwrap(drawerJSON["strings"] as? [String: Any])
+        for key in ["timeline.drawer.tags.all", "timeline.drawer.tags.book"] {
+            let entry = try XCTUnwrap(drawer[key] as? [String: Any])
+            let locales = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            for language in ["en", "zh-Hans"] {
+                let locale = try XCTUnwrap(locales[language] as? [String: Any])
+                let unit = try XCTUnwrap(locale["stringUnit"] as? [String: Any])
+                let value = try XCTUnwrap(unit["value"] as? String)
+                XCTAssertFalse(value.isEmpty)
+                XCTAssertEqual(value.components(separatedBy: "%@").count, key.hasSuffix(".book") ? 2 : 1)
+            }
+        }
+        let pattern = try NSRegularExpression(pattern: #"(?:NSLocalizedString|String\(localized:)\s*\(\s*"([^"\\]+)"(?:\s*,\s*tableName:\s*"(BookDrawer)")?"#)
         var checked = 0
         var missing: [String] = []
         for file in files {
@@ -309,7 +323,8 @@ final class BearyI18nCatalogTests: XCTestCase {
                 let key = String(text[keyRange])
                 if key.contains("\\(") { continue }
                 checked += 1
-                if strings[key] == nil { missing.append("\(file.lastPathComponent): \(key)") }
+                let table = match.range(at: 2).location == NSNotFound ? strings : drawer
+                if table[key] == nil { missing.append("\(file.lastPathComponent): \(key)") }
             }
         }
         XCTAssertGreaterThan(checked, 1000, "扫到的字面量 key 太少，正则可能失效")

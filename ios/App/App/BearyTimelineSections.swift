@@ -608,7 +608,10 @@ extension BearyTimelineViewController {
             if selectedTagFilter != nil { return .hidden }
             if timelineLoadingMore { return .loading }
             if timelinePageFailed && timelineHasMore { return .failed }
-            if !timelineHasMore && !timelineEntries.isEmpty { return .end }
+            if !timelineHasMore && !timelineEntries.isEmpty {
+                // End-of-list ornament is not part of the active paper selection.
+                return batchSelect?.isActive == true ? .hidden : .end
+            }
             return .hidden
         }()
         timelineLoadMoreFooterView.setState(state)

@@ -673,7 +673,12 @@ final class BearyToday: UITableViewController {
                                       hideViews: item.hideViews, makeFlyView: item.makeFlyView,
                                       isStillValid: { [weak source] in
                                           source != nil && self.flightCurrent() && item.isStillValid()
-                                      }, image: item.image)
+                                      }, image: item.image, paperOrigin: item.paperOrigin.map { origin in
+                    BearyPaperTransitionOrigin(frameInWindow: origin.frameInWindow, currentFrame: { [weak source] in
+                        guard source != nil, self.flightCurrent() else { return nil }
+                        return origin.currentFrame()
+                    })
+                })
             }
         }
     }

@@ -357,8 +357,79 @@ final class BearyTimelineCell: UITableViewCell {
         }
     }
 
+    // The full paper still has its natural height behind the next sheet.
+    // The covered lip renders one existing line, not a second copy of its text.
+    private var paperExposureHeight: CGFloat?
+    private let paperLipMask = CALayer()
+
+    private func updatePaperLipMask() {
+        guard reuseIdentifier == "Beary.SelectedPaper", let stack = cardStackReference else { return }
+        let lip = max(46, ceil(BearyDynamicType.diaryBodyFont().lineHeight) + 24)
+        guard let height = paperExposureHeight, height <= lip + 0.5,
+              let entry = currentEntry, entry.canJoinPaperSelection,
+              !lockBlurView.isSealed(entry), !isLockFoamActive else {
+            if stack.layer.mask === paperLipMask { stack.layer.mask = nil }
+            return
+        }
+        // Use the actual authorized label, not a copied string or snapshot.
+        let label = titleLabel.isHidden ? contentLabel : titleLabel
+        guard !label.isHidden, !label.bounds.isEmpty else {
+            if stack.layer.mask === paperLipMask { stack.layer.mask = nil }
+            return
+        }
+        guard stack.layer.mask == nil || stack.layer.mask === paperLipMask else { return }
+        var line = label.convert(label.bounds, to: stack)
+        line.size.height = min(line.height, ceil(label.font?.lineHeight ?? BearyDynamicType.diaryBodyFont().lineHeight))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        paperLipMask.backgroundColor = UIColor.black.cgColor
+        paperLipMask.frame = line
+        stack.layer.mask = paperLipMask
+        CATransaction.commit()
+    }
+
+    // Only newly exposed selected rows are suppressed during unfolding. The
+    // controller releases them when the moving paper's actual frame clears.
+    private(set) var paperUnfoldPending = false
+    private var paperUnfoldOriginalOpacity: Float = 1
+
+    func setPaperUnfoldPending(_ pending: Bool, animated: Bool) {
+        guard reuseIdentifier == "Beary.SelectedPaper" else { return }
+        guard paperUnfoldPending != pending else {
+            if !pending && !animated { layer.removeAnimation(forKey: "paper.unfoldReveal") }
+            return
+        }
+        paperUnfoldPending = pending
+        if pending {
+            paperUnfoldOriginalOpacity = layer.opacity
+            layer.removeAnimation(forKey: "paper.unfoldReveal")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = 0
+            CATransaction.commit()
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = paperUnfoldOriginalOpacity
+            CATransaction.commit()
+            if animated, BearyMotion.animated(true), window != nil {
+                let reveal = CABasicAnimation(keyPath: "opacity")
+                reveal.fromValue = 0
+                reveal.toValue = paperUnfoldOriginalOpacity
+                reveal.duration = BearyMotion.micro
+                reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                layer.add(reveal, forKey: "paper.unfoldReveal")
+            }
+        }
+    }
+
     // The complete paper still lays out at natural height behind the next sheet.
     func setPaperExposure(_ height: CGFloat?) {
+        paperExposureHeight = height
+        if height == nil, cardStackReference?.layer.mask === paperLipMask {
+            cardStackReference?.layer.mask = nil
+        }
+        setNeedsLayout()
         clipsToBounds = true
         // 42pt translation + 9pt inner left edge = 51pt; right inset = 15pt.
         cardTrailing.constant = -51
@@ -1094,6 +1165,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        updatePaperLipMask()
         applyDeskAngle()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
@@ -1409,6 +1481,7 @@ final class BearyTimelineCell: UITableViewCell {
         #if DEBUG && targetEnvironment(simulator)
         paperAXProbe = nil
         #endif
+        setPaperUnfoldPending(false, animated: false)
         layer.removeAnimation(forKey: "paper.edge")
         layer.removeAnimation(forKey: "paper.move")
         layer.removeAnimation(forKey: "paper.lift")
@@ -1658,6 +1731,7 @@ final class BearyTimelineCell: UITableViewCell {
     func configure(entry: Entry, datePosition: DatePosition = .timeOnly, paper: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         resetHeroBinding()
+        setPaperUnfoldPending(false, animated: false)
         paperConfiguring = true
         defer {
             paperConfiguring = false
@@ -2460,6 +2534,43 @@ final class BearyTimelineCell: UITableViewCell {
               let window = contentView.window else { return [] }
         let binding = lockBlurView.bindingGeneration
         let revision = heroBinding
+        // The optional paper geometry is never a new permission to read the row.
+        // Require the same actual paper, binding, owner and clear epoch; do not
+        // choose a neighbouring/partly visible card after asynchronous routing.
+        let owner = BearyBookmarkStore.currentOwner()
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
+        let origin: BearyPaperTransitionOrigin? = {
+            guard let leaf = paperFace, let ticket, entry.canJoinPaperSelection,
+                  !entry.isArchived, !entry.isFaceLocked, !isLockFoamActive,
+                  !BearyBatchSelectController.isAnyActive else { return nil }
+            let frame: () -> CGRect? = { [weak self, weak leaf, weak window] in
+                guard let self, let leaf, let window,
+                      leaf.window === window, self.paperFace === leaf,
+                      self.heroBinding == revision, self.lockBlurView.bindingGeneration == binding,
+                      !self.isLockFoamActive, !BearyBatchSelectController.isAnyActive,
+                      !BearyAppLockManager.shared.isLocked,
+                      BearyBookmarkStore.currentOwner() == owner,
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                      let current = self.currentEntry, current.canJoinPaperSelection,
+                      !current.isArchived, !current.isFaceLocked,
+                      current.id == entryId, current.updatedAt == entry.updatedAt else { return nil }
+                let rect = leaf.convert(leaf.bounds, to: nil)
+                let screen = window.convert(window.bounds.inset(by: window.safeAreaInsets), to: nil)
+                guard rect.width > 1, rect.height > 1, screen.contains(rect) else { return nil }
+                var ancestor: UIView? = leaf
+                while let node = ancestor {
+                    guard !node.isHidden, node.alpha > 0 else { return nil }
+                    if node.clipsToBounds, node !== leaf,
+                       !node.convert(node.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(rect) {
+                        return nil
+                    }
+                    ancestor = node.superview
+                }
+                return rect
+            }
+            guard let rect = frame() else { return nil }
+            return BearyPaperTransitionOrigin(frameInWindow: rect, currentFrame: frame)
+        }()
         var sources: [BearySharedHeroSource] = []
         func add(key: String, view: UIView, makeFlyView: @escaping () -> UIView, image: UIImage? = nil) {
             guard view.window === window else { return }
@@ -2484,7 +2595,7 @@ final class BearyTimelineCell: UITableViewCell {
                           !self.isLockFoamActive, let current = self.currentEntry else { return false }
                     return current.id == entryId && !current.isFaceLocked
                 },
-                image: image
+                image: image, paperOrigin: origin
             ))
         }
         func addSnapshot(key: String, view: UIView) {
