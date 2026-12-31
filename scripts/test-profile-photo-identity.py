@@ -321,7 +321,8 @@ ROUTES = [
     (REVIEW + "Modules", "func loadLocalModulesCorpus", "let photoTicket = BearyProfilePhotoSource()",
      "generation == strongSelf.modulesGeneration", "strongSelf.photoSource = photoTicket",
      "guard !localRecovery, BearySyncRouter.allowsBearyServerSync"),
-    (WALL, "func makePhotosFooterView", "Array(photos.prefix(6))", "if ids != cachedPhotoIDs",
+    (WALL, "func reviewWall", "projection.items.lazy.filter", "Array(photos.prefix(6))"),
+    (WALL, "func makePhotosFooterView", "let wall = reviewWall(in: projection)", "if ids != cachedPhotoIDs",
      "photoButton.photoID = id", "source.isCurrent", "photoButton?.photoID == id", "self?.cachedPhotoIDs == ids"),
     (WALL, "func photosWallButtonTapped", "button.photoID", "button.isDescendant(of: footer)",
      "cachedPhotoIDs[button.tag] == id", "pages.matches(id, at: button.tag)",
@@ -454,14 +455,19 @@ class ProductionContract(unittest.TestCase):
         self.assertIn("strictReceiptEntries(in: dir, matching: nil, allowMissing: true)", strict)
         self.assertNotIn("backupDir(", strict)
         reader = store.split("func strictReceiptEntries(in dir:", 1)[1].split("return matches", 1)[0]
-        self.assertIn("decodeArrayForCompleteExport", reader)
+        self.assertIn("case .complete(let entries, let digest) = strictRepairDayRead(at: dir.appendingPathComponent(name))", reader)
+        decoder = store.split("func strictRepairDayRead(at url:", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("decodeArrayForCompleteExport", decoder)
+        self.assertIn("return .complete(entries, digest:", decoder)
+        self.assertNotIn("loadDay(", decoder)
+        self.assertNotIn("backupDir(", decoder)
         self.assertIn("matches.append(contentsOf: entries)", reader)
         self.assertNotIn("loadDay(", reader)
         self.assertIn("let items = completeExportItems(accountId: accountId)", store)
         self.assertIn("Set(records.filter { $0.value != .restore }.keys)", read("BearySyncTransport"))
         for gate in ("BearyTrashSyncStore.currentWriteSequence() == trash",
                      "BearyTombstoneStore.currentPeopleExposureRevision() == tombstones",
-                     "BearyPeoplePublicationFence.shared.current() == (installed ?? publication)"):
+                     "BearyPeoplePublicationFence.shared.restorePublication(journal) == (installed ?? publication)"):
             self.assertIn(gate, store)
         self.assertIn("BearyLocalClearDurableState.markUnresolved()", read("BearySettingsViewControllerDelete"))
         for fallback in ("loadDay(", "loadReadableEntries(", "loadAllEntries(", "backupDir(",

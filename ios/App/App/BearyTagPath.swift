@@ -53,7 +53,30 @@ enum BearyTagPath {
 
     /// A staged key must not prove its own prior existence at confirmation.
     static func permitsCreation(existing: Set<String>, pending: Set<String>, limit: Int) -> Bool {
-        pending.isSubset(of: existing) || existing.union(pending).count <= limit
+        pending.isSubset(of: existing) || (existing.count < limit && existing.union(pending).count <= limit)
+    }
+
+    /// Picker-local membership only. No enumeration or display API for private tags.
+    struct CreationQuota {
+        private var keys: Set<String>
+
+        let requiresLocalScope: Bool
+
+        init(initialKeys: Set<String>, requiresLocalScope: Bool = false) {
+            keys = initialKeys
+            self.requiresLocalScope = requiresLocalScope
+        }
+
+        mutating func include(_ tags: [String], trim: Bool) {
+            for tag in tags {
+                let name = trim ? tag.trimmingCharacters(in: .whitespacesAndNewlines) : tag
+                if !name.isEmpty { keys.insert(BearyTagPath.key(name)) }
+            }
+        }
+
+        func permits(_ pending: Set<String>, limit: Int) -> Bool {
+            BearyTagPath.permitsCreation(existing: keys, pending: pending, limit: limit)
+        }
     }
 
     static func matches(_ raw: String, query: String, includeDescendants: Bool) -> Bool {

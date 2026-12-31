@@ -424,3 +424,12 @@ struct BearySearchPaginationIntent {
         needsReturnLease = false
     }
 }
+
+/// Zero-hit repair only. Preserve matching across the content/transcript boundary.
+enum BearySearchBody {
+    static func matches(_ query: String, content: String, transcript: @autoclosure () -> String) -> Bool {
+        if content.localizedCaseInsensitiveContains(query) { return true }
+        let text = transcript()
+        return !text.isEmpty && (content + "\n" + text).localizedCaseInsensitiveContains(query)
+    }
+}

@@ -122,8 +122,7 @@ extension BearyProfileViewController {
 
     func reviewPrintDidChange() {
         guard let projection = reviewIndex, photoSourceIsCurrent else { return }
-        let shown = reviewPresentedIDs
-        let wall = Array(projection.pages.ids.lazy.filter { !shown.contains($0) }.prefix(6))
+        let wall = reviewWall(in: projection).map(\.id)
         if wall != cachedPreviewIDs { refreshFooter() }
     }
 
@@ -140,10 +139,9 @@ extension BearyProfileViewController {
         reviewRetainedOwner = photoSource?.owner
         reviewRetainedDate = day.date
         reviewMoment.render(week, at: index, entry: entry, owner: self, animate: animate)
-        let shown = reviewPresentedIDs
         if animate, let footer = cachedPhotosFooterView, !footer.isHidden,
-           let pages = reviewIndex?.pages,
-           cachedPreviewIDs.elementsEqual(pages.ids.lazy.filter { !shown.contains($0) }.prefix(6)) {
+           photoSourceIsCurrent, let projection = reviewIndex,
+           cachedPreviewIDs == reviewWall(in: projection).map(\.id) {
             layoutModuleLayer(photosView: footer, footerWidth: footer.frame.width)
         } else {
             refreshFooter()

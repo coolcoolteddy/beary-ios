@@ -1630,6 +1630,22 @@ enum BearyEntrySyncStore {
         return rows
     }
 
+    /// Picker worker only, after a strict zero-row read. An unmarked bucket
+    /// can be fresh after clear. Never infer that from a failed marker decode.
+    static func strictlyEmptyTagBucket(primary: URL?, backup: URL?, staging: URL?) -> Bool {
+        guard let primary, let backup, let staging,
+              BearyLegacyRetirement.absent(backup), BearyLegacyRetirement.absent(staging) else { return false }
+        let fm = FileManager.default
+        do {
+            let parent = try fm.attributesOfItem(atPath: primary.deletingLastPathComponent().path)
+            guard parent[.type] as? FileAttributeType == .typeDirectory else { return false }
+            if BearyLegacyRetirement.absent(primary) { return true }
+            let attributes = try fm.attributesOfItem(atPath: primary.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { return false }
+            return try fm.contentsOfDirectory(atPath: primary.path).isEmpty
+        } catch { return false }
+    }
+
     /// The deterministic id must not exist in either primary or backup. A
     /// missing directory is empty only on a conclusive no-such-file error;
     /// an unreadable day/directory is not proof of absence.

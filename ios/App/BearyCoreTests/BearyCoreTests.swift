@@ -1852,6 +1852,23 @@ final class BearySearchPaginationIntentTests: XCTestCase {
     }
 }
 
+final class BearySearchBodyTests: XCTestCase {
+    func testRepairProbeReadsTranscriptOnlyAfterBodyMiss() {
+        var reads = 0
+        func load() -> String {
+            reads += 1
+            return "voice"
+        }
+        XCTAssertTrue(BearySearchBody.matches("BODY", content: "body", transcript: load()))
+        XCTAssertEqual(reads, 0)
+        XCTAssertTrue(BearySearchBody.matches("voice", content: "", transcript: load()))
+        XCTAssertTrue(BearySearchBody.matches("dy\nvo", content: "body", transcript: load()))
+        XCTAssertFalse(BearySearchBody.matches("dyvo", content: "body", transcript: load()))
+        XCTAssertEqual(reads, 3)
+        XCTAssertFalse(BearySearchBody.matches("body\n", content: "body", transcript: ""))
+    }
+}
+
 final class BearySearchSnippetTests: XCTestCase {
 
     func testStripTrailingPartialCoversEveryCutPosition() {
@@ -2269,6 +2286,23 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
 
 
 final class BearyDiaryImportDesensitizeTests: XCTestCase {
+    func testBatchDatesPreservePerRowZonesAndFallbackOrder() throws {
+        let dates = BearyDiaryImportDesensitize.DateParser()
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let east = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        for zone in [utc, utc, east, east, utc] {
+            for raw in ["2025-01-02 03:04", "2025-01-02T03:04:00", "2025-01-02",
+                        "2025/01/02 03:04", "2025/01/02", "2025-01-02T03:04:00.123Z", "invalid"] {
+                XCTAssertEqual(dates.parse(raw, timeZone: zone),
+                               BearyDiaryImportDesensitize.parseImportDate(raw, timeZone: zone))
+            }
+        }
+        let first = try XCTUnwrap(dates.parse("2025/01/02 03:04", timeZone: utc))
+        let second = try XCTUnwrap(dates.parse("2025/01/02 03:04", timeZone: east))
+        XCTAssertEqual(first.timeIntervalSince(second), 28800)
+        XCTAssertNil(dates.parse("invalid", timeZone: utc))
+    }
+
     func testMaskedLinesKeepOnlyStructure() {
         let result = BearyDiaryImportDesensitize.desensitize(lines: [
             "2026/12/9",
