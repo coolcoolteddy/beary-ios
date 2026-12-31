@@ -230,24 +230,24 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             return
         }
         let session = SessionManager.shared
-        let user = session.localPresentationUser
-        let local = session.isConfirmedLocalGuest
-        edit.isEnabled = local || user?.id != nil
-        let accountName = user.flatMap { user -> String? in
-            guard user.id != nil else { return nil }
-            return BearySettingsViewController.accountCardText(user: user).name
+        guard let owner = session.handoffLocalOwner(), owner == BearyAvatarLocal.accountId else {
+            // A replacement credential cannot display or edit a previous owner's profile.
+            edit.isEnabled = false
+            name.text = nil
+            edit.accessibilityValue = nil
+            portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: -1))
+            return
         }
-        name.text = local ? BearyLocalDisplayName.value : accountName
+        edit.isEnabled = true
+        name.text = owner == SessionManager.localAccountId
+            ? BearyLocalDisplayName.value : session.localPresentationUser?.settingsDisplayName
         edit.accessibilityValue = name.text
-        let owner = BearyAvatarLocal.accountId
         portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: owner))
-        if edit.isEnabled, let asset = BearyCrayonPortraits.selectedName(accountId: owner),
+        if let asset = BearyCrayonPortraits.selectedName(accountId: owner),
            let image = BearyCrayonPortraits.image(asset) {
             portrait.image = image
-        } else if edit.isEnabled, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
+        } else if let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
             portrait.image = UIImage(data: data) ?? portrait.image
-        } else if let id = user?.id, let url = BearyAvatarLocal.ownAvatarURL(serverPath: user?.avatar, accountId: id) {
-            portrait.bearySetImage(url: url)
         }
     }
 
@@ -283,23 +283,43 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     @objc func beginEditingProfile() {
         guard let host, !editing, host.presentedViewController == nil, !host.isBeingDismissed else { return }
         let session = SessionManager.shared
-        guard session.isConfirmedLocalGuest else { host.editProfileTapped(); return }
-        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        guard let owner = session.handoffLocalOwner(),
+              owner == BearyAvatarLocal.accountId,
+              owner == SessionManager.localAccountId || owner > 0,
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         let generation = session.currentSessionGeneration
         let epoch = session.currentAuthEpoch
-        let original = BearyLocalDisplayName.value
-        let record = BearyProfileAssetsStore.set(accountId: -1).avatar
+        let token = session.currentSessionToken()
+        let local = owner == SessionManager.localAccountId
+        let original = local ? BearyLocalDisplayName.value : (session.localPresentationUser?.settingsDisplayName ?? "")
+        let originalOverride = local ? nil : BearyLocalDisplayName.accountNameOverride(owner)
+        guard let record = BearyProfileAssetsStore.setStrict(accountId: owner)?.avatar else { return }
         let current = {
-            session.isConfirmedLocalGuest && session.currentSessionGeneration == generation
-                && session.currentAuthEpoch == epoch && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+            session.handoffLocalOwner() == owner && BearyAvatarLocal.accountId == owner
+                && session.currentSessionGeneration == generation && session.currentAuthEpoch == epoch
+                && session.currentSessionToken() == token && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
         }
+        guard current() else { return }
         valid = current
         commit = { value, data in
-            guard current(), BearyLocalDisplayName.value == original else { return false }
-            if value != original && !BearyLocalDisplayName.save(value, ticket: ticket) { return false }
-            if let data, !BearyProfileAssetsStore.replaceLocalAvatar(data, expected: record, ticket: ticket, mayCommit: current) {
-                if current(), original != value, BearyLocalDisplayName.value == value {
-                    _ = BearyLocalDisplayName.save(original, ticket: ticket)
+            guard current() else { return false }
+            if local {
+                guard BearyLocalDisplayName.value == original else { return false }
+                if value != original && !BearyLocalDisplayName.save(value, ticket: ticket) { return false }
+            } else {
+                guard (session.localPresentationUser?.settingsDisplayName ?? "") == original,
+                      BearyLocalDisplayName.accountNameOverride(owner) == originalOverride else { return false }
+                if value != original && !BearyLocalDisplayName.replaceAccountNameOverride(
+                    value, owner: owner, expected: originalOverride, ticket: ticket, mayCommit: current) { return false }
+            }
+            if let data, !BearyProfileAssetsStore.replaceLocalAvatar(data, accountId: owner, expected: record, ticket: ticket, mayCommit: current) {
+                if current(), original != value {
+                    if local, BearyLocalDisplayName.value == value {
+                        _ = BearyLocalDisplayName.save(original, ticket: ticket)
+                    } else if !local {
+                        _ = BearyLocalDisplayName.replaceAccountNameOverride(
+                            originalOverride, owner: owner, expected: value, ticket: ticket, mayCommit: current)
+                    }
                 }
                 return false
             }
@@ -309,9 +329,9 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         name.text = original
         if let hash = record.hash {
             initialAsset = BearyCrayonPortraits.name(forHash: hash)
-                ?? BearyProfileAssetsStore.avatarData(accountId: -1).flatMap { BearyWinkfoldAvatars.assetName(forData: $0) }
+                ?? BearyProfileAssetsStore.avatarData(accountId: owner).flatMap { BearyWinkfoldAvatars.assetName(forData: $0) }
         } else {
-            initialAsset = BearyWinkfoldAvatars.defaultAssetName(accountId: -1)
+            initialAsset = BearyWinkfoldAvatars.defaultAssetName(accountId: owner)
         }
         selectedAsset = initialAsset
         if choices.isEmpty { buildGrid(host) }

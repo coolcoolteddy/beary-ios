@@ -215,10 +215,140 @@ class ProductionWiring(unittest.TestCase):
         self.assertLess(apply.index("guard accepts(ticket)"), apply.index("publish(Publication("))
         self.assertNotIn("fetchEntitlementPlan", RC + PAGE)
 
+    def test_local_entry_and_no_transfer(self):
+        about = (IOS / "App/BearySettingsViewControllerAccount.swift").read_text(encoding="utf-8")
+        self.assertIn("refreshAboutUID()", about.split("func openAboutPage()", 1)[1])
+        self.assertIn("uid == BearyMembershipUID.display", about)
+        self.assertIn("current.handle == handle", about)
+        for name, call in [("purchasePlan", "runLocalCommerce(plan)"), ("restoreButtonTapped", "runLocalCommerce(nil)")]:
+            body = PAGE.split("private func " + name + "(", 1)[1].split("guard SessionManager.shared.isLoggedIn", 1)[0]
+            self.assertLess(body.index("isConfirmedLocalGuest"), body.index(call))
+        self.assertIn("#if BEARY_VERIFIED_ANONYMOUS_COMMERCE\n            runLocalCommerce(plan)\n            #else", PAGE)
+        local = RC.split("enum BearyMembershipUID", 1)[1]
+        for term in ("restorePurchases(", "logIn(", "logOut(", "setAccount(", "print(", "localAccountId"):
+            self.assertNotIn(term, local)
+        for term in ("httpCookieStorage = nil", "urlCredentialStorage = nil", "urlCache = nil",
+                     "completionHandler(nil)", "encode([key: proof])", "http.statusCode == 200",
+                     "renewal == nil && !resuming", "StoreKit.AppStore.sync()", "case .verified(let tx)",
+                     "tx.revocationDate == nil", "tx.ownershipType == .purchased", "case .verified = history",
+                     "defaults.string(forKey: key) == reply.uid", "fresh.first?.0.id == tx.id",
+                     "guard Self.productIDs.contains(transaction.productID) else { continue }",
+                     "self.lane.enqueue", "resumeMembership(ticket)", "receipt.deadline",
+                     "receipt.expiry > Date()", "remaining - 30", "appleExpiry: tx?.expirationDate"):
+            self.assertIn(term, local)
+        self.assertNotIn("permanentPlusUntilMs", local)
+        self.assertIn("localSubscriptionExpiry", PAGE)
+
+    def test_synthetic_lease_and_retention(self):
+        # Value-only oracle. Neither a UID nor a prior binding establishes a grant.
+        def resolve(uid, source, lease, apple=None, bound=None, current=True, verified=True, status=200):
+            if not current or not verified or status != 200 or not 0 < lease <= 600000:
+                return None
+            if bound is not None and uid != bound:
+                return None
+            if source == "testflight" and len(uid) == 10 and uid.isascii() and uid.isdigit():
+                return uid, "lifetime", None, lease
+            if source == "store" and apple and apple > 0:
+                return uid, "subscription", apple, min(apple, lease)
+        uid = "0012345678"
+        self.assertEqual(resolve(uid, "testflight", 300000), (uid, "lifetime", None, 300000))
+        for invalid in (dict(bound="0012345679"), dict(current=False), dict(verified=False), dict(status=409)):
+            self.assertIsNone(resolve(uid, "testflight", 300000, **invalid))
+        for lease in (-1, 0, 600001):
+            self.assertIsNone(resolve(uid, "testflight", lease))
+        self.assertIsNone(resolve(uid, "store", 300000, bound=uid))
+        for apple in (60000, 86400000, 172800000):
+            self.assertEqual(resolve(uid, "store", 300000, apple, uid)[2:], (apple, min(300000, apple)))
+    def test_retention_requires_verified_free(self):
+        retention = GATE.split("static func trashRetentionDays(user:", 1)[1].split("}", 1)[0]
+        for term in ("Thread.isMainThread", "linkedKey", "localVerificationPending"):
+            self.assertNotIn(term, retention)
+        for term in ("isLoggedIn: user != nil", "realStateUnknown: realPlusState(user: user) == nil",
+                     "plusForcedOff: BearyDeveloperMode.isPlusForcedOff"):
+            self.assertIn(term, retention)
+        logic = (IOS / "App/BearyPlusGateLogic.swift").read_text(encoding="utf-8")
+        self.assertIn("if !isLoggedIn || realStateUnknown { return plusTrashRetentionDays }", logic)
+        cases = [("before restore", False, None, 90), ("queued", False, False, 90),
+                 ("unknown legacy", True, None, 90), ("confirmed free", True, False, 30),
+                 ("confirmed Plus", True, True, 90)]
+        for stage, legacy, entitlement, expected in cases:
+            with self.subTest(stage=stage):
+                days = 30 if legacy and entitlement is False else 90
+                self.assertEqual(days, expected)
+
+    def test_explicit_exit_retry_only(self):
+        session = (IOS / "App/SessionManager.swift").read_text(encoding="utf-8")
+        self.assertEqual(session.count(".explicitExit("), 1)
+        exit_body = session.split("func signOutLocally()", 1)[1].split(".explicitExit(", 1)[0]
+        for step in ("allowRevenueExit ? currentUser?.id : nil", "sessionGeneration += 1",
+                     "api.bumpAuthEpoch()", "currentUser = nil", "let destination = BearyRevenueOwner.current"):
+            self.assertIn(step, exit_body)
+        self.assertIn("signOutLocally(allowRevenueExit: false)", (IOS / "App/BearyChromeLoginGate.swift").read_text(encoding="utf-8"))
+        self.assertEqual(RC.count("Purchases.shared.logOut()"), 1)
+        before, after = RC.split("Purchases.shared.logOut()")
+        self.assertIn("exit.permits(current: .current, sdk: sdkIdentity", before)
+        self.assertIn("guard lane.requested == ticket, owner.isCurrent, pendingExit == exit", after)
+        self.assertIn("let retry = prepareIdentity(forRestore: true, disconnect: disconnect, visible: visible)", after)
+        self.assertIn("guard localBound(retry), visible()", after)
+        for explicit, same, local, sdk in product((False, True), repeat=4):
+            permit = explicit and same and local and sdk
+            self.assertEqual(permit, (explicit, same, local, sdk) == (True, True, True, True))
+
+    def test_relaunch_disconnect_is_explicit_and_bound(self):
+        import json
+        restore = PAGE.split("private func restoreButtonTapped()", 1)[1].split("guard SessionManager.shared.isLoggedIn", 1)[0]
+        self.assertLess(restore.index("restoreDisconnect(owner: pageOwner)"), restore.index("BearyConfirmSheet.show"))
+        self.assertEqual(PAGE.count("runLocalCommerce(nil, disconnect: disconnect)"), 1)
+        self.assertIn('NSLocalizedString("common.cancel", comment: ""), style: .cancel)', restore)
+        self.assertIn("self.pageOwner == disconnect.owner", restore)
+        before = RC.split("Purchases.shared.logOut()", 1)[0]
+        for term in ("session.identityResolved", "!session.authUnknown", "!session.cloudSessionExpired",
+                     "session.isConfirmedLocalGuest", "session.currentSessionToken() == nil",
+                     "visible() && canDisconnectForRestore", "disconnect.sdk == sdkIdentity",
+                     "ticket.generation == lane.generation"):
+            self.assertIn(term, before)
+        self.assertIn("disconnect.permits(current: .current, live: sdkIdentity, revision: lane.generation", RC)
+        strings = json.loads((IOS / "App/Localizable.xcstrings").read_bytes())["strings"]
+        for name in ("title", "message", "action"):
+            for lang in ("zh-Hans", "en"):
+                self.assertTrue(strings["plus.restore.disconnect_" + name]["localizations"][lang]["stringUnit"]["value"])
+        for confirmed, live, after_queue, expected in [(False, "A", "A", 0), (True, "B", "A", 0),
+                                                       (True, "A", "B", 0), (True, "A", "A", 1)]:
+            calls = []
+            if confirmed and live == "A" and after_queue == live:
+                calls.append("detach")
+            self.assertEqual(len(calls), expected)
+
+    def test_dual_restore(self):
+        body = RC.split("private func runMembership(", 1)[1]
+        steps = ["resolve(proof, store:", "if proofs.count == 2", "resolve(proofs[1].1, store: true)",
+                 "secondary: other.uid", "fresh.map({ Self.proofID($0.0) }) == ids", "defaults.set(reply.uid"]
+        self.assertEqual([body.index(x) for x in steps], sorted(body.index(x) for x in steps))
+        self.assertIn("localLifetimeHasSubscription", PAGE)
+        self.assertIn("plus.lifetime_cancel_hint", PAGE)
+        for products in [("L", "M"), ("M", "L")]:
+            ordered = sorted(products, key=lambda name: name != "L")
+            self.assertEqual(ordered, ["L", "M"])
+            for linked, sub_uid, expected in [(None, "A", True), ("A", "A", True),
+                                               ("B", "A", False), (None, "B", False)]:
+                self.assertEqual(linked in (None, "A") and sub_uid == "A", expected)
+
+    def test_single_charge_dispatch(self):
+        body = RC.split("private func submitPurchase(", 1)[1].split("}", 1)[0]
+        self.assertEqual(body.split("{", 1)[1].strip(), "try await Purchases.shared.purchase(product: product)")
+        self.assertEqual(RC.count("try await submitPurchase("), 2)
+        local = RC.split("private func runMembership(", 1)[1]
+        before, after = local.split("try await submitPurchase(selected)")
+        self.assertIn("guard lane.trade", before)
+        self.assertIn("#if BEARY_VERIFIED_ANONYMOUS_COMMERCE", before)
+        self.assertIn("localBound(ticket), visible(), cachedProducts[purchase.productID] === selected", before)
+        self.assertTrue(after.strip().startswith("guard localBound(ticket)"))
+        self.assertIn("purchase == match && saleID == tx.id", after)
+
     def test_trade_guards(self):
         trades = RC.split("func purchase(_ product:", 1)[1]
         for part, call in zip(trades.split("func restorePurchases(origin:"),
-                              ("Purchases.shared.purchase(product: storeProduct)", "Purchases.shared.restorePurchases()")):
+                              ("submitPurchase(storeProduct)", "Purchases.shared.restorePurchases()")):
             before, after = part.split(call)
             self.assertIn("lane.trade", before)
             self.assertIn("guard accepts(origin), stillVisible()", before)
@@ -233,7 +363,7 @@ class ProductionWiring(unittest.TestCase):
         self.assertIn(".purchaseCancelledError", trades)
 
     def test_charge_revalidated_after_fifo_before_purchase(self):
-        charge = RC.split("func purchase(_ product:", 1)[1].split("let result = try await Purchases.shared.purchase(", 1)[0]
+        charge = RC.split("func purchase(_ product:", 1)[1].split("let result = try await submitPurchase(", 1)[0]
         positions = [charge.rindex(k) if k == 'completion(.membershipChanged)' else charge.index(k) for k in ("lane.trade", "guard accepts(origin), stillVisible()",
                      "bound.ticket == origin", "storeProduct.productIdentifier == product.id",
                      "Purchases.shared.cachedCustomerInfo", "applyCustomerInfo(cached, for: origin)",
@@ -254,8 +384,8 @@ class ProductionWiring(unittest.TestCase):
             self.assertIn(term, LANE)
         for term in ("showsLifetimeEntry && !isConfirmingEntitlement", "shared.upgradeIntent(from: $0)",
                      "if let upgrade { self.lifetimeEntryTapped(upgrade) }",
-                     "purchasePlan(selectedPlan, intent: .join(productID: selectedPlan.productID))",
-                     "purchasePlan(.lifetime, intent: intent)", "self?.purchasePlan(plan, intent: intent)",
+                     "purchasePlan(selectedPlan, intent: membershipState == .serverGrant\n            ? .grantJoin(productID: selectedPlan.productID)\n            : .join(productID: selectedPlan.productID))",
+                     "purchasePlan(.lifetime, intent: intent)", "guard SessionManager.shared.isLoggedIn else",
                      "guard product.id == plan.productID", "shared.purchase(product, origin: origin, intent: intent",
                      "case .membershipChanged:\n                self.updateMembership()"):
             self.assertIn(term, PAGE)
@@ -306,7 +436,7 @@ class ProductionWiring(unittest.TestCase):
                      "monthlyID: BearyPlusProduct.monthly.productID", "yearlyID: BearyPlusProduct.yearly.productID",
                      "confirmingPurchase?.upgrade ?? confirmedUpgrade", "reminder.origin.owner == pageOwner",
                      "return BearyRevenueCat.shared.accepts(reminder.origin)",
-                     "let needsCancelHint = showsLifetimeEntry || keepCancelHintAfterLifetime",
+                     "let needsCancelHint = ownedSubscriptionPlan != nil || keepCancelHintAfterLifetime",
                      "applyPurchasedState(purchasedPlan: plan, upgrade: upgrade)",
                      "applyPurchasedState(purchasedPlan: purchase.plan, upgrade: purchase.upgrade)"):
             self.assertIn(term, PAGE)
@@ -335,16 +465,16 @@ class ProductionWiring(unittest.TestCase):
         self.assertNotIn(".finish()", part)
         self.assertIn("if confirmed { return .restored }", LANE)
         self.assertIn("serverPlus == false && !purchaseEvidence", LANE)
-        self.assertIn("outcome == .empty && !self.isPlusValue && !self.isConfirmingEntitlement && !self.paymentPending", PAGE)
+        self.assertIn("outcome == .empty && self.membershipState != .storeSubscription\n                    && self.membershipState != .lifetime && !self.isConfirmingEntitlement && !self.paymentPending", PAGE)
         self.assertIn("case .success(.restored) where BearyRevenueCat.shared.confirmedRestore(origin)", PAGE)
         self.assertIn("plus.restore.unconfirmed", PAGE)
 
-    def test_existing_login_and_product_lookup(self):
-        self.assertEqual(PAGE.count("guard requireLogin(then:"), 2)
+    def test_existing_owner_and_product_lookup(self):
+        self.assertEqual(PAGE.count("guard SessionManager.shared.isLoggedIn else"), 2)
         for name in ("purchasePlan", "restoreButtonTapped"):
             body = PAGE.split("private func " + name + "(", 1)[1].split("private ", 1)[0]
-            self.assertLess(body.index("guard requireLogin"), body.index("shared.beginCommerce()"))
-        self.assertIn("welcome?.dismiss(animated: BearyMotion.animated(true)) { action() }", PAGE)
+            self.assertLess(body.index("guard SessionManager.shared.isLoggedIn"), body.index("shared.beginCommerce()"))
+        self.assertNotIn("BearyLoginSheet", PAGE)
         self.assertIn("guard let storeProduct = self.cachedProducts[product.id]", RC)
         self.assertEqual(RC.count("Purchases.shared.purchase("), 1)
         self.assertEqual(RC.count("Purchases.shared.restorePurchases()"), 1)

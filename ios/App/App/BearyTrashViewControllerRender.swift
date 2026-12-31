@@ -493,7 +493,7 @@ extension BearyTrashViewController {
     func notifyTrashLoginOnce() {
         if !trashLoginNotified {
             trashLoginNotified = true
-            onRequireLogin?()
+            // Retry is available in the ordinary recovery UI; no login prompt.
         }
     }
 

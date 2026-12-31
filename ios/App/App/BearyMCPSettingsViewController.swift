@@ -69,11 +69,17 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
                            bottom: scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor))
         // 本地化批4支21：先画本账号上次的 key 元数据缓存，后台刷新
         // 回填（viewWillAppear 的 refreshKeys）；完整 key 不在缓存里。
-        if keys == nil, ownsCurrentSession {
+        if !deviceMode, keys == nil, ownsCurrentSession {
             keys = BearyMCPKeyMetadataCache.load(accountId: ownerAccountId)
         }
         for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange] { // local-first: allow local authority invalidation only
             NotificationCenter.default.addObserver(self, selector: #selector(ownerChanged), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(deviceChanged),
+                                              name: BearyMCPDeviceConnection.changed, object: nil)
+        for name in [UIApplication.willResignActiveNotification, BearyAppLockManager.didInstallLock,
+                     BearyAppLockManager.privateReadsRetired, UIScreen.capturedDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(hideSecret), name: name, object: nil)
         }
         render()
     }
@@ -85,6 +91,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         let returningFromCancelledDismissal = isLeavingSheet
         isLeavingSheet = false
         if !returningFromCancelledDismissal { freshKey = nil }
+        if deviceMode { render(); return }
         confirmedKeyList = false
         refreshKeys()
         refreshCalls()
@@ -94,6 +101,8 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     /// 拉 key 列表（进页与返回时都刷新；失败只记态、不弹 toast，新建行照常可用）。
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if deviceMode { device.leavePairing() }
+        hideSecret()
         if isBeingDismissed || presentingViewController?.isBeingDismissed == true {
             isLeavingSheet = true
         }
@@ -230,6 +239,142 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         BearySettingsUI.makeLabel(font: font, color: color, lines: lines, lineBreakMode: lineBreakMode)
     }
 
+
+    private var device: BearyMCPDeviceConnection { .shared }
+    private var deviceMode: Bool { ownerAccountId == nil && SessionManager.shared.currentUser == nil }
+    private var deviceWrite = false
+    private var restoreNote: String?
+    private var restoring = false
+
+    private func deviceText(_ id: String) -> String {
+        NSLocalizedString("settings.mcp_device.\(id)", comment: "")
+    }
+
+    @objc private func hideSecret() {
+        guard freshKey != nil else { return }
+        freshKey = nil
+        render()
+    }
+
+    @objc private func deviceChanged() {
+        guard isViewLoaded, !didRetireSheet else { return }
+        if deviceMode, device.state != "online" { freshKey = nil }
+        restoreNote = nil
+        render()
+    }
+
+    private func deviceAction(_ id: String, action: Selector) -> UIView {
+        let title = deviceText(id)
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: action)
+        return bearySettingsTappableRow(content: bearySettingsNavContent(title: title, detail: nil), button: button)
+    }
+
+    private func renderDevice() {
+        if !device.hasKey, let illustration = BearyIllustration.mcpFirstConnection(
+            confirmedEmpty: true, isCreating: device.busy, hasFreshKey: false) {
+            let slot = UIView()
+            if let art = illustration.install(in: slot) {
+                art.topAnchor.constraint(equalTo: slot.topAnchor).isActive = true
+                art.bottomAnchor.constraint(equalTo: slot.bottomAnchor).isActive = true
+                contentStack.addArrangedSubview(slot)
+            }
+        }
+        let note = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+        var lines = [deviceText(device.state == "rebind" ? "rebind" : (restoreNote ?? device.state))]
+        if let scope = device.scope { lines.append(deviceText(scope)) }
+        if let end = device.expiresAt {
+            lines.append(deviceText("until") + BearyLocalizedDate.shortDateTimeString(from: end))
+        }
+        note.text = lines.joined(separator: "\n")
+        contentStack.addArrangedSubview(note)
+        if let freshKey {
+            let key = BearySettingsUI.makeCopyRow(text: freshKey, target: self, action: #selector(freshKeyCopyTapped(_:)))
+            contentStack.addArrangedSubview(makeGroupCard(title: deviceText("once"), rows: [key]))
+        }
+        let endpoint = BearySettingsUI.makeCopyRow(text: NSLocalizedString("settings.security.mcp_endpoint", comment: ""),
+                                                  target: self, action: #selector(endpointCopyTapped(_:)))
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_endpoint_title", comment: ""),
+                                                      rows: [endpoint]))
+        var rows: [UIView] = []
+        if device.hasKey {
+            if device.canResume && !restoring { rows.append(deviceAction("resume", action: #selector(resumeDevice))) }
+            if device.state != "revoking" { rows.append(deviceAction("revoke", action: #selector(revokeDevice))) }
+        } else if !device.busy && !restoring {
+            let mode = UISegmentedControl(items: [deviceText("read"), deviceText("write")])
+            mode.selectedSegmentIndex = deviceWrite ? 1 : 0
+            mode.addTarget(self, action: #selector(updateScope(_:)), for: .valueChanged)
+            rows.append(mode)
+            rows.append(deviceAction("pair", action: #selector(pairDevice)))
+            rows.append(deviceAction("beta", action: #selector(pairBetaDevice)))
+        }
+        if !rows.isEmpty { contentStack.addArrangedSubview(makeGroupCard(title: deviceText("device"), rows: rows)) }
+        if !device.busy && !restoring {
+            contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [
+                deviceAction("plus", action: #selector(devicePlus)),
+                deviceAction("restore", action: #selector(deviceRestore))
+            ]))
+        }
+    }
+
+    @objc private func updateScope(_ control: UISegmentedControl) { deviceWrite = control.selectedSegmentIndex == 1 }
+
+    @objc private func pairDevice() { confirmDevice(allowBeta: false) }
+    @objc private func pairBetaDevice() { confirmDevice(allowBeta: true) }
+
+    private func confirmDevice(allowBeta: Bool) {
+        guard canUseSheet, deviceMode, presentedViewController == nil else { return }
+        let scope = deviceWrite ? "write" : "read"
+        let message = deviceText(scope + "_confirm") + "\n\n" + deviceText(allowBeta ? "verify_beta" : "verify")
+        let alert = UIAlertController(title: deviceText(scope), message: message,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        alert.addAction(UIAlertAction(title: deviceText("authorize"), style: .default) { [weak self] _ in
+            guard let self, self.canUseSheet, self.deviceMode, let window = self.view.window else { return }
+            self.device.pair(scope: scope, allowBeta: allowBeta, on: window) { [weak self] secret in
+                guard let self, self.canUseSheet, self.deviceMode, self.view.window === window,
+                      !window.screen.isCaptured else { return false }
+                self.freshKey = secret
+                return true
+            }
+        })
+        present(alert, animated: BearyMotion.animated(true))
+    }
+
+    @objc private func resumeDevice() {
+        guard canUseSheet, deviceMode, let window = view.window else { return }
+        device.resume(on: window)
+    }
+
+    @objc private func revokeDevice() {
+        guard canUseSheet, presentedViewController == nil else { return }
+        let alert = UIAlertController(title: deviceText("revoke"), message: deviceText("again"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        alert.addAction(UIAlertAction(title: deviceText("revoke"), style: .destructive) { [weak self] _ in
+            guard let self, self.canUseSheet else { return }
+            self.device.revoke()
+        })
+        present(alert, animated: BearyMotion.animated(true))
+    }
+
+    @objc private func devicePlus() {
+        guard canUseSheet, deviceMode else { return }
+        BearyPlusGate.presentPlusPage(from: self)
+    }
+
+    @objc private func deviceRestore() {
+        guard canUseSheet, deviceMode, !restoring, !device.busy else { return }
+        restoring = true
+        restoreNote = "restoring"
+        render()
+        Task { [weak self] in
+            let result = await BearyMCPDeviceConnection.shared.restore()
+            guard let self, self.canUseSheet, self.deviceMode else { return }
+            self.restoring = false
+            self.restoreNote = result
+            self.render()
+        }
+    }
+
     private func render() {
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
@@ -240,6 +385,12 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
             view.setNeedsLayout()
         }
         guard !didRetireSheet, ownsCurrentSession else { return }
+        if deviceMode { renderDevice(); return }
+        if device.hasKey {
+            contentStack.addArrangedSubview(makeGroupCard(title: deviceText("device"), rows: [
+                deviceAction("revoke", action: #selector(revokeDevice))
+            ]))
+        }
         let firstConnection = BearyIllustration.mcpFirstConnection(
             confirmedEmpty: confirmedKeyList && keys?.isEmpty == true,
             isCreating: isCreatingKey, hasFreshKey: freshKey != nil)

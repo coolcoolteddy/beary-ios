@@ -33,7 +33,7 @@ final class BearyScreenshotTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
         let sample = "Maple12"
         func open(_ app: XCUIApplication, expected: String) {
-            let row = app.buttons["settings.localName"]
+            let row = app.buttons["settings.identity"]
             XCTAssertTrue(row.waitForExistence(timeout: 30))
             for _ in 0..<5 where !row.isHittable { app.swipeUp() }
             XCTAssertTrue(row.isHittable)
@@ -61,7 +61,7 @@ final class BearyScreenshotTests: XCTestCase {
         open(reopened, expected: sample)
         reopened.terminate()
         let cleared = launch(page: "settings", seeded: false)
-        let row = cleared.buttons["settings.localName"]
+        let row = cleared.buttons["settings.identity"]
         XCTAssertTrue(row.waitForExistence(timeout: 30))
         XCTAssertEqual(row.value as? String ?? "", "")
         #else
@@ -91,7 +91,7 @@ final class BearyScreenshotTests: XCTestCase {
         defer { if rotate { device.orientation = initialOrientation } }
         if rotate { device.orientation = .portrait }
         let app = launch(page: "settings", seeded: false, language: "en")
-        let row = app.buttons["settings.localName"]
+        let row = app.buttons["settings.security.entry"]
         let entry = app.buttons["settings.identity"]
         let back = app.buttons["settings.identity.back"]
         let footer = app.buttons["settings.footer.privacy"]
@@ -114,7 +114,8 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(row.isHittable)
         let rowY = row.frame.midY
         XCTAssertLessThan(rowY, initialY - 30)
-        row.tap()
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
         let field = app.textFields["profile.localName"]
         waitForHittable(app, field, name: "identity-nickname")
         field.tap()
@@ -148,7 +149,10 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(about.isHittable)
         about.tap()
         XCTAssertTrue(app.buttons["teddyhn.com/app"].waitForExistence(timeout: 6))
-        XCTAssertFalse(app.buttons["settings.about.uid"].exists)
+        let uid = app.buttons["settings.about.uid"]
+        XCTAssertTrue(uid.waitForExistence(timeout: 5))
+        XCTAssertFalse(uid.label.isEmpty)
+        XCTAssertTrue(uid.isEnabled)
         let licenses = app.buttons["settings.about.licenses"]
         if !licenses.isHittable { app.scrollViews.firstMatch.swipeUp() }
         waitForHittable(app, licenses, name: "about-licenses")
@@ -853,56 +857,14 @@ final class BearyScreenshotTests: XCTestCase {
 
 
     func test22EmailLogin() throws {
-        // 模拟器跳过（2026-12-09 变基核实，run 47975039667：点「使用邮箱继续」
-        // 后 203s 邮箱页始终没出现，欢迎页仍在）：真机待 Li 验证。
-        try XCTSkipIf(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil, "模拟器上邮箱登录页点按无反应，真机待验证")
-        // 游客态登录页 → 点「使用邮箱继续」进邮箱登录页（2026-12-11 改版：
-        // 拖拽抽屉已拆，邮箱按钮直接可见，不用先点拖钮抬卡）。
-        // 邮箱页标题就是「使用邮箱继续」（2026-11-30 定版），与欢迎页按钮
-        // 同文、不能当进页信号；「使用邮箱登录」这串字邮箱页上根本没有。
-        // 改等邮箱输入框（占位「邮箱地址」，欢迎页没有）。
         let app = launch(page: "login", seeded: false)
-        // 本地免登后登录门已撤（见 test02）：点顶栏「登录」钮进登录页。
-        let loginButton = app.buttons["登录"]
-        waitForHittable(app, loginButton, name: "22-emaillogin-button")
-        loginButton.tap()
-        waitFor(app, app.otherElements["screenshot.login"], name: "22-emaillogin", timeout: 60)
-        // 定位授权弹窗会打断点按（r7 实证：拖钮点按被弹窗吞掉，默认处理器
-        // 约 4 秒后才处理完）：先挂中断监控、主动点一下屏幕触发它处理掉，
-        // 再点邮箱钮；中断监控只在测试做点按动作时才会触发，轮询等不到它。
-        let locationMonitor = addUIInterruptionMonitor(withDescription: "Location permission") { alert in
-            if alert.buttons["Don’t Allow"].exists {
-                alert.buttons["Don’t Allow"].tap()
-                return true
-            }
-            return false
-        }
-        defer { removeUIInterruptionMonitor(locationMonitor) }
-        app.tap()
-        sleep(2)
-        let emailButton = app.buttons["使用邮箱继续"]
-        waitForHittable(app, emailButton, name: "22-emaillogin")
-        emailButton.tap()
-        // 点按后先确认欢迎页是不是还在：邮箱页若没出来，分两种死法——
-        // 点按被吞（欢迎页还在，按钮还在）vs 页出来了但输入框没出现
-        // （欢迎页已走）。两种死法根因不同，分开报，下一轮不再靠猜。
-        // r7 根因未定：两次干净点按（按钮可点、无弹窗、无崩溃）后邮箱页
-        // 始终没出现；本版只加诊断区分，不谎称已修。
-        let emailField = app.textFields["邮箱地址"]
-        if !emailField.waitForExistence(timeout: 10) {
-            if emailButton.exists && emailButton.isHittable { emailButton.tap() }
-            if !emailField.waitForExistence(timeout: 10) {
-                diagnose(app, name: "22-emaillogin")
-                if app.buttons["使用邮箱继续"].exists {
-                    XCTFail("点「使用邮箱继续」后邮箱页未出现，欢迎页仍在（点按被吞或 present 未生效）")
-                } else {
-                    XCTFail("邮箱页已出现但「邮箱地址」输入框 20s 内未出现")
-                }
-                return
-            }
-        }
-        waitFor(app, emailField, name: "22-emaillogin", timeout: 60)
-        capture(app, name: "22-emaillogin")
+        let write = app.buttons["写日记"]
+        waitForHittable(app, write, name: "22-local-compose")
+        write.tap()
+        waitFor(app, textContaining(app, "写一点，留一点"), name: "22-local-compose", timeout: 60)
+        XCTAssertFalse(app.otherElements["screenshot.login"].exists)
+        XCTAssertFalse(app.textFields["邮箱地址"].exists)
+        capture(app, name: "22-local-compose")
     }
 
     func test25YearReviewRetiredRoute() {
@@ -1059,9 +1021,17 @@ final class BearyScreenshotTests: XCTestCase {
     }
 
     func test38SettingsDevices() {
-        let app = launch(page: "settingsDevices", seeded: true)
-        waitFor(app, textContaining(app, "登录设备"), name: "38-settings-devices", timeout: 60)
-        capture(app, name: "38-settings-devices")
+        let app = launch(page: "settings", seeded: false)
+        let security = app.buttons["settings.security.entry"]
+        XCTAssertTrue(security.waitForExistence(timeout: 30))
+        for _ in 0..<8 where !security.isHittable { app.swipeUp() }
+        waitForHittable(app, security, name: "settings-security")
+        security.tap()
+        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(textContaining(app, "登录设备").exists)
+        XCTAssertFalse(textContaining(app, "Passkey").exists)
+        XCTAssertFalse(app.buttons["settings.account.logout"].exists)
+        capture(app, name: "38-local-security")
     }
 
     func test41SettingsSync() {
@@ -1839,21 +1809,12 @@ final class BearyScreenshotTests: XCTestCase {
     }
 
     func test02Login() {
-        // 游客态：不带种子。本地免登后时间线不再走登录门（#3096，run
-        // 48135454377 实证：未登录时间线只剩顶栏「登录」钮，欢迎页不自动弹），
-        // 改点顶栏「登录」钮进登录页（真实入口，didTapLogin → presentLogin）。
-        // screenshot.login 这个 identifier 在闪屏阶段就已存在（欢迎页
-        // view 已加载进层级、veil 还盖着），只等它出现会在闪屏阶段误命中；
-        // 改等登录页主按钮可点——veil 盖住时按钮点不到，可点即登录页真到了。
-        // 2026-12-11 改版：雨当底、登录固定模块，拖拽抽屉已拆——邮箱按钮
-        // 直接可见可点，不用先点拖钮抬卡。
         let app = launch(page: "login", seeded: false)
-        let loginButton = app.buttons["登录"]
-        waitForHittable(app, loginButton, name: "02-login-button")
-        loginButton.tap()
-        waitFor(app, app.otherElements["screenshot.login"], name: "02-login")
-        waitForHittable(app, app.buttons["使用邮箱继续"], name: "02-login")
-        capture(app, name: "02-login")
+        waitForHittable(app, app.buttons["写日记"], name: "02-no-account")
+        XCTAssertFalse(app.buttons["登录"].exists)
+        XCTAssertFalse(app.buttons["使用邮箱继续"].exists)
+        XCTAssertFalse(app.otherElements["screenshot.login"].exists)
+        capture(app, name: "02-no-account")
     }
 
 
@@ -1937,16 +1898,14 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "51-settings-en")
     }
 
-    /// 英文登录页：同 test02 路径（顶栏 Sign in → 登录页），
-    /// 等英文主按钮可点再截。
+    /// Retired account routes stay local in English too.
     func test52LoginEnglish() {
         let app = launch(page: "login", seeded: false, language: "en")
-        let loginButton = app.buttons["Sign in"]
-        waitForHittable(app, loginButton, name: "52-login-en-button")
-        loginButton.tap()
-        waitFor(app, app.otherElements["screenshot.login"], name: "52-login-en")
-        waitForHittable(app, app.buttons["Continue with email"], name: "52-login-en")
-        capture(app, name: "52-login-en")
+        waitForHittable(app, app.buttons["Write a diary"], name: "52-no-account-en")
+        XCTAssertFalse(app.buttons["Sign in"].exists)
+        XCTAssertFalse(app.buttons["Continue with email"].exists)
+        XCTAssertFalse(app.otherElements["screenshot.login"].exists)
+        capture(app, name: "52-no-account-en")
     }
 
     /// 时间线空态：种子在位但强制空态（开发者模式同款 forcedTimeline），

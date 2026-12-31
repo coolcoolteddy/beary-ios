@@ -748,11 +748,16 @@ final class SessionManager {
     /// 2026-12-10 Li 定：退出只清保管库凭据，本机日记、回收站、图片缓存、
     /// 快照缓存、草稿全部保留，重登同一账号即回；注销仍走删除流程，不走这里。
     func signOutLocally() {
+        signOutLocally(allowRevenueExit: true)
+    }
+
+    func signOutLocally(allowRevenueExit: Bool) {
         // 主线程收敛：非主线程调用整段重派主线程再跑。
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.signOutLocally() }
+            DispatchQueue.main.async { [weak self] in self?.signOutLocally(allowRevenueExit: allowRevenueExit) }
             return
         }
+        let exitingRevenueID = allowRevenueExit ? currentUser?.id : nil
         // 显式退出才清保管库：本函数只走显式登出路径（登录页 performLogout、
         // 容器登出、注销后清理），401 清态走 init 里的 onUnauthorized 内联
         // 分支、不调本函数，故 401 不删保管库 token，重登时仍能用它恢复。
@@ -777,8 +782,13 @@ final class SessionManager {
         currentUser = nil
         authUnknown = false
         cloudSessionExpired = false
+        let destination = BearyRevenueOwner.current
         notifyUserChanged(nil)
-        syncRevenueCatIdentity()
+        if let exitingRevenueID {
+            BearyRevenueCat.shared.explicitExit(BearyRevenueExit(previousID: exitingRevenueID, destination: destination))
+        } else {
+            syncRevenueCatIdentity()
+        }
         // 登出立即广播 Plus 失效：服务端授予的 Plus 不走 RevenueCat
         // 清缓存广播，只靠 onUserChanged 时已打开的页面可能留旧门态。
         if wasPlus != isPlus {

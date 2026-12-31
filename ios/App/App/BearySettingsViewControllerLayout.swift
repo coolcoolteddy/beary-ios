@@ -233,7 +233,6 @@ extension BearySettingsViewController {
         dataFeedbackWrap.alignment = .fill
         buildDataFeedbackSection()
 
-        buildAccountActionSection()
         buildVersionFooter()
 
         contentStack.addArrangedSubview(loadingView)
@@ -471,55 +470,25 @@ extension BearySettingsViewController {
     /// 游客显登录引导）／隐私／安全／MCP（本组内直达，不再埋进
     /// 安全子页第三层）。账号行内容由 refreshAccountCard 重建。
     func buildPrivacySecuritySection() {
-        let accountRowsContainer = UIView()
-        accountRowsContainer.translatesAutoresizingMaskIntoConstraints = false
-        accountRowsStack.translatesAutoresizingMaskIntoConstraints = false
-        accountRowsStack.axis = .vertical
-        accountRowsStack.spacing = BearySpace.lg
-        accountRowsStack.alignment = .fill
-        accountRowsContainer.addSubview(accountRowsStack)
-        NSLayoutConstraint.activate([
-            accountRowsStack.topAnchor.constraint(equalTo: accountRowsContainer.topAnchor),
-            accountRowsStack.leadingAnchor.constraint(equalTo: accountRowsContainer.leadingAnchor),
-            accountRowsStack.trailingAnchor.constraint(equalTo: accountRowsContainer.trailingAnchor),
-            accountRowsStack.bottomAnchor.constraint(equalTo: accountRowsContainer.bottomAnchor),
-        ])
         let privacyContent = makeRow(title: NSLocalizedString("settings.privacy.title", comment: ""), iconName: "icon_shield", showChevron: true)
         let privacyButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.privacy.title", comment: ""), target: self, action: #selector(openPrivacySettingsPage))
         let securityContent = makeRow(title: NSLocalizedString("settings.security.title", comment: ""), iconName: "icon_key", showChevron: true)
         let securityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.title", comment: ""), target: self, action: #selector(openSecuritySettingsPage))
+        securityButton.accessibilityIdentifier = "settings.security.entry"
         let mcpContent = makeRow(title: NSLocalizedString("settings.security.mcp_title", comment: ""), iconName: "icon_link", showChevron: true)
         let mcpButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_title", comment: ""), target: self, action: #selector(openMCPSettingsPage))
         let mcpRow = makeSettingsTappableRow(content: mcpContent, button: mcpButton)
-        // 注销作本卡末行灰字（2026-12-23 设置整合：「备份与导出」
-        // 重复行删、「账号更多」折叠取消）；行本体在
-        // buildAccountActionSection 建好后塞进容器，游客整行藏。
-        let logout = NSLocalizedString("settings.logout_confirm_title", comment: "")
-        let logoutContent = makeRow(title: logout, iconName: "icon_logout")
-        let logoutButton = BearySettingsUI.makeCoverButton(accessibilityLabel: logout, target: self, action: #selector(logoutButtonTapped))
-        logoutButton.accessibilityIdentifier = "settings.account.logout"
-        deleteAccountRowContainer.translatesAutoresizingMaskIntoConstraints = false
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString(profileGroupKey, comment: ""), rows: [
-            accountRowsContainer,
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
             mcpRow,
-            makeSettingsTappableRow(content: logoutContent, button: logoutButton),
-            deleteAccountRowContainer,
         ], captureTitle: { [weak self] in self?.profileGroupTitle = $0 })
-        mcpRowWrapper = group.wrappers[group.wrappers.count - 3]
-        mcpRowSeparator = group.separators[group.separators.count - 3]
-        logoutWrapper = group.wrappers[group.wrappers.count - 2]
-        logoutSeparator = group.separators[group.separators.count - 2]
-        deleteAccountRowWrapper = group.wrappers.last
-        deleteAccountRowSeparator = group.separators.last
         accountSecurityWrap.addArrangedSubview(group.card)
         refreshAccountCard()
     }
 
     @objc func openMCPSettingsPage() {
-        guard SessionManager.shared.currentUser?.id != nil,
-              viewIfLoaded?.window != nil, !isPresentingSettingsPage,
+        guard viewIfLoaded?.window != nil, !isPresentingSettingsPage,
               presentedViewController == nil, !BearyMotion.isPageTransitionActive(self) else { return }
         isPresentingSettingsPage = true
         defer { isPresentingSettingsPage = false }
@@ -534,20 +503,9 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 安全子页：邮箱验证码登录、登录设备、生物识别锁。
-    /// 登录设备不在设置页打开时预拉、回包不落盘：进安全页才经共享
-    /// 加载拉取（2026-12-11 死 UI 三档）；设备页内退出其他设备成功后
-    /// 经 onSessionsChanged 调 loadSessions(force:) 重拉。
+    /// 安全子页：本机生物识别锁及免验时长。
     @objc func openSecuritySettingsPage() {
         let vc = BearySecuritySettingsViewController()
-        if let owner = reconcileAuxOwner() {
-            vc.sessionsOwner = owner
-            vc.sessions = accountSessions.nilIfEmpty
-            vc.sessionsFailed = sessionsLoadFailed
-            vc.sessionsCountText = deviceCountLabel.text
-        }
-        vc.sessionsLoad = accountSessionsLoad
-        vc.onSessionsChanged = { [weak self] in self?.loadSessions(force: true) }
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)

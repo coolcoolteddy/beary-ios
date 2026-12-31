@@ -409,8 +409,7 @@ final class BearyChristmasActivityViewController: UIViewController {
             actionButton.setTitle(NSLocalizedString("christmas.open", comment: ""), for: .normal)
             costLabel.text = NSLocalizedString("christmas.claim_settles", comment: "")
         } else if state.isCollected {
-            let key = SessionManager.shared.currentUser == nil
-                ? "christmas.claim_login" : "christmas.claim"
+            let key = "christmas.claim"
             actionButton.setTitle(NSString.localizedStringWithFormat(
                 NSLocalizedString(key, comment: "") as NSString,
                 state.claimableDays) as String, for: .normal)
@@ -564,6 +563,7 @@ final class BearyChristmasActivityViewController: UIViewController {
 
     private func claim() {
         guard SessionManager.shared.currentUser != nil else {
+            // Preserve the collection and existing claim authorization. Never open a login gate.
             onRequireLogin?()
             return
         }

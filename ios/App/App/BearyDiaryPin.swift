@@ -158,7 +158,7 @@ enum BearyDiaryPin {
     static func errorMessage(for error: APIError, pinning: Bool) -> String {
         switch error {
         case .unauthorized:
-            return BearyRepeatedCopy.loginRequired
+            return NSLocalizedString("common.operation_unavailable", comment: "")
         case .notFound:
             return NSLocalizedString("diary.pin.not_found", comment: "")
         case .http(let status, _) where status == 403:

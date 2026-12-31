@@ -569,7 +569,7 @@ extension BearyChromeViewController {
             self.developerModeEdgeDismiss = devDismiss
             present(devVC, animated: BearyMotion.animated(true))
         case .settingsDevices:
-            presentScreenshotSubpage(BearyDevicesViewController(sessions: nil, failed: false, countText: nil))
+            presentScreenshotSubpage(BearySecuritySettingsViewController())
         case .settingsSync:
             presentScreenshotSubpage(BearySyncSettingsViewController())
         case .settingsStorage:
@@ -1293,36 +1293,9 @@ extension BearyChromeViewController {
         return vc
     }
 
-    /// 原生登录页：底 sheet 弹窗（Li 2026-11-02 批准：整页改弹窗），登录页自带关闭钮（onCancelled）；登录成功后刷新登录态，
-    /// 若当前在 gated 我页，onUserChanged 会把 gated 视图重建为本人主页。
-    /// D7（收尾）：登录页一律从最上层 present，关闭只关登录页自身——详情/编辑器
-    /// 等下层 modal 不会被连带关掉（旧 self.dismiss 会关掉整条 present 链）。
+    /// Legacy auth-failure callbacks still use this entry. Account UI is retired;
+    /// the failed operation remains failed rather than rebinding any local data.
     func presentLogin() {
-        // U22：先算原始最上层——已有登录页时不再叠加；顶层是 alert 时先关掉它再弹登录，
-        // 避免登录页以 alert 为 presenting 方、关闭层级错乱（关 alert 后递归重进本函数）。
-        var rawTop: UIViewController = self
-        while let next = rawTop.presentedViewController { rawTop = next }
-        if rawTop is BearyWelcomeViewController || rawTop is BearyEmailLoginViewController { return }
-        if rawTop is UIAlertController {
-            rawTop.dismiss(animated: false) { [weak self] in self?.presentLogin() }
-            return
-        }
-        let vc = BearyLoginSheet.make()
-        vc.onCancelled = { [weak self, weak vc] in
-            // 取消登录：关登录页自身，不动当前会话。
-            BearyLoginFinish.cancel(loginVC: vc)
-        }
-        vc.onLoggedIn = { [weak self, weak vc] referralText in
-            BearyLoginFinish.finish(loginVC: vc, referralText: referralText, refreshAfterDismiss: true) { [weak self] _, toastText in
-                guard let self = self else { return }
-                // 登录成功：邀请绑定 toast（新注册同口径，完善资料页已删）。
-                if let text = toastText {
-                    self.showToast(message: text)
-                }
-            }
-        }
-        // Sheet 弹窗帧由 BearyLoginSheetPresentationController 定（跟内容高走），
-        // 不再是全屏 bounds，117 全屏帧复位兜底不再适用、删除。
-        topmostViewController().present(vc, animated: BearyMotion.animated(true))
+        showToast(message: NSLocalizedString("common.operation_unavailable", comment: ""))
     }
 }

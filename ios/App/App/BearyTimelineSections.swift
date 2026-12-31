@@ -439,9 +439,6 @@ extension BearyTimelineViewController {
         // 覆盖时间线；整表空态只在时间线与当日面板双双无行时出现。
         let sections = currentSections()
         let hasRows = sections.contains { !$0.entries.isEmpty }
-        // 本地免登：从未登录过时 401 不是登录墙——不显登录空态；会话过期
-        //（保管库仍有账号）时保留登录空态。
-        let isLoginEmpty = (timelineState == .failed && timelineUnauthorized && timelineEntries.isEmpty && SessionManager.shared.hasPriorSession)
         var newEmptyKind = "none"
         var newEmptySignature = "none"
         var makeEmptyFooter: (() -> UIView)?
@@ -456,15 +453,7 @@ extension BearyTimelineViewController {
             // 本地数据回来直接画行；加载中留空。
             newEmptyKind = "none"
         } else if timelineState == .failed && timelineEntries.isEmpty && !hasRows && !tagFilterSnapshotPending {
-            if isLoginEmpty {
-                makeEmptyFooter = { [weak self] in
-                    self?.emptyView(title: BearyRepeatedCopy.loginRequired, subtitle: NSLocalizedString("timeline.empty.login_subtitle", comment: ""), actionTitle: NSLocalizedString("common.login_action", comment: ""), action: { [weak self] in
-                        self?.onRequireLogin?()
-                    }, iconName: "icon_user", kind: .login) ?? UIView()
-                }
-                newEmptyKind = "login"
-                newEmptySignature = "login"
-            } else if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
+            if (!SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession) {
                 // 本地免登：从未登录过时首屏 401 只是无会话——不显“加载失败”，
                 // 走正常空态（写一篇），与 .loaded 空态同款。
                 makeEmptyFooter = { [weak self] in
@@ -886,7 +875,7 @@ extension BearyTimelineViewController {
     /// 文案，不编造服务端码。
     static func archiveErrorMessage(for error: APIError) -> String {
         if case .unauthorized = error {
-            return BearyRepeatedCopy.loginRequired
+            return NSLocalizedString("diary.archive.failed", comment: "")
         }
         return NSLocalizedString("diary.archive.failed", comment: "")
     }

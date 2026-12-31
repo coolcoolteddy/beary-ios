@@ -18,9 +18,10 @@ final class BearyPlusPageViewController: UIViewController {
     /// 当前在期的商店订阅档（包月／包年，含试用期；异步核回）。
     /// 取消自动续费提示只认它：服务端授予没有商店订阅可取消。
     private var ownedSubscriptionPlan: BearyPlusProduct?
-    /// 快照切到永久后已无原订阅档。仅原升级操作可以保留旧订阅管理提醒。
+    /// 原升级操作或同一 UID 双验通过的活跃订阅保留取消提醒。
     private var confirmedUpgrade: BearyUpgradeReminder?
     private var keepCancelHintAfterLifetime: Bool {
+        if pageOwner == .current, BearyRevenueCat.shared.localLifetimeHasSubscription { return true }
         guard let reminder = confirmingPurchase?.upgrade ?? confirmedUpgrade,
               reminder.origin.owner == pageOwner, pageOwner == .current else { return false }
         return BearyRevenueCat.shared.accepts(reminder.origin)
@@ -154,7 +155,7 @@ final class BearyPlusPageViewController: UIViewController {
         let state = BearyTwilightPaywall.Snapshot(
             visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
-            busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
+            busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !SessionManager.shared.isConfirmedLocalGuest && !isPlusValue,
             comparisonLines: comparisonLines(),
             restoreEmptyAt: membershipState == .storeSubscription || membershipState == .lifetime
                 ? nil : restoreNoneDate,
@@ -352,9 +353,10 @@ final class BearyPlusPageViewController: UIViewController {
 
     private func updateMembership() {
         let session = SessionManager.shared
-        let plan = BearyRevenueCat.shared.entitlementSnapshot?.plan
+        let localPlan = BearyRevenueCat.shared.localPlan
+        let plan = localPlan ?? BearyRevenueCat.shared.entitlementSnapshot?.plan
         let permanent = (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
-        isLifetimeValue = session.isLoggedIn && (permanent || plan == .lifetime)
+        isLifetimeValue = localPlan == .lifetime || (session.isLoggedIn && (permanent || plan == .lifetime))
         isPlusValue = supplementalGrant || session.isPlus || isLifetimeValue
         ownedSubscriptionPlan = isPlusValue && !isLifetimeValue
             && (plan == .monthly || plan == .yearly) ? plan : nil
@@ -504,6 +506,11 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func subscribedExpiryText() -> String? {
+        if let plan = BearyRevenueCat.shared.localPlan {
+            if plan == .lifetime { return NSLocalizedString("plus.expiry.lifetime", comment: "") }
+            guard let expiry = BearyRevenueCat.shared.localSubscriptionExpiry else { return nil }
+            return String(format: NSLocalizedString("plus.expiry.server_until", comment: ""), expiryDateText(expiry))
+        }
         if let snapshot = BearyRevenueCat.shared.entitlementSnapshot {
             if snapshot.isLifetime {
                 return NSLocalizedString("plus.expiry.lifetime", comment: "")
@@ -583,19 +590,36 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    private func requireLogin(then action: @escaping () -> Void) -> Bool {
-        if SessionManager.shared.isLoggedIn { return true }
-        guard presentedViewController == nil else { return false }
-        let welcome = BearyLoginSheet.make()
-        welcome.onLoggedIn = { [weak self, weak welcome] _ in
-            welcome?.dismiss(animated: BearyMotion.animated(true)) { action() }
-            _ = self
+    private func runLocalCommerce(_ plan: BearyPlusProduct?, disconnect: BearyRestoreDisconnect? = nil) {
+        let owner = pageOwner
+        guard canDispatch, owner == .current, !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
+        isRestoring = plan == nil
+        isPurchasing = plan != nil
+        restoreNoneDate = nil
+        applyMainButtonState()
+        BearyRevenueCat.shared.localCommerce(owner: owner, purchase: plan, disconnect: disconnect, visible: { [weak self] in
+            guard let self, self.canDispatch, self.pageOwner == owner else { return false }
+            return plan == nil ? self.isRestoring : self.isPurchasing
+        }) { [weak self] result in
+            guard let self else { return }
+            self.reconcileOwner()
+            guard self.pageOwner == owner, owner == .current else { return }
+            self.isRestoring = false
+            self.isPurchasing = false
+            self.applyMainButtonState()
+            guard self.canDispatch else { self.updateMembership(); return }
+            switch result {
+            case .success:
+                self.applyPurchasedState()
+            case .cancelled: self.showPurchaseToast(key: "plus.purchase.cancelled")
+            case .pending:
+                self.paymentPending = true
+                self.showPurchaseToast(key: "plus.purchase.pending")
+            case .failed, .unconfirmed:
+                self.showPurchaseToast(key: plan == nil ? "plus.restore.failed" : "plus.purchase.unconfirmed")
+            }
+            self.updateMembership()
         }
-        welcome.onCancelled = { [weak welcome] in
-            welcome?.dismiss(animated: BearyMotion.animated(true))
-        }
-        present(welcome, animated: BearyMotion.animated(true))
-        return false
     }
 
     @objc private func purchaseButtonTapped() {
@@ -620,7 +644,20 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func purchasePlan(_ plan: BearyPlusProduct, intent: BearyChargeIntent) {
-        guard requireLogin(then: { [weak self] in self?.purchasePlan(plan, intent: intent) }) else { return }
+        if SessionManager.shared.isConfirmedLocalGuest {
+            guard case .join(let id) = intent, id == plan.productID,
+                  membershipState == .none, !paymentPending else {
+                showPurchaseToast(key: "plus.purchase.unconfirmed")
+                return
+            }
+            #if BEARY_VERIFIED_ANONYMOUS_COMMERCE
+            runLocalCommerce(plan)
+            #else
+            showPurchaseToast(key: "plus.purchase.products_unavailable")
+            #endif
+            return
+        }
+        guard SessionManager.shared.isLoggedIn else { showPurchaseToast(key: "plus.purchase.unconfirmed"); return }
         reconcileOwner()
         guard !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
         guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
@@ -799,7 +836,25 @@ final class BearyPlusPageViewController: UIViewController {
         // 让曾买过的人把商店权益绑回账号，不必等授予到期断档。
         guard !isRestoring, !isPurchasing,
               membershipState == .none || membershipState == .serverGrant else { return }
-        guard requireLogin(then: { [weak self] in self?.restoreButtonTapped() }) else { return }
+        if SessionManager.shared.isConfirmedLocalGuest {
+            guard canDispatch, pageOwner == .current else { return }
+            if let disconnect = BearyRevenueCat.shared.restoreDisconnect(owner: pageOwner) {
+                BearyConfirmSheet.show(from: self,
+                    title: NSLocalizedString("plus.restore.disconnect_title", comment: ""),
+                    message: NSLocalizedString("plus.restore.disconnect_message", comment: ""), actions: [
+                        .init(title: NSLocalizedString("plus.restore.disconnect_action", comment: ""), style: .default) { [weak self] in
+                            guard let self, self.pageOwner == disconnect.owner, self.pageOwner == .current,
+                                  self.membershipState == .none || self.membershipState == .serverGrant else { return }
+                            self.runLocalCommerce(nil, disconnect: disconnect)
+                        },
+                        .init(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel)
+                    ])
+            } else {
+                runLocalCommerce(nil)
+            }
+            return
+        }
+        guard SessionManager.shared.isLoggedIn else { showPurchaseToast(key: "plus.restore.unconfirmed"); return }
         reconcileOwner()
         guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
             showPurchaseToast(key: "plus.restore.failed")

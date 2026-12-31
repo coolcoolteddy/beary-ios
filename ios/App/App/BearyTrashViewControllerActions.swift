@@ -27,6 +27,6 @@ extension BearyTrashViewController {
     }
 
     @objc func loginTapped() {
-        onRequireLogin?()
+        loadFirstPage()
     }
 }

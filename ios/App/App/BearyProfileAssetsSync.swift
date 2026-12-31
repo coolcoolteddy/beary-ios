@@ -35,6 +35,24 @@ enum BearyLocalDisplayName {
         } == true
     }
 
+    // Captured only by the main-thread profile editor, for an exact conditional rollback.
+    static func accountNameOverride(_ owner: Int, defaults: UserDefaults = .standard) -> String? {
+        guard owner > 0 else { return nil }
+        return defaults.string(forKey: ownerPrefix + String(owner))
+    }
+
+    static func replaceAccountNameOverride(_ name: String?, owner: Int, expected: String?,
+                                           ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                                           defaults: UserDefaults = .standard, mayCommit: () -> Bool) -> Bool {
+        guard owner > 0 else { return false }
+        let slot = ownerPrefix + String(owner)
+        return BearyLocalClearDurableState.withLocalMutation(ticket) {
+            guard mayCommit(), defaults.string(forKey: slot) == expected else { return false }
+            if let name { defaults.set(name, forKey: slot) } else { defaults.removeObject(forKey: slot) }
+            return defaults.string(forKey: slot) == name
+        } == true
+    }
+
     static func removeAccountName(_ owner: Int, defaults: UserDefaults = .standard) {
         guard owner > 0 else { return }
         defaults.removeObject(forKey: ownerPrefix + String(owner))
@@ -1340,18 +1358,18 @@ enum BearyProfileAssetsStore {
     /// 本地设置头像：字节须先经 storeAssetData 落盘校验（先落盘、后建
     /// 记录，记录指向的字节本机恒在）。updatedAt 取当前毫秒；与现行
     /// 记录同哈希时仍刷新时间（用户明确重设即最新意图）。
-    static func replaceLocalAvatar(_ data: Data, expected: BearyAvatarSyncRecord,
+    static func replaceLocalAvatar(_ data: Data, accountId: Int = -1, expected: BearyAvatarSyncRecord,
                                    ticket: BearyLocalClearDurableState.LocalMutationTicket,
                                    mayCommit: () -> Bool) -> Bool {
-        guard mayCommit(),
+        guard (accountId == -1 || accountId > 0), mayCommit(),
               let hash = BearyLocalClearDurableState.withLocalMutation(ticket, { storeAssetData(data) }) ?? nil
         else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        guard mayCommit(), var current = setStrictUnderMutationLock(accountId: -1, recoveryTicket: ticket),
+        guard mayCommit(), var current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: ticket),
               current.avatar == expected else { return false }
         current.avatar = BearyAvatarSyncRecord(hash: hash, updatedAt: Int64(Date.nowMs), deviceId: deviceId)
-        guard save(current, accountId: -1, readTicket: ticket, mayCommit: mayCommit) else { return false }
+        guard save(current, accountId: accountId, readTicket: ticket, mayCommit: mayCommit) else { return false }
         postChanged()
         return true
     }

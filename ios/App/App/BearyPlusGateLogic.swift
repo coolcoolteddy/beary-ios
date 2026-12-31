@@ -142,14 +142,14 @@ enum BearyPlusGateLogic {
     }
 
     /// 回收站保留天数：强制关 Plus 恒 Plus 档（绝不按免费真删）；
-    /// 可用 Plus 90 天；已登录但状态未知 fail-safe 90 天；
-    /// 游客与已确认免费 30 天。
+    /// 本机尚无已验证免费的信号，换机未恢复、核验排队及其他未知状态均保留 90 天。
+    /// 仅已确认免费的旧账号按 30 天清理。
     static func trashRetentionDays(canUsePlus: Bool, isLoggedIn: Bool,
                                    realStateUnknown: Bool,
                                    plusForcedOff: Bool) -> Int {
         if plusForcedOff { return plusTrashRetentionDays }
         if canUsePlus { return plusTrashRetentionDays }
-        if isLoggedIn && realStateUnknown { return plusTrashRetentionDays }
+        if !isLoggedIn || realStateUnknown { return plusTrashRetentionDays }
         return freeTrashRetentionDays
     }
 

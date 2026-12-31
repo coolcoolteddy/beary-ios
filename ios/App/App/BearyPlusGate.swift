@@ -64,13 +64,8 @@ enum BearyPlusGate {
     /// 两边都不是才非 Plus；到期由各自的到期时间收回（plusUntil 过期、
     /// 权益 isActive 转 false），并集不延长任何一边的有效期。
     static func isRealPlus(user: MeUser?) -> Bool {
-        // 未登录恒非 Plus（2026-12-16 Li 真机报登出后功能未禁用）：
-        // RevenueCat 登出回匿名身份后，同一 Apple ID 的商店权益仍在
-        // 匿名 CustomerInfo 上，并集口径会把游客误判 Plus。Plus 认
-        // 账号，游客只保留开发者覆盖，商店权益登录后才计。
-        guard user != nil else {
-            return BearyDeveloperMode.effectivePlus(false)
-        }
+        // Anonymous SDK information alone cannot authorize local membership.
+        guard user != nil else { return BearyRevenueCat.shared.localPlan != nil }
         let revenueCatPlus = BearyRevenueCat.shared.isActive(for: user?.id)
         let serverPlus = realPlusState(user: user) ?? false
         return BearyDeveloperMode.effectivePlus(revenueCatPlus || serverPlus)
@@ -183,15 +178,15 @@ enum BearyPlusGate {
     /// RevenueCat 也无权益，如冷启动 /me 未回且保管库无 Plus 快照）按
     /// 90 天计，绝不按 30 天——本地过期清理是真删，未知态按免费档清
     /// 会把 Plus 用户 31–90 天的回收站条目删掉；多留到 /me 确认后再
-    /// 按真实档位清，只晚清、不误删。游客（user 为 nil）与已确认免费
-    /// 仍 30 天。
+    /// 按真实档位清，只晚清、不误删。本机会员核验未知时保留 90 天。
     static func trashRetentionDays(user: MeUser?) -> Int {
         // 开发者模式强制关 Plus 只改门控判定，绝不按免费档真删回收站：
         // 强制关期间保留天数恒按 Plus 档，31–90 天条目不被本地清理误删。
+        // A restored diary can precede purchase recovery. No local marker proves free status.
         return BearyPlusGateLogic.trashRetentionDays(
             canUsePlus: canUsePlusFeature(user: user),
             isLoggedIn: user != nil,
-            realStateUnknown: user != nil && realPlusState(user: user) == nil,
+            realStateUnknown: realPlusState(user: user) == nil,
             plusForcedOff: BearyDeveloperMode.isPlusForcedOff)
     }
 

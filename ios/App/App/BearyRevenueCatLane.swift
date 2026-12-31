@@ -26,6 +26,48 @@ final class BearyIntroEligibility<Plan: Hashable> {
     }
 }
 
+/// Only signOutLocally creates this short-lived authorization. A nil owner alone never does.
+struct BearyRevenueExit: Equatable {
+    let previousID: Int
+    let destination: BearyRevenueOwner
+
+    func permits(current: BearyRevenueOwner, sdk: BearyRevenueIdentity, local: Bool) -> Bool {
+        local && destination == current && destination.accountId == nil && previousID > 0
+            && !sdk.anonymous && sdk.appUserID == String(previousID)
+    }
+}
+
+/// One presented confirmation. Never persisted or reconstructed from a display UID.
+struct BearyRestoreDisconnect: Equatable {
+    let owner: BearyRevenueOwner
+    let sdk: BearyRevenueIdentity
+    let revision: Int
+
+    func permits(current: BearyRevenueOwner, live: BearyRevenueIdentity, revision: Int, local: Bool) -> Bool {
+        local && owner.accountId == nil && current == owner && self.revision == revision
+            && !sdk.anonymous && !sdk.appUserID.isEmpty && live == sdk
+    }
+}
+
+struct BearyLocalProofID: Equatable {
+    let id: UInt64
+    let product: String
+    let expiry: Date?
+
+    static func ordered(_ ids: [Self], lifetime: String) -> [Self]? {
+        guard ids.count <= 2 else { return nil }
+        if ids.count == 2 {
+            guard ids[0].id != ids[1].id, ids.filter({ $0.product == lifetime }).count == 1 else { return nil }
+            if ids[1].product == lifetime { return [ids[1], ids[0]] }
+        }
+        return ids
+    }
+
+    static func agrees(uid: String, linked: String?, secondary: String?) -> Bool {
+        (linked == nil || linked == uid) && (secondary == nil || secondary == uid)
+    }
+}
+
 struct BearyRevenueIdentity: Equatable {
     let appUserID: String
     let anonymous: Bool
@@ -46,7 +88,7 @@ final class BearyRevenueCatLane {
         let generation: Int
     }
 
-    private var generation = 0
+    private(set) var generation = 0
     private(set) var requested: Ticket?
     private var bound: BearyRevenueIdentity?
     private var tail: Task<Void, Never>?
@@ -73,6 +115,7 @@ final class BearyRevenueCatLane {
     }
 
     func invalidate() {
+        generation += 1
         requested = nil
         bound = nil
     }

@@ -13,177 +13,17 @@ extension BearySettingsViewController {
         loadPlusDetail()
     }
 
-    var profileGroupKey: String {
-        SessionManager.shared.currentUser?.id == nil ? "settings.profile_privacy" : "settings.account_privacy_group"
-    }
+    var profileGroupKey: String { "settings.profile_privacy" }
 
     func refreshAccountCard() {
         identityHeader.refreshIdentity()
-        for subview in accountRowsStack.arrangedSubviews {
-            accountRowsStack.removeArrangedSubview(subview)
-            subview.removeFromSuperview()
-        }
-        // /me 的旧回包不能在退出后重新显示上一个账号。
-        let user = SessionManager.shared.localPresentationUser
-        profileGroupTitle?.text = NSLocalizedString(profileGroupKey, comment: "")
-        let hasLiveAccount = user?.id != nil
-        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }
-        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
-        if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount) }
-        if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !hasLiveAccount) }
-        if let logoutWrapper { setSettingsWrapHidden(logoutWrapper, !hasLiveAccount) }
-        if let logoutSeparator { setSettingsWrapHidden(logoutSeparator, !hasLiveAccount) }
         refreshAboutUID()
-        if let user = user, user.id != nil {
-            let text = Self.accountCardText(user: user)
-            let edit = NSLocalizedString("editprofile.title", comment: "")
-            let row = makeAccountCardRow(user: user, title: text.name ?? edit, email: text.email)
-            let content = UIStackView(arrangedSubviews: [row, makeRowSpacer(), makeRowChevron()])
-            content.accessibilityElementsHidden = true
-            content.translatesAutoresizingMaskIntoConstraints = false
-            content.axis = .horizontal
-            content.spacing = BearySpace.md
-            content.alignment = .center
-            let value = [text.name, text.email].compactMap { $0 }.joined(separator: ", ")
-            let button = BearySettingsUI.makeCoverButton(accessibilityLabel: edit, accessibilityValue: value,
-                                                         target: self, action: #selector(editProfileTapped))
-            accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
-            return
-        }
-        let title = NSLocalizedString("editprofile.name_label", comment: "")
-        let local = SessionManager.shared.isConfirmedLocalGuest
-        let name = local ? BearyLocalDisplayName.value : ""
-        let detail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        detail.text = name
-        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let content = makeRow(title: title, detailLabel: name.isEmpty ? nil : detail, iconName: "icon_user", showChevron: true)
-        detail.numberOfLines = 1
-        detail.lineBreakMode = .byTruncatingTail
-        content.accessibilityElementsHidden = true
-        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title,
-            accessibilityValue: name.isEmpty ? nil : name, target: self, action: #selector(editLocalProfile))
-        button.accessibilityIdentifier = "settings.localName"
-        button.isEnabled = local
-        accountRowsStack.addArrangedSubview(makeSettingsTappableRow(content: content, button: button))
     }
 
     /// 账号行和读屏共用同一份文案。不能用邮箱前缀补昵称，否则两行可拼回原地址。
     static func accountCardText(user: MeUser) -> (name: String?, email: String?) {
         (user.settingsDisplayName, BearyAccountVault.maskedEmail(user.email?.trimmed))
     }
-
-    private func makeAccountCardRow(user: MeUser, title: String, email: String?) -> UIView {
-        let avatarContainer = UIView()
-        avatarContainer.translatesAutoresizingMaskIntoConstraints = false
-        avatarContainer.backgroundColor = BearyColors.surface2
-        avatarContainer.layer.cornerRadius = 18 // beary-lint: allow
-        avatarContainer.clipsToBounds = true
-        let avatarImageView = UIImageView()
-        avatarImageView.translatesAutoresizingMaskIntoConstraints = false
-        avatarImageView.contentMode = .scaleAspectFill
-        avatarImageView.clipsToBounds = true
-        let avatarInitialLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallActionFont(), color: BearyColors.ink, alignment: .center, lineBreakMode: .byTruncatingTail)
-        avatarInitialLabel.text = String(title.drop(while: { $0 == "@" }).prefix(1)).uppercased()
-        avatarContainer.addSubview(avatarImageView)
-        // 黄脸动态层（Li 2026-12-18）：本人已选黄脸时盖静态图播。
-        let animatedAvatarView = BearyWinkfoldAnimatedAvatarView()
-        animatedAvatarView.translatesAutoresizingMaskIntoConstraints = false
-        animatedAvatarView.isHidden = true
-        avatarContainer.addSubview(animatedAvatarView)
-        avatarContainer.addSubview(avatarInitialLabel)
-        NSLayoutConstraint.activate([
-            avatarContainer.widthAnchor.constraint(equalToConstant: 36),
-            avatarContainer.heightAnchor.constraint(equalToConstant: 36),
-            avatarImageView.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
-            avatarImageView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
-            avatarImageView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
-            avatarImageView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
-            animatedAvatarView.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
-            animatedAvatarView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
-            animatedAvatarView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
-            animatedAvatarView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
-            avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
-            avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
-        ])
-        if let owner = user.id, let name = BearyCrayonPortraits.selectedName(accountId: owner),
-           let portrait = BearyCrayonPortraits.image(name) {
-            avatarInitialLabel.isHidden = true
-            avatarContainer.clipsToBounds = false
-            avatarContainer.backgroundColor = .clear
-            avatarImageView.contentMode = .scaleAspectFit
-            avatarImageView.image = portrait
-        } else if let slug = BearyAvatarLocal.ownDoodlesSlug(accountId: user.id) {
-            avatarInitialLabel.isHidden = true
-            avatarImageView.image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: "Doodles", slug: slug))
-            animatedAvatarView.configure(slug: slug)
-        } else if let url = BearyAvatarLocal.ownAvatarURL(serverPath: user.avatar, accountId: user.id) {
-            // 有头像 URL 时先藏首字母（图到了只显图）；bearySetImage 无成功
-            // 回调，加载失败时靠 onFailure 把字母放回来继续兜底。
-            avatarInitialLabel.isHidden = true
-            avatarImageView.bearySetImage(url: url, onFailure: { [weak avatarInitialLabel] _ in
-                avatarInitialLabel?.isHidden = false
-            })
-        }
-        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
-        nameLabel.text = title
-        let detailLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        detailLabel.text = email
-        detailLabel.isHidden = email == nil
-        let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
-        textStack.axis = .vertical
-        textStack.spacing = 2 // beary-lint: allow
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        let rowContent = UIStackView(arrangedSubviews: [avatarContainer, textStack])
-        rowContent.axis = .horizontal
-        rowContent.spacing = BearySpace.md
-        rowContent.alignment = .center
-        rowContent.translatesAutoresizingMaskIntoConstraints = false
-        let rowView = UIView()
-        rowView.translatesAutoresizingMaskIntoConstraints = false
-        rowView.addSubview(rowContent)
-        NSLayoutConstraint.activate([
-            rowContent.topAnchor.constraint(equalTo: rowView.topAnchor),
-            rowContent.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
-            rowContent.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
-            rowContent.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
-        ])
-        return rowView
-    }
-
-    func buildAccountActionSection() {
-        deleteRowButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteRowButton.setTitle(NSLocalizedString("settings.account.delete_account", comment: ""), for: .normal)
-        deleteRowButton.setTitleColor(BearyColors.gray, for: .normal)
-        deleteRowButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        deleteRowButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        deleteRowButton.addTarget(self, action: #selector(deleteButtonTapped), for: .touchUpInside)
-        let deleteRow = UIView()
-        deleteRow.translatesAutoresizingMaskIntoConstraints = false
-        deleteRow.addSubview(deleteRowButton)
-        // 审计 E2 第 23 项：忙碌图标挂在注销行内、原入口右侧（不改标题、不新增弹窗）。
-        deleteRow.addSubview(deleteSpinner)
-        deleteRow.bearyAddRowPressFeedback()
-        NSLayoutConstraint.activate([
-            deleteRowButton.topAnchor.constraint(equalTo: deleteRow.topAnchor),
-            deleteRowButton.centerXAnchor.constraint(equalTo: deleteRow.centerXAnchor),
-            deleteRowButton.bottomAnchor.constraint(equalTo: deleteRow.bottomAnchor),
-            deleteSpinner.widthAnchor.constraint(equalToConstant: 20),
-            deleteSpinner.heightAnchor.constraint(equalToConstant: 20),
-            deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
-            deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
-        ])
-        // 注销末行塞进账号与隐私卡的容器（容器在
-        // buildPrivacySecuritySection 先建好占末行）。
-        deleteAccountRowContainer.addSubview(deleteRow)
-        NSLayoutConstraint.activate([
-            deleteRow.topAnchor.constraint(equalTo: deleteAccountRowContainer.topAnchor),
-            deleteRow.leadingAnchor.constraint(equalTo: deleteAccountRowContainer.leadingAnchor),
-            deleteRow.trailingAnchor.constraint(equalTo: deleteAccountRowContainer.trailingAnchor),
-            deleteRow.bottomAnchor.constraint(equalTo: deleteAccountRowContainer.bottomAnchor),
-        ])
-        refreshAccountCard()
-    }
-
 
     func buildVersionFooter() {
         versionFooterWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -245,6 +85,21 @@ extension BearySettingsViewController {
         button.isHidden = true
         button.setTitle(nil, for: .normal)
         button.menu = nil
+        if SessionManager.shared.isConfirmedLocalGuest {
+            let uid = BearyMembershipUID.display
+            let origin = BearyRevenueOwner.current
+            button.setTitle(String(format: NSLocalizedString("settings.uid_format", comment: ""), uid), for: .normal)
+            button.titleLabel?.lineBreakMode = .byCharWrapping
+            button.menu = UIMenu(children: [UIAction(title: NSLocalizedString("settings.about.copy_uid", comment: "")) { _ in
+                guard origin == .current, SessionManager.shared.isConfirmedLocalGuest,
+                      uid == BearyMembershipUID.display else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text": uid]], options: [
+                    .localOnly: true, .expirationDate: Date().addingTimeInterval(120)
+                ])
+            }])
+            button.isHidden = false
+            return
+        }
         guard let owner = BearySettingsAuxOwner.current, let user = SessionManager.shared.currentUser,
               user.id == owner.accountId,
               let handle = user.handle, !handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

@@ -48,12 +48,6 @@ extension BearyTrashViewController {
         updateTrashFooter()
         loadMoreRetryWrap.isHidden = true
         updateListRowsIncrementally()
-        if SessionManager.shared.currentUser?.id != nil {
-            loadFirstPage()
-        } else {
-            // 本地免登：从未登录过时不显登录空态，走正常空态；会话过期时保留登录空态。
-            trashLoginEmpty = SessionManager.shared.hasPriorSession
-            renderStateViews()
-        }
+        loadFirstPage()
     }
 }

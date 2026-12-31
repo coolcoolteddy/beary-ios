@@ -6,10 +6,7 @@ extension BearyChromeViewController {
 
     // MARK: - 受限动作登录门
 
-    /// 受限动作统一入口：直走登录底 sheet（2026-11-02 起登录提示 Sheet 已删，
-    /// 登录弹窗关闭即回原地，与“暂不”同效）。
-    /// 原有 onRequireLogin 调用点一律改走本方法；顶栏登录钮（didTapLogin）
-    /// 与登录页本身仍直走 presentLogin。
+    /// Legacy auth errors are reported without presenting account UI.
     func presentLoginGate() {
         presentLogin()
     }
@@ -153,7 +150,7 @@ extension BearyChromeViewController {
                 SessionManager.shared.clearLocalDataForDeletedAccount(accountId: accountId)
             }
             SessionManager.shared.clearLocalCookies()
-            SessionManager.shared.signOutLocally()
+            SessionManager.shared.signOutLocally(allowRevenueExit: false)
             vc?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.showPage(.timeline)
             }

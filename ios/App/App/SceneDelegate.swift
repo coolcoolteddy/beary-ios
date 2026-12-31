@@ -1,7 +1,6 @@
 import AppIntents
 import UIKit
 import CloudKit
-import GoogleSignIn
 import Lottie
 import UserNotifications
 
@@ -483,6 +482,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
+        _ = BearyMCPDeviceConnection.shared // observe identity retirement and local clear before any manual resume
         BearyBackup.resumeInterruptedRestore()
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
         applyPendingLanguageRefresh()
@@ -557,12 +557,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 _ = chrome.handleOpenedFile(url: context.url)
             }
         }
-        // Google 登录（2026-11-20）：OAuth 回调先交给 GoogleSignIn SDK 解析；
-        // 未配置真实 client ID（占位）时不碰 SDK，直接走深链。
+        // The retired OAuth route cannot start a legacy sign-in flow.
         let deepLinkURLs = URLContexts.compactMap { context -> URL? in
-            if context.url.isFileURL { return nil }
-            if BearyGoogleSignIn.isConfigured && GIDSignIn.sharedInstance.handle(context.url) { return nil }
-            return context.url
+            context.url.isFileURL ? nil : context.url
         }
         // F4：先走原生深链解析，命中则经容器 navigator 打开；未命中直接丢弃
         if let chrome = window?.rootViewController as? BearyChromeViewController {

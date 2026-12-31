@@ -128,18 +128,18 @@ extension BearyTrashViewController {
         loginWrap.spacing = BearySpace.md
         loginWrap.isHidden = true
         let loginTitleLabel = UILabel()
-        loginTitleLabel.text = BearyRepeatedCopy.loginRequired
+        loginTitleLabel.text = NSLocalizedString("common.load_failed", comment: "")
         // 扫查组：此前裸 15pt，未登录空态标题不跟随大字号。
         loginTitleLabel.font = BearyDynamicType.secondaryFont()
         loginTitleLabel.adjustsFontForContentSizeCategory = true
         loginTitleLabel.textColor = BearyColors.ink
         loginTitleLabel.textAlignment = .center
-        loginButton.setTitle(NSLocalizedString("common.login_action", comment: ""), for: .normal)
+        loginButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         loginButton.setTitleColor(BearyColors.ink, for: .normal)
         // 扫查组：此前裸 14pt；本钮无固定高，走 scaledFont 全跟随。
         loginButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
         loginButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        loginButton.addTarget(self, action: #selector(loginTapped), for: .touchUpInside)
+        loginButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
         loginButton.bearyAddPressFeedback()
         // Hit44 扩区受 loginWrap 栈界裁剪：给钮本身 44 高下限，文字居中视觉不变。
         loginButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
