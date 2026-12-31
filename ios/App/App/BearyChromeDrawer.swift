@@ -370,7 +370,6 @@ extension BearyChromeViewController {
         }
         drawer.onOpenFavorites = { [weak self] in self?.presentFavorites() }
         drawer.onOpenArchived = { [weak self] in self?.presentArchived() }
-        drawer.onOpenSettings = { [weak self] in self?.presentSettings() }
         timelineDrawerVC = drawer
         let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleDrawerEdgePan(_:)))
         edgePan.edges = .left
