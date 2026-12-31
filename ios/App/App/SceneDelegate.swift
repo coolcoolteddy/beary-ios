@@ -1258,9 +1258,7 @@ final class BearyChromeViewController: UIViewController {
         // 首屏装配量测：容器建页全程（单桶迁移在内另有子区间）。
         let assemblyInterval = BearyPerf.begin(BearyPerf.Name.launchFirstScreenAssembly)
         defer { BearyPerf.end(assemblyInterval) }
-        // 植物引导判定：须在示例播种（showPage 建时间线时）与
-        // 单桶迁移之前，先分清全新安装与老用户（老用户也弹一次，
-        // 只是同步开关保持现状）。
+        // Apply install defaults before sample seeding and migration.
         BearyImportOnboarding.captureLaunchEligibility()
         // 顶栏玻璃根因修复（2026-10-25）：顶栏玻璃帧为 view.top 至安全区+60，页面内容
         // （Feed/各页顶距均为安全区+60）从玻璃下方才开始，玻璃下方本无内容可透；此前容器
@@ -1493,20 +1491,11 @@ final class BearyChromeViewController: UIViewController {
         BearyColdStartSync.noteFirstScreenShown(
             currentUserId: SessionManager.shared.currentUser?.id,
             currentEpoch: BearyAPI.shared.authEpoch)
-        // 引导时序（v3 接线）：旧顺序先弹引导、后跑 veil——引导虽为 modal 不会被
-        // veil 子视图盖住，但 veil 揭开动画会在引导层下空跑；现改为 veil 优先：
-        // veil 仍在时由 removeLaunchVeil 完成时触发自动引导，veil 已不在时
-        // （已播过／兜底已清）直接触发。
         let veilWasPresent = launchVeilView != nil
         runLaunchVeilIfNeeded()
-        // veil 本轮同步揭开（减动效）时 removeLaunchVeil 已触发过
-        // 引导/公告，这里不再二次触发，防弹了引导又查公告叠弹。
+        // Synchronous veil removal already checked announcements.
         if !veilWasPresent, launchVeilView == nil {
-            // 植物引导优先于公告：弹了引导本轮不查公告，防叠弹。
-            if !BearyImportOnboarding.presentIfNeeded(from: self) {
-                // App 公告栏：veil 已去后检查；拉取失败静默。
-                BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
-            }
+            BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
         }
         // 搜索打开卡修：首屏后空闲预热搜索页——懒建的建视图/约束/
         // 最近搜索/快照渲染原本全挤在点搜索那一拍、淡入第一帧前。

@@ -28,6 +28,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         _ = BearyPaths.restoreAdmission.blocked
+        BearyImportOnboarding.captureStoreBeforeLaunchWrites()
         for name in [NSLocale.currentLocaleDidChangeNotification, UIApplication.didBecomeActiveNotification,
                      BearyBeijingDay.weekChoiceChanged] {
             NotificationCenter.default.addObserver(self, selector: #selector(refreshWeekStart), name: name, object: nil)
