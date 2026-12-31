@@ -23,6 +23,63 @@ final class DAVProcessLease {
     deinit { Darwin.close(descriptor) }
 }
 
+// Plaintext staging requires complete file protection before the first byte.
+// Foundation may bridge the attribute as FileProtectionType or its NSString
+// raw value. Unknown or missing readback never authorizes the application.
+enum DAVPlaintextProtection {
+    static func isComplete(_ raw:Any?) -> Bool {
+        let name = (raw as? FileProtectionType)?.rawValue ?? (raw as? String)
+        return name == FileProtectionType.complete.rawValue
+    }
+
+    #if DEBUG && BEARY_HOSTLESS_RECEIPTS && targetEnvironment(simulator)
+    // This conditional is compiled only into the no-app CoreTests target.
+    // Its simulator may implement both protection APIs without exposing the
+    // attribute. Independent same-volume controls demonstrate that limitation;
+    // a present but wrong protection value is never an unobservable result.
+    static func simulatorUnobservable(_ subject:Any?,written:Any?,assigned:Any?) -> Bool {
+        subject == nil && written == nil && assigned == nil
+    }
+    private static func verifiedSimulatorLimitation(_ url:URL,observed:Any?,manager:FileManager) throws -> Bool {
+        let fixture = manager.temporaryDirectory.standardizedFileURL
+        let subject = url.standardizedFileURL
+        let stage = subject.deletingLastPathComponent()
+        let sandbox = stage.deletingLastPathComponent()
+        let prefix = ".dav-stage-"
+        let file = subject.lastPathComponent
+        let namePrefix = file.hasPrefix(".part-") ? ".part-" : ".row-"
+        guard observed == nil,sandbox.deletingLastPathComponent().path == fixture.path,
+              UUID(uuidString:sandbox.lastPathComponent) != nil,
+              stage.lastPathComponent.hasPrefix(prefix),UUID(uuidString:String(stage.lastPathComponent.dropFirst(prefix.count))) != nil,
+              file.hasPrefix(namePrefix),UUID(uuidString:String(file.dropFirst(namePrefix.count))) != nil else { return false }
+        let control = fixture.appendingPathComponent("dav-protection-control-"+UUID().uuidString)
+        try Data([0]).write(to:control,options:[.withoutOverwriting,.completeFileProtection])
+        defer { try? manager.removeItem(at:control) }
+        var a = stat(),b = stat()
+        guard Darwin.lstat(subject.path,&a) == 0,Darwin.lstat(control.path,&b) == 0,
+              a.st_mode & S_IFMT == S_IFREG,b.st_mode & S_IFMT == S_IFREG,
+              a.st_dev == b.st_dev,a.st_ino != b.st_ino else { return false }
+        let written = try manager.attributesOfItem(atPath:control.path)[.protectionKey]
+        try manager.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:control.path)
+        let assigned = try manager.attributesOfItem(atPath:control.path)[.protectionKey]
+        guard simulatorUnobservable(observed,written:written,assigned:assigned) else { return false }
+        print("DAV disposable simulator: complete-protection APIs succeeded; all three independent attribute readings unavailable. Device protection remains unverified.")
+        return true
+    }
+    #endif
+
+    static func requireComplete(at url:URL) throws {
+        let manager = FileManager.default
+        try manager.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:url.path)
+        let observed = try manager.attributesOfItem(atPath:url.path)[.protectionKey]
+        if isComplete(observed) { return }
+        #if DEBUG && BEARY_HOSTLESS_RECEIPTS && targetEnvironment(simulator)
+        if try verifiedSimulatorLimitation(url,observed:observed,manager:manager) { return }
+        #endif
+        throw DAVGeneration.Fault.forbidden
+    }
+}
+
 enum BearyWebDAV {
     typealias F = BearyDAVWire.Failure
     static func hash(_ data: Data) -> String { SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() }
@@ -2919,10 +2976,8 @@ extension DAVStageOwner {
         guard try FileID.at(fd,p.name)?.0 == file,p.file == file || (p.file == nil && st.st_size == 0) else { throw Fault.competing }
         try checkpoint(.created)
         let partialURL = dir.appendingPathComponent(p.name)
-        try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:partialURL.path)
-        let attributes = try FileManager.default.attributesOfItem(atPath:partialURL.path)
-        guard attributes[.protectionKey] as? FileProtectionType == .complete,
-              try FileID.at(fd,p.name)?.0 == file else { throw Fault.forbidden }
+        try DAVPlaintextProtection.requireComplete(at:partialURL)
+        guard valid(),try FileID.at(fd,p.name)?.0 == file else { throw Fault.forbidden }
         if p.file == nil {
             guard Darwin.fsync(raw) == 0,Darwin.fsync(fd) == 0 else { throw Fault.incomplete }
             p.file = file;var next = self;next.partial = p
@@ -3022,9 +3077,9 @@ final class DAVDayWriter {
         var st = stat();guard Darwin.fstat(raw,&st) == 0,pass(.empty) else { throw Fault.incomplete }
         let file = try ID(st),path = dir.appendingPathComponent(intent.name)
         guard try ID.at(fd,intent.name)?.0 == file else { throw Fault.competing }
-        try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:path.path)
-        guard try FileManager.default.attributesOfItem(atPath:path.path)[.protectionKey] as? FileProtectionType == .complete,
-              Darwin.fsync(raw) == 0,Darwin.fsync(fd) == 0 else { throw Fault.incomplete }
+        try DAVPlaintextProtection.requireComplete(at:path)
+        guard authorized(),try ID.at(fd,intent.name)?.0 == file else { throw Fault.forbidden }
+        guard Darwin.fsync(raw) == 0,Darwin.fsync(fd) == 0 else { throw Fault.incomplete }
         owner = try state();guard owner.day == intent else { throw Fault.competing }
         intent.file = file;try update(owner,intent)
         guard pass(.pinned),try state().day == intent else { throw Fault.forbidden }

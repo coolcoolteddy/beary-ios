@@ -2780,6 +2780,23 @@ private final class DAVDayTestHost {
 }
 
 final class DAVDayPublicationTests:XCTestCase {
+    func testDAVPlaintextProtectionRequiresExactCompleteBridge() {
+        let complete = FileProtectionType.complete
+        XCTAssertTrue(DAVPlaintextProtection.isComplete(complete))
+        XCTAssertTrue(DAVPlaintextProtection.isComplete(complete.rawValue))
+        XCTAssertTrue(DAVPlaintextProtection.isComplete(complete.rawValue as NSString))
+        for invalid in [nil,FileProtectionType.completeUntilFirstUserAuthentication,"unknown",NSNull()] as [Any?] {
+            XCTAssertFalse(DAVPlaintextProtection.isComplete(invalid))
+        }
+        #if DEBUG && BEARY_HOSTLESS_RECEIPTS && targetEnvironment(simulator)
+        XCTAssertTrue(DAVPlaintextProtection.simulatorUnobservable(nil,written:nil,assigned:nil))
+        for present in [complete,FileProtectionType.completeUntilFirstUserAuthentication,NSNull()] as [Any] {
+            XCTAssertFalse(DAVPlaintextProtection.simulatorUnobservable(present,written:nil,assigned:nil))
+            XCTAssertFalse(DAVPlaintextProtection.simulatorUnobservable(nil,written:present,assigned:nil))
+            XCTAssertFalse(DAVPlaintextProtection.simulatorUnobservable(nil,written:nil,assigned:present))
+        }
+        #endif
+    }
     func testManualDAVPasswordSingleCommitAndRevokedGrant() throws {
         var allowed = false
         var writes = 0, reads = 0
