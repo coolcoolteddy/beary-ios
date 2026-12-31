@@ -303,7 +303,7 @@ extension BearyChromeViewController {
     /// 启动 veil 点按跳过：第一次点击只结束 veil，绝不穿透到底层。
     /// veil 可交互（见 installLaunchVeil），点按命中 veil 自身而非底层按钮；
     /// 此处不直接 remove，而是走与自然播完／起播兜底同一条 reveal→remove
-    /// 解锁流程（0.38s 淡出、引导补触发），
+    /// 解锁流程（0.38s 淡出、公告补检），
     /// 不另起一条跳过路径。揭开进行中再次点按由 reveal 的
     /// launchVeilRevealing 守卫挡下（0.38s 淡出内点按仍被 veil 截住，不穿透）；
     /// veil 清掉后手势随视图移除，之后点按正常落到底层。
@@ -363,11 +363,6 @@ extension BearyChromeViewController {
         animation?.stop()
         // 已换根或尚未挂窗时不从旧容器弹层；正常首次出现仍走 viewDidAppear 补检。
         guard let window = viewIfLoaded?.window, window.rootViewController === self else { return }
-        // veil 完成点（正常揭开／减动效／兜底三路汇合）：植物引导
-        // 先弹，弹了本轮不查公告防叠弹；没弹才走公告栏（拉取每进程
-        // 只发一次、重复调用走缓存）。
-        if !BearyImportOnboarding.presentIfNeeded(from: self) {
-            BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
-        }
+        BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
     }
 }

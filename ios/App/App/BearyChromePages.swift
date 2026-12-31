@@ -429,9 +429,6 @@ extension BearyChromeViewController {
             BearyScreenshotSeed.seedRecentSongs()
             let picker = BearySongPickerViewController()
             BearySystemSheet.present(picker, from: self)
-        case .plantonboarding:
-            let plant = BearyPlantOnboardingViewController(host: self)
-            present(plant, animated: false)
         case .christmas:
             // 圣诞活动币 0 态（2026-12-23 真机按钮不可见复现态）：
             // 预置已开 1 款、币 0、今日已给币，进页不再给币，

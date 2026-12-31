@@ -475,6 +475,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 1.0 默认路：无存值时默认开；关掉即本地路（路由层不再建 transport）。
     private static let enabledDefaultsKey = "beary.icloudSync.enabled"
 
+    static var hasExplicitSyncPreference: Bool {
+        UserDefaults.standard.object(forKey: enabledDefaultsKey) != nil
+    }
+
     static var isEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: enabledDefaultsKey) == nil { return true }
