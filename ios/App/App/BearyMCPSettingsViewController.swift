@@ -247,7 +247,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     private var restoring = false
 
     private func deviceText(_ id: String) -> String {
-        NSLocalizedString("settings.mcp_device." + id, comment: "")
+        NSLocalizedString("settings.mcp_device.\(id)", comment: "")
     }
 
     @objc private func hideSecret() {

@@ -93,8 +93,14 @@ class DeviceSettings(unittest.TestCase):
         for name in ["BearyMCPDeviceCommands", "BearyMCPDeviceConnection"]:
             self.assertEqual(project.count(name + ".swift in Sources"), 2)
         catalog = json.loads((APP / "Localizable.xcstrings").read_text(encoding="utf-8"))["strings"]
-        for key in ("read", "write", "read_confirm", "write_confirm", "restore", "verify_beta",
-                    "denied", "failed", "unknown", "once", "authorize", "revoke", "online"):
+        self.assertIn(r'NSLocalizedString("settings.mcp_device.\(id)", comment: "")', SHEET)
+        names = set("""again authorize beta cancelled checking denied device failed found idle
+            membership once online pair pairing paused plus read read_confirm restore restoring
+            resume retired revoke revoked revoking storage unknown until verify verify_beta
+            write write_confirm""".split())
+        prefix = "settings.mcp_device."
+        self.assertEqual({key[len(prefix):] for key in catalog if key.startswith(prefix)}, names)
+        for key in names:
             item = catalog["settings.mcp_device." + key]["localizations"]
             for language in ("en", "zh-Hans"):
                 self.assertTrue(item[language]["stringUnit"]["value"].strip())
