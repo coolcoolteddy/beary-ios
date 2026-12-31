@@ -274,6 +274,7 @@ class BearyProfileViewController: UIViewController {
         let pages: BearyProfilePhotoPages
         let offsets: [BearyProfilePhotoID: Int]
         let firstByEntry: [String: BearyProfilePhotoID]
+        let idsByEntry: [String: [BearyProfilePhotoID]]
     }
 
     func retireReviewProjection() {
@@ -286,6 +287,7 @@ class BearyProfileViewController: UIViewController {
         reviewPhotoRevision &+= 1
         reviewPhotoPending = nil
         reviewIndex = nil
+        clearReviewMemoryPrints()
         cachedPhotosFooterView?.isHidden = true
         cachedPhotosFooterView = nil
         cachedPhotosFooterSignature = nil
@@ -318,8 +320,9 @@ class BearyProfileViewController: UIViewController {
             let pages = BearyProfilePhotoPages(items)
             let offsets = pages.offsets.filter { $0.value >= 0 }
             let firstByEntry = Dictionary(pages.ids.map { ($0.entryId, $0) }, uniquingKeysWith: { first, _ in first })
+            let idsByEntry = Dictionary(grouping: pages.ids.filter { offsets[$0] != nil }, by: \.entryId)
             let index = ReviewPhotoIndex(revision: revision, rows: rows, items: items, pages: pages,
-                                         offsets: offsets, firstByEntry: firstByEntry)
+                                         offsets: offsets, firstByEntry: firstByEntry, idsByEntry: idsByEntry)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.reviewPhotoPending == revision else { return }
                 self.reviewPhotoPending = nil
@@ -492,6 +495,7 @@ class BearyProfileViewController: UIViewController {
     let reviewSlipDate = BearyReviewInkDate(frame: .zero)
     let pastPrint = ProfilePhotoButton(type: .custom)
     let memoryPrint = ProfilePhotoButton(type: .custom)
+    let memorySecondPrint = ProfilePhotoButton(type: .custom)
     let reviewFragment = UIStackView()
     /// The selected anniversary print and its handwritten diary date.
     let thisDayThumbView: UIImageView = {
@@ -620,6 +624,19 @@ class BearyProfileViewController: UIViewController {
         imageView.isAccessibilityElement = false
         return imageView
     }()
+    let randomSecondThumbView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.backgroundColor = .clear
+        imageView.isHidden = true
+        imageView.isAccessibilityElement = false
+        return imageView
+    }()
+    lazy var memoryPrintsHost = BearyMemoryPrintsHost(primary: randomThumbView, secondary: randomSecondThumbView)
+    var memoryPrintsCompactWidth: NSLayoutConstraint?
+    var memoryPrintsWideWidth: NSLayoutConstraint?
     /// 记忆回访配图高度约束：换篇时先拆旧约束再装新约束。
     var randomThumbHeightConstraint: NSLayoutConstraint?
     var randomPhotoKeys: [String] = []

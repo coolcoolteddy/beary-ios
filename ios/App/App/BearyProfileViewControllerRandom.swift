@@ -411,10 +411,10 @@ extension BearyProfileViewController {
             randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
         }
         updateReviewFragmentLayout()
-        resetMemoryPhotoHeight(randomThumbView)
-        bindReviewPrint(memoryPrint, entry: entry, onSuccess: { [weak self] image, id in
+        bindReviewMemoryPrints(entry: entry, onSuccess: { [weak self] image, id in
             guard let self else { return }
-            self.applyMemoryPhotoHeight(self.randomThumbView, image: image, id: id, attempt: 0)
+            let thumb = self.memoryPrint.photoID == id ? self.randomThumbView : self.randomSecondThumbView
+            self.applyMemoryPhotoHeight(thumb, image: image, id: id, attempt: 0)
         })
         refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)
     }
@@ -432,6 +432,7 @@ extension BearyProfileViewController {
             currentWalkEntry = nil
             randomBookmarkEntrySourceOwner = nil
             resetRandomPersonMemoryPresentation()
+            clearReviewMemoryPrints()
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
@@ -451,11 +452,13 @@ extension BearyProfileViewController {
             currentWalkEntry = nil
             randomBookmarkEntrySourceOwner = nil
             resetRandomPersonMemoryPresentation()
+            clearReviewMemoryPrints()
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
         guard let entry = currentWalkEntry else {
             resetRandomPersonMemoryPresentation()
+            clearReviewMemoryPrints()
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
@@ -525,27 +528,38 @@ extension BearyProfileViewController {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    func resetMemoryPhotoHeight(_ thumb: UIImageView) {
-        randomThumbHeightConstraint = BearyMemoryPhotoLayout.replaceHeightConstraint(
-            on: thumb, existing: randomThumbHeightConstraint, height: BearyMemoryPhotoLayout.placeholderHeight)
-    }
-
     func applyMemoryPhotoHeight(_ thumb: UIImageView, image: UIImage, id: BearyProfilePhotoID, attempt: Int) {
-        guard liveReviewPrint(memoryPrint, id: id), randomPhotoKeys.first == id.imageKey,
-              thumb.image === image else { return }
+        let button = thumb === randomThumbView ? memoryPrint : memorySecondPrint
+        guard liveReviewPrint(button, id: id), randomPhotoKeys.contains(id.imageKey), thumb.image === image else { return }
         view.layoutIfNeeded()
-        let width = thumb.bounds.width
-        if width <= 1 {
+        if !memoryPrintsHost.hasPair && memoryPrintsHost.bounds.width <= 1 {
             guard attempt < 3 else { return }
             DispatchQueue.main.async { [weak self] in
                 self?.applyMemoryPhotoHeight(thumb, image: image, id: id, attempt: attempt + 1)
             }
             return
         }
-        let height = max(44, BearyMemoryPhotoLayout.displayHeight(imageSize: image.size, displayWidth: width))
+        updateMemoryPrintHeight()
+    }
+
+    func updateMemoryPrintHeight(refreshLayout: Bool = true) {
+        let ids = [memoryPrint, memorySecondPrint].compactMap { $0.photoID }
+        randomPhotoKeys = ids.map(\.imageKey)
+        memoryPrintsHost.isHidden = ids.isEmpty
+        updateMemoryPrintWidth()
+        memoryPrintsHost.setNeedsLayout()
+        guard !ids.isEmpty else { return }
+        let height: CGFloat
+        if memoryPrintsHost.hasPair {
+            height = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 112 : 124
+        } else {
+            let image = randomThumbView.isHidden ? randomSecondThumbView.image : randomThumbView.image
+            height = image.map { max(44, BearyMemoryPhotoLayout.displayHeight(
+                imageSize: $0.size, displayWidth: memoryPrintsHost.bounds.width)) } ?? BearyMemoryPhotoLayout.placeholderHeight
+        }
         if let existing = randomThumbHeightConstraint, existing.isActive, abs(existing.constant - height) < 0.5 { return }
         randomThumbHeightConstraint = BearyMemoryPhotoLayout.replaceHeightConstraint(
-            on: thumb, existing: randomThumbHeightConstraint, height: height)
-        refreshModulesLayoutPreservingInputFocus()
+            on: memoryPrintsHost, existing: randomThumbHeightConstraint, height: height)
+        if refreshLayout { refreshModulesLayoutPreservingInputFocus() }
     }
 }
