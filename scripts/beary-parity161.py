@@ -65,7 +65,7 @@ def record(test, device, movie):
             if select.select([video.stdout], [], [], .2)[0]:
                 buf += os.read(video.stdout.fileno(), 4096)
         (marker.parent / "parity161-ready").touch(exist_ok=False)
-        wait_for(test, marker.parent, "parity161-stop", 65)
+        wait_for(test, marker.parent, "parity161-stop", 105)
         if video.poll() is not None:
             raise RuntimeError("Recorder stopped prematurely")
         video.send_signal(signal.SIGINT)
@@ -77,7 +77,7 @@ def record(test, device, movie):
     run("xcrun", "swift", "-e", """
 import AVFoundation
 let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments.last!))
-guard asset.duration.seconds >= 4, asset.duration.seconds < 70,
+guard asset.duration.seconds >= 4, asset.duration.seconds < 110,
       let track = asset.tracks(withMediaType: .video).first else { exit(1) }
 let reader = try AVAssetReader(asset: asset)
 let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -126,9 +126,10 @@ def main():
     root.mkdir(mode=0o700)
     sim = ["xcrun", "simctl"]
     devices = json.loads(run(*sim, "list", "devices", "available", "--json"))["devices"]
-    runtime, model = next((r, v["deviceTypeIdentifier"]) for r, rows in devices.items()
+    choices = [(r, v["deviceTypeIdentifier"]) for r, rows in devices.items()
                           if ".iOS-" in r for v in rows if v.get("isAvailable")
-                          and v.get("name", "").startswith("iPhone") and v.get("deviceTypeIdentifier"))
+                          and v.get("name", "").startswith("iPhone") and v.get("deviceTypeIdentifier")]
+    runtime, model = next((pair for pair in choices if pair[1].endswith(".iPhone-15-Pro") or pair[1].endswith(".iPhone-16")), choices[0])
     device = str(uuid.UUID(run(*sim, "create", "Beary-161-" + uuid.uuid4().hex, model, runtime))).upper()
     try:
         run(*sim, "bootstatus", device, "-b", timeout=120)

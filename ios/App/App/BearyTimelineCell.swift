@@ -2657,7 +2657,7 @@ extension BearyTimelineCell: UIScrollViewDelegate {
         let press = UILongPressGestureRecognizer(target: self, action: #selector(change(_:)))
         press.minimumPressDuration = 0.19
         press.allowableMovement = 7
-        press.maximumNumberOfTouches = 1
+        press.numberOfTouchesRequired = 1
         press.cancelsTouchesInView = false
         press.delegate = self
         host.addGestureRecognizer(press)

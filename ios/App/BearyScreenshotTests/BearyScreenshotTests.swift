@@ -2838,7 +2838,8 @@ extension BearyScreenshotTests {
         guard UUID(uuidString: device) != nil, device.uppercased() == env["SIMULATOR_UDID"]?.uppercased() else {
             return XCTFail("Capture requires its own fresh simulator")
         }
-        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearyPile3"])
+        // Avatar editing uses the local identity. Run it before installing the isolated timeline fixture.
+        let app = launch(page: "settings", seeded: false)
         let row = textContaining(app, "Paper fixture")
         let tabs = app.buttons
         let timeline = tabs["时间线"], today = tabs["今天"], review = tabs["回顾"]
@@ -2863,9 +2864,7 @@ extension BearyScreenshotTests {
             XCTAssertTrue(target.isSelected && content.exists && content.frame.intersects(app.frame))
             shot(name)
         }
-        waitForHittable(app, row, name: "diary", timeout: 60)
-        XCTAssertTrue(timeline.isSelected)
-        shot("diary")
+        waitForHittable(app, app.buttons["settings.identity"], name: "local-profile", timeout: 60)
         let tmp = FileManager.default.temporaryDirectory
         try Data().write(to: tmp.appendingPathComponent("parity161-start"))
         let ready = tmp.appendingPathComponent("parity161-ready").path
@@ -2874,6 +2873,20 @@ extension BearyScreenshotTests {
             Thread.sleep(forTimeInterval: 0.1)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: ready), "No recorder")
+        let identity = app.buttons["settings.identity"]
+        waitForHittable(app, identity, name: "identity")
+        shot("settings")
+        tap(identity, "edit-avatar")
+        waitForHittable(app, app.buttons["settings.avatar.0"], name: "avatar")
+        XCTAssertTrue(app.buttons["settings.identity.back"].exists)
+        shot("avatar")
+        app.terminate()
+        app.launchArguments = ["-BearyScreenshotPage", "timeline", "-AppleLanguages", "(zh-Hans)",
+                               "-AppleLocale", "zh-Hans", "-BearyScreenshotSeed", "-BearyPile3", "-BearyParity161"]
+        app.launch()
+        waitForHittable(app, row, name: "diary", timeout: 35)
+        XCTAssertTrue(timeline.isSelected)
+        shot("diary")
         tab(today, profile, "today")
         tab(review, week, "review")
         tab(timeline, row, "diary-return")
@@ -2896,13 +2909,7 @@ extension BearyScreenshotTests {
         tap(app.buttons["batch.done"], "cancel")
         tab(today, profile, "today-settings")
         tap(profile, "settings")
-        let identity = app.buttons["settings.identity"]
-        waitForHittable(app, identity, name: "identity")
-        shot("settings")
-        tap(identity, "edit-avatar")
-        waitForHittable(app, app.buttons["settings.avatar.0"], name: "avatar")
-        XCTAssertTrue(app.buttons["settings.identity.back"].exists)
-        shot("avatar")
+        waitForHittable(app, app.buttons["settings.identity"], name: "settings-return")
         try Data().write(to: tmp.appendingPathComponent("parity161-stop"))
         #else
         throw XCTSkip("Simulator only")
