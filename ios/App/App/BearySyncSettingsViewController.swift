@@ -499,6 +499,12 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     /// 全丢（镜像／墓碑镜像随 stop 清空），删到一半不许推回重建；
     /// 局域网 transport 不动。开关保持，下次同步当新容器。
     private func deleteCloudData(completion: @escaping (Error?) -> Void) {
+        // The cloud delete already requires an iCloud identity. Fail before
+        // retiring live transports; the actual delete rechecks its authority.
+        guard FileManager.default.ubiquityIdentityToken != nil else {
+            completion(BearyCloudKitSync.CloudDataDeleteError.iCloudUnavailable)
+            return
+        }
         BearySyncRouter.invalidateICloudRuns()
         BearySyncRouter.dropAllICloudTransports()
         Task {
