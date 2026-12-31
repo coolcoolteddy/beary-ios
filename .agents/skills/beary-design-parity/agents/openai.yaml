@@ -1,0 +1,4 @@
+interface:
+  display_name: "Beary 定稿还原验收"
+  short_description: "按已确认的设计原稿逐项核对原生界面、真实录屏和交互，证据齐全才允许交付"
+  default_prompt: "使用 $beary-design-parity 对照用户最后确认的预览核查本次原生实现，修复差异并给出证据及交付结论。"

@@ -2831,88 +2831,142 @@ extension BearyScreenshotTests {
     }
 
     /// Manual visual evidence only. Capture real navigation, not deep-linked page mocks.
-    func testParity161Navigation() throws {
+
+    private func parity161Device() throws {
         #if targetEnvironment(simulator)
         let env = ProcessInfo.processInfo.environment
         guard let device = env["BEARY_PARITY_DEVICE"] else { throw XCTSkip("Manual capture only") }
         guard UUID(uuidString: device) != nil, device.uppercased() == env["SIMULATOR_UDID"]?.uppercased() else {
-            return XCTFail("Capture requires its own fresh simulator")
+            throw NSError(domain: "Parity161: dedicated simulator required", code: 1)
         }
-        // Avatar editing uses the local identity. Run it before installing the isolated timeline fixture.
-        let app = launch(page: "settings", seeded: false)
-        let row = textContaining(app, "Paper fixture")
-        let tabs = app.buttons
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
+    }
+
+    private func parity161Start(_ segment: String) throws {
+        let tmp = FileManager.default.temporaryDirectory
+        let url = { (name: String) in tmp.appendingPathComponent("parity161-\(segment)-\(name)") }
+        try Data().write(to: url("start"))
+        let deadline = Date().addingTimeInterval(15)
+        while !FileManager.default.fileExists(atPath: url("ready").path) && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url("ready").path), "No recorder")
+    }
+
+    private func parity161Stop(_ segment: String) throws {
+        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("parity161-\(segment)-stop"))
+    }
+
+    private func parity161Shot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "parity161-" + name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func parity161Tap(_ app: XCUIApplication, _ item: XCUIElement, _ name: String, timeout: TimeInterval = 12) {
+        waitForHittable(app, item, name: name, timeout: timeout)
+        item.tap()
+    }
+
+    private func parity161Diary() throws -> (XCUIApplication, XCUIElement) {
+        try parity161Device()
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearyPile3", "-BearyParity161"])
+        let tab = app.tabBars.firstMatch.buttons["时间线"]
+        waitForHittable(app, tab, name: "diary-tab", timeout: 50)
+        if !tab.isSelected { parity161Tap(app, tab, "select-diary") }
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "(elementType == %@ OR elementType == %@) AND label CONTAINS %@",
+                        NSNumber(value: XCUIElement.ElementType.button.rawValue),
+                        NSNumber(value: XCUIElement.ElementType.staticText.rawValue), "Paper fixture 0")
+        ).firstMatch
+        waitForHittable(app, row, name: "diary", timeout: 30)
+        XCTAssertTrue(tab.isSelected)
+        return (app, row)
+    }
+
+    func testParity161Navigation() throws {
+        let (app, row) = try parity161Diary()
+        let tabs = app.tabBars.firstMatch.buttons
         let timeline = tabs["时间线"], today = tabs["今天"], review = tabs["回顾"]
         let profile = app.buttons["设置"].firstMatch
         let week = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "近七天", "近七日")
         ).firstMatch
-        func tap(_ item: XCUIElement, _ name: String) {
-            waitForHittable(app, item, name: name, timeout: 10)
-            item.tap()
-        }
-        func shot(_ name: String) {
-            let attachment = XCTAttachment(screenshot: app.screenshot())
-            attachment.name = "parity161-" + name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
         func tab(_ target: XCUIElement, _ content: XCUIElement, _ name: String) {
-            tap(target, name)
+            parity161Tap(app, target, name)
             XCTAssertTrue(content.waitForExistence(timeout: 12), "Missing \(name) content")
             Thread.sleep(forTimeInterval: 0.8)
             XCTAssertTrue(target.isSelected && content.exists && content.frame.intersects(app.frame))
-            shot(name)
+            parity161Shot(app, name)
         }
-        waitForHittable(app, app.buttons["settings.identity"], name: "local-profile", timeout: 60)
-        let tmp = FileManager.default.temporaryDirectory
-        try Data().write(to: tmp.appendingPathComponent("parity161-start"))
-        let ready = tmp.appendingPathComponent("parity161-ready").path
-        let deadline = Date().addingTimeInterval(15)
-        while !FileManager.default.fileExists(atPath: ready) && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: ready), "No recorder")
-        let identity = app.buttons["settings.identity"]
-        waitForHittable(app, identity, name: "identity")
-        shot("settings")
-        tap(identity, "edit-avatar")
-        waitForHittable(app, app.buttons["settings.avatar.0"], name: "avatar")
-        XCTAssertTrue(app.buttons["settings.identity.back"].exists)
-        shot("avatar")
-        app.terminate()
-        app.launchArguments = ["-BearyScreenshotPage", "timeline", "-AppleLanguages", "(zh-Hans)",
-                               "-AppleLocale", "zh-Hans", "-BearyScreenshotSeed", "-BearyPile3", "-BearyParity161"]
-        app.launch()
-        waitForHittable(app, row, name: "diary", timeout: 35)
-        XCTAssertTrue(timeline.isSelected)
-        shot("diary")
+        parity161Shot(app, "diary")
+        try parity161Start("navigation")
         tab(today, profile, "today")
         tab(review, week, "review")
         tab(timeline, row, "diary-return")
         tab(review, week, "review-return")
         tab(today, profile, "today-return")
         tab(timeline, row, "diary-final")
-        tap(row, "open-card")
+        try parity161Stop("navigation")
+    }
+
+    func testParity161Detail() throws {
+        let (app, row) = try parity161Diary()
+        try parity161Start("detail")
+        parity161Tap(app, row, "open-card")
         waitForHittable(app, app.buttons["更多操作"], name: "detail")
         XCTAssertTrue(app.buttons["返回"].isHittable)
-        shot("detail")
-        tap(app.buttons["返回"], "close-detail")
+        parity161Shot(app, "detail")
+        parity161Tap(app, app.buttons["返回"], "close-detail")
         waitForHittable(app, row, name: "restored")
+        parity161Shot(app, "detail-return")
+        try parity161Stop("detail")
+    }
+
+    func testParity161Batch() throws {
+        let (app, row) = try parity161Diary()
+        try parity161Start("batch")
         row.press(forDuration: 0.65)
         let count = app.buttons["batch.count"]
         XCTAssertTrue(count.waitForExistence(timeout: 8))
         XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
-        tap(app.buttons["batch.all"], "all")
+        parity161Shot(app, "batch-single")
+        parity161Tap(app, app.buttons["batch.all"], "all")
         XCTAssertEqual(count.label.filter { $0.isNumber }, "3")
-        shot("batch")
-        tap(app.buttons["batch.done"], "cancel")
-        tab(today, profile, "today-settings")
-        tap(profile, "settings")
-        waitForHittable(app, app.buttons["settings.identity"], name: "settings-return")
-        try Data().write(to: tmp.appendingPathComponent("parity161-stop"))
-        #else
-        throw XCTSkip("Simulator only")
-        #endif
+        parity161Shot(app, "batch")
+        parity161Tap(app, app.buttons["batch.done"], "cancel")
+        waitForHittable(app, row, name: "batch-return")
+        XCTAssertFalse(count.exists)
+        parity161Shot(app, "batch-return")
+        try parity161Stop("batch")
+    }
+
+    func testParity161Settings() throws {
+        try parity161Device()
+        // Script creates a separate clean device for this unseeded local identity.
+        let app = launch(page: "timeline", seeded: false)
+        let today = app.tabBars.firstMatch.buttons["今天"]
+        waitForHittable(app, today, name: "today-tab", timeout: 50)
+        if !today.isSelected { parity161Tap(app, today, "today-tab") }
+        let profile = app.buttons["设置"].firstMatch
+        waitForHittable(app, profile, name: "profile", timeout: 25)
+        parity161Shot(app, "today-settings")
+        try parity161Start("settings")
+        parity161Tap(app, profile, "settings")
+        let identity = app.buttons["settings.identity"]
+        waitForHittable(app, identity, name: "identity")
+        parity161Shot(app, "settings")
+        parity161Tap(app, identity, "edit-avatar")
+        waitForHittable(app, app.buttons["settings.avatar.0"], name: "avatar")
+        let back = app.buttons["settings.identity.back"]
+        XCTAssertTrue(back.exists)
+        parity161Shot(app, "avatar")
+        parity161Tap(app, back, "avatar-return")
+        waitForHittable(app, identity, name: "settings-return")
+        parity161Shot(app, "avatar-return")
+        try parity161Stop("settings")
     }
 }

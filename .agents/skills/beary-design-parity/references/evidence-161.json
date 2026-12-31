@@ -1,0 +1,195 @@
+{
+  "profile": "beary-161",
+  "reference_version": "",
+  "device": "",
+  "synthetic_only": true,
+  "capture_status": "incomplete",
+  "commit_file": "native/commit.txt",
+  "screens": {
+    "today": {
+      "reference": "reference/today.png",
+      "actual": "native/today.png"
+    },
+    "diary": {
+      "reference": "reference/diary.png",
+      "actual": "native/diary.png"
+    },
+    "review": {
+      "reference": "reference/review.png",
+      "actual": "native/review.png"
+    },
+    "detail": {
+      "reference": "reference/detail.png",
+      "actual": "native/detail.png"
+    },
+    "batch": {
+      "reference": "reference/batch.png",
+      "actual": "native/batch.png"
+    },
+    "settings": {
+      "reference": "reference/settings.png",
+      "actual": "native/settings.png"
+    },
+    "avatar": {
+      "reference": "reference/avatar.png",
+      "actual": "native/avatar.png"
+    },
+    "diary-return": {
+      "reference": "reference/diary-return.png",
+      "actual": "native/diary-return.png"
+    },
+    "review-return": {
+      "reference": "reference/review-return.png",
+      "actual": "native/review-return.png"
+    },
+    "today-return": {
+      "reference": "reference/today-return.png",
+      "actual": "native/today-return.png"
+    },
+    "diary-final": {
+      "reference": "reference/diary-final.png",
+      "actual": "native/diary-final.png"
+    },
+    "detail-return": {
+      "reference": "reference/detail-return.png",
+      "actual": "native/detail-return.png"
+    },
+    "batch-single": {
+      "reference": "reference/batch-single.png",
+      "actual": "native/batch-single.png"
+    },
+    "batch-return": {
+      "reference": "reference/batch-return.png",
+      "actual": "native/batch-return.png"
+    },
+    "today-settings": {
+      "reference": "reference/today-settings.png",
+      "actual": "native/today-settings.png"
+    },
+    "avatar-return": {
+      "reference": "reference/avatar-return.png",
+      "actual": "native/avatar-return.png"
+    }
+  },
+  "motions": {
+    "diary-today": {
+      "expected": "日历选中当天时，橙圈与日期落到今日页日期。",
+      "video": "native/navigation.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "today-review": {
+      "expected": "同一天的数字和橙圈分别落位，回顾节点末段出现图标。",
+      "video": "native/navigation.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "review-diary": {
+      "expected": "近七天返回日历，同日的橙圈与数字重新合拢。",
+      "video": "native/navigation.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "diary-review": {
+      "expected": "日历转近七天，日期与节点分离、末段落印。",
+      "video": "native/navigation.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "review-today": {
+      "expected": "同日节点图标收回，数字跟橙圈归位。",
+      "video": "native/navigation.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "today-diary": {
+      "expected": "日期返回日历对应格，不切错日，不残影。",
+      "video": "native/navigation.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "detail-open": {
+      "expected": "点一张纸进入对应日记，标题与图片衔接。",
+      "video": "native/detail.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "detail-back": {
+      "expected": "退回同一张纸，原来的滚动位置不跳。",
+      "video": "native/detail.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "batch-lift": {
+      "expected": "长按纸张轻抬，保留阴影，多选按纸面定位。",
+      "video": "native/batch.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "settings-avatar": {
+      "expected": "同一头像、昵称衔接编辑态，下方内容切换，选中标记准确。",
+      "video": "native/settings.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "batch-exit": {
+      "expected": "退出多选，纸面落下并回归原位。",
+      "video": "native/batch.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "settings-open": {
+      "expected": "从今日头像打开设置。",
+      "video": "native/settings.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    },
+    "avatar-back": {
+      "expected": "从头像选择返回同一设置页。",
+      "video": "native/settings.mov",
+      "seconds": [
+        null,
+        null,
+        null
+      ]
+    }
+  },
+  "status_file": "native/status.json",
+  "runtime": ""
+}
