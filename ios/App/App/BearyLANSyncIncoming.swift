@@ -348,24 +348,8 @@ extension BearyLANSync {
                 }
             }
         case Self.opSyncSettings:
-            guard let dicts = payload["settings"] as? [[String: Any]],
-                  let list = BearyLANJSON.decode(BearySettingsSyncList.self, from: ["settings": dicts]) else {
-                reply(to: message, payload: nil, errorCode: "failed", on: connection)
-                return
-            }
-            peerServer.serveSyncSettings(list.settings) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success(let merged):
-                    guard let dicts = BearyLANJSON.array(from: merged) else {
-                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
-                        return
-                    }
-                    self.reply(to: message, payload: ["settings": dicts], errorCode: nil, on: connection)
-                case .failure(let error):
-                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
-                }
-            }
+            // Legacy peers expect a full list. Empty means no values to merge.
+            reply(to: message, payload: ["settings": [[String: Any]]()], errorCode: nil, on: connection)
         case Self.opSyncDrafts:
             let owner = BearyDraftExchangeOwner(accountId: accountId)
             guard owner.isCurrent(), let dicts = payload["drafts"] as? [[String: Any]],
@@ -741,6 +725,10 @@ extension BearyLANSync {
         op: String, submission: BearyLANMessage.Submission? = nil, expectedConnection: BearyLANConnection? = nil, payload: [String: Any],
         completion: @escaping (Result<BearyLANMessage, APIError>) -> Void
     ) {
+        guard op != Self.opSyncSettings else {
+            completion(.failure(.cancelled))
+            return
+        }
         guard let connection = liveConnection(), expectedConnection == nil || expectedConnection === connection else {
             completion(.failure(.network(URLError(.notConnectedToInternet))))
             return

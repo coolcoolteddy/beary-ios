@@ -269,9 +269,6 @@ enum BearySyncRouter {
 
     private static var iCloudTransports: [Int: BearyCloudKitSync] = [:]
 
-    /// iCloud 探针变可用时的补踢钩子（设置腿注册，见上）。
-    static var onICloudBecameAvailable: (() -> Void)?
-
     /// The iCloud transport for this account, creating it when iCloud sync
     /// is enabled. Nil when the user turned iCloud sync off (the kill
     /// switch in BearyCloudKitSync.isEnabled). Unlike LAN there is no
@@ -310,11 +307,6 @@ enum BearySyncRouter {
                 BearyDeviceOnlyRemotePurge.retryPending(accountId: accountId, includeServer: false)
                 BearyTombstonePropagation.retryPending(accountId: accountId)
                 BearyEntrySync.shared.kickForCurrentUser()
-                // 设置腿同理：探针未就绪时 kick 选不到 iCloud 路，
-                // 变可用时经钩子补踢一轮（分片第一片）。钩子由
-                // BearySettingsSync 注册——本文件在测试 target 里，
-                // 不能直引用只在 App target 的设置同步文件。
-                BearySyncRouter.onICloudBecameAvailable?()
             }
         }
         transport.onAccountChange = { [weak transport] in
@@ -401,7 +393,7 @@ enum BearySyncRouter {
 
 /// Side-leg data commit identity is independent of status/watchdog run IDs.
 /// Capture before queueing work; validate before network initiation and again
-/// inside every actual write callback (including the settings main hop).
+/// inside every actual write callback.
 struct BearyTransportCommitIdentity {
     let accountId: Int
     let kind: BearySyncTransportKind

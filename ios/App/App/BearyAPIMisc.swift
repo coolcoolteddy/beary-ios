@@ -30,17 +30,6 @@ extension BearyAPI {
         request("/beary/api/entries/\(safe)/unarchive", method: "POST", completion: completion)
     }
 
-    func fetchSettings(completion: @escaping (Result<UserSettingsResponse, APIError>) -> Void) {
-        request("/api/account/settings", completion: completion)
-    }
-
-    func upsertSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<UserSettingsResponse, APIError>) -> Void) {
-        // 幂等 LWW upsert：同 key＋同值＋同时间戳重发结果一致，请求层重试 1 次安全。
-        let body: [[String: Any]] = entries.map { ["key": $0.key, "value": $0.value, "updated_at": $0.updatedAtMs] }
-        request("/api/account/settings", method: "POST", jsonBody: ["settings": body], maxRetries: BearyRetryPolicy.readMaxRetries, completion: completion)
-    }
-
-
     /// 行为事件：POST /beary/api/events {event_type, target_id?, duration_ms?}。
     /// 仅 app_open / dwell 由客户端上报（阅读、翻转、搜索计数由后端记）。
     /// 上报失败不得阻塞流程、不得弹 toast：调用方忽略失败；suppressUnauthorized 避免

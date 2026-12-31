@@ -1321,6 +1321,56 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
 
+    func testPreferenceNamespaceExcludesProtocolMarkerAndDiary() {
+        for key in BearySettingsSyncKeys.bucketed.union(["future", "beary.localNotifications.pastSelfDelivery"]) {
+            XCTAssertTrue(BearyCloudKitSync.isDevicePreference("setting-" + key))
+        }
+        XCTAssertFalse(BearyCloudKitSync.isDevicePreference("setting-__e2e__"))
+        XCTAssertFalse(BearyCloudKitSync.isDevicePreference("entry-setting-demo"))
+        XCTAssertNil(BearySyncLeg(rawValue: "settings"))
+    }
+
+    func testLegacyPreferenceExchangeIsEmptyAndDiaryStillTransfers() throws {
+        let entry = BearySyncTestHelpers.makeEntry(id: "local-prefs", createdAtMs: 1735660800000)
+        let harness = makeLoopbackHarness(serverEntries: [entry])
+        defer { harness.teardown() }
+        let key = "beary_sound_enabled"
+        let before = UserDefaults.standard.object(forKey: key) as? Bool
+        let remote = BearySettingsSyncEntry(key: key, value: before == false ? "true" : "false",
+                                            updatedAtMs: Int64(Date.nowMs))
+        guard let rows = BearyLANJSON.array(from: [remote]) else { return XCTFail("fixture") }
+        let reply = expectation(description: "old peer gets no preferences")
+        let blocked = expectation(description: "updated client cannot request preferences")
+        harness.client.sendRequest(op: "syncSettings", payload: ["settings": rows]) { result in
+            defer { blocked.fulfill() }
+            guard case .failure(.cancelled) = result else { return XCTFail("outbound not blocked") }
+        }
+        wait(for: [blocked], timeout: 5)
+        // Emulate the old binary at the wire boundary on the authenticated fixture.
+        let socket = try XCTUnwrap(harness.client.liveConnection())
+        var request = BearyLANMessage(id: UUID().uuidString, kind: BearyLANMessage.Kind.request,
+                                      op: "syncSettings", payload: ["settings": rows])
+        request.submission = harness.client.exportSubmission(on: socket, rows: false)
+        socket.request(request) { result in
+            defer { reply.fulfill() }
+            guard case .success(let message) = result,
+                  let list = message.decodePayload(BearySettingsSyncList.self) else {
+                return XCTFail("legacy response must decode")
+            }
+            XCTAssertTrue(list.settings.isEmpty)
+        }
+        wait(for: [reply], timeout: 5)
+        let diary = expectation(description: "same session still serves diary")
+        harness.client.fetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil,
+                                    since: nil, sinceId: nil, vis: nil, forceRefresh: false) { result in
+            defer { diary.fulfill() }
+            guard case .success(let page) = result else { return XCTFail("diary unavailable") }
+            XCTAssertEqual(page.entries?.map { $0.id }, ["local-prefs"])
+        }
+        wait(for: [diary], timeout: 30)
+        XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Bool, before)
+    }
+
     func testLoopbackPurgeFailureStopsFirstPage() {
         let harness = makeLoopbackHarness(serverEntries: [
             BearySyncTestHelpers.makeEntry(id: "denied", createdAtMs: 1735689600000)

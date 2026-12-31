@@ -1718,8 +1718,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 收藏镜像：entry id -> 最新 zone 收藏记录，与 mirror 同生命周期。
     private var bookmarkMirror: [String: CKRecord] = [:]
-    /// 设置镜像：setting key -> 最新 zone 设置记录（分片第一片），
-    /// 与 mirror 同生命周期。
+    /// 仅保留旧加密协议标记，不保存 App 偏好。
     private var settingMirror: [String: CKRecord] = [:]
     /// 草稿镜像：draft id -> 最新 zone 草稿记录（含墓碑），与 mirror 同生命周期。
     private var draftMirror: [String: CKRecord] = [:]
@@ -1970,7 +1969,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     private func settingKey(from recordID: CKRecord.ID) -> String? {
         let name = recordID.recordName
-        guard name.hasPrefix("setting-") else { return nil }
+        guard name.hasPrefix("setting-"), !Self.isDevicePreference(name) else { return nil }
         return String(name.dropFirst("setting-".count))
     }
 
@@ -2026,11 +2025,15 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     // 停写停读＋删光记录，类型退役保留。
     private static let legacyPurgeNamesKey =
         "beary.pastSelf.purgeRecordNames.v1"
-    private static let legacySettingRecordName =
-        "setting-beary.localNotifications.pastSelfDelivery"
+    // Zone changes can still contain preferences from older clients.
+    // Only the historical encryption marker is protocol state.
+    static func isDevicePreference(_ name: String) -> Bool {
+        name.hasPrefix("setting-") && name != BearyCloudKitRecord.settingRecordName(
+            key: BearyCloudKitRecord.encryptionMarkerKey)
+    }
 
     private static func isLegacyPurgeRecordName(_ name: String) -> Bool {
-        name.hasPrefix("pastself-") || name == legacySettingRecordName
+        name.hasPrefix("pastself-")
     }
 
     private static func noteLegacyPurgeRecordNames(_ names: Set<String>) {
@@ -2062,7 +2065,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private func purgeLegacyRecordsIfNeeded() async {
         guard isLifecycleActive else { return }
         let names = UserDefaults.standard.stringArray(
-            forKey: Self.legacyPurgeNamesKey) ?? []
+            forKey: Self.legacyPurgeNamesKey)?.filter(Self.isLegacyPurgeRecordName) ?? []
         guard !names.isEmpty else { return }
         let ids = names.map {
             CKRecord.ID(recordName: $0, zoneID: BearyCloudKitRecord.zoneID())
@@ -2149,9 +2152,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 // 标脏让下次提交重写文件，不留副本。
                 let strippedPastSelf =
                     restoredMirrorData.removeValue(forKey: "pastSelf") != nil
-                let strippedSetting = restoredMirrorData["setting"]?
-                    .removeValue(forKey: Self.legacySettingRecordName) != nil
-                if strippedPastSelf || strippedSetting {
+                let oldCount = restoredMirrorData["setting"]?.count
+                if let settings = restoredMirrorData["setting"] {
+                    restoredMirrorData["setting"] = settings.filter { !Self.isDevicePreference($0.key) }
+                }
+                if strippedPastSelf || oldCount != restoredMirrorData["setting"]?.count {
                     restoredMirrorDataDirty = true
                 }
                 restoredGeneration = checkpoint.mirror.generation
@@ -2482,6 +2487,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             }
             var byId: [String: CKRecord] = [:]
             for (recordName, data) in records {
+                if Self.isDevicePreference(recordName) { continue }
                 if Self.isLegacyPurgeRecordName(recordName) {
                     legacyNames.insert(recordName)
                     continue
@@ -2712,6 +2718,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private func enqueueSave(_ record: CKRecord) {
+        guard record.recordType != BearyCloudKitRecord.RecordType.setting, !Self.isDevicePreference(record.recordID.recordName) else { return }
         _ = transportLifetime.performIfActive {
             guard isLifecycleActive else { return }
             stateLock.withLock {
@@ -2785,6 +2792,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private func maySubmitExistingDelete(_ recordID: CKRecord.ID, purged: Set<String>,
                                          privateProofs: inout [String: Bool]) -> Bool {
         let name = recordID.recordName
+        if Self.isDevicePreference(name) { return false }
         if Self.isLegacyPurgeRecordName(name) { return true }
         if let entryId = entryId(from: recordID) {
             return maySendDiaryDeletion(entryId: entryId, trashRecord: false)
@@ -3753,6 +3761,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return bookmarks
     }
 
+    // Historical wire fixtures only. No transport invokes these merge helpers.
     /// 设置镜像逐条校验：同收藏腿口径。白名单外的键（新版 App
     /// 先写的键、或本机安全键被误写上云）直接跳过不应用、不隔离
     /// ——它不是坏记录，隔离只会把整腿卡死；key 字段与 recordName
@@ -4714,53 +4723,6 @@ extension BearyCloudKitSync {
             return existing
         }
         return BearyCloudKitRecord.record(forBookmark: bookmark)
-    }
-}
-
-// MARK: - BearySyncTransport: 设置（分片第一片，只 iCloud 路）
-
-extension BearyCloudKitSync {
-
-    func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
-        Task {
-            do {
-                try await pushThenPullSettings(local)
-                let records = stateLock.withLock { Array(settingMirror.values) }
-                var localByKey: [String: BearySettingsSyncEntry] = [:]
-                for entry in local { localByKey[entry.key] = entry }
-                let remote = try Self.validatedSettings(records: records,
-                                                        localByKey: localByKey,
-                                                        accountId: accountId)
-                completion(.success(remote))
-            } catch {
-                completion(.failure(Self.apiError(from: error)))
-            }
-        }
-    }
-
-    /// 设置版先推后拉：拉镜像 -> 本地白名单键逐条按 shouldPushSetting
-    /// 判定入队（镜像有就地改、带 server change token）-> 发 ->
-    /// 再拉一次拿最新态。白名单外键双向都不进腿：推侧在此过滤，
-    /// 拉侧 validatedSettings 过滤。
-    private func pushThenPullSettings(_ local: [BearySettingsSyncEntry]) async throws {
-        try await ensureEngine()
-        try await pullLatest()
-        for entry in local where BearySettingsSyncKeys.isSyncable(entry.key) {
-            let existing = stateLock.withLock { settingMirror[entry.key] }
-            let remote = existing.flatMap { BearyCloudKitRecord.setting(from: $0) }
-            // 镜像记录在却解不出：不推覆盖坏记录（对端数据会被冲
-            // 掉）；validatedSettings 会整腿失败／隔离，本轮先停。
-            if existing != nil && remote == nil { continue }
-            guard Self.shouldPushSetting(local: entry, remote: remote) else { continue }
-            if let existing = existing {
-                BearyCloudKitRecord.update(existing, with: entry)
-                enqueueSave(existing)
-            } else {
-                enqueueSave(BearyCloudKitRecord.record(for: entry))
-            }
-        }
-        try await sendPending()
-        try await pullLatest()
     }
 }
 
@@ -6013,6 +5975,9 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             // Decode before taking stateLock. Keep malformed rows for the strict
             // hydration failure, but never mirror a verified foreign library.
             let incoming = changes.modifications.filter { change in
+                guard !Self.isDevicePreference(change.record.recordID.recordName),
+                      change.record.recordType != BearyCloudKitRecord.RecordType.setting
+                        || BearyCloudKitRecord.isEncryptionMarker(change.record) else { return false }
                 guard change.record.recordID.recordName.hasPrefix(BearyCloudKitRecord.shelfNamespace)
                 else { return true }
                 guard DiaryStamp.enabled else { return false }
@@ -6021,7 +5986,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }
             let downloadedIds = Set(incoming.map { $0.record.recordID.recordName })
                 .union(changes.deletions.map { $0.recordID.recordName }
-                    .filter { !$0.hasPrefix(BearyCloudKitRecord.shelfNamespace) })
+                    .filter { !Self.isDevicePreference($0) && !$0.hasPrefix(BearyCloudKitRecord.shelfNamespace) })
             if !downloadedIds.isEmpty {
                 BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
                     $0.noteDownloaded(ids: downloadedIds)
@@ -6516,6 +6481,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
     // A new record type needs an explicit ownership classification.
     private func admitsQueuedSave(_ record: CKRecord, proof: BearyEntrySync.DiaryAdmission?) -> Bool {
         typealias Kind = BearyCloudKitRecord.RecordType
+        guard record.recordType != Kind.setting, !Self.isDevicePreference(record.recordID.recordName) else { return false }
         switch record.recordType {
         case Kind.bookmark:
             guard let row = BearyCloudKitRecord.bookmark(from: record) else { return false }
@@ -6558,7 +6524,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         case Kind.trash:
             guard let row = BearyCloudKitRecord.trashItem(from: record) else { return false }
             return row.isSyncable && proof?.permitsTrash(row.id) == true
-        case Kind.entry, Kind.draft, Kind.book, Kind.setting, Kind.purge, Kind.template:
+        case Kind.entry, Kind.draft, Kind.book, Kind.purge, Kind.template:
             return true // existing diary, draft and causal deletion owners below
         default: return false
         }

@@ -18,7 +18,6 @@ enum BearyUploadMode: String, Codable {
 /// 定版（2026-12-14 Li 定）：默认原图（副标题「支持 HDR」，
 /// 发布时什么样以后看就什么样）；压缩为用户主动选的省空间档
 /// （副标题「省空间」，默认关），不选绝不降质。
-/// 设置同步会把它同步到服务端（2026-12-07），多设备保持一致。
 enum BearyUploadQuality: String {
     case original = "original"
     case compressed = "compressed"
@@ -47,7 +46,6 @@ enum BearyUploadQuality: String {
 /// 网格直接嵌在正文下方；轮播＝一次只显示一张、撑满卡片宽，左右横滑切图、
 /// 下方小圆点指示当前页（2026-12-07 Li 定加第三档）。默认横列。
 /// 切档后发广播，各页当场重刷（时间线／个人页重载行、详情重绘图片区）；
-/// 档位经 BearySettingsSync 同步（服务端白名单已含 beary_image_layout）。
 enum BearyImageLayout: String {
     case row = "row"
     case grid = "grid"
@@ -102,7 +100,7 @@ enum BearyAutoFetch {
     /// 系统定位权限被撤（已拒绝/受限）时偏好自动关（2026-12-21 Li 定）：
     /// 只写本机档、不记同步账——系统权限是本机概念，不连带关掉其他
     /// 设备；恢复权限不自动复活，须回隐私页再开。未决定（还没问过）
-    /// 不动偏好。读口统一对账，编辑器/隐私页/同步快照读到的都是关后值。
+    /// 不动偏好。读口统一对账，编辑器/隐私页/备份快照读到的都是关后值。
     static var isLocationEnabled: Bool {
         let enabled = UserDefaults.standard.bool(forKey: locationKey, defaultValue: true)
         guard enabled else { return false }
@@ -143,11 +141,6 @@ enum BearyTheme {
 
     static func apply(mode: String, window: UIWindow?) {
         UserDefaults.standard.set(mode, forKey: defaultsKey)
-        // 本地化批4支18：主题入设置分桶记账，服务端白名单已部署，
-        // 正常同步上传。
-        // 远端／分桶载入走同一入口，靠 BearySettingsSync 的抑制标记
-        // 不重复记本地改动；启动恢复不走本函数（SceneDelegate 直读），
-        // 不会每次启动刷新时间戳。
         BearySettingsSync.shared.noteLocalChange(key: defaultsKey)
         // 与 SceneDelegate.bearyUserInterfaceStyle 同款映射（该函数是
         // SceneDelegate 私有，本文件内联同一份三行映射，不另起口径）。
@@ -160,7 +153,7 @@ enum BearyTheme {
         window?.overrideUserInterfaceStyle = style
     }
 
-    /// 分桶载入／远端应用主题时用：落到当前 key window。
+    /// 显式恢复备份主题时用：落到当前 key window。
     static func applyToKeyWindow(mode: String) {
         apply(mode: mode, window: BearyKeyWindow.current())
     }

@@ -27,9 +27,10 @@ class AuthorizationPreferences(unittest.TestCase):
         self.assertIn("object(forKey: kind.defaultsKey) == nil", body)
         self.assertIn("return kind.defaultEnabled", body)
         self.assertIn("return UserDefaults.standard.bool(forKey: kind.defaultsKey)", body)
-        settings = S.split("private static func defaultEntries()", 1)[1].split("///", 1)[0]
+        self.assertNotIn("defaultEntries()", S)
+        settings = S.split("private static func bucketValues(", 1)[1].split("return values", 1)[0]
         for kind in defaults_from_source():
-            self.assertIn("Kind." + kind + ".defaultEnabled", settings)
+            self.assertIn("BearyLocalNotifications.shared.isEnabled(." + kind + ")", settings)
         self.assertIn("setEnabled(kind.defaultEnabled, for: kind)", G)
 
     def test_permission_and_first_entry_card_never_write_kind_preferences(self):

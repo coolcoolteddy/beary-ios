@@ -76,7 +76,7 @@ import UIKit
 //     云端时间戳是最终裁决。
 
 /// 只读同步状态模型——设置页与同步条据此展示四态，不弹打扰性提示。
-/// 状态由全部七条腿共同决定（取较差者）：任一腿在途即正在同步，
+/// 状态由全部各同步腿共同决定（取较差者）：任一腿在途即正在同步，
 /// 任一腿失败即同步失败；日记与回收站都已提交成功、且其余腿无在途
 /// 无失败才算已同步（草稿等腿失败不再假装已同步，Li 2026-12-19 定）。
 enum BearySyncState: String {
@@ -139,11 +139,10 @@ extension Notification.Name {
     static let bearyPeoplePrivacySourcesDidChange = Notification.Name("bearyPeoplePrivacySourcesDidChange")
 }
 
-/// 日记／回收站之外的七条腿：各自在自己的单例／文件里跑数据面，
+/// 日记／回收站之外的各同步腿：各自在自己的单例／文件里跑数据面，
 /// 成败统一汇报到 BearyEntrySync 的组合态（一个状态、一条发布广播），
 /// 不再各自静默失败。标题复用现行文案键，不新增 key。
 enum BearySyncLeg: String, CaseIterable {
-    case settings
     case drafts
     case books
     case bookmark
@@ -153,7 +152,6 @@ enum BearySyncLeg: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .settings: return NSLocalizedString("drawer.settings", comment: "")
         case .drafts: return NSLocalizedString("settings.data_status.drafts", comment: "")
         case .books: return NSLocalizedString("books.title", comment: "")
         case .bookmark: return NSLocalizedString("drawer.favorites", comment: "")
@@ -172,14 +170,6 @@ final class BearyEntrySync {
     /// 媒体迁移；本文件在测试 target 里，不能直引隐私页文件类型，
     /// 故走闭包注入，与 BearyAPI.localLockOverlay 同款）。
     static var onKickForLoggedInUser: ((Int) -> Void)?
-
-    /// 设置腿触发钩子（AppDelegate 接 BearySettingsSync）：设置同步
-    /// 文件不在测试 target 里，本文件不能直引，故走闭包注入（同上）。
-    /// 入参为账号与本轮已定死的路，设置腿不再自己选路。
-    static var onKickSettingsLeg: ((Int, (kind: BearySyncTransportKind, transport: BearySyncTransport?)) -> Void)?
-    /// 设置腿看门狗放弃钩子（AppDelegate 接）：腿超时判失败时清其
-    /// 在途标志，免得下一次 kick 永远只记待跑。
-    static var onAbandonStuckSettingsLeg: ((Int) -> Void)?
 
     let queue = DispatchQueue(label: "com.beary.entry-sync", qos: .utility)
     var syncingAccountId: Int?

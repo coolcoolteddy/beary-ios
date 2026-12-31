@@ -61,6 +61,6 @@ enum BearyColdStartSync {
         }
         pendingUserId = nil
         pendingEpoch = nil
-        BearyEntrySync.shared.kickAll(userId: userId, settingsAccountId: userId)
+        BearyEntrySync.shared.kickAll(userId: userId)
     }
 }

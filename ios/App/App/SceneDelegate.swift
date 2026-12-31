@@ -752,8 +752,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     private func kickAllForceForICloudGate() {
         let uid = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         BearyEntrySync.shared.kickAll(
-            userId: uid, force: true,
-            settingsAccountId: BearyEntrySync.shared.displayAccountId)
+            userId: uid, force: true)
     }
 
     /// 继续同步到当前账号：指纹更新、允许建区，在途轮次作废后
@@ -1376,11 +1375,8 @@ final class BearyChromeViewController: UIViewController {
             }
             BearyImageLoader.shared.setAccount(user?.id ?? SessionManager.localAccountId)
             BearyVoiceRecovery.resumeForLocalOwner()
-            // 设置分桶先切（旧号值存回旧桶、新号桶载入；退出切
-            // 游客 -1 桶），整轮入口踢设置腿时桶已是新号的。
-            BearySettingsSync.shared.setAccount(userId: user?.id ?? SessionManager.localAccountId)
             // 登录后全量同步：登录成功与冷启动的 refreshMe 都汇到
-            // 本回调；一个入口整轮七条腿共用一次选路（同一启动同一
+            // 本回调；一个入口整轮各腿共用一次选路（同一启动同一
             // 账号只跑一次，在途不重复），nil 时一处复位（下次登录
             // 重跑）；放 sessionFlipArmed 早退之前，冷启动也不跳过。
             // 单桶后登录只切会员/设置，不再认领游客桶。
@@ -1398,7 +1394,6 @@ final class BearyChromeViewController: UIViewController {
             } else {
                 BearyColdStartSync.cancelPendingLaunchKick()
                 BearyEntrySync.shared.noteLoggedOutAll()
-                BearySettingsSync.shared.noteLoggedOut()
                 BearyMCPInboxSync.shared.noteLoggedOut()
             }
             // 我页 tab 跟账号走：重建判断放 sessionFlipArmed 早退之前——

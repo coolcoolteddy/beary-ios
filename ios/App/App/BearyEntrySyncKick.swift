@@ -30,14 +30,12 @@ extension BearyEntrySync {
     }
 
     /// 一个入口（Li 2026-12-19 同步精简）：登录／切号、手动立即
-    /// 同步都走这里——选路只选一次，七条腿共用同一条路；各腿内部
-    /// 去重／防抖不变。保存触发的单腿防抖（草稿／本／设置改动）
+    /// 同步都走这里——选路只选一次，各腿共用同一条路；各腿内部
+    /// 去重／防抖不变。保存触发的单腿防抖（草稿／本改动）
     /// 仍走各腿自己的 kick，那是一条腿的一轮、同样只选一次路。
     /// 回前台不再触发整轮同步（2026-12-21 Li 定），只留下拉手动。
     /// MCP 收编不是同步腿（服务器中转队列），触发仍在 SceneDelegate。
-    /// settingsAccountId 为 nil 时不踢设置腿（身份未确认不拿游客桶
-    /// 冒充）；草稿／本腿沿现行口径只对登录账号跑，游客不跑。
-    func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false, settingsAccountId: Int?,
+    func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false,
                  fallback: ManualFallback? = nil) {
         guard !BearyPaths.restoreAdmission.blocked else {
             if let fallback { DispatchQueue.main.async { fallback.finish() } }
@@ -58,7 +56,7 @@ extension BearyEntrySync {
             }
             return
         }
-        // 选路只选一次：本轮七条腿共用，不中途换路。
+        // 选路只选一次：本轮各腿共用，不中途换路。
         let road = resolveRoad(accountId: userId, preferLAN: preferLAN)
         kickIfNeeded(userId: userId, force: force, preferLAN: preferLAN, road: road, fallback: fallback)
         #if DEBUG
@@ -70,13 +68,8 @@ extension BearyEntrySync {
         }
         // 模板单桶：游客 LAN 与登录 iCloud 都跑（摆设审计第 9 条）。
         BearyTemplateSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
-        if let settingsAccountId = settingsAccountId {
-            BearyEntrySync.onKickSettingsLeg?(settingsAccountId, road)
-        }
     }
 
-    /// 退出登录一处复位：日记／草稿／本／模板四腿（设置分桶与 MCP
-    /// 复位仍在 SceneDelegate，那两处带账号切换副作用）。
     func noteLoggedOutAll() {
         noteLoggedOut()
         BearyDraftSync.shared.noteLoggedOut()
@@ -110,7 +103,7 @@ extension BearyEntrySync {
         if SessionManager.shared.currentUser != nil {
             BearyEntrySync.onKickForLoggedInUser?(uid)
         }
-        kickAll(userId: uid, force: true, preferLAN: preferLAN, settingsAccountId: displayAccountId, fallback: fallback)
+        kickAll(userId: uid, force: true, preferLAN: preferLAN, fallback: fallback)
     }
 
     private func prepareManualLAN(uid: Int) -> ManualFallback? {

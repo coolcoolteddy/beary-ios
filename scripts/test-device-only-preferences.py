@@ -1,0 +1,59 @@
+"""Offline wiring checks. The loopback and marker tests run in BearyCoreTests."""
+from pathlib import Path
+import unittest
+
+APP = Path(__file__).resolve().parents[1] / "ios/App/App"
+
+
+def source(name):
+    return (APP / (name + ".swift")).read_text(encoding="utf-8")
+
+
+class DevicePreferences(unittest.TestCase):
+    def test_no_exchange_or_background_leg(self):
+        code = "\n".join(p.read_text(encoding="utf-8") for p in APP.glob("*.swift"))
+        for token in ("func syncSettings(", "serveSyncSettings(", "settingsAccountId:",
+                      "onKickSettingsLeg", "onAbandonStuckSettingsLeg", "/api/account/settings",
+                      "BearySettingsSyncExchangeHook", "BearySettingsSync.shared.setAccount",
+                      "BearySettingsSync.shared.kick", "NSUbiquitousKeyValueStore"):
+            self.assertNotIn(token, code)
+        legs = source("BearyEntrySync").split("enum BearySyncLeg:", 1)[1].split("var title:", 1)[0]
+        self.assertNotIn("case settings", legs)
+        for leg in ("drafts", "books", "bookmark", "profileAssets", "attachments", "templates"):
+            self.assertIn("case " + leg, legs)
+
+    def test_preferences_restore_only(self):
+        local = source("BearySettingsSync")
+        for token in ("applyRemote(", "scheduleChangeSync(", "applyBucket(", "BearySyncRouter",
+                      "beary_settings_bucket_", "BearySyncTransport"):
+            self.assertNotIn(token, local)
+        self.assertEqual(local.count("applyLocal("), 2)
+        restore = local.split("static func applyBackupSnapshot(", 1)[1]
+        for token in ("applyLocal(entry)", "currentAccountId() == accountId",
+                      "currentSessionGeneration == session", "currentAuthEpoch == epoch",
+                      "BearySettingsBackupMerge.winners", "shared.stampMeta"):
+            self.assertIn(token, restore)
+        for token in ("BearySettingsSync.backupSnapshot()", "BearySettingsSync.applyBackupSnapshot("):
+            self.assertIn(token, source("BearyBackup"))
+
+    def test_legacy_peer_reply_is_empty(self):
+        lan = source("BearyLANSyncIncoming")
+        legacy = lan.split("case Self.opSyncSettings:", 1)[1].split("case Self.opSyncDrafts:", 1)[0]
+        self.assertIn('["settings": [[String: Any]]()]', legacy)
+        self.assertNotIn("payload[", legacy)
+        self.assertNotIn("peerServer", legacy)
+        self.assertIn("guard op != Self.opSyncSettings", lan)
+
+    def test_cloud_replay_and_sends(self):
+        cloud = source("BearyCloudKitSync")
+        for token in ("if Self.isDevicePreference(recordName) { continue }",
+                      "!Self.isDevicePreference(change.record.recordID.recordName)",
+                      "record.recordType != Kind.setting", "filter(Self.isLegacyPurgeRecordName)",
+                      "if Self.isDevicePreference(name) { return false }",
+                      "created.state.remove(pendingRecordZoneChanges: restoredPending)",
+                      "BearyCloudKitRecord.isEncryptionMarker(change.record)"):
+            self.assertIn(token, cloud)
+
+
+if __name__ == "__main__":
+    unittest.main()

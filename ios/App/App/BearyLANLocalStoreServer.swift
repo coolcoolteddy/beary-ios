@@ -438,14 +438,6 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(merged))
     }
 
-    func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
-        guard let merged = BearySettingsSyncExchangeHook.handler?(entries, accountId) else {
-            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "settings bucket owner mismatch"]))))
-            return
-        }
-        completion(.success(merged))
-    }
-
     func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String],
                          owner: BearyDraftExchangeOwner, completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         if phase == "negotiate" {

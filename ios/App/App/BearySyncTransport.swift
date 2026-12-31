@@ -1837,18 +1837,6 @@ protocol BearySyncTransport: AnyObject {
     /// small-asset directory before completion. One round trip.
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void)
 
-    // MARK: - Settings
-
-    /// One settings exchange: hand the transport this device's
-    /// whitelisted settings snapshot (BearySettingsSyncKeys.syncable
-    /// only — device-bound and device-security keys never enter this
-    /// leg) and get back the merged full set; the caller merges
-    /// per-key last-write-wins with BearySettingsSyncMerge.plan.
-    /// All four roads implement it (iCloud records, WebDAV／Dropbox
-    /// settings.json, LAN opSyncSettings); the dormant server road
-    /// inherits the loud-failure default.
-    func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void)
-
     // MARK: - Drafts
 
     /// One draft exchange: hand the transport this device's full
@@ -1983,12 +1971,6 @@ extension BearySyncTransport {
     /// implement it for real.
     func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "profile-assets sync is not supported by this transport"]))))
-    }
-
-    /// Default no-op for roads that do not sync settings (server
-    /// road): fail loudly instead of silently dropping the snapshot.
-    func syncSettings(_ local: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {
-        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "settings sync is not supported by this transport"]))))
     }
 
     /// Default no-op for roads that do not sync drafts (server
