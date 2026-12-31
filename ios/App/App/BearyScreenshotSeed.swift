@@ -1327,6 +1327,63 @@ extension BearyScreenshotSeed {
             return nil
         }
 
+        // The simulator command may be delayed by a busy runner. Hold the real
+        // state until IO finishes, instead of labelling a later frame as it.
+        func capture(_ stage: String, valid: @escaping @MainActor () -> Bool,
+                     next: @escaping @MainActor () -> Void) {
+            guard !failed, valid() else { stop(); return }
+            let ack = tmp.appendingPathComponent("BearyParity161Clip-saved-" + stage)
+            guard !FileManager.default.fileExists(atPath: ack.path) else { stop(); return }
+            signal(stage)
+            let limit = ProcessInfo.processInfo.systemUptime + 12
+            func waitForFrame() {
+                guard !failed, ProcessInfo.processInfo.systemUptime < limit else { stop(); return }
+                guard FileManager.default.fileExists(atPath: ack.path) else {
+                    later(0.1, waitForFrame)
+                    return
+                }
+                guard valid() else { stop(); return }
+                next()
+            }
+            waitForFrame()
+        }
+
+        func bookButton(_ view: UIView) -> UIButton? {
+            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
+            if let control = view as? UIButton, control.isEnabled,
+               control.accessibilityLabel == NSLocalizedString("books.create", comment: ""),
+               let window = control.window,
+               control.convert(control.bounds, to: window).intersects(window.bounds) {
+                return control
+            }
+            for child in view.subviews.reversed() {
+                if let match = bookButton(child) { return match }
+            }
+            return nil
+        }
+
+        func openBookEditor() {
+            guard fixtureCurrent(), chrome.currentPage == .timeline,
+                  let drawer = chrome.timelineDrawerVC, drawer.isOpen,
+                  let host = drawer.viewIfLoaded, let create = bookButton(host) else { stop(); return }
+            create.sendActions(for: .touchUpInside)
+            later(1.0) {
+                guard !failed, SessionManager.shared.currentUser?.id == seedUserId,
+                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+                      let editor = (BearyPlusGate.topPresenter(from: drawer) as? BearyDiaryBookEditViewController)
+                        ?? (chrome.presentedViewController as? BearyDiaryBookEditViewController),
+                      editor.viewIfLoaded?.window != nil, !editor.isBeingDismissed,
+                      editor.presentedViewController == nil else { stop(); return }
+                capture("new-book", valid: {
+                    !failed && SessionManager.shared.currentUser?.id == seedUserId
+                        && UIApplication.shared.applicationState == .active
+                        && !BearyAppLockManager.shared.isLocked && editor.viewIfLoaded?.window != nil
+                        && !editor.isBeingDismissed && editor.presentedViewController == nil
+                        && (BearyPlusGate.topPresenter(from: drawer) === editor || chrome.presentedViewController === editor)
+                }, next: { signal("capture-complete") })
+            }
+        }
+
         func selectAndFold() {
             guard !failed, fixtureCurrent(), chrome.currentPage == .timeline,
                   let timeline = chrome.timelineVC, let batch = timeline.batchSelect,
@@ -1344,33 +1401,34 @@ extension BearyScreenshotSeed {
                     guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
                           let fold = button("batch.count", under: window),
                           fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
-                    signal("batch-three")
-                    let before = fold.accessibilityHint
-                    fold.sendActions(for: .touchUpInside)
-                    later(1.8) {
-                        guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
-                              let fold = button("batch.count", under: window),
-                              fold.accessibilityHint != before,
-                              fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
-                        signal("batch-folded")
+                    capture("batch-three", valid: { sessionCurrent() && batch.isActive && fold.window != nil && fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" }) {
+                        let before = fold.accessibilityHint
                         fold.sendActions(for: .touchUpInside)
                         later(1.8) {
                             guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
                                   let fold = button("batch.count", under: window),
-                                  fold.accessibilityHint == before,
-                                  let cancel = button("batch.done", under: window) else { stop(); return }
-                            cancel.sendActions(for: .touchUpInside)
-                            later(1.3) {
-                                guard !failed, sessionCurrent(), !batch.isActive,
-                                      !BearyBatchSelectController.isAnyActive else { stop(); return }
-                                signal("done")
-                                later(0.8) {
-                                    guard fixtureCurrent(), chrome.currentPage == .timeline,
-                                          chrome.timelineDrawerVC?.isOpen == false else { return }
-                                    chrome.didTapDrawerMenu()
-                                    later(0.9) {
-                                        if fixtureCurrent(), chrome.timelineDrawerVC?.isOpen == true {
-                                            signal("drawer")
+                                  fold.accessibilityHint != before,
+                                  fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
+                            capture("batch-folded", valid: { sessionCurrent() && batch.isActive && fold.window != nil && fold.accessibilityHint != before }) {
+                                fold.sendActions(for: .touchUpInside)
+                                later(1.8) {
+                                    guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
+                                          let fold = button("batch.count", under: window),
+                                          fold.accessibilityHint == before,
+                                          let cancel = button("batch.done", under: window) else { stop(); return }
+                                    cancel.sendActions(for: .touchUpInside)
+                                    later(1.3) {
+                                        guard !failed, sessionCurrent(), !batch.isActive,
+                                              !BearyBatchSelectController.isAnyActive else { stop(); return }
+                                        capture("done", valid: { fixtureCurrent() && chrome.currentPage == .timeline && !batch.isActive }) {
+                                            later(0.8) {
+                                                guard fixtureCurrent(), chrome.currentPage == .timeline,
+                                                      chrome.timelineDrawerVC?.isOpen == false else { return }
+                                                chrome.didTapDrawerMenu()
+                                                later(0.9) {
+                                                    capture("drawer", valid: { fixtureCurrent() && chrome.timelineDrawerVC?.isOpen == true }, next: openBookEditor)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1398,9 +1456,17 @@ extension BearyScreenshotSeed {
             }
             let step = hops[i]
             chrome.showPage(step.page)
-            if i == 0 { later(0.8) { if sessionCurrent(), chrome.currentPage == .today { signal("today") } } }
-            if i == 1 { later(0.8) { if sessionCurrent(), chrome.currentPage == .me { signal("review") } } }
-            later(step.hold) { hop(i + 1, previous: step.page) }
+            if i < 2 {
+                let began = ProcessInfo.processInfo.systemUptime
+                later(0.8) {
+                    capture(i == 0 ? "today" : "review", valid: { sessionCurrent() && chrome.currentPage == step.page }) {
+                        let elapsed = ProcessInfo.processInfo.systemUptime - began
+                        later(max(0, step.hold - elapsed)) { hop(i + 1, previous: step.page) }
+                    }
+                }
+            } else {
+                later(step.hold) { hop(i + 1, previous: step.page) }
+            }
         }
 
         let deadline = Date().addingTimeInterval(60)

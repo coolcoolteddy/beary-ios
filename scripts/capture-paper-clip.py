@@ -72,19 +72,25 @@ def main():
         run(*SIM, "io", device, "screenshot", str(output / "diary-before.png"))
         (tmp / "BearyParity161Clip-go").touch(exist_ok=False)
         await_marker(tmp, "started", time.monotonic() + 4)
+        def capture(stage, filename, wait):
+            await_marker(tmp, stage, time.monotonic() + wait)
+            target = output / filename
+            run(*SIM, "io", device, "screenshot", str(target), timeout=10)
+            with target.open('rb') as stream:
+                prefix = stream.read(8)
+            if target.stat().st_size < 1024 or prefix != b'\x89PNG\r\n\x1a\n':
+                raise RuntimeError("Invalid capture for " + stage)
+            (tmp / ("BearyParity161Clip-saved-" + stage)).touch(exist_ok=False)
+
         for page in ("today", "review"):
-            await_marker(tmp, page, time.monotonic() + 5)
-            run(*SIM, "io", device, "screenshot", str(output / (page + ".png")))
+            capture(page, page + ".png", 6)
         await_marker(tmp, "tabs-complete", time.monotonic() + 18)
-        await_marker(tmp, "batch-three", time.monotonic() + 10)
-        run(*SIM, "io", device, "screenshot", str(output / "selected.png"))
-        await_marker(tmp, "batch-folded", time.monotonic() + 8)
-        time.sleep(.5)
-        run(*SIM, "io", device, "screenshot", str(output / "folded.png"))
-        await_marker(tmp, "done", time.monotonic() + 10)
-        run(*SIM, "io", device, "screenshot", str(output / "diary-after.png"))
-        await_marker(tmp, "drawer", time.monotonic() + 6)
-        run(*SIM, "io", device, "screenshot", str(output / "drawer.png"))
+        capture("batch-three", "selected.png", 10)
+        capture("batch-folded", "folded.png", 8)
+        capture("done", "diary-after.png", 10)
+        capture("drawer", "drawer.png", 6)
+        capture("new-book", "new-book.png", 8)
+        await_marker(tmp, "capture-complete", time.monotonic() + 5)
         complete = True
     finally:
         if video.poll() is None:
