@@ -22,11 +22,14 @@ def titles(section):
 
 assert titles(entry) == ["settings.import.confirm", "settings.import_export.export"]
 assert titles(formats) == ["settings.backup.title", "settings.markdown_export.title",
-                           "settings.json_export.title", "topbar.back"]
+                           "pdf.r62.title", "settings.json_export.title", "topbar.back"]
 assert 'message: nil' in entry
-assert 'settings.markdown_export.scope_note' in formats
+assert "message: nil" in formats and "settings.markdown_export.scope_note" not in formats
+pdf_action = formats.split('title: NSLocalizedString("pdf.r62.title"', 1)[1].split("}),", 1)[0]
+assert 'subtitle: NSLocalizedString("pdf.r62.ordinary"' in pdf_action
+assert 'BearyPDFStudio.present(from: host' in formats
 assert entry.count("transferMenuAction(scope)") == 2
-assert formats.count("transferMenuAction(scope)") == 4
+assert formats.count("transferMenuAction(scope)") == 5
 assert "$0.importDiaryButtonTapped()" in entry and "$0.showExportFormats(scope: scope)" in entry
 assert "$0.backupButtonTapped()" in formats and "$0.exportMarkdownButtonTapped()" in formats
 assert "$0.exportButtonTapped()" in formats and "$0.showImportExportChoices(scope: scope)" in formats
@@ -46,7 +49,8 @@ assert "onDismissWithoutAction" not in entry and "onDismissWithoutAction" not in
 # These remain the existing export/verification/import code paths, never the menu.
 assert "BearyAppLockSettings.evaluate" in export
 assert "presentMarkdownPhotoChoice" in export
-assert "beginJSONExport()" in export
+assert "self.beginJSONExport(scope: scope)" in export
+assert "private func beginJSONExport(scope: BearyOrdinaryExportScope)" in export
 assert "BearyDiaryImportCoordinator.startFromSettings(self)" in imp
 assert "UIDocumentPickerViewController(forOpeningContentTypes:" in imp
 assert "guard active == nil else { return }" in imp
@@ -86,7 +90,7 @@ class Menu:
             self.stage, self.pin = "formats", pin
         elif stage == "formats" and choice == "back":
             self.stage, self.pin = "entry", pin
-        elif (stage, choice) == ("entry", "import") or stage == "formats" and choice in {"backup", "markdown", "json"}:
+        elif (stage, choice) == ("entry", "import") or stage == "formats" and choice in {"backup", "markdown", "pdf", "json"}:
             self.started.append(choice)
             self.busy.add(choice)
 
@@ -107,8 +111,8 @@ class TestMenu(unittest.TestCase):
         menu.select("markdown")
         self.assertEqual(menu.started, ["markdown"])
 
-    def test_three_formats_and_import_dispatch_once(self):
-        for choice in ("backup", "markdown", "json", "import"):
+    def test_four_formats_and_import_dispatch_once(self):
+        for choice in ("backup", "markdown", "pdf", "json", "import"):
             menu = Menu()
             menu.open("entry")
             if choice != "import": menu.select("export")
@@ -134,7 +138,7 @@ class TestMenu(unittest.TestCase):
             menu.select("export")
             self.assertIsNone(menu.stage)
             self.assertEqual(menu.started, [])
-        for busy in ("backup", "markdown", "json", "import"):
+        for busy in ("backup", "markdown", "pdf", "json", "import"):
             menu = Menu(); menu.busy.add(busy)
             menu.open("entry"); menu.open("formats")
             self.assertIsNone(menu.stage)

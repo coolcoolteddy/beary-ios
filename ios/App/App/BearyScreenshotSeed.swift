@@ -83,6 +83,29 @@ enum BearyScreenshotSeed {
         ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed")
     }
 
+    static var isPDFNativeProbe: Bool {
+        #if targetEnvironment(simulator)
+        let env = ProcessInfo.processInfo.environment
+        guard let device = env["SIMULATOR_UDID"], let optIn = env["BEARY_PDF_NATIVE_ACCEPTANCE"],
+              !device.isEmpty, device.uppercased() == optIn.uppercased() else { return false }
+        return requestedPage == .settings && isSeedEnabled
+            && ProcessInfo.processInfo.arguments.contains("-BearyPDFNativeProbe")
+        #else
+        return false
+        #endif
+    }
+
+    // Synthetic, deterministic fully opaque red photo. The native test
+    // checks pixels from the resulting PDF, not the source UIImage.
+    static var pdfProbePNG: Data? {
+        #if targetEnvironment(simulator)
+        guard isPDFNativeProbe else { return nil }
+        return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAMgAAACgCAIAAADGnbT+AAAB+klEQVR4nO3OAQkAMBDEsPNvejPxUCiFCMjelpzjB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1HiB1H69x2KRQwRowQAAAAASUVORK5CYII=")
+        #else
+        return nil
+        #endif
+    }
+
     static var isReviewForegroundProbe: Bool {
         #if targetEnvironment(simulator)
         return requestedPage == .timeline && isSeedEnabled
@@ -155,8 +178,9 @@ enum BearyScreenshotSeed {
     /// 定桶），种子晚到一步，首载就按游客／旧号走了，之后 /me 成功也不重载
     /// 它们（私信列表快照只在 viewDidLoad 读一次、私信聊天 init 即定
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
-    static func prepareIfNeeded() {
+    @MainActor static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
+        if isPDFNativeProbe { BearyImportOnboarding.markSeen() }
         #if targetEnvironment(simulator)
         if annualInstant != nil { BearyImportOnboarding.markSeen() }
         #endif
@@ -181,6 +205,25 @@ enum BearyScreenshotSeed {
         case "empty": BearyDevPreviewState.forcedTimeline = .empty
         case "error": BearyDevPreviewState.forcedTimeline = .error
         default: break
+        }
+        #if targetEnvironment(simulator)
+        // Only the exact disposable, offline PDF functional UI fixture.
+        // Reduce Motion was genuinely enabled in Settings, yet native
+        // UITabBar and hidden views retained UIKit pacing/lens animations
+        // while XCTest's normal idle notification repeatedly timed out.
+        // Disable in-process UIKit animation before root construction;
+        // never remove layers or alter XCTest synchronization. The real
+        // controls, presentation callbacks and share/copy paths remain.
+        // Other screenshot tests and all device/release builds are untouched.
+        if isPDFNativeProbe && UIAccessibility.isReduceMotionEnabled {
+            UIView.setAnimationsEnabled(false)
+        }
+        #endif
+        // Dedicated simulator uses the confirmed local guest. Never install
+        // screenshot credentials, clear cookies or pump the /me run loop.
+        if isPDFNativeProbe {
+            BearyDevPreviewState.screenshotSeedMeJSON = nil
+            return
         }
         if isSeedEnabled {
             seedAll()
@@ -225,6 +268,17 @@ enum BearyScreenshotSeed {
         }
         // 种子写盘是异步串行队列：留 1.5 秒让写盘落定，再导航；各页读缓存
         // 时写操作已入队在前，同队列 FIFO 保证读到种子。
+        if isPDFNativeProbe {
+            // Root construction has finished its real legacy migration and
+            // startup local-store recovery. Install and read back the physical
+            // fixture now, before opening the real drawer; never infer primary
+            // persistence from the earlier display cache or a sample row.
+            DispatchQueue.main.async { [weak chrome] in
+                guard let chrome else { return }
+                awaitPDFNativeAuthority(chrome: chrome)
+            }
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak chrome] in
             guard let chrome = chrome else { return }
             let navigate = {
@@ -590,6 +644,35 @@ enum BearyScreenshotSeed {
         e3.isPublic = true
         e3.visibility = "public"
         e3.tzName = "Asia/Shanghai"
+        if isPDFNativeProbe, let photo = pdfProbePNG {
+            let hash = BearyCrypto.sha256Hex(photo)
+            func row(_ suffix: String, _ body: String, _ age: Int) -> Entry {
+                var entry = Entry()
+                entry.id = "seed-pdf-" + suffix
+                entry.authorId = SessionManager.localAccountId
+                entry.isMine = true
+                entry.content = body
+                entry.createdAt = 1_705_708_800_000 + age
+                entry.tzName = "UTC"
+                return entry
+            }
+            var first = row("first", "PDFNATIVEFIRST", 1)
+            first.images = [hash]
+            var second = row("second", "PDFNATIVESECOND " + String(repeating: "Synthetic selectable text paragraph. ", count: 160), 2)
+            second.images = [hash]
+            var locked = row("locked", "PDFSECRETLOCKED", 0)
+            locked.faceLocked = 1
+            locked.images = ["protected-missing-photo"]
+            var vault = row("vault", "PDFSECRETVAULT", 0)
+            vault.archived = 1
+            vault.images = ["protected-missing-photo"]
+            var device = row("device", "PDFSECRETDEVICE", 0)
+            device.deviceOnly = true
+            var foreign = row("foreign", "PDFSECRETFOREIGN", 0)
+            foreign.authorId = peerUserId
+            foreign.isMine = false
+            return [first, second, locked, vault, device, foreign]
+        }
         if isHeatmapTraceProbe {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .current
@@ -645,6 +728,164 @@ enum BearyScreenshotSeed {
     }
 
     // MARK: - 写种子
+
+    @MainActor private static var pdfAuthorityObservers: [NSObjectProtocol] = []
+
+    @MainActor private static func awaitPDFNativeAuthority(chrome: BearyChromeViewController) {
+        guard isPDFNativeProbe, let window = chrome.viewIfLoaded?.window,
+              window.rootViewController === chrome else { return }
+        // Root construction occurs before scene activation. Sample the real
+        // private-read authority only when its existing lifecycle publishes;
+        // do not create an owner, simulate unlock, or substitute a credential.
+        for prior in pdfAuthorityObservers { NotificationCenter.default.removeObserver(prior) }
+        pdfAuthorityObservers.removeAll()
+        // Scene permit and application activation can arrive in either order.
+        // These are real lifecycle events, not a polling delay.
+        let events: [(Notification.Name, AnyObject?)] = [
+            (BearyAppLockManager.privateReadsActivated, BearyAppLockManager.shared),
+            (UIApplication.didBecomeActiveNotification, nil)
+        ]
+        for (name, object) in events {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak chrome, weak window] _ in
+                DispatchQueue.main.async {
+                    guard let chrome, let window else { return }
+                    tryPDFNativeAuthority(chrome: chrome, window: window)
+                }
+            }
+            pdfAuthorityObservers.append(observer)
+        }
+        tryPDFNativeAuthority(chrome: chrome, window: window)
+    }
+
+    @MainActor private static func tryPDFNativeAuthority(chrome: BearyChromeViewController, window: UIWindow) {
+        guard isPDFNativeProbe, !pdfAuthorityObservers.isEmpty,
+              chrome.viewIfLoaded?.window === window, window.rootViewController === chrome else { return }
+        let session = SessionManager.shared
+        guard session.isConfirmedLocalGuest, session.currentSessionToken() == nil,
+              session.handoffLocalOwner() == SessionManager.localAccountId else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.unexpected-session"
+            return
+        }
+        let appOwner = BearyAppLockOwner(id: SessionManager.localAccountId, generation: session.currentSessionGeneration)
+        guard window.windowScene?.activationState == .foregroundActive,
+              UIApplication.shared.applicationState == .active,
+              let permit = BearyAppLockManager.shared.capturePrivateRead(on: window, owner: appOwner),
+              permit.isCurrent else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.awaiting-real-permit"
+            return
+        }
+        guard let owner = BearyDiaryLock.MutationIdentity(), owner.accountId == SessionManager.localAccountId, owner.active else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.mutation-identity-denied"
+            return
+        }
+        // Consume the initial admission exactly once; any later invalidation
+        // during the actual disk operation remains a failure.
+        for observer in pdfAuthorityObservers { NotificationCenter.default.removeObserver(observer) }
+        pdfAuthorityObservers.removeAll()
+        installPDFNativePrimary(chrome: chrome, owner: owner, permit: permit)
+    }
+
+    @MainActor private static func installPDFNativePrimary(chrome: BearyChromeViewController,
+                                                            owner: BearyDiaryLock.MutationIdentity,
+                                                            permit: BearyAppLockReadAuthority.Permit) {
+        guard isPDFNativeProbe, SessionManager.shared.isConfirmedLocalGuest,
+              SessionManager.shared.handoffLocalOwner() == SessionManager.localAccountId,
+              owner.active, permit.isCurrent else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.admission-retired"
+            return
+        }
+        let entries = makeEntries()
+        let ids = Set(entries.compactMap { $0.id })
+        guard entries.count == 6, ids.count == 6,
+              ids.allSatisfy({ $0.hasPrefix("seed-pdf-") }),
+              let first = entries.first, let firstDate = first.createdAt,
+              let key = BearyBeijingDay.dayKey(ofMs: firstDate, tzName: first.tzName),
+              let url = BearyEntrySyncStore.dayFileURL(accountId: SessionManager.localAccountId, dayKey: key),
+              let photo = pdfProbePNG, first.images == [BearyCrypto.sha256Hex(photo)] else {
+            chrome.view.accessibilityIdentifier = "pdf62.native.seed.invalid-fixture"
+            return
+        }
+        let hash = BearyCrypto.sha256Hex(photo)
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId, work: { () -> String in
+            BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+                guard owner.active, permit.isCurrent else { return "retired" }
+                // Only accept a genuinely absent target or exactly these
+                // synthetic IDs; never replace sample/user/unknown rows.
+                do {
+                    let existing = try Data(contentsOf: url)
+                    guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: existing, decoder: BearyJSON.decoder),
+                          Set(rows.compactMap { $0.id }) == ids, rows.count == ids.count else { return "target-not-fixture" }
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                    // A new synthetic day is safe.
+                } catch { return "target-unreadable" }
+                guard BearyProfileAssetsStore.storeAssetData(photo) == hash else { return "media-write-failed" }
+                guard owner.active, permit.isCurrent, BearyEntrySyncStore.saveDay(accountId: owner.accountId, dayKey: key, entries: entries)
+                else { return "primary-write-failed" }
+                guard let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: owner.accountId, matching: ids),
+                      rows.count == ids.count, Set(rows.compactMap { $0.id }) == ids,
+                      let marker = BearyEntrySyncStore.loadStrictLocalCompletionMarker(accountId: owner.accountId),
+                      marker.entryCount >= ids.count else { return "primary-receipt-failed" }
+                // The true persisted owner and all four exclusion flags are
+                // checked from the physical receipt, not the in-memory seed.
+                let byID = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.id.map { ($0, row) } })
+                guard byID["seed-pdf-first"]?.authorId == owner.accountId,
+                      byID["seed-pdf-second"]?.authorId == owner.accountId,
+                      byID["seed-pdf-first"]?.images == [hash], byID["seed-pdf-second"]?.images == [hash],
+                      byID["seed-pdf-first"]?.isMine == true, byID["seed-pdf-second"]?.isMine == true,
+                      byID["seed-pdf-locked"]?.faceLocked == 1,
+                      byID["seed-pdf-vault"]?.archived == 1,
+                      byID["seed-pdf-device"]?.deviceOnly == true,
+                      byID["seed-pdf-foreign"]?.authorId == peerUserId,
+                      byID["seed-pdf-foreign"]?.isMine == false,
+                      BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: { owner.active && permit.isCurrent }) == photo,
+                      owner.active, permit.isCurrent else { return "receipt-content-mismatch" }
+                return "ready"
+            } ?? "clear-denied"
+        }, completion: { [weak chrome] result in
+            DispatchQueue.main.async {
+                guard let chrome else { return }
+                let status = owner.active && permit.isCurrent ? (result ?? "discarded") : "retired"
+                chrome.view.accessibilityIdentifier = "pdf62.native.seed." + status
+                guard status == "ready" else { return }
+                // The export entry lives on Today; loading a locked synthetic
+                // row into the unrelated timeline can prevent XCTest quiescence
+                // while its sealed artwork is breathing. Start on the real
+                // Today screen, not inside Settings or the export controller.
+                // All seed/admission/receipt checks above remain unchanged.
+                let before = pdfNativeMotionSnapshot(root: chrome.view.layer)
+                chrome.removeLaunchVeil()
+                chrome.showPage(.today)
+                // Observe after the ordinary transition and one sealed-motion
+                // sampling interval. Report only layer metadata, never diary
+                // contents, and don't stop/remove animations to force success.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak chrome] in
+                    guard let chrome, owner.active, permit.isCurrent,
+                          chrome.currentPage == .today,
+                          let paper = chrome.todayVC?.tableView.tableHeaderView as? TodayPaper else { return }
+                    let after = pdfNativeMotionSnapshot(root: chrome.view.layer)
+                    paper.profile.accessibilityValue = "before=[" + before + "] after=[" + after + "]"
+                        + " reduceMotion=" + String(UIAccessibility.isReduceMotionEnabled)
+                        + " uiAnimations=" + String(UIView.areAnimationsEnabled)
+                    paper.profile.accessibilityIdentifier = "pdf62.native.today.settings"
+                }
+            }
+        })
+    }
+
+    @MainActor private static func pdfNativeMotionSnapshot(root: CALayer) -> String {
+        var counts = [String: Int]()
+        func scan(_ layer: CALayer, hidden: Bool) {
+            let hidden = hidden || layer.isHidden || layer.opacity < 0.01
+            for key in layer.animationKeys() ?? [] {
+                guard let animation = layer.animation(forKey: key) else { continue }
+                let context = (hidden ? "hidden" : "visible") + (animation.repeatCount.isInfinite ? ":loop:" : ":animation:") + key
+                counts[context, default: 0] += 1
+            }
+            for child in layer.sublayers ?? [] { scan(child, hidden: hidden) }
+        }
+        scan(root, hidden: false)
+        return counts.sorted { $0.key < $1.key }.prefix(20).map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+    }
 
     static func seedAll() {
         guard let user = makeSeedUser() else { return }
@@ -891,6 +1132,111 @@ extension BearyScreenshotSeed {
             "sameCrown=\(validCrown)", "bindings=\(bindings)", "settled=\(opening.phase == .settled)",
             "starts=\(starts.count)", "duration=\(BearyTwilightOpening.duration)", "elapsed=\(elapsed ?? -1)"
         ].joined(separator: " ")
+    }
+}
+#endif
+
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+import PDFKit
+import UniformTypeIdentifiers
+
+// Independent positive control. No Studio document, diary source, lease or file.
+struct PDFSystemCopyControl: View {
+    @State private var presented = false
+    @State private var status = "idle"
+    @State private var operation = UUID()
+
+    var body: some View {
+        Button {
+            guard BearyScreenshotSeed.isPDFNativeProbe else { return }
+            operation = UUID()
+            status = "pending"
+            presented = true
+        } label: {
+            Image(systemName: "doc.on.doc")
+        }
+        .accessibilityIdentifier("pdf62.copy.control")
+        .accessibilityValue(Text(verbatim: status))
+        .sheet(isPresented: $presented) {
+            ControlActivity(id: operation) { id, outcome in
+                guard operation == id else { return }
+                status = outcome
+            }
+        }
+    }
+
+    private struct ControlActivity: UIViewControllerRepresentable {
+        let id: UUID
+        let report: @MainActor (UUID, String) -> Void
+
+        func makeUIViewController(context: Context) -> UIActivityViewController {
+            let marker = "CONTROL" + id.uuidString.replacingOccurrences(of: "-", with: "")
+            let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+            let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { renderer in
+                renderer.beginPage()
+                (marker as NSString).draw(at: CGPoint(x: 36, y: 36), withAttributes: nil)
+            }
+            let readable = PDFDocument(data: pdf)?.string?.contains(marker) == true
+            let digest = SHA256.hash(data: pdf)
+            let expectedSize = pdf.count
+            let type = UTType.pdf.identifier
+            let provider = NSItemProvider()
+            provider.suggestedName = "Synthetic-Control.pdf"
+            provider.registerDataRepresentation(forTypeIdentifier: type, visibility: .all) { reply in
+                reply(pdf, nil)
+                return nil
+            }
+            let configuration = UIActivityItemsConfiguration(itemProviders: [provider])
+            let controller = UIActivityViewController(activityItemsConfiguration: configuration)
+            let before = UIPasteboard.general.changeCount
+            controller.completionWithItemsHandler = { [id, report] destination, completed, _, error in
+                let copied = completed && error == nil && destination == .copyToPasteboard
+                Task { @MainActor in
+                    guard readable else { report(id, "control-source-invalid"); return }
+                    guard copied else { report(id, "control-not-copied"); return }
+                    let board = UIPasteboard.general
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    var state = "control-unchanged"
+                    while ContinuousClock.now < deadline {
+                        if board.changeCount != before {
+                            let revision = board.changeCount
+                            let count = board.numberOfItems
+                            let items = board.itemProviders
+                            guard board.changeCount == revision else { report(id, "control-replaced"); return }
+                            state = "control-empty"
+                            if count != 0 || !items.isEmpty {
+                                let typed = items.filter { $0.registeredTypeIdentifiers.contains(type) }
+                                guard count == items.count, typed.count == 1, let item = typed.first else {
+                                    report(id, "control-items-\(count)-providers-\(items.count)-pdf-\(typed.count)")
+                                    return
+                                }
+                                let bytes: Data? = await withCheckedContinuation { continuation in
+                                    item.loadDataRepresentation(forTypeIdentifier: type) { data, failure in
+                                        continuation.resume(returning: failure == nil ? data : nil)
+                                    }
+                                }
+                                guard let bytes, bytes.count == expectedSize,
+                                      SHA256.hash(data: bytes) == digest,
+                                      let document = PDFDocument(data: bytes), document.pageCount == 1,
+                                      document.string?.contains(marker) == true,
+                                      board.changeCount == revision else {
+                                    report(id, "control-invalid-payload")
+                                    return
+                                }
+                                report(id, "control-verified")
+                                return
+                            }
+                        }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                    report(id, state)
+                }
+            }
+            return controller
+        }
+
+        func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
     }
 }
 #endif
