@@ -2791,7 +2791,7 @@ extension DAVStageOwner {
         }
     }
     mutating func receive(_ root:URL,key:Data,hash:String,size:Int64,valid:() -> Bool,
-                          checkpoint:(Point)throws -> Void = { _ in },stream:((Data)throws -> Void)throws -> Void) throws {
+                          checkpoint:@escaping (Point)throws -> Void = { _ in },stream:((Data)throws -> Void)throws -> Void) throws {
         guard day == nil,retirement == nil,valid(),stage.hashes.contains(hash),BearyCloudKitSync.isContentHash(hash),size > 0,size <= 16384 * 1048576,
               try Self.read(root,key:key) == self else { throw Fault.forbidden }
         let dir = DAVClearPlan.stage(root,stage.operation),fd = try openStage(root);defer { Darwin.close(fd) }
