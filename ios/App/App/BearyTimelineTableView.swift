@@ -251,7 +251,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             return min(limit, ceil(rect.height))
         }
         if !geometry.title.isEmpty {
-            let font = BearyDynamicType.serifDesign(for: BearyDynamicType.cardTitleFont())
+            let font = paper ? Geometry.paperTitleFont(today: false) : BearyDynamicType.cardTitleFont()
             height += textHeight(geometry.title, font: font, spacing: font.lineHeight * Geometry.titleSpacing,
                                  lines: Geometry.titleLines) + BearySpace.sm
         }

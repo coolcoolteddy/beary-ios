@@ -216,6 +216,7 @@ extension BearyProfileViewController {
             let modulesWidth = columnWidth
             let modulesX = columnX
             retain(modulesContainer)
+            updateStatsGridLayout(width: modulesWidth)
             let modulesHeight = modulesContainer.systemLayoutSizeFitting(
                 CGSize(width: modulesWidth, height: 0),
                 withHorizontalFittingPriority: .required,

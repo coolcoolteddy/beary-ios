@@ -37,7 +37,8 @@ extension BearyChromeViewController {
     /// 解析，深浅切换由 refreshBottomTabIcons 重烘。
     func outlineIcon(index: Int) -> UIImage {
         let pair = tabOutlineIcons[index]
-        let gray = BearyColors.gray.resolvedColor(with: traitCollection)
+        // Beary-Tabs: all outline glyphs remain ink; selection is the filled silhouette.
+        let gray = BearyBottomTabBar.selectedIconColor.resolvedColor(with: traitCollection)
         return segmentIcon(named: pair.0, officialFallback: pair.1)
             .withTintColor(gray, renderingMode: .alwaysOriginal)
     }

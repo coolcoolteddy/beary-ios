@@ -73,7 +73,40 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
+          set -e
+          # Optional review footage shares the existing unsigned build and runner.
+          # No new trigger. Keep the normal test command and its exit status.
+          if [[ "$GITHUB_REF" == refs/pull/*/merge ]] && git log -1 --format=%s HEAD^2 | grep -Fq '[paper-clip]'; then
+            (
+              set -euo pipefail
+              read -r runtime model < <(xcrun simctl list devices available --json | python3 -c 'import sys,json; a=[(k,d["deviceTypeIdentifier"]) for k,devs in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in devs if d.get("isAvailable") and d["name"].startswith("iPhone") and d.get("deviceTypeIdentifier")]; print(*next((p for p in a if p[1].endswith((".iPhone-15-Pro",".iPhone-16"))),a[0]))')
+              uuid=$(xcrun simctl create "Beary-161-Clip-$GITHUB_RUN_ID" "$model" "$runtime")
+              [[ "$uuid" =~ ^[A-Fa-f0-9-]{36}$ ]]
+              cleanup() { xcrun simctl shutdown "$uuid" || true; xcrun simctl delete "$uuid" || true; }
+              trap cleanup EXIT
+              xcrun simctl boot "$uuid"
+              python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], check=True, timeout=90)' "$uuid"
+              python3 scripts/run-bounded-ci-command.py 175 python3 scripts/capture-paper-clip.py "$uuid" "$PWD/build/Build/Products/Debug-iphonesimulator/App.app" "$RUNNER_TEMP/paper-clip"
+            ) >"$RUNNER_TEMP/paper-camera.log" 2>&1 &
+            proof_pid=$!
+          fi
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
+          if [[ -n "${proof_pid:-}" ]]; then
+            if ! wait "$proof_pid"; then
+              echo "::warning::Incomplete native UI recording; check simulator evidence separately."
+            fi
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: paper-native-evidence
+          path: |
+            ${{ runner.temp }}/paper-clip/*.png
+            ${{ runner.temp }}/paper-clip/native.mov
+            ${{ runner.temp }}/paper-clip/commit.txt
+          if-no-files-found: ignore
+          retention-days: 2
 
       # These four physical DAV tests must never run against the ordinary
       # suite's shared -1 archive. Export an explicit plan in fresh DerivedData.

@@ -664,6 +664,7 @@ extension BearyComposerViewController {
         // 灰图标、无底色无框，不再 surface2 灰底 pill 突出成方块；
         // 无内边距占宽只剩文字，地点封顶段变宽不截断。
         configureMetaLight(weatherChipButton)
+        weatherChipButton.imageView?.contentMode = .scaleAspectFit
         weatherChipButton.isHidden = true
         weatherChipButton.isUserInteractionEnabled = false
         weatherChipButton.addTarget(self, action: #selector(didTapWeatherChip), for: .touchUpInside)
@@ -835,7 +836,18 @@ extension BearyComposerViewController {
             showWeatherChip()
             let weatherTitle = selectedTemperature != nil ? "\(name) \(selectedTemperature!)°" : name
             weatherChipButton.setTitle(weatherTitle, for: .normal)
-            let icon = BearyWeatherLottie.image(weather == "sun" ? clearSkyArtwork : weather, pointSize: 15)
+            // UIButton measures its image at the UIImage's intrinsic point size.
+            // A trait-resolved UIImageAsset can return a different scale than the
+            // one used when registering a resized image. Keep this compact
+            // metadata chip on the exact static weather artwork but detach that
+            // asset lookup from UIButton sizing. refreshMetaRow runs on theme change.
+            let key = weather == "sun" ? clearSkyArtwork : weather
+            let icon = BearyWeatherLottie.image(key, pointSize: 15).flatMap { image -> UIImage? in
+                let resolved = image.imageAsset?.image(with: traitCollection) ?? image
+                guard let cg = resolved.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+                let scale = CGFloat(max(cg.width, cg.height)) / 15
+                return UIImage(cgImage: cg, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal)
+            }
             if icon == nil {
                 BearyLog.debug(tag: "BearyComposer", "selected weather chip icon missing key=%@", weather)
             }

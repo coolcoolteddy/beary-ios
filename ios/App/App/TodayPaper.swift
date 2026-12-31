@@ -2,6 +2,7 @@ import UIKit
 
 final class TodayPaper: UIView {
     private let profileSize: CGFloat = 44
+    private let dateSize: CGFloat = 34
     let profile = UIButton(type: .system)
     let write = UIButton(type: .system)
     private let title = UILabel()
@@ -103,7 +104,7 @@ final class TodayPaper: UIView {
         date.backgroundColor = BearyColors.orange
         date.clipsToBounds = true
         date.widthAnchor.constraint(equalTo: date.heightAnchor).isActive = true
-        date.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+        date.heightAnchor.constraint(greaterThanOrEqualToConstant: dateSize).isActive = true
         dates.addArrangedSubview(weekday)
         dates.spacing = BearySpace.todayDateGap
         dates.alignment = .center
@@ -113,7 +114,7 @@ final class TodayPaper: UIView {
         content.alignment = .center
         content.setCustomSpacing(38, after: bar)
         content.setCustomSpacing(20, after: boundary)
-        content.setCustomSpacing(4, after: dateLine)
+        content.setCustomSpacing(10, after: dateLine)
         content.setCustomSpacing(9, after: salutation)
         content.setCustomSpacing(12, after: hello)
         addSubview(content)
@@ -213,7 +214,8 @@ final class TodayPaper: UIView {
         title.font = BearyDynamicType.pageTitleFont()
         hello.font = BearyDynamicType.largeTitleFont()
         salutation.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .medium), textStyle: .body)
-        let base = BearyDynamicType.pageTitleFont()
+        // Beary-Tabs / Trio: the handwritten day is a compact accent, not a second headline.
+        let base = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 21, weight: .medium), textStyle: .body)
         date.font = UIFont(name: "BradleyHandITCTT-Bold", size: base.pointSize) ?? base
         weekday.font = BearyDynamicType.captionFont()
         dates.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
@@ -230,7 +232,7 @@ final class TodayPaper: UIView {
         formatter.setLocalizedDateFormatFromTemplate("EEEE")
         weekday.text = formatter.string(from: now)
         dates.alignment = .center
-        date.layer.cornerRadius = max(46, date.font.lineHeight) / 2
+        date.layer.cornerRadius = max(dateSize, date.font.lineHeight) / 2
     }
 
     // New Delhi Lakshmi Puja, local MMDD. Extend only after checking each year at
@@ -296,10 +298,10 @@ private final class TodayBlankNote: UIView {
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         let paper = outline()
-        BearyColors.diaryPaper.setFill()
+        BearyColors.diaryPaper.resolvedColor(with: traitCollection).setFill()
         paper.fill()
         paper.addClip()
-        context.setFillColor(BearyColors.diaryGrain.cgColor)
+        context.setFillColor(BearyColors.diaryGrain.resolvedColor(with: traitCollection).cgColor)
         for y in stride(from: CGFloat(7), to: bounds.height, by: 17) {
             for x in stride(from: CGFloat(8), to: bounds.width, by: 17) {
                 context.fillEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))

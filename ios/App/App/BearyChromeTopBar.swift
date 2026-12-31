@@ -3,6 +3,8 @@ import UIKit
 // audit batch3 H: chrome geometry single source (unchanged values)
 enum BearyChromeMetrics {
     static let bottomBarWidth: CGFloat = 252
+    // Beary-Tabs: 48pt header below the actual status-bar safe area on phone.
+    static func topHeaderHeight(for idiom: UIUserInterfaceIdiom) -> CGFloat { idiom == .phone ? 48 : 60 }
     /// 雪帽内缩：雪堆贴栏框（外框）顶（Li 2026-12-19 定雪在
     /// 外面那个框上），但雪宽须收进可见胶囊顶弧内——内缩 4
     /// 时雪宽 244、两端超出胶囊（约 200 宽）弧度悬空（Li
@@ -198,7 +200,8 @@ extension BearyChromeViewController {
         // 去阴影只影响时间线、不误伤其他页。clipsToBounds 保持关，
         // 内容栈按压反馈为缩小、无裁剪需求。
         top.clipsToBounds = false
-        let topHeight = top.heightAnchor.constraint(equalToConstant: 60)
+        let headerHeight = BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom)
+        let topHeight = top.heightAnchor.constraint(equalToConstant: headerHeight)
         topHeightConstraint = topHeight
         let topTop = top.topAnchor.constraint(equalTo: view.topAnchor, constant: -topGlassTopOvershoot)
         topTopConstraint = topTop
@@ -292,7 +295,7 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             topStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            topStack.heightAnchor.constraint(equalToConstant: 60),
+            topStack.heightAnchor.constraint(equalToConstant: headerHeight),
         ])
         // ---- 底栏：官方 UITabBar 原型（Li 2026-12-19 同意原型）----
         // 独立 UITabBar（不用 UITabBarController）替换分段器：两 item
@@ -329,7 +332,16 @@ extension BearyChromeViewController {
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tabBar)
         bottomTabBar = tabBar
-        let dockWidth = tabBar.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth)
+        let phoneDockUsesDraftGeometry: Bool = {
+            if #available(iOS 26.0, *) { return traitCollection.userInterfaceIdiom == .phone }
+            return false
+        }()
+        let regularDockWidth = phoneDockUsesDraftGeometry ? BearyChromeMetrics.bottomBarWidth - 8 : BearyChromeMetrics.bottomBarWidth
+        let regularDockHeight = phoneDockUsesDraftGeometry ? BearyChromeMetrics.bottomBarHeight - 4 : BearyChromeMetrics.bottomBarHeight
+        let regularDockBottom = -BearySpace.tightGap + BearyChromeMetrics.bottomBarCapsuleInset + (phoneDockUsesDraftGeometry ? 10 : 0)
+        let dockWidth = tabBar.widthAnchor.constraint(equalToConstant: regularDockWidth)
+        let dockHeight = tabBar.heightAnchor.constraint(equalToConstant: regularDockHeight)
+        let dockBottom = tabBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: regularDockBottom)
         // 初始 alpha 0（栏藏起），读屏元素同步隐藏，随 setBarsVisible 翻转。
         tabBar.alpha = 0
         tabBar.isUserInteractionEnabled = false
@@ -343,9 +355,7 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             // 框底锚下移一个胶囊内缩：胶囊底距安全区 tightGap，
             // 与分段器时代一致（框底本身低于安全区底 5pt）。
-            tabBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap + BearyChromeMetrics.bottomBarCapsuleInset),
-            dockWidth,
-            tabBar.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
+            dockBottom, dockWidth, dockHeight,
         ])
         // 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
         // 跟 X 的发帖钮一样；2026-12-14 Li 真机纠正：外层圆须是苹果官方
@@ -392,8 +402,8 @@ extension BearyChromeViewController {
         fabColumnTrailing.isActive = desktopActive && !splitActive
         fabSplitTrailing.isActive = splitActive
         let side = fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize)
-        let vertical = fab.bottomAnchor.constraint(equalTo: tabBar.topAnchor,
-            constant: BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg)
+        let regularFabGap = BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg - (phoneDockUsesDraftGeometry ? 16 : 0)
+        let vertical = fab.bottomAnchor.constraint(equalTo: tabBar.topAnchor, constant: regularFabGap)
         NSLayoutConstraint.activate([
             // 锚胶囊顶（框顶＋内缩）上方 lg，与分段器时代一致。
             vertical, side, fab.heightAnchor.constraint(equalTo: fab.widthAnchor),
@@ -404,12 +414,17 @@ extension BearyChromeViewController {
                 safeWidth: self.view.safeAreaLayoutGuide.layoutFrame.width,
                 phone: self.traitCollection.userInterfaceIdiom == .phone)
             let size = inline ? BearyPhoneDock.button : BearyChromeMetrics.fabSize
-            guard side.constant != size else { return }
+            let width = inline ? BearyPhoneDock.bar : regularDockWidth
+            let height = inline ? BearyChromeMetrics.bottomBarHeight : regularDockHeight
+            let bottom = inline ? -BearySpace.tightGap + BearyChromeMetrics.bottomBarCapsuleInset : regularDockBottom
+            guard side.constant != size || dockWidth.constant != width || dockHeight.constant != height || dockBottom.constant != bottom else { return }
             side.constant = size
-            dockWidth.constant = inline ? BearyPhoneDock.bar : BearyChromeMetrics.bottomBarWidth
+            dockWidth.constant = width
+            dockHeight.constant = height
+            dockBottom.constant = bottom
             fabEdgeTrailing.constant = inline ? -BearyPhoneDock.trailing : -BearySpace.lg
             vertical.constant = inline ? (BearyChromeMetrics.bottomBarHeight + size) / 2
-                : BearyChromeMetrics.bottomBarCapsuleInset - BearySpace.lg
+                : regularFabGap
             fab.layer.cornerRadius = size / 2
         }
         updatePhoneDock?()
@@ -609,7 +624,7 @@ extension BearyChromeViewController {
     func applyTopBannerStackTransform() {
         let topProgress = chromeTopHideProgress
         topBannerStackView?.transform = CGAffineTransform(
-            translationX: drawerSlideOffsetX, y: -60 * topProgress)
+            translationX: drawerSlideOffsetX, y: -BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom) * topProgress)
         let slotTravel = syncSeamSlotHeight
         let bannerTransform = CGAffineTransform(
             translationX: 0, y: -slotTravel * topProgress)
@@ -1553,7 +1568,7 @@ extension BearyChromeViewController {
     /// 60pt 行程同速不同距，动画中途裂缝露内容，即本次根因。
     func chromeTopBarTransform() -> CGAffineTransform {
         CGAffineTransform(translationX: drawerSlideOffsetX,
-                          y: -60 * chromeTopHideProgress)
+                          y: -BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom) * chromeTopHideProgress)
     }
 
     /// 底栏组（tab bar＋悬浮 +）最终 transform：抽屉 X 位移 ＋
@@ -2702,4 +2717,3 @@ final class BearySyncSeamView: UIView {
         return p
     }
 }
-

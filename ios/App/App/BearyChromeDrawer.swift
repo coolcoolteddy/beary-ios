@@ -32,8 +32,8 @@ private enum BearyChromeDrawerMetrics {
     /// 0.05 提亮（旧 0.11 太白洗淡，底 #0B0B0D 约抬到 #171719、
     /// 卡片约 #232326，与负一屏仍差一档）；浅色黑层 0.10 压暗，
     /// 首页退后、负一屏浮前。alpha 随进度乘，深浅互斥。
-    static let homeLightenAlphaDark: CGFloat = 0.01
-    static let homeDimAlphaLight: CGFloat = 0.10
+    static let homeDimAlphaDark: CGFloat = 0.12
+    static let homeDimAlphaLight: CGFloat = 0.19
     /// 首页统一轮廓遮罩的 layer 名（认领自有遮罩、与层自有遮罩区分）。
     static let homeMaskName = "bearyDrawerHomeMask"
 }
@@ -146,7 +146,7 @@ extension BearyChromeViewController {
         // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 恢复。
         drawerHomeLightenView?.transform = CGAffineTransform(translationX: dx, y: 0)
         let veilAlpha = traitCollection.userInterfaceStyle == .dark
-            ? BearyChromeDrawerMetrics.homeLightenAlphaDark
+            ? BearyChromeDrawerMetrics.homeDimAlphaDark
             : BearyChromeDrawerMetrics.homeDimAlphaLight
         drawerHomeLightenView?.alpha = drawerSlideProgress * veilAlpha
         // 顶部容器栈（同步条槽位／开发者／离线横幅）是全宽首页层，
@@ -321,7 +321,7 @@ extension BearyChromeViewController {
         lighten.isUserInteractionEnabled = false
         lighten.alpha = 0
         lighten.backgroundColor = UIColor { t in
-            t.userInterfaceStyle == .dark ? .white : .black
+            t.userInterfaceStyle == .dark ? .black : UIColor(red: 32 / 255, green: 25 / 255, blue: 9 / 255, alpha: 1)
         }
         view.addSubview(lighten)
         NSLayoutConstraint.activate([

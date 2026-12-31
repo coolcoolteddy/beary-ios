@@ -72,11 +72,15 @@ extension BearyProfileViewController {
         // 热力与统计同组，先读日期，再读两个原口径的统计值。
         func makeStatBlock(valueLabel: UILabel, keyText: String) -> UIView {
             let key = BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)
-            key.numberOfLines = 0
+            key.numberOfLines = 1
+            key.setContentCompressionResistancePriority(.required, for: .horizontal)
+            valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             key.font = BearyDynamicType.captionFont()
             key.textColor = BearyColors.gray
             key.setContentHuggingPriority(.required, for: .horizontal)
             let stack = UIStackView(arrangedSubviews: [key, valueLabel])
+            stack.setContentHuggingPriority(.required, for: .horizontal)
+            stack.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.axis = .horizontal
             stack.spacing = BearySpace.xs
             stack.alignment = .firstBaseline
@@ -144,7 +148,11 @@ extension BearyProfileViewController {
         statsCard.contentStack.setCustomSpacing(BearySpace.sm, after: heatmapView)
         let legend = heatmapView.takePaperLegend()
         legend.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let footer = UIStackView(arrangedSubviews: [statsRow, UIView(), legend])
+        let spacer = UIView()
+        let collapse = spacer.widthAnchor.constraint(equalToConstant: 0)
+        collapse.priority = .defaultLow
+        collapse.isActive = true
+        let footer = UIStackView(arrangedSubviews: [statsRow, spacer, legend])
         footer.spacing = BearySpace.sm
         footer.alignment = .center
         statsCard.contentStack.addArrangedSubview(footer)
@@ -300,18 +308,44 @@ extension BearyProfileViewController {
     /// 总字符数／本月篇数／当前连续）一字不动。节奏行恒横向（标签左、数值右），
     /// 不参与单列切换。本函数只改两行 stack 的 axis / distribution。
     /// 字号档变化时由 traitCollectionDidChange 复核（见该函数内调用）。
-    func updateStatsGridLayout() {
-        guard let top = statsGridRowTop else { return }
-        let singleColumn = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        top.axis = singleColumn ? .vertical : .horizontal
-        top.alignment = singleColumn ? .fill : .bottom
-        if let footer = top.superview as? UIStackView, footer.arrangedSubviews.count == 3, footer.arrangedSubviews.first === top {
-            footer.axis = singleColumn ? .vertical : .horizontal
-            footer.alignment = singleColumn ? .leading : .center
-            footer.arrangedSubviews[1].isHidden = singleColumn
-        }
+    func updateStatsGridLayout(width: CGFloat? = nil) {
+        guard let top = statsGridRowTop,
+              let footer = top.superview as? UIStackView, footer.arrangedSubviews.count == 3,
+              footer.arrangedSubviews.first === top else { return }
         styleReviewMetrics()
-
+        let expanded = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let available = width ?? max(0, headerWidthValue - 2 * reviewSectionInset)
+        let groups = top.arrangedSubviews.compactMap { $0 as? UIStackView }
+        let natural: (UIView) -> CGFloat = { view in
+            if let label = view as? UILabel {
+                return ceil(label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                                     height: CGFloat.greatestFiniteMagnitude)).width)
+            }
+            return max(0, view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
+        }
+        let widths = groups.map { group in
+            group.arrangedSubviews.reduce(CGFloat.zero) { $0 + natural($1) }
+                + CGFloat(max(0, group.arrangedSubviews.count - 1)) * group.spacing
+        }
+        let combined = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * top.spacing
+        let legend = footer.arrangedSubviews[2]
+        let legendWidth = natural(legend)
+        let putStatsOnSeparateRows = expanded || (available > 0 && combined > available)
+        let putLegendBelow = putStatsOnSeparateRows || (available > 0 && combined + legendWidth + 2 * footer.spacing > available)
+        top.axis = putStatsOnSeparateRows ? .vertical : .horizontal
+        top.alignment = putStatsOnSeparateRows ? .leading : .firstBaseline
+        footer.axis = putLegendBelow ? .vertical : .horizontal
+        footer.alignment = putLegendBelow ? .leading : .center
+        footer.arrangedSubviews[1].isHidden = putLegendBelow
+        for (group, groupWidth) in zip(groups, widths) {
+            let wrap = available > 0 && groupWidth > available
+            group.axis = wrap ? .vertical : .horizontal
+            group.alignment = wrap ? .leading : .firstBaseline
+            for case let label as UILabel in group.arrangedSubviews {
+                label.numberOfLines = wrap ? 0 : 1
+                label.setContentCompressionResistancePriority(wrap ? .defaultHigh : .required, for: .horizontal)
+            }
+        }
     }
 
     /// r17-C7：北京时间日期串（yyyy-MM-dd）——快照存它，跨日失效凭它比对。
@@ -783,4 +817,3 @@ extension BearyProfileViewController: UIGestureRecognizerDelegate {
         return true
     }
 }
-

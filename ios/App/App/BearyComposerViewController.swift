@@ -2408,7 +2408,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         #endif
         weatherIntroVisible = true
         handoffVisible = true
-        playWeatherIntroIfReady()
         refreshHandoffDonation()
         maybePresentEditCheckpointPrompt()
         startRealtimeEditorIfEligible()
@@ -2430,6 +2429,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
             textView.becomeFirstResponder()
         }
+        // Schedule after first focus has kicked off the real keyboard transition.
+        playWeatherIntroIfReady()
         // 87 包修法：转场里被跳过的 setNeedsLayout 在此补一次，让高度 settle；
         // 此时转场已完成，单次布局请求不重入，宽门仍兜底。
         view.superview?.setNeedsLayout()
@@ -2499,7 +2500,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return { [weak self] in
             guard let self, self.weatherPickerTicket == ticket else { return }
             self.weatherPickerTicket = nil
-            guard self.selectedWeather == key, self.weatherAllowed(in: scope) else {
+            guard self.selectedWeather == key, self.weatherContextIsCurrent(in: scope),
+                  self.weatherPresentationIsClear(allowPickerDismissal: true) else {
                 self.stopWeatherIntro()
                 return
             }
@@ -2525,22 +2527,41 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             textView.markedTextRange == nil && headlineField.markedTextRange == nil
     }
 
-    private func weatherAllowed(in scope: MetadataScope) -> Bool {
-        guard weatherIntroContext?.scope == scope, weatherIntroVisible, handoffVisible, toolbarEditor == nil,
-              !keyboardPageSuspended, !closeAfterKeyboardScheduled, !publishedCurrentDraft,
-              !editDocumentRetiredByClear, !initialHandoffRejected, !isMovingFromParent, realtimeDraftBox == nil,
-              let window = textView.window, window.isKeyWindow,
-              window.windowScene?.activationState == .foregroundActive,
-              UIApplication.shared.applicationState == .active,
-              weatherPaperIsEmpty, !writingToolsSessionActive,
-              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isReduceTransparencyEnabled,
-              !BearyPowerState.isConstrained, textView.effectiveUserInterfaceLayoutDirection != .rightToLeft,
-              scope.diaryDay == scope.today, acceptsMetadata(scope) else { return false }
+    // Keep lifetime/ownership/privacy cancellation separate from transient layout.
+    // A pending, admitted sample may wait briefly for the foreground editor to
+    // be ready, but never bypass these gates or be replayed after a real exit.
+    private func weatherContextIsCurrent(in scope: MetadataScope) -> Bool {
+        weatherIntroContext?.scope == scope && weatherIntroVisible && handoffVisible && toolbarEditor == nil
+            && !keyboardPageSuspended && !closeAfterKeyboardScheduled && !publishedCurrentDraft
+            && !editDocumentRetiredByClear && !initialHandoffRejected && !isMovingFromParent && realtimeDraftBox == nil
+            && UIApplication.shared.applicationState != .background
+            && textView.window?.windowScene?.activationState != .background
+            && textView.window?.windowScene?.activationState != .unattached
+            && weatherPaperIsEmpty && !writingToolsSessionActive
+            && !UIAccessibility.isReduceMotionEnabled && !UIAccessibility.isReduceTransparencyEnabled
+            && !BearyPowerState.isConstrained && textView.effectiveUserInterfaceLayoutDirection != .rightToLeft
+            && scope.diaryDay == scope.today && acceptsMetadata(scope)
+    }
+
+    private func weatherPresentationIsClear(allowPickerDismissal: Bool = false) -> Bool {
         var controller: UIViewController? = self
         while let current = controller {
-            if current.presentedViewController != nil || current.isBeingDismissed { return false }
+            if current.isBeingDismissed { return false }
+            if let presented = current.presentedViewController {
+                // Only the explicit picker completion may wait for its sheet
+                // to detach. An unrelated presentation is still terminal.
+                if !allowPickerDismissal || !presented.isBeingDismissed { return false }
+            }
             controller = current.parent
         }
+        return true
+    }
+
+    private func weatherAllowed(in scope: MetadataScope) -> Bool {
+        guard weatherContextIsCurrent(in: scope), weatherPresentationIsClear(),
+              let window = textView.window, window.isKeyWindow,
+              window.windowScene?.activationState == .foregroundActive,
+              UIApplication.shared.applicationState == .active else { return false }
         var ancestor: UIView? = textView
         while let node = ancestor {
             if node.isHidden || node.alpha <= 0 { return false }
@@ -2550,10 +2571,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     private func playWeatherIntroIfReady(afterPicker: Bool = false) {
-        guard weatherIntroDelay == nil, let key = weatherIntro.pending, weatherIntroVisible,
-              textView.window != nil, weatherIntroFrame.width > 1, weatherIntroFrame.height > 1 else { return }
+        guard weatherIntroDelay == nil, let key = weatherIntro.pending, weatherIntroVisible, didAutoFocus else { return }
         guard let scope = weatherIntroContext?.scope, selectedWeather == key, BearyText.isValidWeatherKey(key),
-              weatherAllowed(in: scope) else {
+              weatherContextIsCurrent(in: scope), weatherPresentationIsClear(allowPickerDismissal: afterPicker) else {
             stopWeatherIntro()
             return
         }
@@ -2563,9 +2583,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         weatherIntroDelay = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(nanoseconds: delay * 1_000_000)
-                // 只在键盘过渡期间短暂等待，不改键盘原有的布局或完成回调。
-                for _ in 0..<10 {
-                    guard self?.keyboardAnimationInFlight == true else { break }
+                // Keep this one-shot wait bounded. The keyboard flag may be
+                // clear before the sheet/window and its actual visible rect settle.
+                // Every iteration revalidates the admitted key and document.
+                for _ in 0..<12 {
+                    guard !Task.isCancelled else { return }
+                    guard self?.weatherIntro.pending == key, self?.selectedWeather == key,
+                          self?.weatherContextIsCurrent(in: scope) == true,
+                          self?.weatherPresentationIsClear(allowPickerDismissal: afterPicker) == true else {
+                        self?.stopWeatherIntro()
+                        return
+                    }
+                    if self?.weatherAllowed(in: scope) == true, self?.weatherFitsViewport == true { break }
                     try await Task.sleep(nanoseconds: 50_000_000)
                 }
             } catch { return }
@@ -2681,15 +2710,22 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
     #endif
 
+    private func weatherRectsMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        // Auto Layout may settle a fractional physical pixel after mounting.
+        let tolerance = 0.5 / max(1, textView.window?.screen.scale ?? traitCollection.displayScale)
+        return abs(lhs.minX - rhs.minX) <= tolerance && abs(lhs.minY - rhs.minY) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance && abs(lhs.height - rhs.height) <= tolerance
+    }
+
     private var weatherFitsViewport: Bool {
         let hint = placeholderLabel.frame
         let frame = weatherIntroFrame
         guard !keyboardAnimationInFlight, !hint.isEmpty,
               let paper = BearyComposerWeatherIntro.paperFrame(in: frame, hintWidth: hint.maxX,
                                                                hintBottom: hint.maxY) else { return false }
-        if let scene = weatherIntro.scene,
-           scene.frame != frame || scene.sublayers?.first?.frame != paper || scene.superlayer !== contentStack.layer {
-            return false
+        if let scene = weatherIntro.scene {
+            guard let mountedPaper = scene.sublayers?.first, weatherRectsMatch(scene.frame, frame),
+                  weatherRectsMatch(mountedPaper.frame, paper), scene.superlayer === contentStack.layer else { return false }
         }
         let rect = paper.offsetBy(dx: frame.minX, dy: frame.minY)
         guard let window = textView.window, !scrollView.isDragging, !scrollView.isDecelerating,

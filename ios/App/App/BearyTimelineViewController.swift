@@ -842,7 +842,7 @@ class BearyTimelineViewController: UIViewController {
         // 只重拉，不改列表与滚动位置。
         refreshFailedBanner.onRetry = { [weak self] in self?.reloadTimeline(keepSelectedDay: true) }
         view.addSubview(refreshFailedBanner)
-        refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 60 : 0) + (SceneDelegate.chrome?.devBannerReservedHeight ?? BearyDeveloperMode.shared.devBannerInset))
+        refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom) : 0) + (SceneDelegate.chrome?.devBannerReservedHeight ?? BearyDeveloperMode.shared.devBannerInset))
         refreshFailedBannerTopConstraint?.isActive = true
         // 表顶恒贴 view 顶：失败条是覆盖浮层（不透明底），显隐不改表框。
         tableView.topAnchor.constraint(equalTo: view.topAnchor).isActive = true
@@ -1226,7 +1226,7 @@ class BearyTimelineViewController: UIViewController {
             }
             return
         }
-        let topBarBottom = view.safeAreaInsets.top + 60
+        let topBarBottom = view.safeAreaInsets.top + BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom)
             + (SceneDelegate.chrome?.devBannerReservedHeight
                 ?? BearyDeveloperMode.shared.devBannerInset)
         let overlay = BearyFestivalFall.showIfNeeded(in: view, topBarBottom: topBarBottom)

@@ -1,7 +1,7 @@
 import UIKit
 
 /// Beary-Tabs.html: one 265ms crossfade clock and continuous shared date.
-/// PaperFinal.html supplies the ink shape and independent date/icon paths.
+/// Beary-Tabs.html: the orange circle stays round; its content switches at the dominant page.
 /// No snapshot of either page, no gesture recognizer and no new diary reads.
 @MainActor final class WeekInkFlight: UIView {
     struct Pose {
@@ -19,6 +19,7 @@ import UIKit
         let key: String
         let drop: Pose
         let digits: [String: Pose]
+        let reviewWeight: CGFloat
     }
     private final class Glyph: UIView {
         var value = ""
@@ -41,8 +42,6 @@ import UIKit
     private(set) var movingSlots = Set<Int>()
     private weak var rail: BearyReviewWeekRail?
     private weak var ring: UIView?
-    private weak var festival: UIView?
-    private var toFestival = false
     private weak var other: TimelineInkNumber?
     private let drop = CAShapeLayer()
     private let stamp = UIImageView()
@@ -50,7 +49,6 @@ import UIKit
     private var endDrop = Pose(center: .zero, size: 0)
     private var tracks = [Track]()
     private var toRail = false
-    private var hollow = false
     private var last: Carry?
     private var prior: Carry?
     private var link: CADisplayLink?
@@ -89,8 +87,6 @@ import UIKit
             other?.flight = nil
             other?.alpha = 1
         }
-        festival?.alpha = 1
-        festival = nil
         ring?.alpha = 1
         ring = nil
         if rail?.flight === self { rail?.flight = nil }
@@ -181,7 +177,8 @@ import UIKit
             // Keep the header pinned beneath the status bar while it fades.
             animate(top.layer, property: "opacity", from: previousTopAlpha, to: top.alpha, suffix: ".alpha")
             if top.alpha == 0 {
-                animate(top.layer, property: "transform.translation.y", from: 60, to: 60, additive: true, suffix: ".y")
+                let height = BearyChromeMetrics.topHeaderHeight(for: host.traitCollection.userInterfaceIdiom)
+                animate(top.layer, property: "transform.translation.y", from: height, to: height, additive: true, suffix: ".y")
             }
         }
         if let fab, fab.alpha != previousFabAlpha {
@@ -203,52 +200,42 @@ import UIKit
         guard let primary = tracks.first else { return }
         let p = Self.progress(t)
         let pose = startDrop.toward(endDrop, p)
-        let bump = min(p / 0.42, (1 - p) / 0.58)
         let side = pose.size
-        let x = side * (1 + 0.03 * bump), y = side * (1 - 0.024 * bump)
-        let radius = side * (0.53 - 0.10 * bump)
-        let r = CGRect(x: pose.center.x - x / 2, y: pose.center.y - y / 2, width: x, height: y)
-        let path = UIBezierPath()
-        let d = CGPoint(x: r.minX + radius, y: r.minY)
-        path.move(to: d)
-        path.addCurve(to: CGPoint(x: r.maxX, y: r.midY),
-                      controlPoint1: CGPoint(x: d.x + x * 0.28, y: r.minY),
-                      controlPoint2: CGPoint(x: r.maxX, y: r.minY + y * 0.22))
-        path.addCurve(to: CGPoint(x: r.minX + x * 0.47, y: r.maxY),
-                      controlPoint1: CGPoint(x: r.maxX, y: r.maxY - y * 0.20),
-                      controlPoint2: CGPoint(x: r.maxX - x * 0.25, y: r.maxY))
-        path.addCurve(to: CGPoint(x: r.minX, y: r.minY + y * 0.45),
-                      controlPoint1: CGPoint(x: r.minX + x * 0.17, y: r.maxY),
-                      controlPoint2: CGPoint(x: r.minX, y: r.maxY - y * 0.26))
-        path.addCurve(to: d, controlPoint1: CGPoint(x: r.minX, y: r.minY + y * 0.18),
-                      controlPoint2: CGPoint(x: d.x - x * 0.29, y: r.minY))
-        path.close()
+        let r = CGRect(x: pose.center.x - side / 2, y: pose.center.y - side / 2, width: side, height: side)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        drop.path = path.cgPath
-        let reveal = min(1, max(0, ((toRail ? t : 1 - t) - 0.72) / 0.28))
-        let emote: CGFloat = festival == nil ? 0 : min(1, max(0, ((toFestival ? t : 1 - t) - 0.72) / 0.28))
-        festival?.alpha = emote
-        primary.glyph.alpha = 1 - emote
-        drop.fillColor = hollow && reveal > 0.5 ? BearyReviewPaper.page.cgColor : BearyColors.orange.withAlphaComponent(1 - emote).cgColor
-        drop.strokeColor = emote > 0 ? BearyColors.deepOrangeText.cgColor : BearyColors.orange.cgColor
-        drop.lineWidth = max(hollow ? 2.6 * reveal : 0, 1.5 * emote)
+        drop.path = UIBezierPath(ovalIn: r).cgPath
+        drop.fillColor = BearyColors.orange.cgColor
+        drop.strokeColor = nil
+        drop.lineWidth = 0
+        // The final HTML uses the most visible page's circle content; it does
+        // not grow a second badge or pull unrelated dates away from the rail.
+        let reviewStart = prior?.key == primary.key ? (prior?.reviewWeight ?? (toRail ? 0 : 1)) : (toRail ? 0 : 1)
+        let reviewWeight = rail == nil ? 0 : reviewStart + ((toRail ? 1 : 0) - reviewStart) * p
+        let showingReviewStamp = rail != nil && reviewWeight >= 0.5
         stamp.center = pose.center
-        stamp.transform = CGAffineTransform(scaleX: reveal, y: reveal)
-        var positions = [String: Pose]()
-        for track in tracks {
-            let q = track.from.toward(track.to, p)
-            positions[track.key] = q
-            track.glyph.center = q.center
-            track.glyph.transform = CGAffineTransform(rotationAngle: q.angle * .pi / 180)
-                .scaledBy(x: q.size / 32, y: q.size / 32)
-            if slot >= 0, track.key == primary.key {
-                let color = (toRail ? p : 1 - p) > 0.5 ? BearyColors.ink : BearyColors.onBrand
-                if track.glyph.ink != color { track.glyph.ink = color; track.glyph.setNeedsDisplay() }
-            }
+        stamp.transform = CGAffineTransform(scaleX: side / 39, y: side / 39)
+        stamp.alpha = showingReviewStamp ? 1 : 0
+        primary.glyph.alpha = showingReviewStamp ? 0 : 1
+        if primary.glyph.ink != BearyColors.onBrand {
+            primary.glyph.ink = BearyColors.onBrand
+            primary.glyph.setNeedsDisplay()
         }
+        // Date and stamp are both centered on the *same* public day circle.
+        // The review day number outside the circle stays part of its rail.
+        let q: Pose
+        if rail != nil {
+            let numberPose = toRail ? primary.from : primary.to
+            let numberCircle = toRail ? startDrop : endDrop
+            q = Pose(center: pose.center, size: numberPose.size * side / max(1, numberCircle.size))
+        } else {
+            q = Pose(center: pose.center, size: primary.from.toward(primary.to, p).size)
+        }
+        primary.glyph.center = q.center
+        primary.glyph.transform = CGAffineTransform(scaleX: q.size / 32, y: q.size / 32)
+        let positions = [primary.key: q]
         CATransaction.commit()
-        last = Carry(key: primary.key, drop: pose, digits: positions)
+        last = Carry(key: primary.key, drop: pose, digits: positions, reviewWeight: reviewWeight)
     }
     private func center(_ v: UIView) -> CGPoint {
         v.convert(CGPoint(x: v.bounds.midX, y: v.bounds.midY), to: self)
@@ -300,6 +287,8 @@ import UIKit
         } else { return false }
         guard label.text == String(day.day), visible(label, center(label)) else { return false }
         if let card, card.sharedWeekRing.isHidden || card.sharedWeekRing.bounds.width <= 0 { return false }
+        // A festival emote is not a numeric label; keep the real page crossfade rather than invent a substitute.
+        if card?.selectedWeekEmote != nil { return false }
         let width = today == nil ? card?.sharedWeekRing.bounds.width : nil
         let a = Pose(center: center(label), size: width ?? min(label.bounds.width, label.bounds.height))
         let b: Pose
@@ -321,10 +310,12 @@ import UIKit
                   fence == BearyPeoplePublicationFence.shared.voiceClaim(), rows.current(),
                   BearyLocalClearDurableState.acceptsLocalMutation(clear) else { return false }
             let item = week.days[index]
+            // A blank day is a gray seed, not an orange circle. Do not fabricate a landing.
+            guard !item.ids.isEmpty, let stampImage = BearyReviewWeekRail.stamp(for: item) else { return false }
             let id = item.ids.first
             if let id, week.resolve(id, in: proof) == nil { return false }
             let node = rail.nodeCenter(index)
-            b = Pose(center: rail.convert(node, to: self), size: 38)
+            b = Pose(center: rail.convert(node, to: self), size: 39)
             digitTarget = Pose(center: rail.convert(point, to: self), size: height, angle: BearyReviewInk.angle[index])
             guard visible(rail, b.center), visible(rail, digitTarget.center) else { return false }
             let generation = week.generation
@@ -352,8 +343,8 @@ import UIKit
             self.rail = rail
             slot = index
             toRail = forward
-            hollow = item.ids.isEmpty
-            stamp.image = BearyReviewWeekRail.stamp(for: item)
+            stamp.contentMode = .scaleAspectFit
+            stamp.image = stampImage
             stamp.bounds = CGRect(x: 0, y: 0, width: 21, height: 21)
         } else {
             guard let (selected, digit) = card?.sharedWeekDay, selected.key == day.key,
@@ -371,24 +362,11 @@ import UIKit
             releaseInk()
             return false
         }
-        if let rail, let card, let week = profile?.reviewWeek {
-            for (i, date) in week.days.enumerated() where i != slot {
-                guard let key = BearyBeijingDay.dayKey(for: date.date, calendar: date.calendar),
-                      let sibling = card.sharedWeekNumber(key), sibling.text == String(date.number) else { continue }
-                let point = rail.convert(rail.dateCenter(i), to: self)
-                let target = Pose(center: point, size: digitTarget.size, angle: BearyReviewInk.angle[i])
-                if visible(rail, point), track(sibling, key: key, destination: target, forward: forward) {
-                    movingSlots.insert(i)
-                }
-            }
-        }
         startDrop = forward ? a : b
         if let prior, prior.key == day.key { startDrop = prior.drop }
         endDrop = forward ? b : a
         insertSubview(stamp, at: 0)
         layer.insertSublayer(drop, below: stamp.layer)
-        festival = card?.selectedWeekEmote
-        toFestival = profile == nil ? forward : !forward
         ring = card?.sharedWeekRing
         ring?.alpha = 0
         other?.flight = self
