@@ -62,7 +62,22 @@ class DevicePreferences(unittest.TestCase):
         for name in ("BearyEditProfileViewControllerSave", "BearyNativePending"):
             self.assertNotIn('"display_name"', source(name))
         self.assertNotIn("record.displayName", source("BearyEditProfileViewControllerFetch"))
-        self.assertIn("Self.retainingLocalProfile($0, current: self.currentUser)", source("SessionManager"))
+        self.assertIn("BearyLocalDisplayName.retainingLocalProfile($0, current: self.currentUser)", source("SessionManager"))
+
+    def test_profile_helpers_are_compiled_in_app_and_hostless_tests(self):
+        project = (APP.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+        phases = [part.split(");", 1)[0] for part in project.split("isa = PBXSourcesBuildPhase;")[1:]]
+        for marker in ("SessionManager.swift", "BearyLANSyncTests.swift"):
+            phase, = [part for part in phases if f"/* {marker} in Sources */" in part]
+            for shared in ("BearyAPIModels", "BearyProfileAssetsSync", "BearyDraftStore",
+                           "BearyCloudKitMapping", "BearyCloudKitSync"):
+                self.assertIn(f"/* {shared}.swift in Sources */", phase)
+        profile = source("BearyProfileAssetsSync")
+        self.assertIn("enum BearyLocalDisplayName {", profile)
+        self.assertIn("static func retainingLocalProfile(", profile)
+        tests = (APP.parent / "BearyCoreTests/BearyLANSyncTests.swift").read_text(encoding="utf-8")
+        self.assertNotIn("SessionManager.retainingLocalProfile", tests)
+        self.assertIn("BearyLocalDisplayName.retainingLocalProfile(", tests)
 
     def test_legacy_nickname_is_a_local_presentation_only(self):
         session = source("SessionManager")

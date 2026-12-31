@@ -1571,7 +1571,7 @@ final class BearyLANSyncTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
         let late = try JSONDecoder().decode(MeUser.self, from: Data(#"{"id":17,"displayName":"remote"}"#.utf8))
-        let fresh = SessionManager.retainingLocalProfile(late, current: nil)
+        let fresh = BearyLocalDisplayName.retainingLocalProfile(late, current: nil)
         XCTAssertFalse(BearyLocalDisplayName.saveAccountName("bad", owner: 17, ticket: nil, defaults: defaults))
         XCTAssertTrue(BearyLocalDisplayName.saveAccountName("mine", owner: 17, ticket: ticket, defaults: defaults))
         let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -1610,12 +1610,12 @@ final class BearyLANSyncTests: XCTestCase {
         var late = prior
         late.displayName = "remote"
         late.avatar = nil
-        let kept = SessionManager.retainingLocalProfile(late, current: prior)
+        let kept = BearyLocalDisplayName.retainingLocalProfile(late, current: prior)
         XCTAssertEqual(kept.displayName, prior.displayName)
         XCTAssertEqual(kept.avatar, prior.avatar)
         late.id = 2
-        XCTAssertNil(SessionManager.retainingLocalProfile(late, current: prior).displayName)
-        XCTAssertNil(SessionManager.retainingLocalProfile(late, current: prior).avatar)
+        XCTAssertNil(BearyLocalDisplayName.retainingLocalProfile(late, current: prior).displayName)
+        XCTAssertNil(BearyLocalDisplayName.retainingLocalProfile(late, current: prior).avatar)
     }
 
     func testProfileValidCommentStillStoresImage() throws { try exerciseProfileBoundary(.validComment) }

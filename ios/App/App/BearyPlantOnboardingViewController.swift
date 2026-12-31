@@ -10,52 +10,6 @@ import UniformTypeIdentifiers
 // 全新安装同步初值由 BearyImportOnboarding 决定，此处只展示实际开关，
 // 不修改初始策略或用户既有设置。
 
-enum BearyLocalDisplayName {
-    private static let key = "beary.user.displayName"
-    static var value: String { UserDefaults.standard.string(forKey: key) ?? "" }
-    static var hasValue: Bool { UserDefaults.standard.object(forKey: key) != nil }
-
-    // Only explicit edits belong here. Never copy a server or credential profile.
-    private static let ownerPrefix = key + ".owner."
-
-    static func presenting(_ user: MeUser?, owner: Int?, defaults: UserDefaults = .standard) -> MeUser? {
-        guard var local = user, let id = owner, id > 0, local.id == id,
-              let name = defaults.string(forKey: ownerPrefix + String(id)) else { return user }
-        local.displayName = name
-        return local
-    }
-
-    static func saveAccountName(_ name: String, owner: Int,
-                                ticket: BearyLocalClearDurableState.LocalMutationTicket?,
-                                defaults: UserDefaults = .standard) -> Bool {
-        guard owner > 0 else { return false }
-        let slot = ownerPrefix + String(owner)
-        return BearyLocalClearDurableState.withLocalMutation(ticket) {
-            defaults.set(name, forKey: slot)
-            return defaults.string(forKey: slot) == name
-        } == true
-    }
-
-    static func removeAccountName(_ owner: Int, defaults: UserDefaults = .standard) {
-        guard owner > 0 else { return }
-        defaults.removeObject(forKey: ownerPrefix + String(owner))
-    }
-
-    static func clearAccountNames(defaults: UserDefaults = .standard) -> Bool {
-        let slots = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(ownerPrefix) }
-        for slot in slots { defaults.removeObject(forKey: slot) }
-        return slots.allSatisfy { defaults.object(forKey: $0) == nil }
-    }
-
-    @discardableResult
-    static func save(_ name: String, ticket: BearyLocalClearDurableState.LocalMutationTicket?) -> Bool {
-        BearyLocalClearDurableState.withLocalMutation(ticket) {
-            UserDefaults.standard.set(name, forKey: key)
-            return UserDefaults.standard.string(forKey: key) == name
-        } == true
-    }
-}
-
 /// 引导草稿（杀进程恢复用）：正文与补齐项的引用，照片只存内容
 /// 哈希 key、语音只存 voiceId，字节都在各自的本地库里。
 private struct BearyPlantOnboardingDraft: Codable, Equatable {
