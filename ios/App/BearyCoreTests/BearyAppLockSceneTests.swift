@@ -284,6 +284,7 @@ private final class SyntheticLockEffects: BearyAppLockEffects {
     var failures = 0
     var redactions = 0
     var unlocks = 0
+    var simulateFade = false
 
     @MainActor var owner: BearyAppLockOwner { BearyAppLockOwner(id: id, generation: generation) }
     @MainActor func isActive(_ window: UIWindow) -> Bool { active }
@@ -297,7 +298,7 @@ private final class SyntheticLockEffects: BearyAppLockEffects {
     @MainActor func unlocked(_ overlay: UIView, stillCurrent: @escaping @MainActor () -> Bool) {
         XCTAssertTrue(stillCurrent())
         unlocks += 1
-        overlay.removeFromSuperview()
+        if !simulateFade { overlay.removeFromSuperview() }
     }
 }
 
@@ -317,6 +318,32 @@ final class BearyAppLockManagerTests: XCTestCase {
         XCTAssertFalse(manager.isColdLocked)
         XCTAssertNil(manager.widgetRedactAfterMs)
         return manager
+    }
+
+    @MainActor
+    func testAgePresentationRequiresCurrentUncoveredUnlockedWindow() throws {
+        let fx = SyntheticLockEffects()
+        fx.simulateFade = true
+        let manager = BearyAppLockManager(effects: fx, now: { fx.now })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        manager.connect(UUID(), to: window) { true }
+        XCTAssertFalse(manager.canPresentAgeSheet(on: window))
+        manager.activate(on: window)
+        XCTAssertFalse(manager.canPresentAgeSheet(on: window))
+        let overlay = try XCTUnwrap(window.subviews.last)
+        try XCTUnwrap(fx.prompts.last).reply(true)
+        XCTAssertFalse(manager.canPresentAgeSheet(on: window))
+        overlay.removeFromSuperview()
+        XCTAssertTrue(manager.canPresentAgeSheet(on: window))
+        XCTAssertFalse(manager.canPresentAgeSheet(on: UIWindow(frame: .zero)))
+        let shield = BearyAppLockScene.shield(on: window)
+        XCTAssertFalse(manager.canPresentAgeSheet(on: window))
+        shield.removeFromSuperview()
+        XCTAssertTrue(manager.canPresentAgeSheet(on: window))
+        fx.generation += 1
+        XCTAssertFalse(manager.canPresentAgeSheet(on: window))
+        manager.resign(on: window)
+        XCTAssertFalse(manager.canPresentAgeSheet(on: window))
     }
 
     @MainActor

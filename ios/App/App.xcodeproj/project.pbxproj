@@ -1632,6 +1632,10 @@
 		C12212230000000000000021 /* BearyCaptureQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212230000000000000020 /* BearyCaptureQueueTests.swift */; };
 		C12212230000000000000022 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
 		C12212230000000000000023 /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
+		B27DACA60000000000000004 /* BearyAgeAssurance.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000001 /* BearyAgeAssurance.swift */; };
+		B27DACA60000000000000005 /* BearyDeclaredAgeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */; };
+		B27DACA60000000000000006 /* BearyAgeAssurance.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000001 /* BearyAgeAssurance.swift */; };
+		B27DACA60000000000000007 /* BearyAgeAssuranceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000003 /* BearyAgeAssuranceTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -3174,6 +3178,9 @@
 		A12212220000000000000006 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		A12212220000000000000002 /* BearyWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "com.apple.product-type.app-extension"; includeInIndex = 0; path = BearyWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A12212210000000000000002 /* BearyWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BearyWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B27DACA60000000000000001 /* BearyAgeAssurance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAgeAssurance.swift; sourceTree = "<group>"; };
+		B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeclaredAgeAdapter.swift; sourceTree = "<group>"; };
+		B27DACA60000000000000003 /* BearyAgeAssuranceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAgeAssuranceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -3329,6 +3336,8 @@
 				CE445F388A46B686B4298642 /* BearyNativePending.swift */,
 				41FA8984E80389E0D57B91BA /* BearyHDRGainMap.swift */,
 				D82ED10E751B263EC27CF0E9 /* BearyRepeatedCopy.swift */,
+				B27DACA60000000000000001 /* BearyAgeAssurance.swift */,
+				B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */,
 				315934E7C6E3337CC6D5EEF5 /* BearyReviewPrompt.swift */,
 				689DEE63F0B6EC1C52C73A59 /* BearySproutGrowth.swift */,
 				480F2905FC850A20929C2317 /* BearyColors.swift */,
@@ -4688,6 +4697,7 @@
 				8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */,
 				48C863B023B975CF633D2845 /* BearyHDRGainMapTests.swift */,
 				D3B34CCAE829BE72D994771D /* BearyI18nCatalogTests.swift */,
+				B27DACA60000000000000003 /* BearyAgeAssuranceTests.swift */,
 				6CAC917595ACD9D6F173C821 /* BearyReviewPromptTests.swift */,
 				F3240FC045528EF7FD8E8050 /* BearySproutTests.swift */,
 				81C76240C1AC9972DAAAF039 /* BearyBroadcastTests.swift */,
@@ -6019,6 +6029,8 @@
 				D77E03CEA881BEDCE5C6C9A3 /* BearyDiaryBookEditViewController.swift in Sources */,
 				33682D1F43521B7B51E6FF30 /* BearyDiaryPin.swift in Sources */,
 				1B1BEEE94C95F10741385135 /* BearyRepeatedCopy.swift in Sources */,
+				B27DACA60000000000000004 /* BearyAgeAssurance.swift in Sources */,
+				B27DACA60000000000000005 /* BearyDeclaredAgeAdapter.swift in Sources */,
 				9940901895ECD3A3DE111933 /* BearyReviewPrompt.swift in Sources */,
 				63E65129013600615F9E3E70 /* BearySproutGrowth.swift in Sources */,
 				7F3CD1F5F73446F7AB40BCD8 /* BearyPlusBenefitsViewController.swift in Sources */,
@@ -6500,6 +6512,8 @@
 				286288FC9B112CC1AA3BB729 /* BearyHDRGainMap.swift in Sources */,
 				279669321341F6EE3C127196 /* BearyHDRGainMapTests.swift in Sources */,
 				BEC84FCD67849F4DBE3DBF33 /* BearyI18nCatalogTests.swift in Sources */,
+				B27DACA60000000000000006 /* BearyAgeAssurance.swift in Sources */,
+				B27DACA60000000000000007 /* BearyAgeAssuranceTests.swift in Sources */,
 				9689147D3D8959A0E1FBA68B /* BearyReviewPromptTests.swift in Sources */,
 				1BD3B21B0EA50A9B551E1346 /* BearySproutTests.swift in Sources */,
 				3E4DEF86B6E3688CDB9C6569 /* BearyBroadcastTests.swift in Sources */,

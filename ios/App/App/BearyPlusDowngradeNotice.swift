@@ -27,6 +27,10 @@ enum BearyPlusDowngradeNotice {
     private static var retryCount = 0
     private static let maxRetries = 40
 
+    static var isPresentationPending: Bool {
+        isChecking || isPresenting || (retryWorkItem?.isCancelled == false && retryCount < maxRetries)
+    }
+
     /// 是否有待弹的降档提示（到期候选存在且未告知过）。
     /// 游客备份卡等低优先级提示呈现前查本值：为真时延后，
     /// 等降档提示弹完（或确认已续费、候选消失）再出现。

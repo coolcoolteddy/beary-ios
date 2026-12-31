@@ -77,6 +77,7 @@ final class BearyAnnouncementCenter {
     private let shownIdsKey = "beary_announcement_shown_ids"
 
     private var fetchInFlight = false
+    var hasPendingFetch: Bool { fetchInFlight }
     private var fetchWaiters: [([BearyAnnouncement]?) -> Void] = []
     private var cachedList: [BearyAnnouncement]?
     /// B18：缓存时效——整进程不刷新会让新公告与强制更新配置

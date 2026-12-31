@@ -32,6 +32,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // All access is on the main scene/notification lane.
     private static var currentSceneConnection: UUID?
     private var sceneConnection: UUID?
+    private var ageActivation: UUID?
+    private var ageRoutesDrained = false
+    private var ageKeyboardVisible = false
     private weak var observedScene: UIScene?
     private var sceneObservationGeneration: UInt64 = 0
     private var sceneNotificationTokens: [NSObjectProtocol] = []
@@ -71,6 +74,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     private func removeSceneObservers() {
+        endAgeForeground(observedScene)
         if let connection = sceneConnection { Self.releaseSceneConnection(connection) }
         sceneConnection = nil
         languageRefreshPending = false
@@ -117,6 +121,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 切语言后重注册类别＋强制重算，避免旧语言最长挂一个月。
         BearyLocalNotifications.registerCategories()
         BearyLocalNotifications.shared.refreshAll(force: true)
+        Self.ageCoordinator?.leaveForeground()
         window.rootViewController = BearyChromeViewController()
         window.makeKeyAndVisible()
         BearyAppLockManager.shared.restoreCover(on: window)
@@ -208,6 +213,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             return
         }
         let observationGeneration = beginSceneObservation(scene)
+        observeAgeHost(generation: observationGeneration)
 
         window = UIWindow(windowScene: windowScene)
         // 外观手动切换（审计 N3）：建窗时读存档主题应用一次（未存档按 system 跟随系统）。
@@ -316,6 +322,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 // 解锁后排空捕捉队列：锁着时分享进来的件此时建篇，
                 // 角标与小组件随排空广播刷新。
                 self.drainCaptureQueue()
+                self.considerAgePresentation()
             }
         }
         // 语言切换（2026-11-19 七组版）：启动时装一次 Bundle 覆盖（上次切过
@@ -491,6 +498,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 self.drainReviewBeforeUncover(on: window, scene: scene, generation: generation)
             }
         }
+        if Self.ageCoordinator?.phase == .idle, ageActivation == nil { ageActivation = UUID() }
+        let activation = ageActivation
         BearyAppLog.event("app foreground")
         // 天气预取（2026-12-23 Li 定）：启动／回前台后台取好进缓存，
         // 进编辑器立刻显示不等网络；开关与节流在 BearyWeatherPrefetch。
@@ -510,6 +519,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             guard let self, self.isCurrentSceneObservation(observationGeneration) else { return }
             self.consumeQuickWriteRequest()
             self.consumeCaptureRequest()
+            if let activation, self.ageActivation == activation {
+                self.ageRoutesDrained = true
+                self.considerAgePresentation()
+            }
         }
         // 圣诞帽：节日期间图标自动戴帽、过后自动摘（只在需切换时调）。
         BearyChristmasHat.applyIconIfNeeded()
@@ -528,6 +541,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        endAgeForeground(scene)
         (window?.rootViewController as? BearyChromeViewController)?.weekFlight?.finish()
         BearyAppLog.event("app background")
         // 隐私遮罩（2026-10-31，独立于锁开关）：切后台的最早信号即盖遮罩，
@@ -600,6 +614,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        endAgeForeground(scene)
         if observedScene === scene, let window, window.windowScene === scene {
             if isCurrentSceneObservation(sceneObservationGeneration) {
                 BearyAppLockManager.shared.noteEnteredBackground(on: window)
@@ -869,6 +884,93 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             return chrome
         }
         return nil
+    }
+}
+
+// The single main-app connection already owns presentation and its observer tokens.
+extension SceneDelegate {
+    private static var ageScope: BearyAgeScope {
+        BearyAgeScope(authEpoch: SessionManager.shared.currentAuthEpoch,
+                      sessionGeneration: SessionManager.shared.currentSessionGeneration)
+    }
+
+    static let ageCoordinator: BearyAgeCoordinator? = {
+        guard let service = BearyAgeServiceFactory.make() else { return nil }
+        return BearyAgeCoordinator(service: service, scope: SceneDelegate.ageScope)
+    }()
+
+    private func observeAgeHost(generation: UInt64) {
+        guard let coordinator = Self.ageCoordinator else { return }
+        // A replacement may connect before its predecessor disconnects.
+        coordinator.leaveForeground()
+        for name in [BearyAPI.authEpochDidChange, Notification.Name.CKAccountChanged,
+                     BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear] {
+            observeSceneNotification(name, generation: generation) { _ in coordinator.retire() }
+        }
+        observeSceneNotification(UIResponder.keyboardWillShowNotification, generation: generation) { owner in
+            owner.ageKeyboardVisible = true
+        }
+        observeSceneNotification(UIResponder.keyboardDidHideNotification, generation: generation) { owner in
+            owner.ageKeyboardVisible = false
+            owner.considerAgePresentation()
+        }
+    }
+
+    private func endAgeForeground(_ scene: UIScene?) {
+        guard let scene, observedScene === scene else { return }
+        if isCurrentSceneObservation(sceneObservationGeneration) { Self.ageCoordinator?.leaveForeground() }
+        ageRoutesDrained = false
+        ageActivation = nil
+        ageKeyboardVisible = false
+    }
+
+    func considerAgePresentation() {
+        guard let coordinator = Self.ageCoordinator, coordinator.phase == .idle,
+              let scene = observedScene as? UIWindowScene, let window,
+              let chrome = window.rootViewController as? BearyChromeViewController,
+              let ticket = ageTicket(scene, window, chrome) else { return }
+        coordinator.consider(ticket) { [weak self, weak scene, weak window, weak chrome] in
+            guard let self, let scene, let window, let chrome,
+                  let live = self.ageTicket(scene, window, chrome),
+                  let state = self.ageReadiness(scene, window, chrome), state.validHost else { return nil }
+            return (live, chrome, settled: state.ready)
+        }
+    }
+
+    private func ageTicket(_ scene: UIWindowScene, _ window: UIWindow,
+                           _ chrome: BearyChromeViewController) -> BearyAgeTicket? {
+        guard ageRoutesDrained, let activation = ageActivation, let connection = sceneConnection,
+              isCurrentSceneObservation(sceneObservationGeneration), observedScene === scene,
+              scene.delegate === self, self.window === window, window.windowScene === scene,
+              window.rootViewController === chrome, chrome.viewIfLoaded?.window === window else { return nil }
+        return BearyAgeTicket(scope: Self.ageScope, connection: connection, activation: activation,
+                              scene: ObjectIdentifier(scene), window: ObjectIdentifier(window),
+                              presenter: ObjectIdentifier(chrome))
+    }
+
+    private func ageReadiness(_ scene: UIWindowScene, _ window: UIWindow,
+                              _ chrome: BearyChromeViewController) -> BearyAgeReadiness? {
+        guard let view = chrome.viewIfLoaded else { return nil }
+        let launchBusy = chrome.launchVeilView != nil || chrome.launchVeilRevealing ||
+            chrome.launchVeilDeferredAfterUnlock || languageRefreshPending || chrome.pendingTodayComposer ||
+            BearyAnnouncementCenter.shared.hasPendingFetch || BearyPlusDowngradeNotice.isPresentationPending
+        let routeBusy = chrome.weekFlight != nil || !chrome.pendingDeepLinkRoutes.isEmpty || !chrome.pendingOpenedFileURLs.isEmpty ||
+            chrome.pendingUnresolvedHandoff != nil || chrome.pendingCaptureAction != nil ||
+            chrome.composerMeWaitPending || chrome.autoLoginPromptPending || chrome.settingsPresentInFlight ||
+            chrome.timelineDrawerNeedsClose || chrome.splitDetailVC != nil || chrome.isComposerPresented() ||
+            chrome.currentPage == nil || chrome.currentPage == .search || iCloudGateSheetShowing || iCloudGateRetryScheduled
+        return BearyAgeReadiness(
+            foreground: scene.activationState == .foregroundActive && UIApplication.shared.applicationState == .active &&
+                window.isKeyWindow && !window.isHidden && window.alpha == 1 && !view.isHidden && view.alpha == 1,
+            locked: BearyAppLockManager.shared.isLocked || BearyAppLockManager.shared.isColdLocked ||
+                !BearyAppLockManager.shared.canPresentAgeSheet(on: window),
+            launching: launchBusy, occupied: routeBusy,
+            editing: ageKeyboardVisible || view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1 ||
+                BearyAgeUI.hasInput(view),
+            transitioning: !BearyAgeUI.settled(chrome),
+            clearing: BearySettingsViewController.isLocalDataClearRunning ||
+                BearySettingsViewController.hasUnresolvedLocalClear
+        )
     }
 }
 
@@ -1511,6 +1613,7 @@ final class BearyChromeViewController: UIViewController {
         if !veilWasPresent, launchVeilView == nil {
             BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
         }
+        (viewIfLoaded?.window?.windowScene?.delegate as? SceneDelegate)?.considerAgePresentation()
         // 搜索打开卡修：首屏后空闲预热搜索页——懒建的建视图/约束/
         // 最近搜索/快照渲染原本全挤在点搜索那一拍、淡入第一帧前。
         // 延后到 veil/首屏错峰之后建好藏着，点开只剩淡入本身。

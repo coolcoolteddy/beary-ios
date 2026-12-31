@@ -94,7 +94,10 @@ class LockSceneContract(unittest.TestCase):
         self.assertIn("cloudSessionExpired = true", expiry)
         self.assertIn("api.bumpAuthEpoch()", expiry)
         offline = between(session, "case .network:", "case .unauthorized:")
-        self.assertIn("self.authUnknown = true", offline)
+        self.assertIn("currentUserLock.withLock {", offline)
+        update = between(offline, "currentUserLock.withLock {", "self.notifyNetworkUnstable")
+        self.assertIn("_authUnknown = true", update)
+        self.assertIn("get { currentUserLock.withLock { _authUnknown } }", session)
         nil_result = between(session, "where user == nil && previousUserId != nil:", "case .success(let user):")
         self.assertIn("self.expireCloudSession(", nil_result)
         for invalidation in ("sessionGeneration", "currentUser =", "confirmedMeCredential =",

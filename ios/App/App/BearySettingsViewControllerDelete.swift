@@ -119,6 +119,7 @@ extension BearySettingsViewController {
     }
 
     func confirmDeleteAccount(code: String? = nil) {
+        SceneDelegate.ageCoordinator?.retire()
         isDeleting = true
         setDeleteBusy(true)
         // 第八轮审计 01：注销成功回调验证发起时身份——只拦切换入口不够，
@@ -220,6 +221,7 @@ extension BearySettingsViewController {
 
     static func prepareLocalClearIntent() -> BearyLocalClearIntent? {
         guard !BearyClearLocalDataState.isRunning else { return nil }
+        SceneDelegate.ageCoordinator?.retire()
         BearyClearLocalDataState.requestGeneration += 1
         return BearyLocalClearIntent(generation: BearyClearLocalDataState.requestGeneration,
                                      authEpoch: SessionManager.shared.currentAuthEpoch,
@@ -239,6 +241,7 @@ extension BearySettingsViewController {
 
     static func cancelLocalClearIntent(_ intent: BearyLocalClearIntent) {
         guard isCurrentLocalClearIntent(intent) else { return }
+        SceneDelegate.ageCoordinator?.retire()
         BearyClearLocalDataState.requestGeneration += 1
     }
 

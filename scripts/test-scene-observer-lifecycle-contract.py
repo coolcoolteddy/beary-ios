@@ -53,7 +53,11 @@ class SceneObserverContract(unittest.TestCase):
         observe=part(SCENE,'private func observeSceneNotification','func sceneDidDisconnect')
         self.assertIn('isCurrentSceneObservation(generation)',observe)
         self.assertIn('sceneNotificationTokens.append(token)',observe)
-        self.assertEqual(SCENE.count('observeSceneNotification('),5) # helper + four call sites
+        self.assertEqual(SCENE.count('observeSceneNotification('),9) # helper + five existing + three age sites
+        age=part(SCENE,'private func observeAgeHost','private func endAgeForeground')
+        self.assertEqual(age.count('observeSceneNotification('),3)
+        self.assertEqual(age.count('generation: generation'),3)
+        self.assertIn('guard let coordinator = Self.ageCoordinator else { return }',age)
         remove=part(SCENE,'private func removeSceneObservers','private func beginSceneObservation')
         for phrase in ('sceneObservationGeneration &+= 1','observedScene = nil','removeObserver($0)',
                        'sceneNotificationTokens.removeAll()','BearyQuickWriteRequest.stopObservingDarwin(token: token)',
