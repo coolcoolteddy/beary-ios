@@ -465,17 +465,32 @@ enum BearyDiaryImportDesensitize {
     /// 供样本脱敏共用一份格式表）：接受 ISO 8601（含时区后缀）、
     /// YYYY-MM-DD HH:mm、YYYY-MM-DD 等；无时区信息按传入时区解。
     static func parseImportDate(_ raw: String, timeZone: TimeZone) -> Date? {
-        let text = raw.trimmed
-        guard !text.isEmpty else { return nil }
-        if let date = BearyFormatters.iso8601Date(from: text, fractionalSeconds: true) { return date }
-        for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"] {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = timeZone
-            formatter.dateFormat = format
-            if let date = formatter.date(from: text) { return date }
+        DateParser().parse(raw, timeZone: timeZone)
+    }
+
+    // One synchronous batch owns up to five formatters, even with mixed time zones.
+    final class DateParser {
+        private var formatters: [String: DateFormatter] = [:]
+
+        func parse(_ raw: String, timeZone: TimeZone) -> Date? {
+            let text = raw.trimmed
+            guard !text.isEmpty else { return nil }
+            if let date = BearyFormatters.iso8601Date(from: text, fractionalSeconds: true) { return date }
+            for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"] {
+                let formatter: DateFormatter
+                if let cached = formatters[format], cached.timeZone == timeZone {
+                    formatter = cached
+                } else {
+                    formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.timeZone = timeZone
+                    formatter.dateFormat = format
+                    formatters[format] = formatter
+                }
+                if let date = formatter.date(from: text) { return date }
+            }
+            return nil
         }
-        return nil
     }
 
     /// 出网请求体：fileKind 截 64 字、样本至多 3 条各截 200 字，

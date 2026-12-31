@@ -792,29 +792,22 @@ final class BearyMineSearchIndex {
             }
             if let visible = scanVisible {
                 // 直扫口径与索引一致：标题/标签/正文（含转写）命中，评论不搜；
-                // 排序同索引查询（标题命中排前，其余新到旧）。
-                // 中途查轮次：已被新一轮作废即停扫、不记自愈（下轮重试）。
-                var scannedHits: [Entry] = []
+                // Only decide whether to rebuild. The index owns ordering and pagination.
+                var found = false
                 for (index, entry) in visible.enumerated() {
                     if index % 16 == 0, !isGenerationCurrent(generation) {
                         return .unavailable
                     }
                     if (entry.title ?? "").localizedCaseInsensitiveContains(trimmed)
                         || (entry.tags ?? []).contains(where: { $0.localizedCaseInsensitiveContains(trimmed) })
-                        || searchableBody(for: entry).localizedCaseInsensitiveContains(trimmed) {
-                        scannedHits.append(entry)
+                        || BearySearchBody.matches(trimmed, content: entry.content ?? "",
+                                                   transcript: transcriptText(for: entry)) {
+                        found = true
+                        break
                     }
                 }
-                let hits = scannedHits.sorted { lhs, rhs in
-                    let lhsTitle = (lhs.title ?? "").localizedCaseInsensitiveContains(trimmed)
-                    let rhsTitle = (rhs.title ?? "").localizedCaseInsensitiveContains(trimmed)
-                    if lhsTitle != rhsTitle { return lhsTitle }
-                    if (lhs.createdAt ?? 0) != (rhs.createdAt ?? 0) {
-                        return (lhs.createdAt ?? 0) > (rhs.createdAt ?? 0)
-                    }
-                    return (lhs.id ?? "") > (rhs.id ?? "")
-                }
-                if hits.isEmpty {
+                guard isGenerationCurrent(generation) else { return .unavailable }
+                if !found {
                     guard !scanPartial, source.isCurrentOnIndexQueue() else { return .unavailable }
                     // A zero result only proves this exact query and source.
                     zeroHitHealQuery = trimmed
@@ -1387,14 +1380,6 @@ final class BearyMineSearchIndex {
     /// 指纹同走此串，改标签即触发重建）。评论不进索引。
     private func searchableTags(for entry: Entry) -> String {
         (entry.tags ?? []).filter { !$0.isEmpty }.joined(separator: "\n")
-    }
-
-    /// 索引正文列 = 正文 + 转录（转录可搜；字数统计仍只算正文，
-    /// 统计口径不在本文件，不受影响）。
-    private func searchableBody(for entry: Entry) -> String {
-        let transcript = transcriptText(for: entry)
-        guard !transcript.isEmpty else { return entry.content ?? "" }
-        return (entry.content ?? "") + "\n" + transcript
     }
 
     /// LIKE 兜底转义：\、%、_ 按 ESCAPE '\' 转义，防通配符误匹配。

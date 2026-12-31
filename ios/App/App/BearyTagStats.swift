@@ -9,6 +9,13 @@ enum BearyTagStats {
     /// contribute a tag name/count. No fallback to historical backup files.
     /// If the marker is absent/inconsistent, known visible rows remain partial.
     static func strictProjection(accountId: Int, proof: BearyEntrySyncStore.RowSnapshot) -> (entries: [Entry], complete: Bool)? {
+        guard let result = strictProjection(accountId: accountId, proof: proof, quotaKeys: nil) else { return nil }
+        return (result.entries, result.complete)
+    }
+
+    /// Only the picker requests quota. Reuse the strict primary read before visibility filtering.
+    static func strictProjection(accountId: Int, proof: BearyEntrySyncStore.RowSnapshot,
+                                 quotaKeys: Set<String>?) -> (entries: [Entry], complete: Bool, quota: BearyTagPath.CreationQuota?)? {
         guard !Thread.isMainThread, proof.current(),
               let raw = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: accountId,
                      expectedPublication: proof.publication),
@@ -29,7 +36,18 @@ enum BearyTagStats {
             entry.isMine = true
             return entry
         }
-        return (visible, complete)
+        var quota: BearyTagPath.CreationQuota?
+        // Readiness for new keys depends on the sync route, not solely on the marker.
+        if let quotaKeys {
+            var membership = BearyTagPath.CreationQuota(initialKeys: quotaKeys)
+            // Locked and archived rows count, but must never feed presentation.
+            for entry in raw { membership.include(entry.tags ?? [], trim: true) }
+            // Preserve exact visible legacy spellings as well as trimmed quota keys.
+            for entry in visible { membership.include(entry.tags ?? [], trim: false) }
+            guard proof.current() else { return nil }
+            quota = membership
+        }
+        return (visible, complete, quota)
     }
 
 
