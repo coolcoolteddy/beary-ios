@@ -422,7 +422,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             onCloseRequest()
             completion?()
         } else {
-            super.dismiss(animated: flag, completion: completion)
+            super.dismiss(animated: flag) {
+                completion?()
+                SceneDelegate.composerClosedForLanguageRefresh()
+            }
         }
     }
 
@@ -2032,6 +2035,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if isBeingDismissed || parent?.isBeingDismissed == true || navigationController?.isBeingDismissed == true {
+            SceneDelegate.composerClosedForLanguageRefresh()
+        }
         if DiaryStamp.enabled, isBeingDismissed || isMovingFromParent { stampBoard.reset() }
         // A fullscreen player itself hides the composer. When its actual
         // presentation or owner disappears, revoke saved playback instead of
