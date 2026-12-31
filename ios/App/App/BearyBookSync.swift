@@ -1121,3 +1121,30 @@ final class BearyBookSync {
         }
     }
 }
+
+extension BearyBookSync {
+    func davSnapshot(_ account:Int) -> BearyBookSyncSet? {
+        let gate = BearyPaths.restoreAdmission,permit = BearyPaths.restoreAdmission.davPermit
+        return queue.sync { gate.carryingDAV(permit) { localSnapshot(accountId:account) } }
+    }
+    func davInstall(_ set:BearyBookSyncSet,prior:BearyBookSyncSet,account:Int,authorized:() -> Bool) -> Bool {
+        let owner = Owner.capture(account)
+        let permit = BearyPaths.restoreAdmission.davPermit
+        return queue.sync { BearyPaths.restoreAdmission.carryingDAV(permit) {
+            guard authorized(),owner.isCurrent,let local = localSnapshot(accountId:account) else { return false }
+            for book in set.books {
+                let value = local.books.filter { $0.bookId == book.bookId }
+                guard value == [book] || value == prior.books.filter({ $0.bookId == book.bookId }) else { return false }
+            }
+            for a in set.assignments {
+                let value = local.assignments.filter { $0.entryId == a.entryId }
+                guard value == [a] || value == prior.assignments.filter({ $0.entryId == a.entryId }) else { return false }
+            }
+            let merged = Self.mergedSet(local:local,remote:set)
+            let deleted = Dictionary(uniqueKeysWithValues:set.books.filter { $0.deleted == 1 }.map { ($0.bookId,$0.updatedAt) })
+            guard authorized(),applyExchangeResult(merged,accountId:account,owner:owner,sentPending:[:],pendingAtStart:[:],observedDeletes:deleted),
+                  authorized(),owner.isCurrent,let read = localSnapshot(accountId:account) else { return false }
+            return set.books.allSatisfy { read.books.contains($0) } && set.assignments.allSatisfy { read.assignments.contains($0) }
+        } }
+    }
+}

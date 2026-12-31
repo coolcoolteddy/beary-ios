@@ -744,6 +744,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         switch BearyEntrySync.shared.currentRoadKind {
         case .iCloud: road = NSLocalizedString("settings.sync_status.road_icloud", comment: "")
         case .lan: road = NSLocalizedString("settings.sync_status.road_lan", comment: "")
+        case .webDAV: road = "WebDAV"
         case .cloud: road = NSLocalizedString("devmode.diag.road_server", comment: "")
         case .local: road = NSLocalizedString("devmode.diag.road_local", comment: "")
         }

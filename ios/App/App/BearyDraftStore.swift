@@ -85,6 +85,7 @@ enum BearyLocalClearDurableState {
         localMutationLock.lock()
         defer { localMutationLock.unlock() }
         BearyPeoplePublicationFence.shared.retirePreparedRow()
+        // The confirmed clear worker retires the exact DAV domain after draining.
         localMutationGeneration &+= 1
         localClearRunning = true
         UserDefaults.standard.set(true, forKey: inflightKey)

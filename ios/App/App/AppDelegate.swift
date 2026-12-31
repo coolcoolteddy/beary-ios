@@ -11,6 +11,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         _ = BearyPaths.restoreAdmission.blocked
+        NotificationCenter.default.addObserver(self,selector:#selector(davReleased),name:DAVLocalDispatch.released,object:nil)
         NotificationCenter.default.addObserver(self, selector: #selector(retryPendingRestore),
                                                name: BearyPaths.retryRestore, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(retryPendingRestore),
@@ -76,6 +77,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 本地化批4支16：启动扫孤儿录音（语音库引用 sidecar＋旧
         // tmp 残留），未被草稿引用的有效录音恢复成草稿。
         BearySpotlightIndex.install()
+        if DAVLocalDispatch.intercept(.launch) { return true }
         if BearyPaths.restoreAdmission.blocked {
             BearyBackup.resumeInterruptedRestore()
         } else {
@@ -84,7 +86,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    @objc private func davReleased(_ notification:Notification) {
+        guard !BearyPaths.restoreAdmission.blocked,let id = notification.userInfo?["accountId"] as? Int,
+              SessionManager.shared.currentUser?.id == id else { return }
+        BearySharedEntryLoader.shared.invalidateAll()
+        startLocalProjections()
+        BearyBroadcast.post(name:.bearyLocalEntriesDidChange,object:nil,userInfo:["accountId":id])
+    }
     @objc private func retryPendingRestore(_ notification: Notification) {
+        if DAVLocalDispatch.intercept(.launch) { return }
         BearyBackup.resumeInterruptedRestore()
     }
 

@@ -438,6 +438,8 @@
 		846BD263A7F3232D700BFE1C /* BearyLANSyncMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BAFDBB829D3B7C932B2B67D /* BearyLANSyncMedia.swift */; };
 		00DAADDA887D0521130B3138 /* BearyLANPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0747B686614401B285BB53B /* BearyLANPairing.swift */; };
 		4F504A68E8F752D6A105CF90 /* BearySyncRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */; };
+		12926B04FF08A9470F529BEB /* BearyDAVWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3CEC01E20BF38E74C6CE84 /* BearyDAVWire.swift */; };
+		3489FDBA5C031C802695C417 /* BearyWebDAV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C91E51C7E81E7F430DE01FA /* BearyWebDAV.swift */; };
 		F9359FF1664CDD2D73E1964F /* BearyCloudKitMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7219E621625EA940A751709F /* BearyCloudKitMapping.swift */; };
 		EF65AFBCBFA8533E55D08CA7 /* BearyCloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E2278ED84EF319079542205 /* BearyCloudKitSync.swift */; };
 		E0A5D563D0C70B8708E29EE7 /* BearyLANIdMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */; };
@@ -531,6 +533,9 @@
 		329A083E68A2FDBE775ECB49 /* BearyLANSyncMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BAFDBB829D3B7C932B2B67D /* BearyLANSyncMedia.swift */; };
 		FBA5C0367CDFE8041F44EAE6 /* BearyLANPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0747B686614401B285BB53B /* BearyLANPairing.swift */; };
 		BFD175EE3CFA8329470CEAF4 /* BearySyncRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */; };
+		8FC2EDA690AFE3869D53C7C6 /* BearyDAVSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBD4C2F161BE2BC3E8C55EE8 /* BearyDAVSettings.swift */; };
+		A43E4093B9016E6677BACD89 /* BearyDAVWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3CEC01E20BF38E74C6CE84 /* BearyDAVWire.swift */; };
+		3EA2CDE3EBDE2FA02A63B728 /* BearyWebDAV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C91E51C7E81E7F430DE01FA /* BearyWebDAV.swift */; };
 		C17C5C39CCF84593D268DF36 /* BearyCloudKitMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7219E621625EA940A751709F /* BearyCloudKitMapping.swift */; };
 		5DF79824063D33BB47B96797 /* BearyCloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E2278ED84EF319079542205 /* BearyCloudKitSync.swift */; };
 		7E67B1ED5955D35BDF692D8B /* BearyLANIdMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */; };
@@ -2101,6 +2106,9 @@
 		4BAFDBB829D3B7C932B2B67D /* BearyLANSyncMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSyncMedia.swift; sourceTree = "<group>"; };
 		C0747B686614401B285BB53B /* BearyLANPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANPairing.swift; sourceTree = "<group>"; };
 		4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncRouting.swift; sourceTree = "<group>"; };
+		BBD4C2F161BE2BC3E8C55EE8 /* BearyDAVSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDAVSettings.swift; sourceTree = "<group>"; };
+		EC3CEC01E20BF38E74C6CE84 /* BearyDAVWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDAVWire.swift; sourceTree = "<group>"; };
+		3C91E51C7E81E7F430DE01FA /* BearyWebDAV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWebDAV.swift; sourceTree = "<group>"; };
 		7219E621625EA940A751709F /* BearyCloudKitMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCloudKitMapping.swift; sourceTree = "<group>"; };
 		7E2278ED84EF319079542205 /* BearyCloudKitSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCloudKitSync.swift; sourceTree = "<group>"; };
 		93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANIdMap.swift; sourceTree = "<group>"; };
@@ -3585,6 +3593,9 @@
 				4BAFDBB829D3B7C932B2B67D /* BearyLANSyncMedia.swift */,
 				C0747B686614401B285BB53B /* BearyLANPairing.swift */,
 				4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */,
+				BBD4C2F161BE2BC3E8C55EE8 /* BearyDAVSettings.swift */,
+				EC3CEC01E20BF38E74C6CE84 /* BearyDAVWire.swift */,
+				3C91E51C7E81E7F430DE01FA /* BearyWebDAV.swift */,
 				7219E621625EA940A751709F /* BearyCloudKitMapping.swift */,
 				7E2278ED84EF319079542205 /* BearyCloudKitSync.swift */,
 				93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */,
@@ -6312,6 +6323,9 @@
 				A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */,
 				480399D8474BC82C1631441A /* BearyWidgetSnapshotWriter.swift in Sources */,
 				BFD175EE3CFA8329470CEAF4 /* BearySyncRouting.swift in Sources */,
+				8FC2EDA690AFE3869D53C7C6 /* BearyDAVSettings.swift in Sources */,
+				A43E4093B9016E6677BACD89 /* BearyDAVWire.swift in Sources */,
+				3EA2CDE3EBDE2FA02A63B728 /* BearyWebDAV.swift in Sources */,
 				C17C5C39CCF84593D268DF36 /* BearyCloudKitMapping.swift in Sources */,
 				5DF79824063D33BB47B96797 /* BearyCloudKitSync.swift in Sources */,
 				7E67B1ED5955D35BDF692D8B /* BearyLANIdMap.swift in Sources */,
@@ -6515,6 +6529,8 @@
 				EAB923098417BF2ADF2E3098 /* BearyLANSyncTests.swift in Sources */,
 				66C13E6CB848C5C0311B319C /* BearyLANDiscoveryTests.swift in Sources */,
 				4F504A68E8F752D6A105CF90 /* BearySyncRouting.swift in Sources */,
+				12926B04FF08A9470F529BEB /* BearyDAVWire.swift in Sources */,
+				3489FDBA5C031C802695C417 /* BearyWebDAV.swift in Sources */,
 				F9359FF1664CDD2D73E1964F /* BearyCloudKitMapping.swift in Sources */,
 				EF65AFBCBFA8533E55D08CA7 /* BearyCloudKitSync.swift in Sources */,
 				E0A5D563D0C70B8708E29EE7 /* BearyLANIdMap.swift in Sources */,
