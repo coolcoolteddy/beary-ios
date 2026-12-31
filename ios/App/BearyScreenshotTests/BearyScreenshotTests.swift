@@ -547,7 +547,11 @@ final class BearyScreenshotTests: XCTestCase {
                 host.navigationBars.containing(.staticText, identifier: local).firstMatch.exists
         }
         func localSaveHost() -> XCUIApplication? {
-            foregroundHosts().first { localNavigation($0) && $0.buttons["Save"].firstMatch.isHittable }
+            foregroundHosts().first { host in
+                guard localNavigation(host) else { return false }
+                let button = host.buttons["Save"].firstMatch
+                return button.exists && button.isHittable
+            }
         }
         func localRow(_ host: XCUIApplication) -> XCUIElement? {
             // A title isn't a row. The picker may already be on the local
@@ -582,7 +586,8 @@ final class BearyScreenshotTests: XCTestCase {
         guard saveHost.state == .runningForeground, localNavigation(saveHost) else {
             XCTFail("Local Files destination changed before Save"); return
         }
-        let saveAction = try XCTUnwrap(saveHost.buttons["Save"].firstMatch.isHittable ? saveHost.buttons["Save"].firstMatch : nil,
+        let candidateSave = saveHost.buttons["Save"].firstMatch
+        let saveAction = try XCTUnwrap(candidateSave.exists && candidateSave.isHittable ? candidateSave : nil,
                                        "System Save button missing from confirmed local root")
         saveAction.tap()
         // Never approve overwrite or other unexpected confirmation. The
