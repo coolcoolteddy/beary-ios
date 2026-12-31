@@ -1083,7 +1083,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 path.addLine(to: end)
                 context.addPath(path)
                 context.setStrokeColor(BearyColors.alpha(ink, dated ? 0.8 : 0.38).cgColor)
-                context.setLineWidth(0.9 * geo.scale)
+                context.setLineWidth(dated ? 1.8 : 0.9 * geo.scale)
                 context.strokePath()
             }
         }
@@ -1107,16 +1107,16 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                     context.restoreGState()
                 }
                 if n == 0 {
-                    let path = handDotPath(center: c, radius: 1.0 * geo.scale, wobble: 0.15 * geo.scale,
+                    let path = handDotPath(center: c, radius: dated ? 1.75 : 1.0 * geo.scale, wobble: 0.15 * geo.scale,
                                            ref: ref, day: day, layer: 0)
                     context.addPath(path)
-                    context.setFillColor(BearyColors.alpha(ink, 0.18).cgColor)
+                    context.setFillColor(BearyColors.alpha(ink, dated ? 0.26 : 0.18).cgColor)
                     context.fillPath()
                     continue
                 }
                 let radius: CGFloat = [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1] * geo.scale
                 let wobble: CGFloat = [0.35, 0.45, 0.5, 0.5][min(n, 4) - 1] * geo.scale
-                let alpha: CGFloat = [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
+                let alpha: CGFloat = dated ? 0.94 : [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
                 let main = handDotPath(center: c, radius: radius, wobble: wobble,
                                        ref: ref, day: day, layer: 1)
                 context.addPath(main)
@@ -1537,7 +1537,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
                      rangeTotal(), longestStreak()))
         if isPaperEmbedded && scope == .month {
-            titleLabel.text = summary ?? NSLocalizedString("profile.heatmap.title", comment: "")
+            titleLabel.text = monthsList.first.map { paperMonthSummary($0) } ?? NSLocalizedString("profile.heatmap.title", comment: "")
             summaryLabel.text = nil
         } else {
             titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
@@ -1695,6 +1695,15 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                                width: geo.pitchX, height: geo.rowPitch).intersection(canvas.bounds)
             element.accessibilityFrameInContainerSpace = frame
         }
+    }
+
+    private func paperMonthSummary(_ ref: MonthRef) -> String {
+        let total = (1...daysInMonth(ref)).reduce(0) { sum, day in
+            sum + (isFuture(ref, day: day) ? 0 : count(ref, day: day))
+        }
+        return String(format: NSLocalizedString("profile.heatmap.paper_month_summary", comment: ""),
+                      monthString(ref), NSString.localizedStringWithFormat(
+                          NSLocalizedString("profile.stats.total_value", comment: "") as NSString, total) as String)
     }
 
     private func monthSummary(_ ref: MonthRef) -> String {
@@ -1961,3 +1970,4 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
         } completion: { _ in complete() }
     }
 }
+

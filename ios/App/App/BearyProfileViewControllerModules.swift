@@ -75,6 +75,7 @@ extension BearyProfileViewController {
             key.numberOfLines = 0
             key.font = BearyDynamicType.captionFont()
             key.textColor = BearyColors.gray
+            key.setContentHuggingPriority(.required, for: .horizontal)
             let stack = UIStackView(arrangedSubviews: [key, valueLabel])
             stack.axis = .horizontal
             stack.spacing = BearySpace.xs
@@ -82,15 +83,15 @@ extension BearyProfileViewController {
             return stack
         }
         let statsRow = UIStackView(arrangedSubviews: [
-            makeStatBlock(valueLabel: statsTotalValueLabel, keyText: NSLocalizedString("profile.stats.total_entries", comment: "")),
-            makeStatBlock(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.current_streak", comment: "")),
+            makeStatBlock(valueLabel: statsTotalValueLabel, keyText: NSLocalizedString("profile.stats.paper_total", comment: "")),
+            makeStatBlock(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.paper_streak", comment: "")),
         ])
         statsRow.axis = .horizontal
         statsRow.distribution = .fill
         statsRow.alignment = .bottom
         statsRow.spacing = BearySpace.md
         statsGridRowTop = statsRow
-        statsCard.useQuietTitle()
+        statsCard.hideReviewHeading()
         heatmapView.setEmbeddedInCard()
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
         // 本月/全年切换改卡高：脚部 frame 高度须重算（与那年今日展开同款），
@@ -782,3 +783,4 @@ extension BearyProfileViewController: UIGestureRecognizerDelegate {
         return true
     }
 }
+

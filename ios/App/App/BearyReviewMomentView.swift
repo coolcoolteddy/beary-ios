@@ -126,7 +126,6 @@ final class BearyReviewMomentView: UIStackView {
     private let words = UIStackView()
     private var printWidth: NSLayoutConstraint!
     private var printHeight: NSLayoutConstraint!
-    private let manuscript = BearyReviewInkDate(frame: .zero)
     private let meta = UILabel()
     let place = BearyHit44Button(type: .custom)
     private(set) var placeEntryID: String?
@@ -137,6 +136,7 @@ final class BearyReviewMomentView: UIStackView {
     private let info = UIStackView()
     private let text = UIStackView()
     private let title = UILabel()
+    private let titleRow = UIStackView()
     private let track = UIView()
     private var trackWidth: NSLayoutConstraint!
     private var trackHeight: NSLayoutConstraint!
@@ -171,7 +171,9 @@ final class BearyReviewMomentView: UIStackView {
         addArrangedSubview(moment)
         setCustomSpacing(14, after: header)
         setCustomSpacing(BearySpace.xs, after: track)
-        moment.addArrangedSubview(manuscript)
+        // The preview details span the whole column; only the text and prints
+        // form a split row. Text-only entries use the same row without a date banner.
+        moment.addArrangedSubview(info)
         moment.addArrangedSubview(weekLine)
         weekLine.alignment = .top
         weekLine.spacing = BearySpace.weekPrintGap // review.html .weekLine
@@ -182,7 +184,6 @@ final class BearyReviewMomentView: UIStackView {
         NSLayoutConstraint.activate([printWidth, printHeight])
         words.axis = .vertical
         words.spacing = BearySpace.xs
-        words.addArrangedSubview(info)
         info.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
         info.alignment = .center
         info.spacing = BearySpace.sm
@@ -217,7 +218,8 @@ final class BearyReviewMomentView: UIStackView {
         text.spacing = BearySpace.sm
         text.translatesAutoresizingMaskIntoConstraints = false
         text.isUserInteractionEnabled = false
-        let titleRow = UIStackView(arrangedSubviews: [headline, marker])
+        titleRow.addArrangedSubview(headline)
+        titleRow.addArrangedSubview(marker)
         titleRow.axis = .horizontal
         titleRow.spacing = BearySpace.sm
         titleRow.alignment = .center
@@ -260,7 +262,7 @@ final class BearyReviewMomentView: UIStackView {
         headline.font = BearyDynamicType.reviewExcerptTitleFont()
         excerpt.font = BearyDynamicType.diaryBodyFont()
         day.font = BearyDynamicType.captionFont()
-        more.titleLabel?.font = BearyDynamicType.secondaryFont()
+        more.titleLabel?.font = BearyDynamicType.captionFont()
         meta.font = BearyDynamicType.captionFont()
         place.titleLabel?.font = BearyDynamicType.captionFont()
         tags.font = BearyDynamicType.captionFont()
@@ -276,7 +278,7 @@ final class BearyReviewMomentView: UIStackView {
         printWidth.isActive = !expanded && !photos.isHidden
         printWidth.constant = side
         printHeight.constant = photos.isHidden ? 0 : (expanded ? 146 : max(multiple ? 92 : 44, side / (multiple ? 1.35 : 1.24)))
-        let textWidth = expanded || photos.isHidden ? available : available - side - weekLine.spacing
+        let textWidth = available
         let components: [UIView] = [meta, place, more]
         let measure = components.filter { !$0.isHidden }.reduce(CGFloat.zero) {
             $0 + max(0, $1.intrinsicContentSize.width) + BearySpace.sm
@@ -311,7 +313,6 @@ final class BearyReviewMomentView: UIStackView {
         for label in [meta, headline, excerpt, tags, empty] { label.attributedText = nil; label.text = nil }
         read.accessibilityLabel = nil
         read.accessibilityValue = nil
-        manuscript.text = ""
         more.cancelTracking(with: nil)
         read.cancelTracking(with: nil)
     }
@@ -335,13 +336,11 @@ final class BearyReviewMomentView: UIStackView {
         info.isHidden = entry == nil
         read.isHidden = entry == nil
         more.isHidden = selected.ids.count < 2
-        manuscript.isHidden = entry == nil || !selected.photos.isEmpty
         guard let entry else {
             empty.text = selected.label + "\n" + NSLocalizedString("profile.heatmap.no_entries", comment: "")
             return
         }
-        if selected.photos.isEmpty { manuscript.text = selected.ink }
-        else { photos.bind(selected.photos, owner: owner) }
+        if !selected.photos.isEmpty { photos.bind(selected.photos, owner: owner) }
         let time = entry.createdAt.map {
             BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: $0), timeZone: entry.diaryCalendar.timeZone)
         }
@@ -349,6 +348,11 @@ final class BearyReviewMomentView: UIStackView {
         meta.text = [time, selected.ids.count > 1 ? selected.count : nil].compactMap { $0 }
             .filter { !$0.isEmpty }.joined(separator: " · ")
         let name = (entry.title ?? "").trimmed
+        titleRow.isHidden = name.isEmpty
+        // Keep the bookmark visible for an untitled entry, in its metadata.
+        marker.removeFromSuperview()
+        if name.isEmpty { info.insertArrangedSubview(marker, at: max(0, info.arrangedSubviews.count - 1)) }
+        else { titleRow.insertArrangedSubview(marker, at: 1) }
         headline.attributedText = name.isEmpty ? nil : BearyText.inlineAttributedText(
             from: name, font: headline.font, color: BearyColors.ink, paragraphStyle: NSMutableParagraphStyle(),
             dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
@@ -358,6 +362,7 @@ final class BearyReviewMomentView: UIStackView {
         tags.text = entry.tags?.prefix(3).compactMap { $0.diaryTagDisplayTitle }.joined(separator: "  ")
         tags.isHidden = tags.text?.isEmpty != false
         if name.isEmpty && excerpt.isHidden {
+            titleRow.isHidden = false
             headline.text = NSLocalizedString("profile.week.read_entry", comment: "")
         }
         read.accessibilityLabel = [meta.text, headline.text, excerpt.text, tags.text].compactMap { $0 }.joined(separator: ", ")
@@ -371,3 +376,4 @@ final class BearyReviewMomentView: UIStackView {
         }
     }
 }
+

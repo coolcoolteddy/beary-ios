@@ -238,7 +238,8 @@ final class BearySettingsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        // The confirmed settings mockup is warm paper, not the global gray list surface.
+        view.backgroundColor = BearyColors.surface1Warm
         buildLayout()
         recoveryButton.setTitle(NSLocalizedString("restore.pending.retry", comment: ""), for: .normal)
         recoveryButton.titleLabel?.numberOfLines = 0
@@ -470,4 +471,3 @@ final class BearySettingsViewController: UIViewController {
         return false
     }
 }
-

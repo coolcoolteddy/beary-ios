@@ -65,6 +65,10 @@ final class BearyDetailImageSlotView: UIImageView {
 /// 留白，不凑 44 网格，只具名不改值）。
 private enum BearyDetailLayoutMetrics {
     static let bodyBottomInset: CGFloat = 41.5
+    // Detail-R2: 54pt bar; 44pt controls, 5pt top and 12pt side margins.
+    static let topBarHeight: CGFloat = 54
+    static let topControlInset: CGFloat = 5
+    static let topSideInset: CGFloat = 12
 }
 
 extension BearyDetailViewController {
@@ -160,12 +164,12 @@ extension BearyDetailViewController {
             // 玻璃圆左缘与正文列同边距 16（2026-12-16 Li 定：此前
             // leading 6 圆贴边、与正文 16 不对齐；全站顶栏 BearyTopBar
             // 默认亦 lg=16，详情此前是离群值）。
-            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
-            // 顶栏 60：圆 44 居中，顶距 (60 − 44) / 2 = 8。
-            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.sm),
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearyDetailLayoutMetrics.topSideInset),
+            // 顶栏 54：44pt 热区居中，顶距 5。
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearyDetailLayoutMetrics.topControlInset),
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
-            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearyTopBar.defaultHeight),
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearyDetailLayoutMetrics.topBarHeight),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -258,7 +262,7 @@ extension BearyDetailViewController {
         NSLayoutConstraint.activate([
             // trailing -16 与左返回 leading 16 对称、正文列同边距
             // （2026-12-16 Li 定玻璃圆不对齐正文边距）。
-            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
+            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearyDetailLayoutMetrics.topSideInset),
             moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
