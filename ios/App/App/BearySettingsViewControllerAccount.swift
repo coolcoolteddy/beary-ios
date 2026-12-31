@@ -105,7 +105,14 @@ extension BearySettingsViewController {
             avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
             avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
         ])
-        if let slug = BearyAvatarLocal.ownDoodlesSlug(accountId: user.id) {
+        if let owner = user.id, let name = BearyCrayonPortraits.selectedName(accountId: owner),
+           let portrait = BearyCrayonPortraits.image(name) {
+            avatarInitialLabel.isHidden = true
+            avatarContainer.clipsToBounds = false
+            avatarContainer.backgroundColor = .clear
+            avatarImageView.contentMode = .scaleAspectFit
+            avatarImageView.image = portrait
+        } else if let slug = BearyAvatarLocal.ownDoodlesSlug(accountId: user.id) {
             avatarInitialLabel.isHidden = true
             avatarImageView.image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: "Doodles", slug: slug))
             animatedAvatarView.configure(slug: slug)

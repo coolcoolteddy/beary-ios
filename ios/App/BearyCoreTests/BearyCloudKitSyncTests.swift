@@ -2820,7 +2820,7 @@ final class DAVDayPublicationTests:XCTestCase {
         }
         let prior = try inventory(old)
         XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new)))
-        new.createdAt = 1700086400000
+        new.createdAt = 1700100000000
         XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new))) { error in
             guard let fault = error as? DAVGeneration.Fault,case .unsupportedDateMove = fault else {
                 return XCTFail("Expected date conflict, not an install failure")
@@ -2870,7 +2870,7 @@ final class DAVDayPublicationTests:XCTestCase {
                 // A changed time in the same physical day must use the same
                 // durable CAS, and a cross-day change must not touch either row.
                 var sameDay = second;sameDay.createdAt = 1700000001001;sameDay.updatedAt = 1700000005001
-                var crossDay = second;crossDay.createdAt = 1700086400001
+                var crossDay = second;crossDay.createdAt = 1700100000001
                 guard !commit(reopened,"keep24",second,crossDay),
                       !commit(reopened,"keep24",second,sameDay,false),
                       commit(reopened,"keep24",second,sameDay),

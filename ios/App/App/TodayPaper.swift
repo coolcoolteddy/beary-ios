@@ -18,16 +18,41 @@ final class TodayPaper: UIView {
     private let boundary = UIView()
     private let dates = UIStackView()
 
+    private var displayedPortrait: String?
+
+    var onWindowChange: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?()
+    }
+
+    func isShowingPortrait(_ asset: String) -> Bool { displayedPortrait == asset }
+
+    func showPortrait(_ asset: String?, image: UIImage? = nil) {
+        if let asset, let image {
+            displayedPortrait = asset
+            profile.setImage(image, for: .normal)
+            profile.imageView?.contentMode = .scaleAspectFit
+            profile.backgroundColor = .clear
+            profile.accessibilityValue = BearyCrayonPortraits.label(asset)
+        } else {
+            displayedPortrait = nil
+            profile.setImage(UIImage(named: "icon_user")?.withRenderingMode(.alwaysTemplate), for: .normal)
+            profile.backgroundColor = BearyColors.surface2
+            profile.accessibilityValue = nil
+        }
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         let bar = UIStackView(arrangedSubviews: [title, profile])
         bar.alignment = .center
         title.text = NSLocalizedString("date.relative.today", comment: "")
         title.accessibilityTraits = .header
-        profile.setImage(UIImage(named: "icon_user")?.withRenderingMode(.alwaysTemplate), for: .normal)
+        showPortrait(nil)
         profile.tintColor = BearyColors.ink
         profile.accessibilityLabel = NSLocalizedString("today.preferences", comment: "")
-        profile.backgroundColor = BearyColors.surface2
         profile.layer.cornerRadius = profileSize / 2
         dates.addArrangedSubview(month)
         dates.addArrangedSubview(date)
