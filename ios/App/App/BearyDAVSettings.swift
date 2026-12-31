@@ -77,12 +77,6 @@ extension BearySyncSettingsViewController {
                         preserveAction.isEnabled = !cloudEnabled
                         alert.addAction(preserveAction)
                     }
-                    if saved.automatic == true {
-                        alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_pause", comment: "")
-                    }
-                    if !saved.canDisconnect || (!saved.canEditStandaloneBookEnrollment && saved.automatic != true) {
-                        alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_resume_note", comment: "")
-                    }
                     let booksAction = UIAlertAction(title:saved.includeStandaloneBooks == true ? NSLocalizedString("settings.sync.dav_stop_books", comment: "") : NSLocalizedString("settings.sync.dav_include_books", comment: ""),style:.default) { [weak self] _ in
                             guard let self,valid(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
                                   saved.canEditStandaloneBookEnrollment,
