@@ -42,20 +42,28 @@ extension BearyEntrySync {
         let bucket = BearyEntrySync.shared.purgeGeneration(forAccountId: BearyEntrySyncStore.localBucketAccountId)
         let purge: Int
         let admitted: Bool
+        private let davLocal: Bool
+        private let davRevision = SessionManager.shared.mcpSessionRevision
         let lan = BearySyncRouter.lanEpoch
         let cloud = BearySyncRouter.iCloudEpoch
 
-        init(accountId: Int) {
+        init(accountId: Int, davLocal: Bool = false) {
             self.accountId = accountId
+            self.davLocal = davLocal
             purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
-            admitted = BearySyncRouter.matchesRefetchOwner(accountId: accountId, epoch: auth)
+            admitted = (davLocal ? Self.confirmedDAVLocal(accountId, revision: davRevision) : BearySyncRouter.matchesRefetchOwner(accountId: accountId, epoch: auth))
                 && !BearyLocalClearDurableState.hasUnresolved
         }
 
+        private static func confirmedDAVLocal(_ account: Int, revision: UUID) -> Bool {
+            let session = SessionManager.shared
+            return account == SessionManager.localAccountId && session.isConfirmedLocalGuest &&
+                session.confirmsCleanupOwner(account, revision: revision, scope: .transport)
+        }
         func current() -> Bool {
             let manager = SessionManager.shared
-            return admitted && BearySyncRouter.matchesRefetchOwner(accountId: accountId, epoch: auth)
-                && manager.currentSessionGeneration == session
+            return admitted && (davLocal ? Self.confirmedDAVLocal(accountId, revision: davRevision) : BearySyncRouter.matchesRefetchOwner(accountId: accountId, epoch: auth))
+                && manager.currentAuthEpoch == auth && manager.currentSessionGeneration == session
                 && BearyPeoplePublicationFence.shared.rowOwnerGeneration == owner
                 && BearyLocalClearDurableState.acceptsLocalMutation(mutation)
                 && !BearyLocalClearDurableState.hasUnresolved

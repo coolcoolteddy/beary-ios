@@ -234,6 +234,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         // 局域网组：开关＋（开了才展开）设备在线行＋配对新设备，
         // 同组内展开，不进新页。
         contentStack.addArrangedSubview(lanSection.sectionView)
+        addDAVButton(to: contentStack)
         renderDeleteDataCard()
         // 同步去向一段实话：同步到哪、正文不经 Beary 服务器、
         // 只留本机不走。这里说明可选的同步方式，不表示当前已同步。

@@ -317,7 +317,7 @@ enum BearyDiaryBookStore {
 
     /// 存量账号文件（单桶迁移源，日常读写不走这里）。
     static func legacyFileURL(accountId: Int) -> URL? {
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         return base.appendingPathComponent("beary_diary_books_\(accountId).json")
     }
 
@@ -327,7 +327,7 @@ enum BearyDiaryBookStore {
     }
 
     static func legacyCoverImageDirectory(accountId: Int) -> URL? {
-        guard let base = BearyPaths.appSupport else { return nil }
+        guard let base = BearyPaths.restoredStoreRoot else { return nil }
         return base.appendingPathComponent("beary_diary_book_covers_\(accountId)")
     }
 
