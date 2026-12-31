@@ -279,8 +279,7 @@ extension BearyDetailViewController {
                 makeFlyView: snapshot
             ))
         }
-        // 日期行已删：顶栏小字在顶部 alpha 0，不作转场目标（卡片端
-        // 时间由元数据转场淡出，详情落位后顶栏小字随滚动淡入）。
+        if !readingTime.isHidden { add(key: "time", view: readingTime) }
         // 三点不作飞图目标。
         if !titleLabel.isHidden, titleLabel.attributedText != nil {
             let clone = bearySharedLabelClone(of: titleLabel)
@@ -410,7 +409,15 @@ extension BearyDetailViewController {
     /// 底行（地址＋天气）显隐：地址与天气任一有内容即显，全无即整行隐藏、
     /// 不占位；无地址时地址组与间隔同藏，天气顶到左边缘。
     func updateDetailBottomRowVisibility() {
-        BearyBottomRow.updateVisibility(locationLabel: detailLocationLabel, locationIconView: detailLocationIconView, weatherSpacer: detailLocationWeatherSpacer, locationStack: detailLocationStack, weatherWrapLabel: weatherWrapLabel, weatherNameLabel: weatherNameLabel, weatherTempLabel: weatherTempLabel)
+        BearyBottomRow.updateVisibility(locationLabel: detailLocationLabel, locationIconView: detailLocationIconView, weatherSpacer: detailLocationTrailingSpacer, locationStack: detailLocationStack, weatherWrapLabel: weatherWrapLabel, weatherNameLabel: weatherNameLabel, weatherTempLabel: weatherTempLabel)
+        detailLocationStack.isHidden = detailLocationLabel.isHidden
+        updateReadingMetaVisibility()
+    }
+
+    func updateReadingMetaVisibility() {
+        weatherGroup.isHidden = weatherWrapLabel.isHidden && weatherNameLabel.isHidden && weatherTempLabel.isHidden
+        readingTime.isHidden = readingTime.text?.isEmpty != false
+        readingMeta.isHidden = readingTime.isHidden && weatherGroup.isHidden && readingMood.isHidden
     }
 
 

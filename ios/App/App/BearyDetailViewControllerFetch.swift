@@ -33,7 +33,7 @@ extension BearyDetailViewController {
         // 日期行已删（2026-12-15）：@ 行→标题间距在此定（无 @ 行时
         // 栈自动忽略该间距，标题顶距走 headerStackTopConstraint）。
         if recipientRow.superview == headerStack {
-            headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: recipientRow)
+            headerStack.setCustomSpacing(!readingMeta.isHidden || titleInHeader ? BearySpace.tightGap : 0, after: recipientRow)
         }
         // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 12（原 16 有标题／
         // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 12。

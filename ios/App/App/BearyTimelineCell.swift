@@ -1296,7 +1296,17 @@ final class BearyTimelineCell: UITableViewCell {
         }
     }
 
+    private var heroBinding = 0
+    private var hiddenHeroViews: [ObjectIdentifier: BearyWeakViewBox] = [:]
+
+    private func resetHeroBinding() {
+        heroBinding &+= 1
+        for box in hiddenHeroViews.values { box.resetForRebinding() }
+        hiddenHeroViews.removeAll(keepingCapacity: true)
+    }
+
     override func prepareForReuse() {
+        resetHeroBinding()
         onMeasuredHeight = nil
         BearyBatchOperations.invalidateRowPresentation(self)
         cancelSongRequests()
@@ -1549,6 +1559,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     func configure(entry: Entry, datePosition: DatePosition = .timeOnly, paper: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        resetHeroBinding()
         paperConfiguring = true
         defer {
             paperConfiguring = false
@@ -2322,18 +2333,32 @@ final class BearyTimelineCell: UITableViewCell {
     func sharedElementSources(entryId: String) -> [BearySharedHeroSource] {
         guard let entry = currentEntry, entry.id == entryId, !entry.isFaceLocked,
               let window = contentView.window else { return [] }
+        let binding = lockBlurView.bindingGeneration
+        let revision = heroBinding
         var sources: [BearySharedHeroSource] = []
         func add(key: String, view: UIView, makeFlyView: @escaping () -> UIView, image: UIImage? = nil) {
-            guard !view.isHidden, view.alpha > 0, view.window != nil else { return }
+            guard view.window === window else { return }
+            var ancestor: UIView? = view
+            while let node = ancestor {
+                guard !node.isHidden, node.alpha > 0 else { return }
+                ancestor = node.superview
+            }
             let frame = view.convert(view.bounds, to: nil)
             guard frame.width > 0, frame.height > 0, frame.intersects(window.bounds) else { return }
             sources.append(BearySharedHeroSource(
                 key: key,
                 entryId: entryId,
                 frameInWindow: frame,
-                hideViews: [BearyWeakViewBox(view)],
+                hideViews: [BearyWeakViewBox(view) { [weak self] box in
+                    guard let self, self.heroBinding == revision, let view = box.view else { return }
+                    self.hiddenHeroViews[ObjectIdentifier(view)] = box
+                }],
                 makeFlyView: makeFlyView,
-                isStillValid: { [weak self] in self?.currentEntry?.id == entryId },
+                isStillValid: { [weak self] in
+                    guard let self, self.heroBinding == revision, self.lockBlurView.bindingGeneration == binding,
+                          !self.isLockFoamActive, let current = self.currentEntry else { return false }
+                    return current.id == entryId && !current.isFaceLocked
+                },
                 image: image
             ))
         }
@@ -2341,11 +2366,24 @@ final class BearyTimelineCell: UITableViewCell {
             let snapshot = bearySharedSnapshot(of: view)
             add(key: key, view: view, makeFlyView: { snapshot })
         }
-        if !(timeLabel.text ?? "").isEmpty {
-            addSnapshot(key: "time", view: timeLabel)
-        }
-        if !metaWeatherStack.isHidden {
-            addSnapshot(key: "weather", view: metaWeatherStack)
+        if sheet != nil {
+            if let clock = sheetClock, !(clock.text ?? "").isEmpty {
+                let copy = bearySharedLabelClone(of: clock)
+                add(key: "time", view: clock, makeFlyView: { copy })
+            }
+            if let sky = sheetSky, let icon = sky.image {
+                let copy = UIImageView(image: icon)
+                copy.contentMode = sky.contentMode
+                copy.tintColor = sky.tintColor
+                add(key: "weather", view: sky, makeFlyView: { copy })
+            }
+        } else {
+            if !(timeLabel.text ?? "").isEmpty {
+                addSnapshot(key: "time", view: timeLabel)
+            }
+            if !metaWeatherStack.isHidden {
+                addSnapshot(key: "weather", view: metaWeatherStack)
+            }
         }
         addSnapshot(key: "more", view: moreButton)
         if !titleLabel.isHidden, titleLabel.attributedText != nil {
