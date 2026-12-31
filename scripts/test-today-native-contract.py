@@ -70,8 +70,13 @@ for key in ["pinIntent == receipt", "pinScope?() == true", "self.readEpoch == ep
             "cell.playCommittedPin(receipt)", "shell.accessibilityElementsHidden = true"]:
     assert key in source("BearyToday"), key
 for key in ["receipt.matchesVisibleCell", "playPinTwist(entryId: receipt.id, pinned: receipt.pinned)", "currentEntry?.isPinned == pinned", "BearyMotion.animated(true), window != nil",
-            "self.motionID == token", "paperMarks.land(pinned: pinned)", "boundPinned == pinned"]:
+            "paperMarks.land(pinned: pinned)"]:
     assert key in source("BearyTimelineCell"), key
+for key in ["self.motionID == token", "boundPinned == pinned", "owner == BearyBookmarkStore.currentOwner()"]:
+    assert key in source("BearyPaperDecorations"), key
+tags = source("BearyTimelineTagsScrollView")
+assert "point.x >= bounds.minX, point.x <= bounds.maxX" in tags
+assert "return super.hitTest(point, with: event)" in tags
 assert "vc.onPaperPinCommitted =" in source("BearyChromePages")
 print("Today paper action bindings, reuse guards and secondary surfaces present")
 
