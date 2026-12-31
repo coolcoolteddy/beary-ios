@@ -1439,18 +1439,19 @@ extension BearyComposerViewController {
         recorder.acceptsCapture = { [weak self] in self?.acceptsVoiceDocument(capture.document) == true }
         let token = voiceSuccessToken
         if currentDraftId == nil, pendingVoiceItem == nil, voiceItem == nil {
-            recorder.bindNewDraft(capture) { [weak self] in
+            recorder.bindNewDraft(capture) { [weak self] requireForeground in
                 guard let self, self.voiceSuccessToken == token,
                       self.acceptsVoiceDocument(capture.document),
                       self.voiceDocument?.generation == capture.document.generation,
                       !self.isEditMode, self.editingEntry == nil, !self.composerDeviceOnly,
                       !self.isClosing, !self.isBeingDismissed, !self.closeAfterKeyboardScheduled,
                       !self.isPublishing, !self.publishedCurrentDraft, !self.isDraftExitSaving,
-                      !self.initialHandoffRejected, !BearyAppLockManager.shared.isLocked,
-                      UIApplication.shared.applicationState == .active,
-                      self.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+                      !self.initialHandoffRejected, let window = self.viewIfLoaded?.window
                 else { return false }
-                return true
+                // An interruption can finish a recording before the scene reactivates.
+                return !requireForeground || (!BearyAppLockManager.shared.isLocked
+                    && UIApplication.shared.applicationState == .active
+                    && window.windowScene?.activationState == .foregroundActive)
             }
         }
         recorder.onElapsed = { [weak self] elapsed, level in
@@ -1707,7 +1708,14 @@ extension BearyComposerViewController {
     /// 录音中换项不碰录音器（录音行与播放行不同时出现，见 refreshVoiceRowVisibility）。
     func setVoiceItem(_ item: ComposerVoiceItem?) {
         guard editDocumentClearIsCurrent else { return }
-        if voiceItem !== item { voiceItem?.playerView.revokeNewDraftPlayback() }
+        if voiceItem !== item {
+            if item == nil, let old = voiceItem, pendingRemovedVoice === old {
+                old.playerView.suspendNewDraftForUndo()
+            } else {
+                voiceItem?.playerView.revokeNewDraftPlayback()
+            }
+        }
+        if item != nil { pendingRemovedVoice?.playerView.revokeNewDraftPlayback() }
         voiceItem?.playerView.stopPlayback()
         for view in voiceRowView.arrangedSubviews {
             voiceRowView.removeArrangedSubview(view)
@@ -1758,6 +1766,14 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
             return
         }
+        guard item.playerView.restoreNewDraftForUndo() else {
+            item.playerView.revokeNewDraftPlayback()
+            pendingRemovedVoice = nil
+            pendingUndoTimer?.invalidate()
+            pendingUndoTimer = nil
+            refreshImageUndoBar()
+            return
+        }
         pendingUndoTimer?.invalidate()
         pendingUndoTimer = nil
         pendingRemovedVoice = nil
@@ -1773,6 +1789,7 @@ extension BearyComposerViewController {
     /// 提交删录音缓冲：新建态删文件与转写；编辑态文件等保存成功删。
     func commitPendingVoiceRemoval() {
         guard let item = pendingRemovedVoice else { return }
+        item.playerView.revokeNewDraftPlayback()
         pendingRemovedVoice = nil
         if !isEditMode {
             let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId

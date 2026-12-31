@@ -74,10 +74,106 @@ class NewCapturePlayback(unittest.TestCase):
                 "if self.playbackSource?.draft != nil { self.stopPlayback() }",
                 "name == UIApplication.willResignActiveNotification", "self.stopPlayback()",
                 "UIScene.willDeactivateNotification", "self.stopPlayback()",
-                "func revokeNewDraftPlayback()", "if playbackSource?.draft != nil { clear() }",
+                "func revokeNewDraftPlayback()", "if playbackSource?.draft != nil || suspendedDraft != nil { clear() }",
                 "func clear()", "bindingGeneration &+= 1", "playbackSource = nil",
                 "func attemptPlayback()", "guard source.current(), mayAccessSource?() != false",
                 "!draft.authority.editorCurrent() || self.mayAccessSource?() != true", "self.clear()")
+
+    def test_remove_undo_and_expiry(self):
+        ordered(MEDIA, "func setVoiceItem(", "item == nil, let old = voiceItem, pendingRemovedVoice === old",
+                "old.playerView.suspendNewDraftForUndo()", "voiceItem?.playerView.revokeNewDraftPlayback()",
+                "pendingRemovedVoice?.playerView.revokeNewDraftPlayback()", "voiceItem = item",
+                "func removeVoiceItem()", "pendingRemovedVoice = item", "setVoiceItem(nil)",
+                "func undoRemovedVoice()", "if voiceItem != nil", "commitPendingRemoval()",
+                "guard item.playerView.restoreNewDraftForUndo() else", "item.playerView.revokeNewDraftPlayback()",
+                "return", "pendingRemovedVoice = nil", "setVoiceItem(item)",
+                "func commitPendingVoiceRemoval()", "item.playerView.revokeNewDraftPlayback()")
+        ordered(VOICE, "func suspendNewDraftForUndo()", "stopPlayback()", "bindingGeneration &+= 1",
+                "invalidateWaveform()", "player = nil", "suspendedDraft = source", "playbackSource = nil",
+                "func restoreNewDraftForUndo()", "guard let source = suspendedDraft else { return !wasDraftBinding }",
+                "guard source.current(), playbackSource == nil else { return false }",
+                "suspendedDraft = nil", "playbackSource = source", "wasDraftBinding = source.draft != nil",
+                "func clear()", "suspendedDraft = nil")
+
+    def test_interruption_retains_only_original_capture(self):
+        ordered(MEDIA, "recorder.bindNewDraft(capture)", "self.acceptsVoiceDocument(capture.document)",
+                "let window = self.viewIfLoaded?.window", "return !requireForeground ||",
+                "!BearyAppLockManager.shared.isLocked", "applicationState == .active",
+                "window.windowScene?.activationState == .foregroundActive")
+        ordered(VOICE, "workerCurrent() && acceptsEditor(requireForeground)", "func current(requireForeground: Bool = true)",
+                "VideoFileFingerprint.read(url) == identity", "acceptsEditor(true)", "!authority.editorCurrent()",
+                "interruptionObserver = NotificationCenter", "self.stop()", "proof.current(requireForeground: false)",
+                "draftPlayback = proof", "queueFinish(.success", "if draftMetadataPending",
+                "mayAccessSource?() == true, source.current()", "requestBoundMetadata(source)",
+                "func bind(_ source:", "guard draft.current(requireForeground: false)", "playbackSource = source",
+                "if source.draft != nil", "draftMetadataPending = true", "func requestBoundMetadata(")
+        self.assertEqual(VOICE.count("requireForeground: false"), 2)
+        for trigger in ("UIApplication.didBecomeActiveNotification", "UIScene.didActivateNotification"):
+            block = VOICE.split("forName: " + trigger, 1)[1].split("})", 1)[0]
+            self.assertIn("setNeedsLayout()", block)
+            self.assertNotIn("play()", block)
+            self.assertNotIn("attemptPlayback", block)
+
+    def test_synthetic_undo_and_interruption(self):
+        original = ("actor", "session", "document", "file", "clear", "authorization")
+        class Preview:
+            def __init__(self):
+                self.live = original
+                self.active = self.unlocked = self.attached = False
+                self.row = self.undo = None
+                self.playing = False
+
+            def finish(self):
+                if self.live == original:
+                    self.row = original
+
+            def tap(self):
+                self.playing = (self.active and self.unlocked and self.attached
+                                and self.row == self.live)
+
+            def remove(self):
+                self.playing = False
+                self.undo, self.row = self.row, None
+
+            def restore(self):
+                if self.active and self.unlocked and self.undo == self.live:
+                    self.row = self.undo
+                self.undo = None
+
+        for changed in [None, *range(len(original))]:
+            view = Preview()
+            view.finish()
+            self.assertEqual(view.row, original)
+            view.attached = True
+            view.tap()
+            self.assertFalse(view.playing)
+            view.active = True
+            view.tap()
+            self.assertFalse(view.playing)
+            view.unlocked = True
+            self.assertFalse(view.playing)
+            view.tap()
+            self.assertTrue(view.playing)
+            view.remove()
+            self.assertFalse(view.playing)
+            view.tap()
+            self.assertFalse(view.playing)
+            if changed is not None:
+                live = list(original)
+                live[changed] = "replaced"
+                view.live = tuple(live)
+            view.attached = False
+            view.restore()
+            view.tap()
+            self.assertFalse(view.playing)
+            view.attached = True
+            view.tap()
+            self.assertEqual(view.playing, changed is None)
+            view.remove()
+            view.undo = None
+            view.restore()
+            view.tap()
+            self.assertFalse(view.playing)
 
     def test_worker_checks_individually_revoke(self):
         # Interpret only the exact Swift conjunction. Missing, extra, or
