@@ -1846,6 +1846,47 @@ final class DAVRouteTests: XCTestCase {
 }
 
 final class DAVGenerationTests: XCTestCase {
+    func testStandaloneBooksStopPreservesCompleteRemoteAndProjectsOnlyAdmittedInstall() throws {
+        typealias G = DAVGeneration
+        var remote = G.empty()
+        let associated = BearyBookSyncRecord(bookId:"used",name:"used",coverTheme:"plain",sortOrder:0,updatedAt:10,deleted:0)
+        let old = BearyBookSyncRecord(bookId:"old",name:"standalone",coverTheme:"plain",coverHash:"cover",sortOrder:1,updatedAt:10,deleted:0)
+        let removed = BearyBookSyncRecord(bookId:"removed",name:"",coverTheme:"",sortOrder:2,updatedAt:20,deleted:1)
+        let a = BearyBookAssignmentRecord(entryId:"entry",bookId:"used",updatedAt:10,deleted:0)
+        remote["book"] = [try G.Row("old",old,["cover"]),try G.Row("used",associated),try G.Row("removed",removed)]
+        remote["assignment"] = [try G.Row("entry",a)]
+        remote["entry"] = [try G.Row("entry",BearySyncTestHelpers.makeEntry(id:"entry",createdAtMs:100))]
+        remote["media"] = [try G.Row("cover","opaque")]
+        let on = G.BookScope(standalone:true,legacy:[],associated:[],denied:[])
+        XCTAssertEqual(try G.bookProjection(remote,scope:on),remote)
+        let stop = G.BookScope(standalone:false,legacy:["old"],associated:["removed"],denied:[])
+        let projected = try G.bookProjection(remote,scope:stop)
+        XCTAssertEqual(Set(projected["book",default:[]].map(\.id)),["used","removed"])
+        XCTAssertEqual(projected["assignment"],remote["assignment"])
+        XCTAssertTrue(projected["media",default:[]].isEmpty)
+        XCTAssertEqual(Set(remote["book",default:[]].map(\.id)),["old","used","removed"])
+        XCTAssertEqual(remote["media",default:[]].map(\.id),["cover"])
+        var changedLocal = remote
+        var edited = old; edited.name = "local only"; edited.updatedAt = 99
+        changedLocal["book"] = [try G.Row("old",edited,["cover"]),try G.Row("used",associated),try G.Row("removed",removed)]
+        let stoppedLocal = try G.bookProjection(changedLocal,scope:stop)
+        let merged = try G.merge(stoppedLocal,remote,base:try G.stamps(remote))
+        XCTAssertEqual(try G.stamps(merged),try G.stamps(remote))
+        XCTAssertEqual(try G.stamps(G.bookProjection(merged,scope:stop)),try G.stamps(projected))
+        // The original complete generation and a pinned local policy survive
+        // serialization/restart; replay does not reinterpret false as nil/true.
+        let encoded = try G.encode(stop)
+        let resumed = try JSONDecoder().decode(G.BookScope.self,from:encoded)
+        XCTAssertEqual(try G.bookProjection(remote,scope:resumed),projected)
+        let legacy = G.BookScope(standalone:nil,legacy:["old"],associated:[],denied:[])
+        XCTAssertTrue(try G.bookProjection(remote,scope:legacy)["book",default:[]].contains(where:{$0.id == "old"}))
+        let protected = G.BookScope(standalone:true,legacy:["old"],associated:[],denied:["old","used"])
+        let denied = try G.bookProjection(remote,scope:protected)
+        XCTAssertTrue(denied["media",default:[]].isEmpty)
+        XCTAssertTrue(denied["assignment",default:[]].isEmpty)
+        XCTAssertFalse(denied["book",default:[]].contains(where:{$0.id == "old" || $0.id == "used"}))
+    }
+
     func testTwoDevicesMissingChunkAndCompetingHead() throws {
         var files = [String:Data]()
         let io:DAVGeneration.IO = { name,body,tag in

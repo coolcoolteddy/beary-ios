@@ -111,6 +111,7 @@ enum BearyWebDAV {
             let attachmentDeletes:[BearyAttachmentSyncRecord]
             var receipts:[String:Data] = [:]
             var restoreHandles:[String:BearyTombstoneStore.DAVDelete]? = nil
+            var localBookScope:DAVGeneration.BookScope? = nil
             func message(_ p:BearyPurgeSyncRecord) throws -> Data {
                 let id = p.entryId
                 return try DAVGeneration.encode(["dav16-terminal",String(account),route.uuidString,String(clear),tip,
@@ -130,6 +131,8 @@ enum BearyWebDAV {
         var davInstall:InstallPlan? = nil
         var pendingDeletes:[String:BearyTombstoneStore.DAVDelete]? = nil
         var includeStandaloneBooks:Bool? = nil
+        var roundLocalBooks:Set<String>? = nil
+        var roundAssociatedBooks:Set<String>? = nil
         var installTip:String? = nil
         var installClear:Int? = nil
         struct Stage:Codable,Equatable {
@@ -1405,6 +1408,34 @@ extension DAVGeneration {
         BearyBookSyncSet(books:try rows["book",default:[]].map { try $0.value(BearyBookSyncRecord.self) },
                          assignments:try rows["assignment",default:[]].map { try $0.value(BearyBookAssignmentRecord.self) })
     }
+    // The remote generation remains complete. A book may be retained there
+    // without being authorized for this device's local installation or readback.
+    struct BookScope:Codable,Equatable {
+        let standalone:Bool?
+        let legacy:Set<String>
+        let associated:Set<String>
+        let denied:Set<String>
+    }
+    static func associatedBooks(_ rows:Inventory) throws -> Set<String> {
+        Set(try books(rows).assignments.filter { $0.deleted == 0 }.compactMap(\.bookId))
+    }
+    static func bookProjection(_ rows:Inventory,scope:BookScope) throws -> Inventory {
+        var result = rows
+        let set = try books(rows)
+        let assignments = set.assignments.filter { !scope.denied.contains($0.bookId ?? "") }
+        let used = Set(assignments.filter { $0.deleted == 0 }.compactMap(\.bookId))
+        let allowed = Set(set.books.filter { row in
+            !scope.denied.contains(row.bookId) && (used.contains(row.bookId) || scope.standalone == true ||
+              (scope.standalone == nil && scope.legacy.contains(row.bookId)) ||
+              (row.deleted == 1 && scope.associated.contains(row.bookId)))
+        }.map(\.bookId))
+        result["book"] = rows["book",default:[]].filter { allowed.contains($0.id) }
+        let assignmentIDs = Set(assignments.filter { $0.bookId == nil || allowed.contains($0.bookId ?? "") }.map(\.entryId))
+        result["assignment"] = rows["assignment",default:[]].filter { assignmentIDs.contains($0.id) }
+        let needed = Set(result.filter { $0.key != "media" }.values.flatMap { $0.flatMap(\.dependencies) })
+        result["media"] = rows["media",default:[]].filter { needed.contains($0.id) }
+        return result
+    }
     static func merge(_ local:Inventory,_ remote:Inventory,base:[String:String]) throws -> Inventory {
         _ = try stamps(local); _ = try stamps(remote)
         var result = empty()
@@ -1506,6 +1537,13 @@ extension BearyDAVTransport {
         var covers = [String:Data]()
         var mime = [String:String]()
         var protected = Set<String>()
+        var protectedBooks = Set<String>()
+    }
+    private func bookScope(_ config:C,_ local:Local) throws -> G.BookScope {
+        let previous = config.roundBase ?? [:]
+        let legacy = config.roundLocalBooks ?? Set(previous.keys.filter { $0.hasPrefix("book/") }.map { String($0.dropFirst(5)) })
+        return G.BookScope(standalone:config.includeStandaloneBooks,legacy:legacy,
+            associated:(config.roundAssociatedBooks ?? []).union(try G.associatedBooks(local.rows)),denied:local.protectedBooks)
     }
     private func capture(_ config:C) throws -> Local {
         guard let live = BearyEntrySyncStore.strictSyncOwners(accountId:account),
@@ -1557,13 +1595,13 @@ extension BearyDAVTransport {
         }
         guard let allBooks = BearyDiaryBookStore.completeExportState(accountId:account) else { throw G.Fault.incomplete }
         let excludedBooks = Set(allBooks.assignments.filter { !ids.contains($0.key) }.map { $0.value })
+        output.protectedBooks = excludedBooks
         let assignments = books.assignments.filter { ids.contains($0.entryId) && !excludedBooks.contains($0.bookId ?? "") }
-        let used = Set(assignments.compactMap(\.bookId))
         output.rows["assignment"] = try assignments.map { try G.Row($0.entryId,$0) }
-        output.rows["book"] = try books.books.filter { !excludedBooks.contains($0.bookId) && (used.contains($0.bookId) || config.includeStandaloneBooks == true || (config.includeStandaloneBooks == nil && previous["book/"+$0.bookId] != nil)) }.map {
-            try G.Row($0.bookId,$0,$0.coverHash.map { [$0] } ?? [])
-        }
-        output.covers = books.coverDataByHash
+        output.rows["book"] = try books.books.map { try G.Row($0.bookId,$0,$0.coverHash.map { [$0] } ?? []) }
+        output.rows = try G.bookProjection(output.rows,scope:bookScope(config,output))
+        let covered = Set(output.rows["book",default:[]].flatMap(\.dependencies))
+        output.covers = books.coverDataByHash.filter { covered.contains($0.key) }
         let refs = Set(output.rows.values.flatMap { $0.flatMap(\.dependencies) })
         guard refs.isDisjoint(with:deniedMedia),admission.current else { throw G.Fault.forbidden }
         for h in refs where output.files[h] == nil && output.covers[h] == nil {
@@ -1628,6 +1666,20 @@ extension BearyDAVTransport {
         }
         func publishLocal(_ rows:G.Inventory,_ local:Local,_ plan:C.InstallPlan,_ publication:DAVPublicationCut) throws {
             guard current(),try BearyWebDAV.hash(G.encode(rows)) == publication.digest else { throw G.Fault.competing }
+            let scope:G.BookScope
+            if let pinned = plan.localBookScope { scope = pinned }
+            else {
+                // An older authenticated cut can be resumed without applying
+                // excluded books. Recover the original denial from the physical
+                // assignment index, never turn a nil preference into opt-in.
+                guard let all = BearyDiaryBookStore.completeExportState(accountId:account) else { throw G.Fault.incomplete }
+                let allowed = Set((plan.before["entry",default:[]]+plan.before["trash",default:[]]+rows["entry",default:[]]+rows["trash",default:[]]).map(\.id)).subtracting(plan.retaining)
+                var scoped = local
+                scoped.protectedBooks = Set(all.assignments.filter { !allowed.contains($0.key) }.map { $0.value })
+                scope = try bookScope(c,scoped)
+            }
+            guard scope.standalone == c.includeStandaloneBooks else { throw G.Fault.competing }
+            let authorizedRows = try G.bookProjection(rows,scope:scope)
             let stage = root.appendingPathComponent(".dav-stage-"+publication.operation.uuidString)
             let claim = try DAVStageOwner.inspect(root,config:c,identity:storage)
             guard claim?.partial == nil,claim?.retirement == nil else { throw G.Fault.competing }
@@ -1684,15 +1736,20 @@ extension BearyDAVTransport {
                                                         tip:publication.tip,trash:prior,target:target)
                 restores[id] = try DAVRestoreJournal(root:C.url(account).deletingLastPathComponent(),binding:binding,secret:c.key)
             }
+            let authorizedHashes = Set(authorizedRows["media",default:[]].map(\.id))
+            let authorizedFiles = files.filter { authorizedHashes.contains($0.key) }
             guard BearyPaths.restoreAdmission.beginAttachmentRead() != nil else { throw G.Fault.competing }
             do {
                 defer { BearyPaths.restoreAdmission.endAttachmentRead() }
-                try install(rows,days:days,files:files,local:local,base:c.roundBase ?? [:],plan:plan,restores:restores,cleanup:cleanup,current:admitted,
+                try install(authorizedRows,days:days,files:authorizedFiles,local:local,base:c.roundBase ?? [:],plan:plan,restores:restores,cleanup:cleanup,current:admitted,
                             persist:persistTerminal,terminal:terminalCurrent)
             }
             guard admitted(),let finalSource = BearyEntrySyncStore.RowSnapshot.capture() else { throw G.Fault.forbidden }
-            let reread = try capture(c)
-            let expected = try G.stamps(rows),observed = try G.stamps(reread.rows)
+            var readConfig = c
+            readConfig.roundLocalBooks = Set(authorizedRows["book",default:[]].map(\.id))
+            readConfig.roundAssociatedBooks = scope.associated.union(try G.associatedBooks(authorizedRows))
+            let reread = try capture(readConfig)
+            let expected = try G.stamps(authorizedRows),observed = try G.stamps(reread.rows)
             let excluded = Set((rows["purge",default:[]]+rows["withdrawal",default:[]]).map(\.id))
             guard excluded.isDisjoint(with:(reread.rows["entry",default:[]]+reread.rows["trash",default:[]]).map(\.id)) else { throw G.Fault.incomplete }
             for (key,value) in observed where !key.hasPrefix("withdrawal/") {
@@ -1708,7 +1765,8 @@ extension BearyDAVTransport {
                 retired[journal.url.lastPathComponent] = hash
             }
             c.retiringJournals = retired
-            c.roundBase = expected;c.roundTip = publication.tip;c.installTip = nil;c.installClear = nil;c.incomingIDs = nil;c.davInstall = nil;c.localTarget = nil
+            c.roundLocalBooks = readConfig.roundLocalBooks;c.roundAssociatedBooks = readConfig.roundAssociatedBooks
+            c.roundBase = try G.stamps(rows);c.roundTip = publication.tip;c.installTip = nil;c.installClear = nil;c.incomingIDs = nil;c.davInstall = nil;c.localTarget = nil
             try c.save(add:false,owner:ticket,source:finalSource)
             guard current() else { throw G.Fault.forbidden }
             try DAVStageOwner.cleanup(root,config:c,identity:storage,valid:current)
@@ -1911,7 +1969,8 @@ extension BearyDAVTransport {
             let restores = Set(local.rows["trash",default:[]].map(\.id)).intersection(plannedLive)
             guard Set(handles.keys) == restores else { throw G.Fault.competing }
             plan = C.InstallPlan(account:account,route:route,clear:cut,tip:confirmed.tip,before:local.rows,
-                image:inputs,retaining:local.protected,after:try G.stamps(rows),documents:documents,attachmentDeletes:deleted,restoreHandles:handles)
+                image:inputs,retaining:local.protected,after:try G.stamps(rows),documents:documents,attachmentDeletes:deleted,restoreHandles:handles,
+                localBookScope:try bookScope(c,local))
             c.davInstall = plan;c.pendingDeletes = nil
         }
         c.roundJournal = nil;c.installTip = confirmed.tip;c.installClear = cut

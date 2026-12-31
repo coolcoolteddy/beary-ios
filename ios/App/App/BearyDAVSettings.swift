@@ -71,12 +71,15 @@ extension BearySyncSettingsViewController {
                     if saved.automatic != true && saved.installTip == nil && saved.roundJournal == nil {
                         alert.addAction(UIAlertAction(title:saved.includeStandaloneBooks == true ? NSLocalizedString("settings.sync.dav_stop_books", comment: "") : NSLocalizedString("settings.sync.dav_include_books", comment: ""),style:.default) { [weak self] _ in
                             guard let self,valid(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
+                                  saved.roundJournal == nil,saved.davInstall == nil,saved.installTip == nil,
+                                  saved.publication == nil,saved.staged == nil,
                                   let pin = BearyEntrySyncStore.RowSnapshot.capture() else { return }
                             let enable = saved.includeStandaloneBooks != true
                             let confirm = UIAlertController(title:enable ? NSLocalizedString("settings.sync.dav_confirm_books", comment: "") : NSLocalizedString("settings.sync.dav_confirm_stop_books", comment: ""),message:NSLocalizedString("settings.sync.dav_books_note", comment: ""),preferredStyle:.alert)
                             confirm.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_cancel", comment: ""),style:.cancel))
                             confirm.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_confirm", comment: ""),style:.default) { _ in
-                                guard valid(),pin.current(),!BearyCloudKitSync.isEnabled else { return }
+                                guard valid(),pin.current(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
+                                      (try? BearyWebDAV.Config.read(account)) == saved else { return }
                                 var c = saved;c.includeStandaloneBooks = enable
                                 let grant = BearyWebDAV.Grant(c);defer { grant.revoke() }
                                 do { try c.save(add:false,owner:BearyWebDAV.Owner(webDAV:grant),source:pin) }
