@@ -82,9 +82,14 @@ class SourceContract(unittest.TestCase):
         self.assertNotIn("seedToken", activation + primary)
         ui = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
         test = ui.split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[1]
-        self.assertLess(test.index("pdf62.native.seed.ready"), test.index('today.tap()'))
         self.assertLess(test.index("pdf62.native.seed.ready"), test.index('settings.tap()'))
-        self.assertIn('app.tabBars.buttons["Today"]', test)
+        self.assertIn('app.buttons["pdf62.native.today.settings"]', test)
+        self.assertIn('XCTAssertEqual(settings.label, "Settings")', test)
+        self.assertLess(primary.index('guard status == "ready"'), primary.index("chrome.showPage(.today)"))
+        self.assertNotIn("chrome.ensureTimelineVC().reloadTimeline()", primary)
+        self.assertNotIn("chrome.presentSettings()", primary)
+        self.assertIn("layer.animationKeys()", primary)
+        self.assertNotIn("removeAllAnimations()", primary)
         # Production signed-in handoff remains token-bound, never the fixture flag.
         handoff = session.split("func handoffLocalOwner()", 1)[1].split("private func expireCloudSession", 1)[0]
         self.assertIn("restoredLocalProfileBinding?.token == token", handoff)

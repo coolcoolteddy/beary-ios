@@ -794,11 +794,42 @@ enum BearyScreenshotSeed {
                 let status = owner.active && permit.isCurrent ? (result ?? "discarded") : "retired"
                 chrome.view.accessibilityIdentifier = "pdf62.native.seed." + status
                 guard status == "ready" else { return }
-                // Only after physical receipt, make the real timeline read.
-                chrome.screenshotNavigate(to: .timeline)
-                chrome.ensureTimelineVC().reloadTimeline()
+                // The export entry lives on Today; loading a locked synthetic
+                // row into the unrelated timeline can prevent XCTest quiescence
+                // while its sealed artwork is breathing. Start on the real
+                // Today screen, not inside Settings or the export controller.
+                // All seed/admission/receipt checks above remain unchanged.
+                let before = pdfNativeMotionSnapshot(root: chrome.view.layer)
+                chrome.removeLaunchVeil()
+                chrome.showPage(.today)
+                // Observe after the ordinary transition and one sealed-motion
+                // sampling interval. Report only layer metadata, never diary
+                // contents, and don't stop/remove animations to force success.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak chrome] in
+                    guard let chrome, owner.active, permit.isCurrent,
+                          chrome.currentPage == .today,
+                          let paper = chrome.todayVC?.tableView.tableHeaderView as? TodayPaper else { return }
+                    let after = pdfNativeMotionSnapshot(root: chrome.view.layer)
+                    paper.profile.accessibilityValue = "before=[" + before + "] after=[" + after + "]"
+                    paper.profile.accessibilityIdentifier = "pdf62.native.today.settings"
+                }
             }
         })
+    }
+
+    @MainActor private static func pdfNativeMotionSnapshot(root: CALayer) -> String {
+        var counts = [String: Int]()
+        func scan(_ layer: CALayer, hidden: Bool) {
+            let hidden = hidden || layer.isHidden || layer.opacity < 0.01
+            for key in layer.animationKeys() ?? [] {
+                guard let animation = layer.animation(forKey: key) else { continue }
+                let context = (hidden ? "hidden" : "visible") + (animation.repeatCount.isInfinite ? ":loop:" : ":animation:") + key
+                counts[context, default: 0] += 1
+            }
+            for child in layer.sublayers ?? [] { scan(child, hidden: hidden) }
+        }
+        scan(root, hidden: false)
+        return counts.sorted { $0.key < $1.key }.prefix(20).map { "\($0.key)=\($0.value)" }.joined(separator: ",")
     }
 
     static func seedAll() {

@@ -396,13 +396,14 @@ final class BearyScreenshotTests: XCTestCase {
         // No menu operation until the actual post-root physical seed receipt.
         let primary = app.descendants(matching: .any).matching(identifier: "pdf62.native.seed.ready").firstMatch
         waitFor(app, primary, name: "pdf-native-primary-receipt", timeout: 60)
-        // #4714 removed the drawer Settings row. Enter the actual Settings
-        // sheet from the Today tab's avatar, after the physical seed receipt.
-        let today = app.tabBars.buttons["Today"]
-        waitForHittable(app, today, name: "pdf-native-today-tab", timeout: 60)
-        today.tap()
-        let settings = app.buttons["Settings"]
+        // The launch fixture now selects Today via the production page
+        // switch, after physical receipt. Still tap the real Settings avatar.
+        let settings = app.buttons["pdf62.native.today.settings"]
         waitForHittable(app, settings, name: "pdf-native-today-settings")
+        XCTAssertEqual(settings.label, "Settings")
+        let motionSnapshot = settings.value as? String ?? "missing"
+        XCTAssertTrue(motionSnapshot.hasPrefix("before=[") && motionSnapshot.contains("] after=["))
+        print("[PDFNative] motion snapshot " + motionSnapshot)
         settings.tap()
         // Match the actual button accessibility labels, not the visually
         // drawn title alone. BearySheetCardView.makeActionRow combines a
