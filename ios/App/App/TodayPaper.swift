@@ -28,9 +28,17 @@ final class TodayPaper: UIView {
 
     private var displayedPortrait: String?
 
-    func showPortrait(_ asset: String?) {
-        if let asset, asset == displayedPortrait { return }
-        if let asset, let image = BearyCrayonPortraits.image(asset) {
+    var onWindowChange: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?()
+    }
+
+    func isShowingPortrait(_ asset: String) -> Bool { displayedPortrait == asset }
+
+    func showPortrait(_ asset: String?, image: UIImage? = nil) {
+        if let asset, let image {
             displayedPortrait = asset
             profile.setImage(image, for: .normal)
             profile.imageView?.contentMode = .scaleAspectFit

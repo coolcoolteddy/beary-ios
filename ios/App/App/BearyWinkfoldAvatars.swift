@@ -50,16 +50,57 @@ enum BearyCrayonPortraits {
         return NSDataAsset(name: .init(name))?.data
     }
 
-    // 96 pt at 3x covers the largest preview. Save the source bytes, never the thumbnail.
+    // Only bundled art enters this cache. A serial worker bounds peak decode
+    // memory. Requests for the same pixel size share one decode across pickers.
+    private static let worker = DispatchQueue(label: "beary.crayon.thumbnail", qos: .userInitiated)
+    @MainActor private static let cache: NSCache<NSString, UIImage> = {
+        let result = NSCache<NSString, UIImage>()
+        result.totalCostLimit = 8 * 1024 * 1024
+        return result
+    }()
+    @MainActor private static var pending: [String: [@MainActor (UIImage?) -> Void]] = [:]
+
+    @MainActor static func load(_ name: String, points: CGFloat, scale: CGFloat,
+                                completion: @escaping @MainActor (UIImage?) -> Void) {
+        let pixels = min(512, max(1, Int(ceil(points * max(1, scale)))))
+        let key = "\(name)@\(pixels)-\(scale)"
+        if let image = cache.object(forKey: key as NSString) {
+            completion(image)
+            return
+        }
+        if pending[key] != nil {
+            pending[key]?.append(completion)
+            return
+        }
+        pending[key] = [completion]
+        worker.async {
+            let decoded = autoreleasepool { thumbnail(name, pixels: pixels) }
+            DispatchQueue.main.async {
+                let image = decoded.map {
+                    UIImage(cgImage: $0, scale: max(1, scale), orientation: .up).withRenderingMode(.alwaysOriginal)
+                }
+                if let image, let decoded {
+                    cache.setObject(image, forKey: key as NSString, cost: decoded.bytesPerRow * decoded.height)
+                }
+                let callbacks = pending.removeValue(forKey: key) ?? []
+                for callback in callbacks { callback(image) }
+            }
+        }
+    }
+
     static func image(_ name: String) -> UIImage? {
-        guard let bytes = data(name) else { return nil }
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+        guard let thumbnail = thumbnail(name, pixels: 288) else { return nil }
+        return UIImage(cgImage: thumbnail, scale: 3, orientation: .up).withRenderingMode(.alwaysOriginal)
+    }
+
+    private static func thumbnail(_ name: String, pixels: Int) -> CGImage? {
+        guard let bytes = data(name), let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 288
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels
         ]
-        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: thumbnail, scale: 3, orientation: .up).withRenderingMode(.alwaysOriginal)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
@@ -278,7 +319,7 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
         let slug = group.slugs[indexPath.item]
         let preview: UIView
         if group.title == BearyCrayonPortraits.pack {
-            let portrait = UIImageView(image: BearyCrayonPortraits.image(slug))
+            let portrait = UIImageView()
             portrait.contentMode = .scaleAspectFit
             preview = portrait
         } else {
@@ -290,6 +331,12 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
         preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         preview.isAccessibilityElement = false
         cell.contentView.addSubview(preview)
+        if let portrait = preview as? UIImageView, group.title == BearyCrayonPortraits.pack {
+            BearyCrayonPortraits.load(slug, points: max(72, cell.bounds.width), scale: traitCollection.displayScale) { [weak portrait, weak cell] image in
+                guard let portrait, let cell, portrait.superview === cell.contentView else { return }
+                portrait.image = image
+            }
+        }
         cell.isAccessibilityElement = true
         cell.accessibilityTraits = .button
         cell.accessibilityLabel = BearyCrayonPortraits.label(slug) ?? slug

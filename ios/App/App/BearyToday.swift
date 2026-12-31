@@ -78,6 +78,14 @@ final class BearyToday: UITableViewController {
                              UIAccessibility.voiceOverStatusDidChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(stopArrival), name: notification, object: nil)
         }
+        paper.onWindowChange = { [weak self] in
+            self?.retirePortrait()
+            self?.refreshPortrait()
+        }
+        for name in [BearyAppLockManager.privateReadsRetired, BearyAppLockManager.privateReadsActivated] {
+            NotificationCenter.default.addObserver(self, selector: #selector(change(_:)), name: name,
+                                                   object: BearyAppLockManager.shared)
+        }
         let names: [Notification.Name] = [
             .bearyUserDidChange, BearyProfileAssetsStore.changedName,
             BearyAPI.authEpochDidChange, // local-first: allow Observe local session invalidation only, no request.
@@ -156,28 +164,61 @@ final class BearyToday: UITableViewController {
         receive(.bearyLocalEntriesDidChange)
     }
 
-    // Resolve only an explicitly selected built-in portrait. Never load an
-    // uploaded image, fall back to a different owner, or start a network read.
+    private var portraitRevision = 0
+
+    private func retirePortrait() {
+        portraitRevision &+= 1
+        paper.showPortrait(nil)
+    }
+
+    // A new permit never replaces the permit captured by an earlier request.
     private func refreshPortrait() {
         let session = SessionManager.shared
-        guard selected, foreground, !BearyAppLockManager.shared.isLocked,
-              session.isConfirmedLocalGuest || session.currentUser?.id != nil,
+        let manager = BearyAppLockManager.shared
+        guard selected, foreground, !manager.isLocked, let window = paper.window,
+              let account = session.handoffLocalOwner(),
               let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
-            paper.showPortrait(nil)
+            retirePortrait()
             return
         }
-        let owner = BearyAvatarLocal.accountId
-        let portrait = BearyCrayonPortraits.selectedName(accountId: owner)
-        guard owner == BearyAvatarLocal.accountId,
-              BearyLocalClearDurableState.acceptsLocalMutation(ticket) else {
-            paper.showPortrait(nil)
+        let owner = BearyAppLockOwner(id: account, generation: session.currentSessionGeneration)
+        let epoch = session.currentAuthEpoch
+        guard let permit = manager.capturePrivateRead(on: window, owner: owner), permit.isCurrent,
+              let asset = BearyCrayonPortraits.selectedName(accountId: account) else {
+            retirePortrait()
             return
         }
-        paper.showPortrait(portrait)
+        portraitRevision &+= 1
+        let revision = portraitRevision
+        if !paper.isShowingPortrait(asset) { paper.showPortrait(nil) }
+        BearyCrayonPortraits.load(asset, points: 44, scale: window.screen.scale) { [weak self, weak window] image in
+            guard let self, self.portraitRevision == revision else { return }
+            guard let window, self.paper.window === window, self.selected, self.foreground,
+                  permit.isCurrent, !manager.isLocked,
+                  session.currentSessionGeneration == owner.generation, session.currentAuthEpoch == epoch,
+                  session.handoffLocalOwner() == account,
+                  BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  manager.capturePrivateRead(on: window, owner: owner) != nil,
+                  BearyCrayonPortraits.selectedName(accountId: account) == asset,
+                  permit.isCurrent, let image else {
+                self.retirePortrait()
+                return
+            }
+            self.paper.showPortrait(asset, image: image)
+        }
     }
 
     private func receive(_ name: Notification.Name) {
         guard selected else { return }
+        if name == BearyAppLockManager.privateReadsRetired {
+            retirePortrait()
+            return
+        }
+        if name == BearyAppLockManager.privateReadsActivated {
+            retirePortrait()
+            refreshPortrait()
+            return
+        }
         if name == BearyProfileAssetsStore.changedName {
             refreshPortrait()
             return
@@ -246,7 +287,7 @@ final class BearyToday: UITableViewController {
     }
 
     private func withdraw(keepingShell: Bool = false) {
-        paper.showPortrait(nil)
+        retirePortrait()
         readEpoch += 1
         if !keepingShell {
             clearPin()

@@ -230,7 +230,17 @@ final class BearyScreenshotTests: XCTestCase {
         entry.tap()
         let pack = app.buttons["Crayon portraits"]
         XCTAssertTrue(pack.waitForExistence(timeout: 5))
+        for _ in 0..<2 {
+            pack.tap()
+            app.buttons["Doodles"].tap()
+            XCTAssertTrue(app.buttons["settings.avatar.0"].isEnabled)
+            XCTAssertFalse(app.buttons["settings.avatar.20"].exists)
+        }
         pack.tap()
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (20..<40).allSatisfy { app.buttons["settings.avatar.\($0)"].isEnabled }
+        }, object: nil)
+        wait(for: [loaded], timeout: 15)
         for index in 20..<40 {
             let portrait = app.buttons["settings.avatar.\(index)"]
             XCTAssertTrue(portrait.exists && portrait.isEnabled)

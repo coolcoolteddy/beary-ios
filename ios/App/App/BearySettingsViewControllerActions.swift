@@ -108,8 +108,12 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         titles: groups.map { BearyWinkfoldAvatars.pickerTitle($0.title) }, selectedIndex: 0)
     private var assets = [String]()
 
+    private var packRevision = 0
+
     private func displayPack(_ index: Int) {
         guard groups.indices.contains(index) else { return }
+        packRevision &+= 1
+        let binding = packRevision
         let group = groups[index]
         packControl.selectedIndex = index
         let offset = groups.prefix(index).reduce(0) { $0 + $1.slugs.count }
@@ -120,8 +124,23 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             button.accessibilityIdentifier = "settings.avatar.\(offset + item)"
             let slug = group.slugs[item]
             button.accessibilityLabel = BearyCrayonPortraits.label(slug) ?? slug
-            button.thumbnail.image = BearyWinkfoldAvatars.pickerImage(assets[item])
-            button.isEnabled = button.thumbnail.image != nil
+            let asset = assets[item]
+            button.thumbnail.image = nil
+            button.isEnabled = false
+            if group.title == BearyCrayonPortraits.pack {
+                // Square cell capped at 80 pt, inset to 80% by the grid.
+                let side = min(80, max(44, bounds.width / 5)) * 0.8
+                BearyCrayonPortraits.load(asset, points: side, scale: traitCollection.displayScale) { [weak self, weak button] image in
+                    guard let self, let button, self.packRevision == binding,
+                          self.valid?() == true, self.assets.indices.contains(item),
+                          self.assets[item] == asset, self.choices[item] === button else { return }
+                    button.thumbnail.image = image
+                    button.isEnabled = image != nil
+                }
+            } else {
+                button.thumbnail.image = UIImage(named: asset)
+                button.isEnabled = button.thumbnail.image != nil
+            }
         }
         updateDone()
     }
@@ -318,8 +337,17 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         guard valid?() == true, assets.indices.contains(sender.tag),
               let image = choices[sender.tag].thumbnail.image else { return }
         name.resignFirstResponder()
-        selectedAsset = assets[sender.tag]
+        let asset = assets[sender.tag]
+        selectedAsset = asset
         portrait.image = image
+        if BearyCrayonPortraits.names.contains(asset) {
+            let token = revision
+            BearyCrayonPortraits.load(asset, points: 84, scale: traitCollection.displayScale) { [weak self] full in
+                guard let self, let full, self.revision == token, self.valid?() == true,
+                      self.selectedAsset == asset else { return }
+                self.portrait.image = full
+            }
+        }
         updateDone()
     }
 
@@ -455,6 +483,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
 
     private func leave() {
         revision += 1
+        packRevision &+= 1
         name.resignFirstResponder()
         valid = nil
         commit = nil
