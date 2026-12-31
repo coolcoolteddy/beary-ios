@@ -8,6 +8,15 @@ final class TodayPaper: UIView {
     private let hello = UILabel()
     private let salutation = UILabel()
 
+    // Keep header geometry stable while the selection controls replace its title and portrait.
+    func setPickingPapers(_ active: Bool) {
+        title.alpha = active ? 0 : 1
+        profile.alpha = active ? 0 : 1
+        profile.isUserInteractionEnabled = !active
+        title.accessibilityElementsHidden = active
+        profile.accessibilityElementsHidden = active
+    }
+
     func showNickname(_ value: String?) {
         let name = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !name.isEmpty, !name.contains("@"), !name.contains("＠"),

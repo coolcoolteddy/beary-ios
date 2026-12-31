@@ -1202,6 +1202,14 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 15), .completed, "点关闭后活动页未消失")
     }
 
+    private func choosePaperSelection(_ app: XCUIApplication, row: XCUIElement) {
+        row.press(forDuration: 0.65)
+        let select = app.buttons["选择"].firstMatch
+        waitForHittable(app, select, name: "paper-select")
+        XCTAssertFalse(app.buttons["batch.done"].exists)
+        select.tap()
+    }
+
     func testBatchTimelineEntrySelectAllCancelAndReenter() {
         let app = launch(page: "timeline", seeded: true)
         let row = textContaining(app, "截图测试·时间线")
@@ -1210,7 +1218,7 @@ final class BearyScreenshotTests: XCTestCase {
         let all = app.buttons["batch.all"]
         let count = app.buttons["batch.count"]
         for _ in 0..<2 {
-            row.press(forDuration: 0.65)
+            choosePaperSelection(app, row: row)
             XCTAssertTrue(done.waitForExistence(timeout: 5))
             func number() -> Int? { Int(count.label.filter { $0.isNumber }) }
             XCTAssertEqual(number(), 1)
@@ -1233,7 +1241,7 @@ final class BearyScreenshotTests: XCTestCase {
         let row = textContaining(app, "Paper fixture")
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-        row.press(forDuration: 0.65)
+        choosePaperSelection(app, row: row)
         let count = app.buttons["batch.count"]
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
@@ -2926,22 +2934,82 @@ extension BearyScreenshotTests {
         try parity161Stop("detail")
     }
 
+    private func verifyPaperTools(_ app: XCUIApplication) {
+        let buttons = ["batch.count", "batch.move", "batch.bookmark", "batch.more", "batch.delete"]
+            .map { app.buttons[$0] }
+        for control in buttons {
+            XCTAssertTrue(control.waitForExistence(timeout: 3))
+            XCTAssertTrue(control.isHittable)
+        }
+        for (a, b) in zip(buttons, buttons.dropFirst()) {
+            XCTAssertLessThan(a.frame.midX, b.frame.midX)
+            XCTAssertFalse(a.frame.intersects(b.frame))
+        }
+        for key in ["batch.tag", "batch.pin", "batch.vault"] {
+            XCTAssertFalse(app.buttons[key].exists)
+        }
+    }
+
     func testParity161Batch() throws {
-        let (app, row) = try parity161Diary()
-        try parity161Start("batch")
-        row.press(forDuration: 0.65)
-        let count = app.buttons["batch.count"]
-        XCTAssertTrue(count.waitForExistence(timeout: 8))
-        XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
-        parity161Shot(app, "batch-single")
-        parity161Tap(app, app.buttons["batch.all"], "all")
-        XCTAssertEqual(count.label.filter { $0.isNumber }, "3")
-        parity161Shot(app, "batch")
-        parity161Tap(app, app.buttons["batch.done"], "cancel")
-        waitForHittable(app, row, name: "batch-return")
-        XCTAssertFalse(count.exists)
-        parity161Shot(app, "batch-return")
-        try parity161Stop("batch")
+        try parity161Device()
+        for today in [false, true] {
+            for (n, size) in [(3, "three"), (8, "eight"), (32, "many")] {
+                let key = (today ? "today-" : "diary-") + size
+                let args = ["-BearyPile\(n)", "-BearyParity161"] + (today ? ["-BearyPileToday"] : [])
+                let app = launch(page: "timeline", seeded: true, extraArgs: args)
+                let tab = app.tabBars.firstMatch.buttons[today ? "今天" : "时间线"]
+                waitForHittable(app, tab, name: key, timeout: 30)
+                if !tab.isSelected { parity161Tap(app, tab, key) }
+                XCTAssertTrue(tab.isSelected)
+                let row = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "(elementType == %@ OR elementType == %@) AND label CONTAINS %@",
+                                NSNumber(value: XCUIElement.ElementType.button.rawValue),
+                                NSNumber(value: XCUIElement.ElementType.staticText.rawValue), "Paper fixture")
+                ).firstMatch
+                waitForHittable(app, row, name: key)
+                let initial = !today && n == 3
+                if initial { try parity161Start("batch") }
+                choosePaperSelection(app, row: row)
+                let count = app.buttons["batch.count"]
+                XCTAssertTrue(count.waitForExistence(timeout: 8))
+                XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
+                if initial { parity161Shot(app, "batch-single") }
+                parity161Tap(app, app.buttons["batch.all"], "all")
+                XCTAssertEqual(count.label.filter { $0.isNumber }, String(n))
+                verifyPaperTools(app)
+                let face = app.descendants(matching: .any)["paper.open"].firstMatch
+                XCTAssertTrue(face.waitForExistence(timeout: 4))
+                if initial { parity161Shot(app, "batch") }
+                parity161Shot(app, key + "-stack")
+                if n == 8 {
+                    let covered = app.descendants(matching: .any).matching(identifier: "paper.covered").firstMatch
+                    let target = covered.label
+                    paperPoint(covered).tap()
+                    XCTAssertEqual(face.label, target)
+                    parity161Shot(app, key + "-open")
+                }
+                let before = face.label
+                parity161Tap(app, count, "fold")
+                XCTAssertTrue(app.descendants(matching: .any)["paper.folded"].waitForExistence(timeout: 4))
+                parity161Shot(app, key + "-folded")
+                parity161Tap(app, count, "unfold")
+                XCTAssertTrue(face.waitForExistence(timeout: 4))
+                XCTAssertEqual(face.label, before)
+                paperPoint(face, x: 27).tap()
+                XCTAssertEqual(count.label.filter { $0.isNumber }, String(n - 1))
+                parity161Shot(app, key + "-deselect")
+                parity161Tap(app, app.buttons["batch.done"], "cancel")
+                XCTAssertFalse(count.exists)
+                XCTAssertTrue(tab.waitForExistence(timeout: 5))
+                XCTAssertTrue(tab.isSelected)
+                if initial {
+                    waitForHittable(app, row, name: "batch-return")
+                    parity161Shot(app, "batch-return")
+                }
+                if today && n == 32 { try parity161Stop("batch") }
+                app.terminate()
+            }
+        }
     }
 
     func testParity161Settings() throws {

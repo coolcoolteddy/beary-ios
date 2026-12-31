@@ -256,17 +256,62 @@ final class BearyTimelineCell: UITableViewCell {
         max(46, cardView.frame.maxY + Geometry.bottom)
     }
 
+    // Only the two paper hosts opt into the leading check rail. Keep the date
+    // column in place, and size the real paper narrower instead of clipping it.
+    var reservePaperCheck = false
+    private func paperRail(_ margin: CGFloat) -> CGFloat {
+        guard reservePaperCheck else { return 0 }
+        return margin > 0 ? 18 : 45
+    }
+    var paperCheckCenter: CGFloat {
+        guard reservePaperCheck else { return 27 }
+        return max(27, (leafLeft?.constant ?? 51) - 22)
+    }
+
+    // Only the front sheet is a real selectable row when folded. The two edges
+    // behind it never copy text, photos, IDs, accessibility or gesture targets.
+    private var foldedEdges: [UIView] = []
+    private var foldedOffset: CGFloat = 0
+    func setFoldedPaperDepth(_ depth: Int) {
+        let depth = min(2, max(0, depth))
+        foldedOffset = CGFloat(depth) * 5
+        cardTopConstraint?.constant = 1 + foldedOffset
+        for edge in foldedEdges { edge.removeFromSuperview() }
+        foldedEdges.removeAll()
+        guard depth > 0 else { return }
+        for i in 0..<depth {
+            let edge = UIView()
+            edge.translatesAutoresizingMaskIntoConstraints = false
+            edge.isUserInteractionEnabled = false
+            edge.accessibilityElementsHidden = true
+            edge.backgroundColor = BearyColors.surface1Warm
+            edge.layer.cornerRadius = 9
+            edge.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
+            edge.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.gray, 0.24)
+            contentView.insertSubview(edge, belowSubview: cardView)
+            let offset = CGFloat(depth - i) * 5
+            NSLayoutConstraint.activate([
+                edge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 51 + offset),
+                edge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -15 - offset),
+                edge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8 + CGFloat(i) * 5),
+                edge.heightAnchor.constraint(equalToConstant: 30)
+            ])
+            foldedEdges.append(edge)
+        }
+    }
+
     // The complete paper still lays out at natural height behind the next sheet.
     func setPaperExposure(_ height: CGFloat?) {
         clipsToBounds = true
-        cardTrailing.constant = -42
+        // 42pt translation + 9pt inner left edge = 51pt; right inset = 15pt.
+        cardTrailing.constant = -51
         if let height {
             cardBottom.isActive = false
             if exposure == nil {
                 exposure = contentView.heightAnchor.constraint(equalToConstant: height)
                 exposure?.priority = UILayoutPriority(999)
             }
-            exposure?.constant = height
+            exposure?.constant = height + foldedOffset
             exposure?.isActive = true
         } else {
             exposure?.isActive = false
@@ -417,9 +462,11 @@ final class BearyTimelineCell: UITableViewCell {
             ? Geometry.margin(datePosition, traits: traitCollection, width: width) : 0
         let trailing = Geometry.trailing(margin: margin)
         paperMargin = margin
-        paperLeading?.constant = Geometry.inset + margin
+        let rail = paperRail(margin)
+        let isStack = reuseIdentifier == "Beary.SelectedPaper"
+        paperLeading?.constant = Geometry.inset + margin + rail + (isStack ? 7 : 0)
         stackRight?.constant = -trailing
-        leafLeft?.constant = margin == 0 ? 6 : (margin > 55 ? 74 : 61)
+        leafLeft?.constant = (isStack ? 9 : (margin == 0 ? 6 : (margin > 55 ? 74 : 61))) + rail
         leafRight?.constant = margin == 0 ? -6 : (margin > 55 ? -11 : -7)
         if paperFace != nil {
             thumbsBleedLeading?.constant = leafLeft?.constant ?? 6
@@ -971,7 +1018,7 @@ final class BearyTimelineCell: UITableViewCell {
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
         if horizontal == .required {
             updatePaperWidth(targetSize.width)
-            dateRow.prepareForWidth(targetSize.width + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin)
+            dateRow.prepareForWidth(targetSize.width + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0))
         }
         let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                                  verticalFittingPriority: vertical)
@@ -1187,7 +1234,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func renderDateRow(_ entry: Entry, sealed: Bool) {
         // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
-        cardTopConstraint?.constant = paperFace == nil ? datePosition.topInset : 1
+        cardTopConstraint?.constant = paperFace == nil ? datePosition.topInset : 1 + foldedOffset
         cardStackTopConstraint?.constant = paperFace == nil ? BearySpace.sm : (sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset)
         var day: String?
         var weekday: String?
@@ -1289,7 +1336,9 @@ final class BearyTimelineCell: UITableViewCell {
         layer.removeAnimation(forKey: "paper.edge")
         layer.removeAnimation(forKey: "paper.move")
         layer.removeAnimation(forKey: "paper.lift")
+        reservePaperCheck = false
         if reuseIdentifier == "Beary.SelectedPaper" {
+            setFoldedPaperDepth(0)
             setPaperExposure(nil)
             retirePaperReading()
         }

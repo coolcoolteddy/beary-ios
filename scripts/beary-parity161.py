@@ -14,7 +14,11 @@ PREFIX = "BearyScreenshotTests/BearyScreenshotTests/testParity161"
 STAGES = {
     "navigation": (220, set("diary today review diary-return review-return today-return diary-final".split())),
     "detail": (140, set("detail detail-return".split())),
-    "batch": (140, set("batch-single batch batch-return".split())),
+    "batch": (220, set("batch-single batch batch-return".split()) | {
+        f"{page}-{size}-{state}" for page in ("diary", "today")
+        for size in ("three", "eight", "many")
+        for state in ("stack", "folded", "deselect", "open") if state != "open" or size == "eight"
+    }),
     "settings": (190, set("today-settings settings avatar avatar-return".split())),
 }
 

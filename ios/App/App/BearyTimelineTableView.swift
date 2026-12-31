@@ -370,6 +370,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier,
                                                           for: indexPath) as? BearyTimelineCell else { return UITableViewCell() }
             cell.prepareDiarySheet()
+            cell.reservePaperCheck = entry.canJoinPaperSelection
             cell.configure(entry: entry, datePosition: datePosition(section: path.section, row: path.row, in: sections),
                            paper: !isDayPanelSection(path.section, in: sections), footerSourceOwner: owner)
             return cell
