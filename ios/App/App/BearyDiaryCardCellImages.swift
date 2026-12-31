@@ -115,7 +115,12 @@ extension BearyDiaryCardCell {
             slot.layer.cornerRadius = BearyCorners.single
             slot.isUserInteractionEnabled = true
             slot.tag = index
-            slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(imageTapped(_:))))
+            let preview = UITapGestureRecognizer(target: self, action: #selector(imageTapped(_:)))
+            let stay = UITapGestureRecognizer(target: self, action: #selector(keepCarouselPage(_:)))
+            stay.require(toFail: preview)
+            stay.isEnabled = false
+            slot.addGestureRecognizer(preview)
+            slot.addGestureRecognizer(stay)
             slot.isHidden = true
             let liveView = BearyLivePhotoView(contentMode: .aspectFill)
             slot.addSubview(liveView)
@@ -169,6 +174,8 @@ extension BearyDiaryCardCell {
 
     /// 实况：调用方传本条 entry.liveVideos；无实况的图映射里无项，覆盖层
     /// 即清掉（旧静态图、纯静态新图一律走这里，不动原静态加载）。
+    @objc private func keepCarouselPage(_ sender: UITapGestureRecognizer) {}
+
     func renderImages(keys: [String], dims: [String: [Int]]?, liveVideos: [String: String]? = nil) {
         guard !isLockFoamActive else { return }
         // 本地化批4支17：本人篇登记媒体进账号持久库（暗格篇反向逐出）。
@@ -191,6 +198,7 @@ extension BearyDiaryCardCell {
         // 单图跟版式（与时间线／详情同口径）：九宫格／轮播档单图完整显示
         // （fit＋暖底＋统一高、列宽），不出圆点、不分页；横列单图仍图片条。
         let fitSingle = keys.count == 1 && BearyImageLayout.current != .row
+        let fullWidth = BearyImageLayout.current == .carousel
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
@@ -218,14 +226,21 @@ extension BearyDiaryCardCell {
         }
         imagesScrollView.isHidden = false
         // 轮播统一高（完整显示不裁切）／横列 216，与详情／时间线同公式。
-        let containerHeight = (useCarousel || fitSingle)
-            ? BearyImageStrip.carouselHeight(pageWidth: imagesScrollView.bounds.width)
-            : BearyImageStrip.height
+        let page = min(keys.count - 1, max(0, imageCarousel.currentPage))
+        let containerHeight = fullWidth
+            ? BearyImageStrip.fullWidthHeight(forKey: keys[page], dims: dims, pageWidth: imagesScrollView.bounds.width)
+            : (useCarousel || fitSingle) ? BearyImageStrip.carouselHeight(pageWidth: imagesScrollView.bounds.width) : BearyImageStrip.height
         imageHeightConstraint?.constant = containerHeight
         for heightConstraint in imageSlotHeightConstraints {
             heightConstraint.constant = containerHeight
         }
         for (slotIndex, slot) in imageSlots.enumerated() {
+            let taps = (slot.gestureRecognizers ?? []).compactMap { $0 as? UITapGestureRecognizer }
+            if taps.count == 2 {
+                taps[0].numberOfTapsRequired = fullWidth ? 2 : 1
+                taps[1].isEnabled = fullWidth
+            }
+            slot.layer.cornerRadius = fullWidth ? 0 : BearyCorners.single
             slot.contentMode = (useCarousel || fitSingle) ? .scaleAspectFit : .scaleAspectFill
             slot.backgroundColor = (useCarousel || fitSingle) ? BearyColors.carouselBackdrop
                 : (cardMode == .feed ? BearyColors.line : BearyColors.surface2)
@@ -263,6 +278,7 @@ extension BearyDiaryCardCell {
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                 slot.bearySetImage(url: nil)
                 slot.image = localImage
+                if fullWidth { BearyStripDimsCache.record(key: imageKey, size: localImage.size) }
                 imageSlotRetryButtons[imageIndex].isHidden = true
                 imageSlotRetryButtons[imageIndex].retryURL = nil
                 imageSlotWidthConstraints[imageIndex].constant = slotWidth
@@ -272,13 +288,18 @@ extension BearyDiaryCardCell {
                 continue
             }
             let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: imageKey)
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: thumbOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly, onSuccess: { image in
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: thumbOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly && !fullWidth, onSuccess: { [weak self, weak slot] image in
                 // 布局跳动批 12：异步到图只记实测尺寸供下次首帧定宽，
                 // 不再当场纠宽横移后续槽位（同步缓存命中仍首帧纠宽）。
                 BearyStripDimsCache.record(key: imageKey, size: image.size)
+                guard fullWidth, let self, let slot, !self.isLockFoamActive,
+                      self.currentImageKeys.indices.contains(imageIndex), self.currentImageKeys[imageIndex] == imageKey,
+                      self.imageSlots.indices.contains(imageIndex), self.imageSlots[imageIndex] === slot else { return }
+                self.imageCarousel.refreshCurrentPageGeometry()
             })
             imageSlotWidthConstraints[imageIndex].constant = slotWidth
             if let shownImage = slot.image {
+                if fullWidth { BearyStripDimsCache.record(key: imageKey, size: shownImage.size) }
                 applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
             }
             slot.isHidden = false
@@ -301,11 +322,16 @@ extension BearyDiaryCardCell {
                 for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
                     self.imageSlotWidthConstraints[index].constant = width
                 }
-                let height = BearyImageStrip.carouselHeight(pageWidth: width)
+                guard keys.indices.contains(self.imageCarousel.currentPage) else { return }
+                let height = fullWidth
+                    ? BearyImageStrip.fullWidthHeight(forKey: keys[self.imageCarousel.currentPage], dims: dims, pageWidth: width)
+                    : BearyImageStrip.carouselHeight(pageWidth: width)
+                let changed = self.imageHeightConstraint?.constant != height
                 self.imageHeightConstraint?.constant = height
                 for heightConstraint in self.imageSlotHeightConstraints {
                     heightConstraint.constant = height
                 }
+                if changed && fullWidth { self.imageCarousel.scheduleHeightPass(for: self) }
             }
         } else {
             imageCarousel.deactivate(scrollView: imagesScrollView)

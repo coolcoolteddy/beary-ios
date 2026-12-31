@@ -938,10 +938,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             let width = imagesScrollView.bounds.width
             if let firstWidth = imageSlotWidthConstraints.first, firstWidth.constant != width {
                 firstWidth.constant = width
-                let height = BearyImageStrip.carouselHeight(pageWidth: width)
-                imageHeightConstraint?.constant = height
-                for heightConstraint in imageSlotHeightConstraints {
-                    heightConstraint.constant = height
+                if imageStripFullBleed {
+                    updateFullWidthMediaHeight(page: 0, width: width)
+                } else {
+                    let height = BearyImageStrip.carouselHeight(pageWidth: width)
+                    imageHeightConstraint?.constant = height
+                    for heightConstraint in imageSlotHeightConstraints { heightConstraint.constant = height }
                 }
             }
         }

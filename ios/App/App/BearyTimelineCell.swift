@@ -421,6 +421,10 @@ final class BearyTimelineCell: UITableViewCell {
         stackRight?.constant = -trailing
         leafLeft?.constant = margin == 0 ? 6 : (margin > 55 ? 74 : 61)
         leafRight?.constant = margin == 0 ? -6 : (margin > 55 ? -11 : -7)
+        if paperFace != nil {
+            thumbsBleedLeading?.constant = leafLeft?.constant ?? 6
+            thumbsBleedTrailing?.constant = leafRight?.constant ?? -6
+        }
     }
     private let paperWeekday = UILabel()
     private let paperDay = TimelineInkNumber()
@@ -1658,15 +1662,22 @@ final class BearyTimelineCell: UITableViewCell {
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         thumbsPlaceholder.isHidden = thumbsScrollView.isHidden
-        updateThumbsBleedConstraints(carousel: sheet != nil ? useCarousel : !timelinePaper && (useCarousel || bleedSingle))
-        // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
-        // 所有页同高滑动不跳；横列／单图仍 216。轮播出血贴
-        // cardView 两缘（窄屏屏宽、宽屏 600 列宽），页宽即条宽。
+        let fullWidth = useCarousel || bleedSingle
+        let layoutDims = entry.imgDims
+        let imageEntryId = entry.id
+        // Fill the actual leaf, not its date rail or the inset text column.
+        thumbsBleedLeading?.constant = paperFace == nil ? 0 : (leafLeft?.constant ?? 6)
+        thumbsBleedTrailing?.constant = paperFace == nil ? 0 : (leafRight?.constant ?? -6)
+        updateThumbsBleedConstraints(carousel: fullWidth)
+        // 轮播按纸面宽度等比展示。未知比例先沿用占位高度。
         let carouselPageWidth = thumbsScrollView.bounds.width
         let pair = sheet == nil && timelinePaper && !locked && geometry.paperPair
-        let stripHeight = pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth)
+        let estimateWidth = carouselPageWidth > 0 ? carouselPageWidth : max(0, bounds.width - (leafLeft?.constant ?? 0) + (leafRight?.constant ?? 0))
+        let stripHeight = fullWidth && !imageKeys.isEmpty
+            ? BearyImageStrip.fullWidthHeight(forKey: imageKeys[0], dims: entry.imgDims, pageWidth: estimateWidth)
+            : (pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth))
         thumbsHeightConstraint?.constant = stripHeight
-        thumbsStackHeightConstraint?.constant = pair ? stripHeight : max(stripHeight, BearyImageStrip.height)
+        thumbsStackHeightConstraint?.constant = (pair || fullWidth) ? stripHeight : max(stripHeight, BearyImageStrip.height)
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
         cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : BearySpace.md), after: thumbsPlaceholder)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
@@ -1683,7 +1694,15 @@ final class BearyTimelineCell: UITableViewCell {
             // didTapThumb 再从 currentEntry 重算 keys（与本循环同一过滤口径）。
             imageView.isUserInteractionEnabled = true
             imageView.tag = thumbIndex
-            imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:))))
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:)))
+            tap.numberOfTapsRequired = fullWidth ? 2 : 1
+            if fullWidth {
+                // Single tap does not expand the full-width image or fall through to the row.
+                let stay = UITapGestureRecognizer(target: self, action: #selector(keepCarouselPage(_:)))
+                stay.require(toFail: tap)
+                imageView.addGestureRecognizer(stay)
+            }
+            imageView.addGestureRecognizer(tap)
             // 读屏：整图按钮元素（第几张共几张），双击与点按同路进灯箱；
             // 下标与总数在 configure 时定格，复用重建不残留。
             imageView.isAccessibilityElement = true
@@ -1766,7 +1785,14 @@ final class BearyTimelineCell: UITableViewCell {
             } else {
                 let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)
                 if let url = BearyImageURLs.imageURL(key: key, thumb: thumbOnly) {
-                    bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly)
+                    bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly && !fullWidth, onSuccess: { [weak self, weak imageView] image in
+                        guard fullWidth, let self, let imageView, self.currentEntry?.id == imageEntryId,
+                              self.thumbImageViews.indices.contains(thumbIndex),
+                              self.thumbImageViews[thumbIndex] === imageView,
+                              !self.isLockFoamActive else { return }
+                        BearyStripDimsCache.record(key: key, size: image.size)
+                        self.imageCarousel.refreshCurrentPageGeometry()
+                    })
                 }
             }
         }
@@ -1777,12 +1803,17 @@ final class BearyTimelineCell: UITableViewCell {
             thumbsStack.spacing = 0
             imageCarousel.activate(scrollView: thumbsScrollView, pageCount: imageKeys.count, dotsView: carouselDotsView, showDots: useCarousel) { [weak self] width in
                 guard let self = self else { return }
+                guard imageKeys.indices.contains(self.imageCarousel.currentPage) else { return }
+                let key = imageKeys[self.imageCarousel.currentPage]
+                let height = fullWidth ? BearyImageStrip.fullWidthHeight(forKey: key, dims: layoutDims, pageWidth: width)
+                                       : BearyImageStrip.carouselHeight(pageWidth: width)
+                let changed = self.thumbsHeightConstraint?.constant != height
                 self.revokeMeasuredHeight()
                 for constraint in self.thumbWidthConstraints { constraint.constant = width }
-                let height = BearyImageStrip.carouselHeight(pageWidth: width)
                 self.thumbsHeightConstraint?.constant = height
                 self.thumbsStackHeightConstraint?.constant = height
                 for constraint in self.thumbHeightConstraints { constraint.constant = height }
+                if changed && fullWidth { self.imageCarousel.scheduleHeightPass(for: self) }
             }
         } else {
             thumbsScrollView.isPagingEnabled = false
@@ -2409,6 +2440,8 @@ final class BearyTimelineCell: UITableViewCell {
         guard !BearyBatchSelectController.isAnyActive else { return }
         bearyFeedPerformRetry(sender)
     }
+
+    @objc private func keepCarouselPage(_ sender: UITapGestureRecognizer) {}
 
     @objc private func didTapThumb(_ sender: UITapGestureRecognizer) {
         guard let sourceView = sender.view as? UIImageView else { return }

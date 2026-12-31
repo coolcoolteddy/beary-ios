@@ -270,8 +270,15 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         if geometry.grid {
             height += BearyInlineImageGridView.height(forWidth: width, count: geometry.imageKeys.count) + BearySpace.md
         } else if !geometry.imageKeys.isEmpty {
-            let page = !paper && (geometry.carousel || geometry.bleedSingle) ? tableWidth : width
-            height += (paper && geometry.paperPair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: page)) + BearySpace.md
+            let fullWidth = geometry.carousel || geometry.bleedSingle
+            // The leaf edge excludes the date rail but includes its text padding.
+            let leadingLeaf: CGFloat = margin == 0 ? 6 : (margin > 55 ? 74 : 61)
+            let trailingLeaf: CGFloat = margin == 0 ? 6 : (margin > 55 ? 11 : 7)
+            let page = fullWidth ? max(1, tableWidth - leadingLeaf - trailingLeaf) : width
+            let media = fullWidth
+                ? BearyImageStrip.fullWidthHeight(forKey: geometry.imageKeys[0], dims: entry.imgDims, pageWidth: page)
+                : (paper && geometry.paperPair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: page))
+            height += media + BearySpace.md
             if geometry.carousel {
                 height += BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight
             }
