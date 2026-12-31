@@ -1438,19 +1438,35 @@ extension BearyComposerViewController {
         recorder.recoveryOrigin = capture.origin
         recorder.acceptsCapture = { [weak self] in self?.acceptsVoiceDocument(capture.document) == true }
         let token = voiceSuccessToken
+        if currentDraftId == nil, pendingVoiceItem == nil, voiceItem == nil {
+            recorder.bindNewDraft(capture) { [weak self] in
+                guard let self, self.voiceSuccessToken == token,
+                      self.acceptsVoiceDocument(capture.document),
+                      self.voiceDocument?.generation == capture.document.generation,
+                      !self.isEditMode, self.editingEntry == nil, !self.composerDeviceOnly,
+                      !self.isClosing, !self.isBeingDismissed, !self.closeAfterKeyboardScheduled,
+                      !self.isPublishing, !self.publishedCurrentDraft, !self.isDraftExitSaving,
+                      !self.initialHandoffRejected, !BearyAppLockManager.shared.isLocked,
+                      UIApplication.shared.applicationState == .active,
+                      self.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+                else { return false }
+                return true
+            }
+        }
         recorder.onElapsed = { [weak self] elapsed, level in
             guard let self, self.voiceSuccessToken == token, self.acceptsVoiceDocument(capture.document) else { return }
             self.voiceRecordSheet?.updateElapsed(elapsed, level: level)
         }
         recorder.onFinish = { [weak self, weak recorder] result in
-            guard let self, self.voiceSuccessToken == token else { return }
+            guard let self, let recorder, self.voiceRecorder === recorder,
+                  self.voiceSuccessToken == token else { return }
             guard self.acceptsVoiceDocument(capture.document) else {
                 self.voiceRecorder = nil
                 self.voiceRecordSheet?.showError(message: NSLocalizedString("composer.voice.save_failed", comment: ""))
                 return
             }
             self.pendingVoiceCapture = capture
-            self.handleVoiceRecordFinish(result, reachedLimit: recorder?.reachedMaxDuration ?? false)
+            self.handleVoiceRecordFinish(result, reachedLimit: recorder.reachedMaxDuration)
         }
         voiceRecorder = recorder
         recorder.start(accountId: capture.origin.accountId)
@@ -1476,10 +1492,15 @@ extension BearyComposerViewController {
     /// 叠 toast（原因已在弹窗里摆明）。
     func handleVoiceRecordFinish(_ result: Result<(voiceId: String, duration: Int), BearyVoiceRecorder.Failure>, reachedLimit: Bool = false) {
         guard editDocumentClearIsCurrent else { return }
+        let requiresProof = voiceRecorder?.requiresDraftPlayback == true
+        let playback = voiceRecorder?.draftPlayback
         voiceRecorder = nil
         switch result {
         case .success(let (voiceId, duration)):
-            guard let item = createVoiceItem(voiceId: voiceId, duration: duration, fileExtension: "m4a") else {
+            guard !requiresProof || playback != nil,
+                  playback == nil || (pendingVoiceItem == nil && voiceItem == nil),
+                  let item = createVoiceItem(voiceId: voiceId, duration: duration, fileExtension: "m4a",
+                                             newDraftPlayback: playback) else {
                 voiceRecordSheet?.showError(message: NSLocalizedString("composer.voice.play_failed", comment: ""))
                 return
             }
@@ -1637,8 +1658,9 @@ extension BearyComposerViewController {
 
     /// 建语音项并把播放条＋移除钮装进 voiceRowView；文件不在或
     /// 播放条配不起来时返回 nil（调用方不建项、不留空行）。
-    func createVoiceItem(voiceId: String, duration: Int, fileExtension: String) -> ComposerVoiceItem? {
-        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+    func createVoiceItem(voiceId: String, duration: Int, fileExtension: String,
+                         newDraftPlayback: BearyVoiceRecorder.DraftPlayback? = nil) -> ComposerVoiceItem? {
+        let accountId = composerOriginAccountId ?? newDraftPlayback?.owner ?? BearyDraftStore.currentAccountId
         guard let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId) else { return nil }
         let playerView = BearyVoicePlayerView()
         let saved = editingEntry.flatMap { entry in
@@ -1646,15 +1668,28 @@ extension BearyComposerViewController {
         }
         let voiceDocumentGeneration = draftDocumentIdentity.generation
         let voiceClearTicket = editDocumentClearTicket
-        guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: ""), ownerAccountId: accountId,
-            durationHint: TimeInterval(duration), savedEntry: saved, mayAccess: { [weak self] in
-                guard let self, self.draftDocumentIdentity.matches(voiceDocumentGeneration),
-                      self.editDocumentClearTicket == voiceClearTicket, self.editDocumentClearIsCurrent,
-                      !self.isPublishOriginMismatch() else { return false }
-                guard let saved else { return true }
-                return self.editingEntry?.id == saved.id && self.editingEntry?.voiceKey == saved.voiceKey
-                    && (!saved.isFaceLocked || BearyDiaryLock.isRevealed(entry: saved))
-            }) else { return nil }
+        if let newDraftPlayback {
+            guard saved == nil, editingEntry == nil, !isEditMode,
+                  UUID(uuidString: voiceId)?.uuidString == voiceId, fileExtension == "m4a",
+                  playerView.configureNewDraft(newDraftPlayback, fileURL: fileURL, ownerAccountId: accountId,
+                      durationHint: TimeInterval(duration), mayAccess: { [weak self, weak playerView] in
+                          guard let self, let playerView, let window = playerView.window,
+                                window === self.viewIfLoaded?.window,
+                                window.windowScene?.activationState == .foregroundActive else { return false }
+                          return self.pendingVoiceItem?.playerView === playerView
+                              || self.voiceItem?.playerView === playerView
+                      }) else { return nil }
+        } else {
+            guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: ""), ownerAccountId: accountId,
+                durationHint: TimeInterval(duration), savedEntry: saved, mayAccess: { [weak self] in
+                    guard let self, self.draftDocumentIdentity.matches(voiceDocumentGeneration),
+                          self.editDocumentClearTicket == voiceClearTicket, self.editDocumentClearIsCurrent,
+                          !self.isPublishOriginMismatch() else { return false }
+                    guard let saved else { return true }
+                    return self.editingEntry?.id == saved.id && self.editingEntry?.voiceKey == saved.voiceKey
+                        && (!saved.isFaceLocked || BearyDiaryLock.isRevealed(entry: saved))
+                }) else { return nil }
+        }
         // 行内宽分配：播放卡是唯一弹性项吃满余宽，移除钮 required
         // 抗拉/抗压只占标题宽——否则 stack .fill 把余宽给移除钮、
         // 卡被压到内部最小宽（2026-12-13 真机：卡窄、移除飘远）。
@@ -1672,6 +1707,7 @@ extension BearyComposerViewController {
     /// 录音中换项不碰录音器（录音行与播放行不同时出现，见 refreshVoiceRowVisibility）。
     func setVoiceItem(_ item: ComposerVoiceItem?) {
         guard editDocumentClearIsCurrent else { return }
+        if voiceItem !== item { voiceItem?.playerView.revokeNewDraftPlayback() }
         voiceItem?.playerView.stopPlayback()
         for view in voiceRowView.arrangedSubviews {
             voiceRowView.removeArrangedSubview(view)
