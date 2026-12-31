@@ -270,12 +270,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 guard let self = self else { return }
                 BearyAnnouncementCenter.shared.devReplay(from: self)
             },
-            actionRow(title: NSLocalizedString("devmode.diag.import_guide_replay", comment: "")) { [weak self] in
-                guard let self = self else { return }
-                if !BearyImportOnboarding.devReplay(from: self) {
-                    self.triggerToast(key: "devmode.diag.replay_blocked")
-                }
-            },
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.sample_section", comment: ""), rows: [

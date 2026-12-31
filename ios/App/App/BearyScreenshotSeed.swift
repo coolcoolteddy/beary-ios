@@ -52,7 +52,6 @@ enum BearyScreenshotPage: String {
     case settingsNotif
     case settingsEditor
     case settingsSyncDeleteData
-    case plantonboarding
     case people
     case christmas
     case songpicker
@@ -169,8 +168,6 @@ enum BearyScreenshotSeed {
             }
         }
         // This probe starts with an already-onboarded, synthetic diary.
-        // Prepare before Chrome captures launch eligibility; otherwise the
-        // full-screen first-run plant flow covers the timeline under test.
         if requestedPage == .timeline, isSeedEnabled,
            ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {
             BearyImportOnboarding.markSeen()

@@ -56,9 +56,9 @@ class Source(unittest.TestCase):
         for op in ("removeObserver(observer)", "launchVeilPlayTimeout?.cancel()", "launchVeilLastResort?.cancel()",
                    "veil.layer.removeAllAnimations()", "veil.removeFromSuperview()", "animation?.stop()"):
             self.assertLess(remove.index("launchVeilView = nil"), remove.index(op))
-            self.assertLess(remove.index(op), remove.index("BearyImportOnboarding.presentIfNeeded"))
+            self.assertLess(remove.index(op), remove.index("BearyAnnouncementCenter.shared.checkOnLaunch"))
         self.assertIn("window.rootViewController === self", remove)
-        self.assertEqual(remove.count("if !BearyImportOnboarding.presentIfNeeded"), 1)
+        self.assertNotIn("BearyImportOnboarding", remove)
         self.assertEqual(remove.count("checkOnLaunch(from: self)"), 1)
 
 

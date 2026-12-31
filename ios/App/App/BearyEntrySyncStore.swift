@@ -1080,6 +1080,30 @@ enum BearyEntrySyncStore {
         return BearyStoreSchema.decodeArray(type, from: data, decoder: sharedPlainDecoder)
     }
 
+    /// Before launch writers run, only an absent root under a readable parent,
+    /// an empty root or a sole empty local bucket proves absence of history.
+    /// Never decode entries, recover backups or create paths here.
+    static func emptyInstallStore(root: URL?) -> Bool? {
+        guard let root else { return nil }
+        let fm = FileManager.default
+        var info = stat()
+        if Darwin.lstat(root.path, &info) != 0 {
+            guard errno == ENOENT,
+                  let siblings = try? fm.contentsOfDirectory(atPath: root.deletingLastPathComponent().path),
+                  !siblings.contains(root.lastPathComponent) else { return nil }
+            return true
+        }
+        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
+              let names = try? fm.contentsOfDirectory(atPath: root.path) else { return nil }
+        if names.isEmpty { return true }
+        let name = "\(directoryPrefix)_\(localBucketAccountId)"
+        guard names == [name] else { return false }
+        let bucket = root.appendingPathComponent(name, isDirectory: true)
+        guard Darwin.lstat(bucket.path, &info) == 0,
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else { return nil }
+        return (try? fm.contentsOfDirectory(atPath: bucket.path))?.isEmpty
+    }
+
     static func accountDir(accountId: Int) -> URL? {
         legacyAccountDir(accountId: localBucketAccountId)
     }
