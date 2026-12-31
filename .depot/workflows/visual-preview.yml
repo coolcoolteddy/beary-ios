@@ -1,0 +1,90 @@
+name: Beary visual preview (Depot)
+# Independent evidence, never a dependency of the build or the nightly full suite.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ios/App/App/**/*QuietLandscape*.swift'
+      - 'ios/App/App/**/*PlusBenefits*.swift'
+      - 'ios/App/App/QuietMotion/**'
+      - 'ios/App/App/**/*YearReview*.swift'
+      - 'ios/App/App/**/*PeopleList*.swift'
+      - 'ios/App/App/**/*TagPicker*.swift'
+      - 'ios/App/App/**/*Timeline*.swift'
+      - 'ios/App/App/**/*Settings*.swift'
+      - 'ios/App/App/**/*Composer*.swift'
+      - 'ios/App/App/**/*DraftBox*.swift'
+      - 'ios/App/App/**/*Detail*.swift'
+      - 'ios/App/App/**/*Search*.swift'
+      - 'ios/App/App/**/*Trash*.swift'
+      - 'ios/App/App/**/*Today*.swift'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beary-visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual-preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: depot-macos-26
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select affected pages
+        id: pages
+        run: python3 scripts/beary-visual-preview.py plan
+
+      - uses: actions/setup-node@v4
+        if: steps.pages.outputs.count != '0'
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        if: steps.pages.outputs.count != '0'
+        run: npm ci
+
+      - name: Capture only selected seeded screens
+        if: steps.pages.outputs.count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/beary-visual"
+          args=()
+          while read -r method; do
+            args+=("-only-testing:BearyScreenshotTests/BearyScreenshotTests/$method")
+          done < "$dir/cases"
+          (( ${#args[@]} > 0 ))
+          bounded() { python3 scripts/run-bounded-ci-command.py "$@"; }
+          read -r runtime model < <(
+            bounded 30 xcrun simctl list devices available --json |
+            python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(r+" "+v["deviceTypeIdentifier"] for r,vs in d.items() if ".iOS-" in r for v in vs if v.get("isAvailable") and v.get("name","").startswith("iPhone") and v.get("deviceTypeIdentifier")))'
+          )
+          uuid=$(bounded 45 xcrun simctl create "Beary-Visual-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$model" "$runtime")
+          [[ "$uuid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
+          cleanup() {
+            bounded 20 xcrun simctl shutdown "$uuid" || true
+            bounded 20 xcrun simctl delete "$uuid"
+          }
+          trap cleanup EXIT
+          bounded 120 xcrun simctl bootstatus "$uuid" -b
+          bounded 960 xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests \
+            -configuration Debug -destination "platform=iOS Simulator,id=$uuid,arch=$(uname -m)" \
+            -derivedDataPath "$dir/DerivedData" -resultBundlePath "$dir/Shots.xcresult" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO "${args[@]}" test
+          bounded 60 xcrun xcresulttool export attachments --path "$dir/Shots.xcresult" --output-path "$dir/attachments"
+          python3 scripts/beary-visual-preview.py export
+
+      - uses: actions/upload-artifact@v4
+        if: steps.pages.outputs.count != '0'
+        with:
+          name: beary-pr-visual-${{ github.run_id }}
+          path: ${{ runner.temp }}/beary-visual/png/*.png
+          if-no-files-found: error
+          retention-days: 3
