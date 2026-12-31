@@ -454,6 +454,7 @@ final class BearyToday: UITableViewController {
         cell.isHidden = false
         cell.accessibilityElementsHidden = false
         cell.prepareTodaySheet()
+        cell.reservePaperCheck = batchSelect?.isActive == true && entry.canJoinPaperSelection
         cell.configure(entry: entry, paper: true, footerSourceOwner: lastOwner)
         let binding = cell.lockBlurView.bindingGeneration
         let current: () -> Bool = { [weak self, weak cell] in

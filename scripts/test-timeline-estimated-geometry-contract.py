@@ -159,7 +159,9 @@ class GeometryTests(unittest.TestCase):
         self.assertIn("let fitSingle = !locked && geometry.single", CELL)
         self.assertIn("layout != .row && imageKeys.count == 1", CELL)
         self.assertIn("imageCarousel.activate(", CELL.split("if useCarousel || fitSingle {", 1)[1].split("} else {", 1)[0])
-        self.assertIn("!paper && (geometry.carousel || geometry.bleedSingle) ? tableWidth : width", EST)
+        self.assertIn("let fullWidth = geometry.carousel || geometry.bleedSingle", EST)
+        self.assertIn("tableWidth - leadingLeaf - trailingLeaf", EST)
+        self.assertIn("BearyImageStrip.fullWidthHeight(", EST)
         self.assertIn("BearyInlineImageGridView.height(forWidth: width", EST)
         self.assertIn("geometry.stripHeight(pageWidth: page)", EST)
 
@@ -167,7 +169,8 @@ class GeometryTests(unittest.TestCase):
         for fragment in ("timelinePaper && !locked && geometry.paperPair", "pair ? Geometry.pairHeight", "0.56 : 0.44", "!fitSingle && !pair"):
             self.assertIn(fragment, CELL)
         self.assertIn("paper && geometry.paperPair ? Geometry.pairHeight", EST)
-        self.assertIn("!timelinePaper && (useCarousel || bleedSingle)", CELL)
+        self.assertIn("let fullWidth = useCarousel || bleedSingle", CELL)
+        self.assertIn("updateThumbsBleedConstraints(carousel: fullWidth)", CELL)
         for width in (320, 360, 361, 393, 600):
             for margin in (0, 55 if width <= 360 else 71):
                 column = width - 16 - (24 if margin > 55 else 16) - margin

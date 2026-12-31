@@ -952,7 +952,7 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     private var heightRatio: CGFloat = 0.6
     private let listenButton = UIButton(type: .system)
     private let searchRow = UIStackView()
-    private var listenWidthLimit: NSLayoutConstraint?
+    private var searchHeight: NSLayoutConstraint?
     private var searchTask: Task<Void, Never>?
     private let statusLabel = UILabel()
     private let emptyView = BearyStateView()
@@ -975,28 +975,34 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.textColor = BearyColors.ink
         searchField.tintColor = BearyColors.ink
-        searchField.backgroundColor = BearyColors.surface2
-        searchField.layer.cornerRadius = BearyCorners.groupedCard
+        searchField.backgroundColor = .clear
+        searchField.clearButtonMode = .whileEditing
         searchField.returnKeyType = .search
         searchField.delegate = self
         let searchIcon = UIImageView(image: BearyIconImages.image(named: "icon_search", pointSize: 16))
         searchIcon.tintColor = BearyColors.gray
         searchIcon.contentMode = .center
+        searchIcon.isAccessibilityElement = false
         searchIcon.frame = CGRect(x: 0, y: 0, width: 36, height: 20)
         searchField.leftView = searchIcon
         searchField.leftViewMode = .always
         searchField.addTarget(self, action: #selector(searchTextChanged), for: .editingChanged)
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        listenButton.setImage(UIImage(systemName: "shazam.logo.fill"), for: .normal)
-        updateListenButton()
-        listenButton.tintColor = BearyColors.ink
-        listenButton.setTitleColor(BearyColors.ink, for: .normal)
-        listenButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        listenButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        listenButton.setContentHuggingPriority(.required, for: .horizontal)
-        listenButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        listenButton.contentHorizontalAlignment = .leading
+        // Use the system's Shazam artwork (the same symbol as before). Fall
+        // back to a recognition glyph if a particular symbol catalog lacks it.
+        let recognitionIcon = UIImage(systemName: "shazam.logo.fill")
+            ?? UIImage(systemName: "shazam.logo")
+            ?? UIImage(systemName: "waveform")
+        listenButton.setImage(recognitionIcon, for: .normal)
+        listenButton.setPreferredSymbolConfiguration(
+            UIImage.SymbolConfiguration(pointSize: 20, weight: .regular), forImageIn: .normal)
+        listenButton.accessibilityIdentifier = "song.listen"
+        listenButton.isAccessibilityElement = true
+        listenButton.contentHorizontalAlignment = .center
+        listenButton.contentVerticalAlignment = .center
         listenButton.configuration = nil
+        listenButton.bearyAddPressFeedback()
+        updateListenButton()
         listenButton.addTarget(self, action: #selector(listen), for: .touchUpInside)
         listenButton.translatesAutoresizingMaskIntoConstraints = false
         dividerView.backgroundColor = BearyColors.surface2
@@ -1015,13 +1021,19 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         emptyView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
         searchRow.axis = .horizontal
-        searchRow.alignment = .fill
-        searchRow.spacing = BearySpace.sm
+        // One search surface, with the trailing action *inside* its rounded background.
+        // The stack and text field use the inherited layout direction and UIKit's
+        // native leading overlay and clear control.
+        searchRow.alignment = .center
+        searchRow.spacing = 0
+        searchRow.backgroundColor = BearyColors.surface2
+        searchRow.layer.cornerRadius = BearyCorners.groupedCard
+        searchRow.layer.cornerCurve = .continuous
         searchRow.translatesAutoresizingMaskIntoConstraints = false
         searchRow.addArrangedSubview(searchField)
         searchRow.addArrangedSubview(listenButton)
-        let limit = listenButton.widthAnchor.constraint(lessThanOrEqualTo: searchRow.widthAnchor, multiplier: 0.48)
-        listenWidthLimit = limit
+        let fieldHeight = searchField.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize)
+        searchHeight = fieldHeight
         view.addSubview(searchRow)
         view.addSubview(dividerView)
         view.addSubview(statusLabel)
@@ -1034,9 +1046,9 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
             searchRow.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
             searchRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             searchRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            searchField.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
-            listenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
-            listenButton.widthAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            fieldHeight,
+            listenButton.heightAnchor.constraint(equalToConstant: BearyHit44.minSize),
+            listenButton.widthAnchor.constraint(equalToConstant: BearyHit44.minSize),
             dividerView.topAnchor.constraint(equalTo: searchRow.bottomAnchor, constant: BearySpace.xs),
             dividerView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             dividerView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
@@ -1064,14 +1076,11 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         }
     }
 
-    /// 普通字号搜索与识曲同行；辅助字号回退为两行，保持全文与44热区。
+    /// The symbol stays a single 44-point action; AX grows the field vertically
+    /// rather than ejecting the symbol to a second row.
     private func updateSearchRowLayout() {
-        let isAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        listenWidthLimit?.isActive = false
-        searchRow.axis = isAX ? .vertical : .horizontal
-        listenButton.titleLabel?.numberOfLines = isAX ? 0 : 1
-        listenButton.titleLabel?.lineBreakMode = isAX ? .byWordWrapping : .byTruncatingTail
-        listenWidthLimit?.isActive = !isAX
+        searchField.font = BearyDynamicType.secondaryFont()
+        searchHeight?.constant = max(BearyHit44.minSize, ceil(searchField.font?.lineHeight ?? 0) + BearySpace.md)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -1232,7 +1241,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         let title = shazamSession == nil
             ? NSLocalizedString("song.listen", comment: "")
             : NSLocalizedString("song.listening", comment: "")
-        listenButton.setTitle(title, for: .normal)
+        listenButton.accessibilityLabel = title
+        listenButton.tintColor = shazamSession == nil ? BearyColors.ink : BearyColors.deepOrangeText
     }
 
     @objc private func listen() {
@@ -1593,3 +1603,4 @@ extension BearyTimelineCell {
         })
     }
 }
+

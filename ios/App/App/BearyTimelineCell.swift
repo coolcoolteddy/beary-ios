@@ -256,17 +256,62 @@ final class BearyTimelineCell: UITableViewCell {
         max(46, cardView.frame.maxY + Geometry.bottom)
     }
 
+    // Only the two paper hosts opt into the leading check rail. Keep the date
+    // column in place, and size the real paper narrower instead of clipping it.
+    var reservePaperCheck = false
+    private func paperRail(_ margin: CGFloat) -> CGFloat {
+        guard reservePaperCheck else { return 0 }
+        return margin > 0 ? 18 : 45
+    }
+    var paperCheckCenter: CGFloat {
+        guard reservePaperCheck else { return 27 }
+        return max(27, (leafLeft?.constant ?? 51) - 22)
+    }
+
+    // Only the front sheet is a real selectable row when folded. The two edges
+    // behind it never copy text, photos, IDs, accessibility or gesture targets.
+    private var foldedEdges: [UIView] = []
+    private var foldedOffset: CGFloat = 0
+    func setFoldedPaperDepth(_ depth: Int) {
+        let depth = min(2, max(0, depth))
+        foldedOffset = CGFloat(depth) * 5
+        cardTopConstraint?.constant = 1 + foldedOffset
+        for edge in foldedEdges { edge.removeFromSuperview() }
+        foldedEdges.removeAll()
+        guard depth > 0 else { return }
+        for i in 0..<depth {
+            let edge = UIView()
+            edge.translatesAutoresizingMaskIntoConstraints = false
+            edge.isUserInteractionEnabled = false
+            edge.accessibilityElementsHidden = true
+            edge.backgroundColor = BearyColors.surface1Warm
+            edge.layer.cornerRadius = 9
+            edge.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
+            edge.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.gray, 0.24)
+            contentView.insertSubview(edge, belowSubview: cardView)
+            let offset = CGFloat(depth - i) * 5
+            NSLayoutConstraint.activate([
+                edge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 51 + offset),
+                edge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -15 - offset),
+                edge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8 + CGFloat(i) * 5),
+                edge.heightAnchor.constraint(equalToConstant: 30)
+            ])
+            foldedEdges.append(edge)
+        }
+    }
+
     // The complete paper still lays out at natural height behind the next sheet.
     func setPaperExposure(_ height: CGFloat?) {
         clipsToBounds = true
-        cardTrailing.constant = -42
+        // 42pt translation + 9pt inner left edge = 51pt; right inset = 15pt.
+        cardTrailing.constant = -51
         if let height {
             cardBottom.isActive = false
             if exposure == nil {
                 exposure = contentView.heightAnchor.constraint(equalToConstant: height)
                 exposure?.priority = UILayoutPriority(999)
             }
-            exposure?.constant = height
+            exposure?.constant = height + foldedOffset
             exposure?.isActive = true
         } else {
             exposure?.isActive = false
@@ -417,10 +462,16 @@ final class BearyTimelineCell: UITableViewCell {
             ? Geometry.margin(datePosition, traits: traitCollection, width: width) : 0
         let trailing = Geometry.trailing(margin: margin)
         paperMargin = margin
-        paperLeading?.constant = Geometry.inset + margin
+        let rail = paperRail(margin)
+        let isStack = reuseIdentifier == "Beary.SelectedPaper"
+        paperLeading?.constant = Geometry.inset + margin + rail + (isStack ? 7 : 0)
         stackRight?.constant = -trailing
-        leafLeft?.constant = margin == 0 ? 6 : (margin > 55 ? 74 : 61)
+        leafLeft?.constant = (isStack ? 9 : (margin == 0 ? 6 : (margin > 55 ? 74 : 61))) + rail
         leafRight?.constant = margin == 0 ? -6 : (margin > 55 ? -11 : -7)
+        if paperFace != nil {
+            thumbsBleedLeading?.constant = leafLeft?.constant ?? 6
+            thumbsBleedTrailing?.constant = leafRight?.constant ?? -6
+        }
     }
     private let paperWeekday = UILabel()
     private let paperDay = TimelineInkNumber()
@@ -967,7 +1018,7 @@ final class BearyTimelineCell: UITableViewCell {
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
         if horizontal == .required {
             updatePaperWidth(targetSize.width)
-            dateRow.prepareForWidth(targetSize.width + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin)
+            dateRow.prepareForWidth(targetSize.width + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0))
         }
         let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                                  verticalFittingPriority: vertical)
@@ -1183,7 +1234,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func renderDateRow(_ entry: Entry, sealed: Bool) {
         // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
-        cardTopConstraint?.constant = paperFace == nil ? datePosition.topInset : 1
+        cardTopConstraint?.constant = paperFace == nil ? datePosition.topInset : 1 + foldedOffset
         cardStackTopConstraint?.constant = paperFace == nil ? BearySpace.sm : (sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset)
         var day: String?
         var weekday: String?
@@ -1285,7 +1336,9 @@ final class BearyTimelineCell: UITableViewCell {
         layer.removeAnimation(forKey: "paper.edge")
         layer.removeAnimation(forKey: "paper.move")
         layer.removeAnimation(forKey: "paper.lift")
+        reservePaperCheck = false
         if reuseIdentifier == "Beary.SelectedPaper" {
+            setFoldedPaperDepth(0)
             setPaperExposure(nil)
             retirePaperReading()
         }
@@ -1658,15 +1711,22 @@ final class BearyTimelineCell: UITableViewCell {
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         thumbsPlaceholder.isHidden = thumbsScrollView.isHidden
-        updateThumbsBleedConstraints(carousel: sheet != nil ? useCarousel : !timelinePaper && (useCarousel || bleedSingle))
-        // 轮播统一高（2026-12-15 完整显示）：页宽 3:4 夹 [216,340]，
-        // 所有页同高滑动不跳；横列／单图仍 216。轮播出血贴
-        // cardView 两缘（窄屏屏宽、宽屏 600 列宽），页宽即条宽。
+        let fullWidth = useCarousel || bleedSingle
+        let layoutDims = entry.imgDims
+        let imageEntryId = entry.id
+        // Fill the actual leaf, not its date rail or the inset text column.
+        thumbsBleedLeading?.constant = paperFace == nil ? 0 : (leafLeft?.constant ?? 6)
+        thumbsBleedTrailing?.constant = paperFace == nil ? 0 : (leafRight?.constant ?? -6)
+        updateThumbsBleedConstraints(carousel: fullWidth)
+        // 轮播按纸面宽度等比展示。未知比例先沿用占位高度。
         let carouselPageWidth = thumbsScrollView.bounds.width
         let pair = sheet == nil && timelinePaper && !locked && geometry.paperPair
-        let stripHeight = pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth)
+        let estimateWidth = carouselPageWidth > 0 ? carouselPageWidth : max(0, bounds.width - (leafLeft?.constant ?? 0) + (leafRight?.constant ?? 0))
+        let stripHeight = fullWidth && !imageKeys.isEmpty
+            ? BearyImageStrip.fullWidthHeight(forKey: imageKeys[0], dims: entry.imgDims, pageWidth: estimateWidth)
+            : (pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth))
         thumbsHeightConstraint?.constant = stripHeight
-        thumbsStackHeightConstraint?.constant = pair ? stripHeight : max(stripHeight, BearyImageStrip.height)
+        thumbsStackHeightConstraint?.constant = (pair || fullWidth) ? stripHeight : max(stripHeight, BearyImageStrip.height)
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
         cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : BearySpace.md), after: thumbsPlaceholder)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
@@ -1683,7 +1743,15 @@ final class BearyTimelineCell: UITableViewCell {
             // didTapThumb 再从 currentEntry 重算 keys（与本循环同一过滤口径）。
             imageView.isUserInteractionEnabled = true
             imageView.tag = thumbIndex
-            imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:))))
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:)))
+            tap.numberOfTapsRequired = fullWidth ? 2 : 1
+            if fullWidth {
+                // Single tap does not expand the full-width image or fall through to the row.
+                let stay = UITapGestureRecognizer(target: self, action: #selector(keepCarouselPage(_:)))
+                stay.require(toFail: tap)
+                imageView.addGestureRecognizer(stay)
+            }
+            imageView.addGestureRecognizer(tap)
             // 读屏：整图按钮元素（第几张共几张），双击与点按同路进灯箱；
             // 下标与总数在 configure 时定格，复用重建不残留。
             imageView.isAccessibilityElement = true
@@ -1766,7 +1834,14 @@ final class BearyTimelineCell: UITableViewCell {
             } else {
                 let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)
                 if let url = BearyImageURLs.imageURL(key: key, thumb: thumbOnly) {
-                    bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly)
+                    bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly && !fullWidth, onSuccess: { [weak self, weak imageView] image in
+                        guard fullWidth, let self, let imageView, self.currentEntry?.id == imageEntryId,
+                              self.thumbImageViews.indices.contains(thumbIndex),
+                              self.thumbImageViews[thumbIndex] === imageView,
+                              !self.isLockFoamActive else { return }
+                        BearyStripDimsCache.record(key: key, size: image.size)
+                        self.imageCarousel.refreshCurrentPageGeometry()
+                    })
                 }
             }
         }
@@ -1777,12 +1852,17 @@ final class BearyTimelineCell: UITableViewCell {
             thumbsStack.spacing = 0
             imageCarousel.activate(scrollView: thumbsScrollView, pageCount: imageKeys.count, dotsView: carouselDotsView, showDots: useCarousel) { [weak self] width in
                 guard let self = self else { return }
+                guard imageKeys.indices.contains(self.imageCarousel.currentPage) else { return }
+                let key = imageKeys[self.imageCarousel.currentPage]
+                let height = fullWidth ? BearyImageStrip.fullWidthHeight(forKey: key, dims: layoutDims, pageWidth: width)
+                                       : BearyImageStrip.carouselHeight(pageWidth: width)
+                let changed = self.thumbsHeightConstraint?.constant != height
                 self.revokeMeasuredHeight()
                 for constraint in self.thumbWidthConstraints { constraint.constant = width }
-                let height = BearyImageStrip.carouselHeight(pageWidth: width)
                 self.thumbsHeightConstraint?.constant = height
                 self.thumbsStackHeightConstraint?.constant = height
                 for constraint in self.thumbHeightConstraints { constraint.constant = height }
+                if changed && fullWidth { self.imageCarousel.scheduleHeightPass(for: self) }
             }
         } else {
             thumbsScrollView.isPagingEnabled = false
@@ -2409,6 +2489,8 @@ final class BearyTimelineCell: UITableViewCell {
         guard !BearyBatchSelectController.isAnyActive else { return }
         bearyFeedPerformRetry(sender)
     }
+
+    @objc private func keepCarouselPage(_ sender: UITapGestureRecognizer) {}
 
     @objc private func didTapThumb(_ sender: UITapGestureRecognizer) {
         guard let sourceView = sender.view as? UIImageView else { return }
