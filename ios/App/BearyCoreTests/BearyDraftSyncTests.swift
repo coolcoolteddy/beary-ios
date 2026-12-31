@@ -844,6 +844,205 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
+    // Same no-host runner store as the strict export fixtures below.
+    private func withOldDrafts(_ body: (URL, URL, URL, URL) throws -> Void) throws {
+        let current = try XCTUnwrap(BearyDraftStore.fileURL(for: testAccountId))
+        let old = try XCTUnwrap(BearyDraftStore.legacyGlobalFileURL())
+        let v2 = try XCTUnwrap(BearyDraftStore.legacyV2FileURL())
+        let marker = current.deletingLastPathComponent().appendingPathComponent(BearyDraftStore.retirementName)
+        let defaults = UserDefaults.standard
+        let oldValue = defaults.object(forKey: BearyDraftStore.v1Key)
+        let previousMarker = current.deletingLastPathComponent().appendingPathComponent(BearyDraftStore.previousRetirementName)
+        let paths = [current, old, v2, marker, previousMarker]
+        let saved = try paths.map { url -> Data? in
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return try Data(contentsOf: url)
+        }
+        defer {
+            for (url, bytes) in zip(paths, saved) {
+                try? FileManager.default.removeItem(at: url)
+                if let bytes { XCTAssertNoThrow(try bytes.writeAtomically(to: url)) }
+            }
+            defaults.set(oldValue, forKey: BearyDraftStore.v1Key)
+            BearyDraftStore.noteCommittedWrite()
+        }
+        for url in paths where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        BearyDraftStore.noteCommittedWrite()
+        defaults.set(Data(#"{"content":"first","imageKeys":[],"updatedAt":100}"#.utf8),
+                     forKey: BearyDraftStore.v1Key)
+        try Data(#"{"content":"second","images":[],"clientReq":"synthetic2","updatedAt":200}"#.utf8)
+            .writeAtomically(to: v2)
+        try body(current, old, v2, marker)
+    }
+
+    func testBothOldSlotsReachSameDurablePrimaryBeforeCleanup() throws {
+        try withOldDrafts { current, _, v2, _ in
+            let rows = try BearyDraftStore.loadAllResult(forAccount: testAccountId).get()
+            XCTAssertEqual(rows.map(\.content), ["second", "first"])
+            XCTAssertEqual(Set(rows.map(\.draftId)).count, 2)
+            XCTAssertEqual(rows.first?.clientReq, "synthetic2")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: current.path))
+            XCTAssertNil(UserDefaults.standard.object(forKey: BearyDraftStore.v1Key))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: v2.path))
+            BearyDraftStore.noteCommittedWrite()
+            let again = try BearyDraftStore.loadAllResult(forAccount: testAccountId).get()
+            XCTAssertEqual(again.map(\.draftId), rows.map(\.draftId))
+        }
+    }
+
+    func testBlankV2DoesNotConsumeUnmigratedV1() throws {
+        try withOldDrafts { _, _, v2, _ in
+            try Data(#"{"content":"","images":[],"clientReq":"synthetic2","updatedAt":200}"#.utf8)
+                .writeAtomically(to: v2)
+            XCTAssertEqual(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().map(\.content), ["first"])
+        }
+    }
+
+    func testEitherDamagedSlotPreservesBothAndPreviewsReadableDraft() throws {
+        for badFile in [true, false] {
+            try withOldDrafts { current, _, v2, _ in
+                let defaults = UserDefaults.standard
+                if badFile { try Data([0xff]).writeAtomically(to: v2) }
+                else { defaults.set(Data([0xff]), forKey: BearyDraftStore.v1Key) }
+                let first = defaults.data(forKey: BearyDraftStore.v1Key)
+                let second = try Data(contentsOf: v2)
+                guard case .failure(.partialSaveFailed(let rows, 1, 1, let backup)) =
+                    BearyDraftStore.loadAllResult(forAccount: testAccountId) else {
+                    return XCTFail("A partial read must not install a primary")
+                }
+                defer { if let backup { try? FileManager.default.removeItem(at: backup) } }
+                XCTAssertEqual(rows.map(\.content), [badFile ? "first" : "second"])
+                XCTAssertEqual(try Data(contentsOf: v2), second)
+                XCTAssertEqual(defaults.data(forKey: BearyDraftStore.v1Key), first)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+            }
+        }
+    }
+
+    func testFailedLegacyInstallPreviewsBothAndRetriesFromOriginalBytes() throws {
+        try withOldDrafts { current, _, v2, _ in
+            let staging = current.appendingPathExtension("tmp")
+            let manager = FileManager.default
+            guard !manager.fileExists(atPath: staging.path) else { return XCTFail("Unexpected staging file") }
+            let first = UserDefaults.standard.data(forKey: BearyDraftStore.v1Key)
+            let second = try Data(contentsOf: v2)
+            try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+            defer { try? manager.removeItem(at: staging) }
+            guard case .failure(.partialSaveFailed(let preview, 2, 0, nil)) =
+                BearyDraftStore.loadAllResult(forAccount: testAccountId) else {
+                return XCTFail("A failed installation cannot report migration success")
+            }
+            XCTAssertEqual(preview.map(\.content), ["second", "first"])
+            XCTAssertFalse(manager.fileExists(atPath: current.path))
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            XCTAssertEqual(UserDefaults.standard.data(forKey: BearyDraftStore.v1Key), first)
+            if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+            XCTAssertEqual(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().count, 2)
+            XCTAssertTrue(manager.fileExists(atPath: current.path))
+        }
+    }
+
+    func testPreviousClearMarkerSurvivesUpgradeWithoutPrimaryDrafts() throws {
+        try withOldDrafts { current, old, v2, marker in
+            let root = current.deletingLastPathComponent()
+            let prior = root.appendingPathComponent("beary-retired-global-drafts-v1")
+            let global = try JSONEncoder().encode([makeDraft(id: "retired", content: "retired", updatedAt: 300)])
+            try global.writeAtomically(to: old)
+            let second = try Data(contentsOf: v2)
+            try BearyDraftStore.retirementBytes.writeAtomically(to: prior)
+            BearyDraftStore.noteCommittedWrite()
+            XCTAssertEqual(BearyDraftStore.legacyRetired(in: root), true)
+            XCTAssertTrue(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+            XCTAssertEqual(try Data(contentsOf: old), global)
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            try BearyDraftStore.retirementBytes.writeAtomically(to: marker)
+            XCTAssertEqual(BearyDraftStore.legacyRetired(in: root), true)
+            try Data("bad".utf8).writeAtomically(to: prior)
+            XCTAssertNil(BearyDraftStore.legacyRetired(in: root))
+            XCTAssertNil(BearyDraftStore.physicalExportInventory(in: root, accountId: testAccountId))
+        }
+    }
+
+    func testExplicitDraftClearRetiresGlobalSourcesAcrossColdReadAndAccountQueue() throws {
+        try withOldDrafts { current, old, v2, marker in
+            let draft = makeDraft(id: "active", content: "active", updatedAt: 400)
+            XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+            let global = try JSONEncoder().encode([draft])
+            try global.writeAtomically(to: old)
+            let second = try Data(contentsOf: v2)
+            let first = UserDefaults.standard.data(forKey: BearyDraftStore.v1Key)
+            let prior = UserDefaults.standard.object(forKey: BearyLocalClearDurableState.inflightKey)
+            let account = BearyDraftStore.currentAccountId
+            defer {
+                BearyDraftStore.currentAccountId = account
+                UserDefaults.standard.set(prior, forKey: BearyLocalClearDurableState.inflightKey)
+            }
+            XCTAssertNotEqual(BearyDraftStore.clearExplicitLocalBucketDraftFiles(), 0)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+            BearyLocalClearDurableState.markUnresolved()
+            BearyLocalClearDurableState.drainAdmittedLocalMutations()
+            defer {
+                if BearyLocalClearDurableState.explicitClearDrained {
+                    BearyLocalClearDurableState.markFailed()
+                }
+            }
+            let primary = try Data(contentsOf: current)
+            try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+            XCTAssertNotEqual(BearyDraftStore.clearExplicitLocalBucketDraftFiles(), 0)
+            XCTAssertEqual(try Data(contentsOf: current), primary)
+            try FileManager.default.removeItem(at: marker)
+            let previous = current.deletingLastPathComponent().appendingPathComponent(BearyDraftStore.previousRetirementName)
+            try Data([0xff]).writeAtomically(to: previous)
+            XCTAssertNil(BearyDraftStore.legacyRetired(in: current.deletingLastPathComponent()))
+            XCTAssertEqual(BearyDraftStore.clearExplicitLocalBucketDraftFiles(), 0)
+            XCTAssertEqual(try Data(contentsOf: previous), BearyDraftStore.retirementBytes)
+            XCTAssertEqual(BearyDraftStore.legacyRetired(in: current.deletingLastPathComponent()), true)
+            try FileManager.default.removeItem(at: previous)
+            BearyLocalClearDurableState.markCompleted()
+            BearyDraftStore.setAccount(testAccountId)
+            BearyDraftStore.ioQueue.sync {}
+            XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+            XCTAssertTrue(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().isEmpty)
+            XCTAssertEqual(try Data(contentsOf: old), global)
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            XCTAssertEqual(UserDefaults.standard.data(forKey: BearyDraftStore.v1Key), first)
+            XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+            let root = current.deletingLastPathComponent()
+            var fresh = makeDraft(id: "post-clear", content: "new", updatedAt: 500)
+            fresh.clientReq = "post-clear-request"
+            XCTAssertTrue(BearyDraftStore.saveAll([fresh], forAccount: testAccountId))
+            func inventory() -> BearyDraftStore.PhysicalExportInventory? {
+                BearyDraftStore.physicalExportInventory(in: root, accountId: testAccountId)
+            }
+            let evidence = try XCTUnwrap(inventory())
+            let exported = BearyDraftStore.activeBackupDrafts(forAccount: testAccountId, inventory: evidence)
+            XCTAssertEqual(exported?.map(\.draftId), ["post-clear"])
+            XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+            BearyDraftStore.withStrictReferencedLocalFiles(forAccount: testAccountId) { _ in
+                XCTFail("Retirement is not physical cleanup authority")
+            }
+            try Data([0xff]).writeAtomically(to: marker)
+            XCTAssertNil(inventory())
+            XCTAssertNil(BearyDraftStore.activeBackupDrafts(forAccount: testAccountId, inventory: evidence))
+            try FileManager.default.removeItem(at: marker)
+            XCTAssertNil(inventory())
+            XCTAssertNil(BearyDraftStore.activeBackupDrafts(forAccount: testAccountId, inventory: evidence))
+            try BearyDraftStore.retirementBytes.writeAtomically(to: marker)
+            XCTAssertEqual(try Data(contentsOf: old), global)
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            XCTAssertEqual(UserDefaults.standard.data(forKey: BearyDraftStore.v1Key), first)
+            try FileManager.default.removeItem(at: current)
+            try FileManager.default.removeItem(at: old)
+            BearyDraftStore.noteCommittedWrite()
+            XCTAssertTrue(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().isEmpty)
+            XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+            XCTAssertEqual(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().first?.draftId, "active")
+        }
+    }
+
     func testDeletionSettlementRefusesPhysicalAmbiguityAndRepairEvidence() throws {
         // Uses the existing isolated XCTest runner store, never CloudKit/LAN.
         let current = try XCTUnwrap(BearyDraftStore.fileURL(for: testAccountId))

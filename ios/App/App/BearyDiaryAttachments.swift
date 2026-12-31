@@ -2525,6 +2525,53 @@ enum BearyDiaryAttachmentStore {
 
     /// 字节文件落盘（验哈希后拷贝换入，大附件不进内存）。
     @discardableResult
+    // Only link to an absent name. Never replace the bytes of an incumbent
+    // reader before metadata CAS. A divergent same-name revision is a conflict.
+    static func commitDAVDocuments(account:Int,id:String,prior:[BearyDiaryAttachment],
+                                   priorDeletes:[BearyAttachmentSyncRecord],records:[BearyAttachmentSyncRecord],
+                                   files:[String:URL],authorized:() -> Bool) -> Bool {
+        let ordinary = records.filter { !isOverflowRecord($0) }
+        let live = ordinary.filter { $0.deleted == 0 }
+        let desired = live.map { BearyDiaryAttachment(id:$0.attachmentId,fileName:$0.fileName,storedName:$0.storedName,
+            size:Int($0.size),mimeType:$0.mimeType,contentHash:$0.contentHash,updatedAt:$0.updatedAt) }
+        guard authorized(),records.allSatisfy({ $0.entryId == id && isValidSyncRecord($0) }),
+              Set(desired.map(\.storedName)).count == desired.count,
+              Set(prior.map(\.id)).isSubset(of:Set(ordinary.map(\.attachmentId))) else { return false }
+        metaLock.lock();defer { metaLock.unlock() }
+        guard let existing = completeExportAttachments(entryId:id,accountId:account),existing == prior || existing == desired,
+              let dir = entryDirectory(entryId:id,accountId:account),authorized() else { return false }
+        for item in existing {
+            guard let url = entryFileURL(for:item,entryId:id,accountId:account),let h = item.contentHash,
+                  BearyCloudKitSync.verifyMediaFile(at:url,expectedHash:h,expectedSize:Int64(item.size)) else { return false }
+        }
+        tombstoneLock.lock();defer { tombstoneLock.unlock() }
+        guard let all = completeExportTombstonesLocked() else { return false }
+        let deleted = records.filter { $0.deleted != 0 }
+        let before = priorDeletes.filter { $0.entryId == id },now = all.filter { $0.entryId == id }
+        let target = BearyAttachmentSyncRecord.merge(local:before,remote:deleted)
+        guard now == before || now.sorted(by:{ $0.attachmentId < $1.attachmentId }) == target,
+              all.allSatisfy({ d in d.entryId == id || !records.contains(where:{ $0.attachmentId == d.attachmentId }) }),authorized() else { return false }
+        if existing.isEmpty && !desired.isEmpty {
+            guard writeMeta([],entryId:id,accountId:account) else { return false }
+        }
+        for item in desired {
+            guard authorized(),let h = item.contentHash,let input = files[h],
+                  let dest = entryFileURL(for:item,entryId:id,accountId:account),isAllowedStoredName(item.storedName,in:dir) else { return false }
+            if !FileManager.default.fileExists(atPath:dest.path) {
+                guard !existing.contains(where:{ $0.storedName == item.storedName }),
+                      input.path.withCString({ src in dest.path.withCString { dst in clonefile(src,dst,UInt32(CLONE_NOFOLLOW)) } }) == 0 else { return false }
+            }
+            guard DAVRestoreJournal.syncFile(dest),BearyCloudKitSync.verifyMediaFile(at:dest,expectedHash:h,expectedSize:Int64(item.size)) else { return false }
+        }
+        let merged = BearyAttachmentSyncRecord.merge(local:all,remote:deleted)
+        guard authorized(),completeExportTombstonesLocked() == all,
+              merged == all || (saveAttachmentTombstonesLocked(merged) && UserDefaults.standard.synchronize()),
+              completeExportTombstonesLocked() == merged,authorized(),
+              completeExportAttachments(entryId:id,accountId:account) == existing,
+              existing == desired || writeMeta(desired,entryId:id,accountId:account),
+              completeExportAttachments(entryId:id,accountId:account) == desired else { return false }
+        return authorized()
+    }
     static func installAttachmentFile(
         from source: URL, record: BearyAttachmentSyncRecord,
         accountId: Int?) -> Bool {

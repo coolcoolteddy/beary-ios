@@ -7,7 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 root = Path(__file__).resolve().parents[1] / "ios/App/App"
-annual = (root / "BearyAnnualReportViewController.swift").read_text()
+annual = (root / "BearyAnnualReportViewController.swift").read_text() + (root / "BearyAnnualReportData.swift").read_text("utf-8")
 shared = (root / "BearyProfilePersonalModules.swift").read_text()
 projection = shared.split("static func entryDayStart", 1)[1].split("// MARK:", 1)[0]
 assert "entry.diaryCalendar.dateComponents" in projection

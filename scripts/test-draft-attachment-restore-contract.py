@@ -82,8 +82,13 @@ class DraftAttachmentRestore(unittest.TestCase):
     def test_keep_deliberate_deletes_and_failed_publish_retry(self):
         ordered(body("ComposerMedia", "func commitPendingAttachmentRemoval()"), "if !pending.wasOriginal",
                 "BearyDiaryAttachmentStore.deleteDraftFile(pending.item")
-        ordered(body("DraftStoreCRUD", "func delete(draftId: String, forAccount accountId:"), "let doomedAttachments",
-                "let ok = saveAll(kept", "if ok {", "deleteDraftFiles(doomedAttachments")
+        ordered(body("DraftStoreCRUD", "func delete(draftId: String, forAccount accountId:"),
+                "files: .live(accountId)", "removeAttachments: { BearyDiaryAttachmentStore.deleteDraftFiles($0, accountId: accountId)")
+        deletion = body("DraftStoreCRUD", "func delete(draftId: String, matchingFingerprint: String?, files:")
+        ordered(deletion, "guard files.retire(", "let doomedAttachments", "if kept.isEmpty {",
+                "try FileManager.default.removeItem(at: url)", "files.committed()", "removeAttachments(doomedAttachments)",
+                "let ok = saveAll(kept", "if ok {", "removeAttachments(doomedAttachments)")
+        self.assertEqual(deletion.count("removeAttachments("), 2)
         ordered(source("ComposerPublish"), "prepareEditAttachments(", "let assembled = assembled, let attachments",
                 "self.failEditSave()", "commitPreparedEditAttachments(attachments)",
                 "guard complete, attemptIsCurrent() else", "self.failEditSave()", "return",

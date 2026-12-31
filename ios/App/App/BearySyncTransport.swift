@@ -58,6 +58,7 @@ public struct BearyUploadResult: Decodable {
 /// (Li 2026-12-08) and `.cloud` is never selected — it stays in the enum
 /// so the dormant server code keeps compiling.
 enum BearySyncTransportKind {
+    case webDAV
     case cloud
     case lan
     case iCloud
@@ -778,6 +779,7 @@ enum BearyBookmarkSyncStore {
     /// exists; otherwise nil so the caller aborts its write
     /// instead of replacing the whole table from an empty read.
     private static func strictTable(forKey storeKey: String) -> [String: Int]? {
+        guard !BearyPaths.restoreAdmission.blocked else { return nil }
         let defaults = UserDefaults.standard
         if let value = defaults.object(forKey: storeKey) {
             if let table = value as? [String: Int] { return table }
@@ -803,6 +805,7 @@ enum BearyBookmarkSyncStore {
     /// physical bucket lock; no observers can read an in-process half write.
     /// This is not a durable cross-process journal.
     private static func saveTables(live: [String: Int], removed: [String: Int], accountId: Int) -> Bool {
+        guard !BearyPaths.restoreAdmission.blocked else { return false }
         let liveKey = key(accountId: accountId)
         let removedStoreKey = removedKey(accountId: accountId)
         guard strictTable(forKey: liveKey) != nil,
@@ -956,7 +959,8 @@ enum BearyBookmarkSyncStore {
     }
 
     static func completeExportRecords(accountId: Int) -> [BearyBookmarkSyncRecord]? {
-        withStateLock {
+        guard !BearyPaths.restoreAdmission.blocked else { return nil }
+        return withStateLock {
             func read(_ storeKey: String) -> [String: Int]? {
                 let defaults = UserDefaults.standard
                 guard let value = defaults.object(forKey: storeKey) else {
@@ -993,6 +997,23 @@ enum BearyBookmarkSyncStore {
         return all.filter { proof.permits(.bookmark, $0.entryId) }
     }
 
+    static func compareDAVBookmarks(_ desired:[BearyBookmarkSyncRecord],prior:[BearyBookmarkSyncRecord],
+                                    account:Int,authorized:() -> Bool) -> Bool {
+        let result:MergeCommit = withStateLock {
+            guard authorized(),let live = strictTable(forKey:key(accountId:account)),
+                  let removed = strictTable(forKey:removedKey(accountId:account)) else { return .failed }
+            let actual = records(live:live,removed:removed)
+            for r in desired {
+                let found = actual.filter { $0.entryId == r.entryId }
+                guard found == [r] || found == prior.filter({ $0.entryId == r.entryId }) else { return .failed }
+            }
+            guard authorized() else { return .failed }
+            return mergeRecordsLocked(desired,accountId:account)
+        }
+        switch result { case .failed:return false;case .changed:publishChange();case .unchanged:break }
+        guard authorized(),let observed = syncRecordsIfReadable(accountId:account) else { return false }
+        return desired.allSatisfy { observed.contains($0) }
+    }
     private enum MergeCommit {
         case unchanged, changed, failed
     }
@@ -1128,6 +1149,103 @@ enum BearyTombstoneStore {
     private static let peopleRevisionLock = NSLock()
     private static var peopleRevision = 0
 
+    // Legacy .delete values do not carry a revision. Give only pending DAV
+    // restores a durable nonce. Re-recording the same value retires it too.
+    struct DAVDelete: Codable, Equatable {
+        let account:Int
+        let id:String
+        let token:UUID
+    }
+    private static func davKey(_ account:Int,_ id:String) -> String {
+        key(accountId:account)+".davRestore."+BearyCrypto.sha256Hex(Data(id.utf8))
+    }
+    private static func davTable(_ account:Int,_ defaults:UserDefaults) -> [String:String]? {
+        let k = key(accountId:account),b = BearyAuxStoreGuard.lastGoodKey(forKey:k)
+        guard !defaults.dictionaryRepresentation().keys.contains(where:{ $0.hasPrefix(k+".corrupt-") || $0.hasPrefix(b+".corrupt-") }) else { return nil }
+        if defaults.object(forKey:k) == nil && defaults.object(forKey:b) == nil { return [:] }
+        guard let a = defaults.object(forKey:k) as? [String:String],let copy = defaults.object(forKey:b) as? [String:String],a == copy,
+              a.allSatisfy({ !$0.key.isEmpty && kind(of:$0.value) != nil }) else { return nil }
+        return a
+    }
+    // A verified incoming trash row may establish a missing delete, never
+    // promote an arbitrary existing trash row or replace restore/purge.
+    static func establishDAVDelete(account:Int,id:String,revision:Int,authorized:() -> Bool,
+                                   defaults:UserDefaults = .standard) -> Bool {
+        guard lock.try() else { return false };defer { lock.unlock() }
+        guard !id.isEmpty,currentPeopleExposureRevision() == revision,authorized(),
+              var table = davTable(account,defaults) else { return false }
+        if let existing = table[id] { return existing == Kind.delete.rawValue }
+        let primary = key(accountId:account)
+        table[id] = Kind.delete.rawValue
+        defaults.removeObject(forKey:davKey(account,id))
+        defaults.set(table,forKey:primary)
+        defaults.set(table,forKey:BearyAuxStoreGuard.lastGoodKey(forKey:primary))
+        notePeopleExposureChange()
+        return defaults.synchronize() && davTable(account,defaults) == table && authorized()
+    }
+    static func captureDAVDelete(account:Int,id:String,revision:Int,defaults:UserDefaults = .standard) -> DAVDelete? {
+        lock.lock();defer { lock.unlock() }
+        guard !id.isEmpty,currentPeopleExposureRevision() == revision,davTable(account,defaults)?[id] == Kind.delete.rawValue else { return nil }
+        let k = davKey(account,id),token = UUID()
+        defaults.set(token.uuidString,forKey:k)
+        guard defaults.synchronize(),defaults.string(forKey:k) == token.uuidString else { return nil }
+        return DAVDelete(account:account,id:id,token:token)
+    }
+    // Caller holds the trash lock. The same lock as record, purge and clear
+    // stays held from exact-kind validation through the physical operation.
+    static func withDAVDelete(_ lease:DAVDelete,revision:Int,finish:Bool,allowCompleted:Bool = false,defaults:UserDefaults = .standard,
+                              journal:DAVRestoreJournal? = nil,authorized:() -> Bool,apply:() -> Bool) -> Bool {
+        guard lock.try() else { return false };defer { lock.unlock() }
+        let k = davKey(lease.account,lease.id),token = lease.token.uuidString,done = "done-"+token
+        let primary = key(accountId:lease.account),backup = BearyAuxStoreGuard.lastGoodKey(forKey:primary)
+        guard currentPeopleExposureRevision() == revision,authorized(),journal == nil || journal?.binding.marker == lease,
+              let phase = defaults.string(forKey:k),phase == token || phase == done else { return false }
+        if !finish {
+            guard phase == token,davTable(lease.account,defaults)?[lease.id] == Kind.delete.rawValue,
+                  journal == nil || journal?.phase == .prepared else { return false }
+            return authorized() && apply() && authorized()
+        }
+        // Only the transaction that verified the day and trash is allowed to
+        // repair the primary/backup split. Preserve every unrelated key.
+        func state() -> ([String:String],Bool,Bool)? {
+            guard !defaults.dictionaryRepresentation().keys.contains(where:{ $0.hasPrefix(primary+".corrupt-") || $0.hasPrefix(backup+".corrupt-") }),
+                  var a = defaults.object(forKey:primary) as? [String:String],
+                  var b = defaults.object(forKey:backup) as? [String:String] else { return nil }
+            let first = a.removeValue(forKey:lease.id),second = b.removeValue(forKey:lease.id)
+            guard a == b,a.allSatisfy({ !$0.key.isEmpty && kind(of:$0.value) != nil }),
+                  first == nil || first == Kind.delete.rawValue,second == nil || second == Kind.delete.rawValue else { return nil }
+            return (a,first != nil,second != nil)
+        }
+        guard let (table,a,b) = state() else { return false }
+        let repairing = allowCompleted && (journal?.phase?.rawValue ?? -1) >= DAVRestoreJournal.Phase.trash.rawValue
+        if phase == done && (a || b) { return false }
+        if phase == done && journal == nil { return allowCompleted && !a && !b && authorized() && apply() }
+        guard (a && b && phase == token) || repairing,authorized(),apply(),authorized(),
+              journal == nil || journal?.advance(.trash,authorized:authorized) == true else { return false }
+        func mayWrite() -> Bool {
+            guard authorized(),defaults.string(forKey:k) == phase,let (now,_,_) = state() else { return false }
+            return now == table
+        }
+        guard mayWrite() else { return false }
+        if a { defaults.set(table,forKey:primary);notePeopleExposureChange() }
+        #if DEBUG
+        if journal?.stop?(.primaryWrite) == true { return false }
+        #endif
+        guard defaults.synchronize(),defaults.object(forKey:primary) as? [String:String] == table,
+              journal == nil || journal?.advance(.primary,authorized:authorized) == true,mayWrite() else { return false }
+        if b { defaults.set(table,forKey:backup);notePeopleExposureChange() }
+        #if DEBUG
+        if journal?.stop?(.backupWrite) == true { return false }
+        #endif
+        guard defaults.synchronize(),davTable(lease.account,defaults) == table,
+              journal == nil || journal?.advance(.backup,authorized:authorized) == true,mayWrite() else { return false }
+        defaults.set(done,forKey:k)
+        #if DEBUG
+        if journal?.stop?(.tokenWrite) == true { return false }
+        #endif
+        guard defaults.synchronize(),davTable(lease.account,defaults) == table,defaults.string(forKey:k) == done,authorized() else { return false }
+        return journal?.advance(.done,authorized:authorized) ?? true
+    }
     static func currentPeopleExposureRevision() -> Int {
         peopleRevisionLock.withLock { peopleRevision }
     }
@@ -1259,6 +1377,7 @@ enum BearyTombstoneStore {
                 purgedAt: Int64(Date.nowMs),
                 deviceId: deviceId(), localOnly: localOnly)
         } else {
+            UserDefaults.standard.removeObject(forKey:davKey(accountId,entryId))
             records[entryId] = kind.rawValue
         }
         save(accountId: accountId, records)
@@ -1266,6 +1385,7 @@ enum BearyTombstoneStore {
 
     enum PurgeRemovalOutcome {
         case registered
+        case barrierOnly
         case removed
         case unchanged
         case uncertain
@@ -1391,6 +1511,8 @@ enum BearyTombstoneStore {
                                   allowLocalOnlyUpgrade: Bool = true, retainCleanup: Bool = false, authorized: () -> Bool = { false },
                                   defaults: UserDefaults = .standard,
                                   confirmPersistence: (UserDefaults) -> Bool = { $0.synchronize() },
+                                  remote: BearyPurgeSyncRecord? = nil,
+                                  admitBarrier: () -> Bool = { true },
                                   removeTrash: () -> PurgeRemovalOutcome) -> Bool {
         guard !entryId.isEmpty else { return false }
         lock.lock()
@@ -1431,6 +1553,14 @@ enum BearyTombstoneStore {
             records[entryId] = purgeValue(purgedAt: Int64(Date.nowMs),
                                          deviceId: deviceId(), localOnly: localOnly)
         }
+        if let remote {
+            guard !localOnly,!allowLocalOnlyUpgrade,remote.entryId == entryId,
+                  remote.purgedAt > 0,!remote.deviceId.isEmpty else { return false }
+            if let prior = (priorPrimary as? [String:String])?[entryId],let old = parsePurge(prior),
+               old.purgedAt > 0 && old.purgedAt < remote.purgedAt { return false }
+            if let backup = priorBackup as? [String:String],backup != (priorPrimary as? [String:String]) { return false }
+            records[entryId] = purgeValue(purgedAt:remote.purgedAt,deviceId:remote.deviceId,localOnly:false)
+        }
         let oldProof = defaults.object(forKey: receiptKey(accountId))
         if retainCleanup {
             guard defaults === UserDefaults.standard,
@@ -1448,6 +1578,7 @@ enum BearyTombstoneStore {
             defaults.set(oldProof, forKey: receiptKey(accountId))
             return false
         }
+        guard admitBarrier() else { return false }
         defaults.set(records, forKey: storeKey)
         defaults.set(records, forKey: backupKey)
         notePeopleExposureChange()
@@ -1458,6 +1589,8 @@ enum BearyTombstoneStore {
             return false
         }
         switch removeTrash() {
+        case .barrierOnly:
+            return remote != nil
         case .registered, .removed:
             return true
         case .unchanged:
@@ -1475,6 +1608,27 @@ enum BearyTombstoneStore {
     /// Legacy bare `purge` values are seeded with a timestamp
     /// and this device id on first read and written back, so
     /// every tombstone that leaves the device carries both.
+    // DAV must retain the original remote stamp, including across retries.
+    // No destructive callback is allowed while the tombstone lock is held.
+    static func verifyDAVBarrier(_ record:BearyPurgeSyncRecord,account:Int,
+                                 retaining:Set<String>,authorized:() -> Bool,
+                                 defaults:UserDefaults = .standard,
+                                 persist:(UserDefaults) -> Bool = { $0.synchronize() }) -> Bool {
+        guard !retaining.contains(record.entryId),authorized(),record.purgedAt > 0,
+              !record.deviceId.isEmpty,BearyClockClamp.purge(record) == record else { return false }
+        return withVerifiedPurge(accountId:account,entryId:record.entryId,localOnly:false,
+            allowLocalOnlyUpgrade:false,defaults:defaults,confirmPersistence:persist,remote:record,admitBarrier:authorized) {
+                .barrierOnly
+            } && authorized() && hasDAVBarrier(record,account:account,defaults:defaults)
+    }
+
+    static func hasDAVBarrier(_ record:BearyPurgeSyncRecord,account:Int,defaults:UserDefaults = .standard) -> Bool {
+        lock.lock();defer { lock.unlock() }
+        let primary = key(accountId:account),backup = BearyAuxStoreGuard.lastGoodKey(forKey:primary)
+        guard let a = defaults.object(forKey:primary) as? [String:String],
+              let b = defaults.object(forKey:backup) as? [String:String],a == b else { return false }
+        return a[record.entryId] == purgeValue(purgedAt:record.purgedAt,deviceId:record.deviceId,localOnly:false)
+    }
     static func purgeRecords(accountId: Int) -> [BearyPurgeSyncRecord] {
         lock.lock()
         defer { lock.unlock() }
@@ -1566,6 +1720,7 @@ enum BearyTombstoneStore {
         defer { lock.unlock() }
         var records = load(accountId: accountId)
         guard records[entryId] == kind.rawValue else { return }
+        UserDefaults.standard.removeObject(forKey:davKey(accountId,entryId))
         records.removeValue(forKey: entryId)
         save(accountId: accountId, records)
     }
@@ -1646,6 +1801,7 @@ enum BearyTombstoneStore {
         lock.lock()
         defer { lock.unlock() }
         var records = load(accountId: accountId)
+        UserDefaults.standard.removeObject(forKey:davKey(accountId,entryId))
         records.removeValue(forKey: entryId)
         save(accountId: accountId, records)
     }
@@ -1657,6 +1813,8 @@ enum BearyTombstoneStore {
         lock.lock()
         defer { lock.unlock() }
         UserDefaults.standard.removeObject(forKey: receiptKey(accountId))
+        let prefix = key(accountId:accountId)+".davRestore."
+        for name in UserDefaults.standard.dictionaryRepresentation().keys where name.hasPrefix(prefix) { UserDefaults.standard.removeObject(forKey:name) }
         UserDefaults.standard.removeObject(forKey: key(accountId: accountId))
         BearyAuxStoreGuard.clearDefaultsGuard(forKey: key(accountId: accountId))
         notePeopleExposureChange()

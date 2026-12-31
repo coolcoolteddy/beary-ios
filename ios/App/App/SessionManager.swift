@@ -65,6 +65,9 @@ final class SessionManager {
             currentUserLock.lock()
             defer { currentUserLock.unlock() }
             if _currentUser?.id != newValue?.id {
+                if _currentUser != nil,let root = BearyPaths.appSupport {
+                    DAVStageOwner.switchingOwner(root)
+                }
                 BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true)
             }
             if _currentUser?.id != newValue?.id || _currentUser?.plus != newValue?.plus

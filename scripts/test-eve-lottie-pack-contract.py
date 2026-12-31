@@ -108,7 +108,7 @@ class EvePackTests(unittest.TestCase):
         calendar = (APP / "BearyTimelineCalendar.swift").read_text()
         self.assertIn("lunarNewYearHoliday(on: date, timeZone: beijingCalendar.timeZone, lunarComponents: comps)", calendar)
         self.assertIn('nameKey: "emote_picker.festival.eve", emoteKey: "evecouplet"', calendar)
-        annual = (APP / "BearyAnnualReportViewController.swift").read_text()
+        annual = (APP / "BearyAnnualReportViewController.swift").read_text() + (APP / "BearyAnnualReportFestivals.swift").read_text("utf-8")
         self.assertIn('lunarNewYearDate(year: year, timeZone: festivalZone)', annual)
         self.assertIn('add("eve", "evecouplet", single(start - 1))', annual)
         self.assertIn('add("spring", "lantern", start...(start + 6))', annual)
