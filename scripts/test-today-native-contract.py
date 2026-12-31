@@ -34,7 +34,7 @@ print("Source contracts + 40 synthetic gesture boundary cases passed")
 from itertools import permutations
 for order in permutations([(14,"c"),(8,"b"),(8,"a")]):
     assert sorted(order)==[(8,"a"),(8,"b"),(14,"c")]
-for key in ["lhs.createdAt == rhs.createdAt", "lhs.id", "!entry.isDeviceOnly", "didEndDisplaying", "waiting.remove(ObjectIdentifier(cell))","isVoiceOverRunning","isReduceMotionEnabled","rise.isAdditive = true","rise.toValue = 0"]:
+for key in ["lhs.createdAt == rhs.createdAt", "lhs.id", "didEndDisplaying", "waiting.remove(ObjectIdentifier(cell))","isVoiceOverRunning","isReduceMotionEnabled","rise.isAdditive = true","rise.toValue = 0"]:
     assert key in t,key
 for height in (80,240,1300):
     gate=min(72,height*.15)
@@ -53,6 +53,51 @@ for item in ("Peak","Forest","Lake","Plane","Pine","Rim"):
     folder=root/"Assets.xcassets"/("Today"+item+".imageset")
     assert any(folder.glob("*.png"))
 print("Arrival model, stable ties, layers, filled tabs and source checks passed")
+
+# Today is a local browsing surface: a committed device-only diary is
+# admitted by the same strict projection as a normal diary, never by an
+# unverified draft, historical backup or permissive local lookup.
+read = t.split("guard let source = BearyTagStats.strictProjection",1)[1].split("self.settlePin",1)[0]
+assert "entry.isContentExposable, entry.id?.isEmpty == false" in read
+assert "!entry.isDeviceOnly" not in read
+assert "dayKey(ofMs: stamp, tzName: entry.tzName) == day" in read
+assert "guard current(), !BearyAppLockManager.shared.isLocked" in read
+assert "self.rows = entries" in read and "self.paper.showEntries(entries.isEmpty" in read
+projection = source("BearyTagStats")
+assert "strictPeopleProjectionEntries" in projection and "strictPeopleTrashIds" in projection
+assert "strictPeopleBlockedIds" in projection and "proof.current()" in projection
+assert "BearyPeopleExposurePolicy.visibleEntries(raw, blockedIds: trash.union(blocked))" in projection
+models = source("BearyAPIModels")
+assert "isContentVisible && !isSample && !isPlaceholder" in models
+assert "!isArchived && !isFaceLocked" in models
+assert "var isSyncable: Bool { !isDeviceOnly }" in models
+assert "cell.configure(entry: entry, paper: true, footerSourceOwner: lastOwner)" in t
+assert "self?.gotoEntryImmediately(entry: $0, todaySource: $1)" in t
+chrome = source("BearyChromeEntry")
+assert "self.todayVC?.refreshAfterWriting()" in chrome
+assert "if BearyDetailViewController.hasLocalAuthority(entry)" in chrome
+assert "BearyDiaryLock.openAfterVerification(entry: entry)" in chrome
+# Synthetic post-publication rows, excluding protected/deleted/uncertain IDs
+# before rendering. Both device-only and normal rows use the same predicates.
+fixtures = [
+    ("normal", False, None, True, True, True),
+    ("device-only", True, None, True, True, True),
+    ("yesterday", True, None, False, True, False),
+    ("unknown ID", True, None, True, False, False),
+    ("lock", True, "locked", True, True, False),
+    ("vault", True, "vault", True, True, False),
+    ("sample", True, "sample", True, True, False),
+    ("placeholder", True, "placeholder", True, True, False),
+    ("trash", True, "trash", True, True, False),
+    ("deleted", True, "deleted", True, True, False),
+    ("ambiguous", True, "ambiguous", True, True, False),
+]
+for label, device_only, exclusion, same_day, has_id, expected in fixtures:
+    admitted = has_id and exclusion not in ("trash", "deleted", "ambiguous")
+    exposable = exclusion not in ("locked", "vault", "sample", "placeholder")
+    assert (admitted and exposable and same_day) == expected, label
+print("Today device-only visibility source contracts and 11 synthetic cases passed")
+
 
 for hook in ("onQuoteEntry", "onMoreEntry", "onTagTapped", "onResponseTapped", "onTapImages"):
     assert "cell."+hook+" =" in t,hook

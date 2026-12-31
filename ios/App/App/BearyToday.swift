@@ -374,7 +374,8 @@ final class BearyToday: UITableViewController {
                 return
             }
             let entries = source.entries.filter { entry in
-                guard entry.isContentExposable, !entry.isDeviceOnly, entry.id?.isEmpty == false, let stamp = entry.createdAt else { return false }
+                // Today is an on-device browsing surface, not a propagation route.
+                guard entry.isContentExposable, entry.id?.isEmpty == false, let stamp = entry.createdAt else { return false }
                 return BearyBeijingDay.dayKey(ofMs: stamp, tzName: entry.tzName) == day
             }.sorted { lhs, rhs in
                 if lhs.createdAt == rhs.createdAt { return (lhs.id ?? "") < (rhs.id ?? "") }
