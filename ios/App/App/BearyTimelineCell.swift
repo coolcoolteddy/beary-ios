@@ -84,6 +84,8 @@ final class BearyTimelineCell: UITableViewCell {
         static let textGap: CGFloat = 14
         static let pinGap: CGFloat = 10
         static let tagMinimum: CGFloat = 28
+        static let tagHorizontalInset: CGFloat = 10
+        static let foldedPaperRadius: CGFloat = 9
         static let titleLines = 2
         static let titleSpacing: CGFloat = 0.24
 
@@ -342,7 +344,7 @@ final class BearyTimelineCell: UITableViewCell {
             edge.isUserInteractionEnabled = false
             edge.accessibilityElementsHidden = true
             edge.backgroundColor = BearyColors.surface1Warm
-            edge.layer.cornerRadius = 9
+            edge.layer.cornerRadius = Geometry.foldedPaperRadius
             edge.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
             edge.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.gray, 0.24)
             contentView.insertSubview(edge, belowSubview: cardView)
@@ -618,7 +620,7 @@ final class BearyTimelineCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [timelineLocationLineRow])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
-        st.spacing = 2 // beary-lint: allow
+        st.spacing = BearySpace.xs / 2
         st.isHidden = true
         return st
     }()
@@ -1572,8 +1574,8 @@ final class BearyTimelineCell: UITableViewCell {
         for tag in tags {
             let chip = BearyTagChip.make(
                 tag: tag,
-                cornerRadius: 14, // beary-lint: allow
-                contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
+                cornerRadius: chipHeight / 2,
+                contentInsets: UIEdgeInsets(top: 0, left: Geometry.tagHorizontalInset, bottom: 0, right: Geometry.tagHorizontalInset),
                 target: self,
                 action: #selector(timelineTagChipTapped(_:)),
                 makeButton: { BearyHit44Button(type: .system) }

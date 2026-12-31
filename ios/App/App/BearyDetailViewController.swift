@@ -218,7 +218,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let topCenterLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold)) // beary-lint: allow
+        lb.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold))
         lb.adjustsFontForContentSizeCategory = true
         lb.adjustsFontSizeToFitWidth = true
         lb.minimumScaleFactor = 0.8
