@@ -467,12 +467,6 @@ extension BearyProfileViewController {
         randomContentStack.alpha = 1
     }
 
-    // MARK: 批 D —— 年度回顾入口
-
-    @objc func yearReviewTapped() {
-        openYearReview()
-    }
-
     /// The owner belongs to the accepted sources, never to the renderer alone.
     func yearReviewCurrentSourceOwner() -> BearyBookmarkProjection.Owner? {
         let owner = BearyBookmarkStore.currentOwner()
@@ -481,48 +475,6 @@ extension BearyProfileViewController {
               modulesServerCorpus.isEmpty || yearReviewServerOwner == owner else { return nil }
         if isGuestProfile, !SessionManager.shared.isConfirmedLocalGuest { return nil }
         return owner
-    }
-
-    func renderYear(visible: [Entry], now: Date = Date(), animated: Bool = true) {
-        let owner = yearReviewCurrentSourceOwner()
-        let entrance = owner.flatMap { _ in
-            BearyProfilePersonalLogic.yearReviewEntrance(countable: visible, isOwn: isOwnProfile, now: now)
-        }
-        applyYearEntrance(entrance, owner: owner, animated: animated)
-        scheduleYearReviewBoundary(now: now, calendar: owner == nil || visible.isEmpty
-            ? nil : BearyProfilePersonalLogic.reviewCalendar(entries: visible))
-    }
-
-    func applyYearEntrance(_ entrance: AnnualReportFillLogic.Entrance?, owner: BearyBookmarkProjection.Owner?, animated: Bool) {
-        renderedYearEntrance = entrance
-        renderedYearEntranceOwner = entrance == nil ? nil : owner
-        BearyMotion.setHidden(entrance == nil, on: yearCard, animated: animated)
-        guard let entrance else {
-            yearSummaryLabel.text = nil
-            yearCard.accessibilityLabel = nil
-            return
-        }
-        yearCard.setReviewHeading(String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), entrance.year))
-        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, entrance.count) as String
-        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), entrance.year), yearSummaryLabel.text ?? ""].joined(separator: "，")
-    }
-
-    func cancelYearReviewBoundary() {
-        yearReviewBoundaryTimer?.invalidate()
-        yearReviewBoundaryTimer = nil
-    }
-
-    func scheduleYearReviewBoundary(now: Date, calendar: Calendar?) {
-        cancelYearReviewBoundary()
-        guard yearReviewPageActive, let calendar,
-              let boundary = AnnualReportFillLogic.nextEntranceBoundary(now: now, calendar: calendar) else { return }
-        let timer = Timer(fire: boundary, interval: 0, repeats: false) { [weak self] timer in
-            guard let self, self.yearReviewPageActive, self.yearReviewBoundaryTimer === timer else { return }
-            self.yearReviewBoundaryTimer = nil
-            self.refreshYearEntranceForCurrentDate()
-        }
-        yearReviewBoundaryTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     func resetMemoryPhotoHeight(_ thumb: UIImageView) {

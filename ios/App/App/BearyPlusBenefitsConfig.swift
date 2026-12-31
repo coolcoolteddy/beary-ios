@@ -5,7 +5,7 @@
 //  Plus 权益清单：展示文案与图标以本地 xcstrings／定版图标为准。
 //  服务端 GET /api/account/plus-benefits 只取 id、顺序、显隐；
 //  即使返回 title／desc 也不用于展示。有缓存先画缓存、后台再刷新；
-//  没网／没拿到配置时用内置默认（15 项全量）兜底。价格与 Plus 门判断不在此。
+//  没网／没拿到配置时用内置默认（14 项全量）兜底。价格与 Plus 门判断不在此。
 //
 
 import UIKit
@@ -36,16 +36,16 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 
     static func group(for id: String) -> BearyPlusBenefitGroup {
-        // 按定版 15 项映射（2026-12-20 加自定义图标／中号、大号小组件；
-        // 2026-12-22 Li 定恢复「优先内测」，服务端清单已恢复 15 项）：
-        // 写日记 6／封面与外观 3／回顾与保障 6；
+        // 按定版 14 项映射（2026-12-20 加自定义图标／中号、大号小组件；
+        // 2026-12-22 Li 定恢复「优先内测」，服务端清单已恢复 14 项）：
+        // 写日记 6／封面与外观 3／回顾与保障 5；
         // 旧 id（upload／grid／calendar）已不在清单里，不再占映射。
         switch id {
         case "video_size", "pin", "tags", "diary_books", "mcp", "transcribe":
             return .diary
         case "image", "privacy_shield", "app_icon":
             return .cover
-        case "chart", "trash", "beta", "snapshot_retention", "support", "widget":
+        case "trash", "beta", "snapshot_retention", "support", "widget":
             return .review
         default:
             return .review
@@ -53,7 +53,7 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 }
 
-/// Plus 权益清单 store：内置 15 项默认；启动读当前语言缓存、后台拉服务端刷新。
+/// Plus 权益清单 store：内置 14 项默认；启动读当前语言缓存、后台拉服务端刷新。
 final class BearyPlusBenefitsStore {
     static let shared = BearyPlusBenefitsStore()
     /// 服务端刷新落地后发；Plus 页重建权益区。
@@ -206,7 +206,7 @@ private struct PlusBenefitWire: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝定版 15 项（2026-12-20 加自定义图标／中号、大号小组件，
+    /// 内置默认＝定版 14 项（2026-12-20 加自定义图标／中号、大号小组件，
     /// order 14/15 只进展开页；paywall 前 6 项 3×2 不变；order 8 的
     /// 「优先内测」2026-12-22 恢复）。文案每次从当前语言 xcstrings 现取。
     static var defaultBenefits: [PlusBenefit] {

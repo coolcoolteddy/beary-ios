@@ -62,7 +62,7 @@ final class Profile {
     var statsRequest = 0, showingCachedStats = false, layouts = 0, scheduled = 0
     var cachedStatsSnapshot: BearyProfileStatsCache.Snapshot?
     var lastBeijingDateRendered: String?, lastDeviceDateRendered: String?, thisDayMainEntry: Int?
-    let heatmapView = Control(), statsCard = Control(), thisDayCard = Control(), yearCard = Control()
+    let heatmapView = Control(), statsCard = Control(), thisDayCard = Control()
     let randomCard = Control(), modulesRetryRow = Control(), modulesContainer = Control()
     let modulesHeightConstraint = Control(), modulesRetryLabel = Control(), modulesRetryButton = Control()
     func scheduleModulesRefresh() { scheduled += 1; modulesRetrying = true }
@@ -71,8 +71,6 @@ final class Profile {
     func renderStatsFromSnapshot(_ s: BearyProfileStatsCache.Snapshot) { statsCard.isHidden = false }
     func renderThisDayFromSnapshot(_ s: BearyProfileStatsCache.Snapshot) {}
     func renderHeatmapFromSnapshot(_ s: BearyProfileStatsCache.Snapshot) {}
-    func renderYear(visible: [Int], animated: Bool) {}
-    func renderYearFromSnapshot() {}
     static func deviceDateString(from d: Date) -> String { "test" }
     static func beijingDateString(from d: Date) -> String { "test" }
     func showResult(empty: Bool, failed: Bool) {

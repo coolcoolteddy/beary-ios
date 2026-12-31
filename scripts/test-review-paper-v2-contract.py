@@ -25,13 +25,12 @@ class PaperV2(unittest.TestCase):
         self.assertIn("NSRange(range, in: text)",source)
         self.assertIn("isAccessibilityCategory",read("BearyProfileViewControllerModules.swift"))
 
-    def test_annual_entry_only(self):
-        for fn in ("BearyProfileViewController.swift","BearyProfileViewControllerModules.swift","BearyProfileViewControllerRandom.swift"):
-            self.assertNotIn("yearPhotoViews",read(fn))
-        route=section(read("BearyProfileViewControllerRandom.swift"),"func renderYear(visible:","\n}")
-        self.assertIn("yearSummaryLabel.text",route)
-        self.assertNotIn("bearySetImage",route)
-        self.assertIn("yearCard.addGestureRecognizer",read("BearyProfileViewControllerModules.swift"))
+    def test_annual_entry_retired(self):
+        for fn in ("BearyProfileViewController.swift","BearyProfileViewControllerModules.swift",
+                   "BearyProfileViewControllerRandom.swift","BearyProfileViewControllerThisDay.swift"):
+            for item in ("yearPhotoViews", "yearCard", "func renderYear(", "func openYearReview("):
+                self.assertNotIn(item,read(fn))
+        self.assertIn("renderStats(visible: countable)",read("BearyProfileViewControllerModules.swift"))
 
     def test_memory_actions_and_only_exact_duplicate(self):
         modules=read("BearyProfileViewControllerModules.swift")
@@ -51,7 +50,11 @@ class PaperV2(unittest.TestCase):
 
     def test_month_matrix_date_and_hit_mapping(self):
         heat=read("BearyHeatmapView.swift")
-        self.assertIn("isPaperEmbedded && scope == .month ? 12 : 8",heat)
+        # The approved monthly paper has eight dated positions per row.
+        shape = heat.split("private var columnsPerRow:",1)[1].split("}",1)[0]
+        self.assertIn("case 1: return 8", shape)
+        self.assertIn("inkPoint(index, day, geo: geo)", heat)
+        self.assertIn("let dated = isPaperEmbedded && scope == .month && monthsList.count == 1",heat)
         self.assertIn("if isPaperEmbedded && scope == .month && monthsList.count == 1 { return 0 }",heat)
         self.assertIn("day = row * columnsPerRow + column + 1",heat)
         self.assertIn("let row = (day - 1) / columnsPerRow",heat)

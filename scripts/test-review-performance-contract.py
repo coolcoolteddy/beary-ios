@@ -49,12 +49,13 @@ class ReviewContracts(unittest.TestCase):
         self.assertNotIn("static var", gate)
 
     def test_year_metadata_eligibility_and_content_privacy(self):
-        route = section(read("BearyProfileViewControllerThisDay.swift"), "func openYearReview()", "// MARK: 批 D")
-        self.assertIn("let countable = ticket.proof?.annualRows", route)
-        self.assertIn("opening.readingAnnual(for: account)", route)
-        self.assertIn("row.isCountable", read("BearyProfilePhotoItem.swift"))
+        route = read("BearyProfileViewControllerThisDay.swift")
+        self.assertNotIn("func openYearReview(", route)
+        self.assertNotIn("readingAnnual(", route)
         self.assertNotIn("allEntries: modulesCorpus", route)
-        self.assertIn("allEntries: countable", route)
+        self.assertIn("row.isCountable", read("BearyProfilePhotoItem.swift"))
+        self.assertIn("liveReviewEntry(thisDayMainEntry?.id)", route)
+        self.assertNotIn("renderYear(", read("BearyProfileViewControllerModules.swift"))
         report = read("BearyYearReviewFancyViewController.swift")
         self.assertIn("$0.isContentExposable", report)
         self.assertIn("for entry in yearEntries where !entry.isFaceLocked", report)

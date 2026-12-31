@@ -91,8 +91,6 @@ extension BearyProfileViewController {
     func clearStatsForSourceChange() {
         yearReviewLocalOwner = nil
         yearReviewServerOwner = nil
-        cancelYearReviewBoundary()
-        applyYearEntrance(nil, owner: nil, animated: false)
         reviewBookmarkCorpusOwner = nil
         randomBookmarkEntrySourceOwner = nil
         resetRandomPersonMemoryPresentation(privacyInvalidation: true)
@@ -132,7 +130,7 @@ extension BearyProfileViewController {
     /// 同步回填（缓存命中）不走本函数，容器由 renderModules 统一算。
     func syncModulesContainerVisibilityAfterAsyncStats() {
         guard !modulesLoadFailed else { return }
-        let anyVisible = [statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [statsCard, thisDayCard, randomCard].contains { !$0.isHidden }
         if anyVisible, modulesContainer.isHidden {
             modulesContainer.isHidden = false
             modulesHeightConstraint.isActive = false

@@ -30,8 +30,6 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
         switch benefit.id {
         case "pin":
             return Row(title: l("pin"), free: String(format: l("count"), BearyPlusGate.freePinLimit), plus: l("unlimited"))
-        case "chart":
-            return Row(title: l("annual"), free: String(format: l("pages"), BearyPlusGate.freeAnnualReportPageCount), plus: l("full"))
         case "video_size":
             let limit = String(format: l("videoLimit"), Int(BearyPlusGate.freeVideoMaxDurationSeconds),
                                BearyPlusGate.freeVideoMaxBytes / (1024 * 1024))

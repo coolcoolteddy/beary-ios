@@ -338,14 +338,14 @@ final class BearyReviewForegroundProbe: UILabel {
         let idle = !scroll.isTracking && !scroll.isDragging && !scroll.isDecelerating
         let values = [frame.minY, scroll.contentOffset.y, lower, upper,
                       viewport.minX, viewport.minY, viewport.width, viewport.height]
-        let kind = view === owner.statsCard ? "1" : (view === owner.yearCard ? "2" : "3")
+        let kind = view === owner.statsCard ? "1" : "3"
         let flags = [idle ? "1" : "0", onScreen ? "1" : "0", kind]
         return (values.map { String(Int(($0 * 10).rounded())) } + flags).joined(separator: ",")
     }
 
     private func visibleAnchor(in window: UIWindow?) -> UIView? {
         guard let owner else { return nil }
-        let candidates: [UIView] = [owner.mapEntryRow, owner.yearCard, owner.statsCard]
+        let candidates: [UIView] = [owner.mapEntryRow, owner.statsCard]
         return candidates.first { viewportSample($0, in: window, requireVisible: true) != nil }
     }
 

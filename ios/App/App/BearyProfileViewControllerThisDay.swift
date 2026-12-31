@@ -4,68 +4,6 @@ import UIKit
 
 extension BearyProfileViewController {
 
-    // MARK: 年度回顾入口（只本人可见）
-
-    @discardableResult
-    func openYearReview() -> Bool {
-        guard yearReviewPageActive, isViewLoaded, !view.isHidden else { return false }
-        guard !yearCard.isHidden, let entrance = renderedYearEntrance,
-              let owner = yearReviewCurrentSourceOwner(), renderedYearEntranceOwner == owner,
-              isOwnProfile, let account = viewerUserIdValue, presentedViewController == nil else {
-            refreshYearEntranceForCurrentDate()
-            return false
-        }
-        guard modulesCorpusComplete, !modulesCorpusPartial, !modulesLoadFailed,
-              let original = photoSource, photoSourceIsCurrent, original.owner == owner else {
-            annualSourceUnknown()
-            return false
-        }
-        let opening = original.ticketOnly
-        annualReadRequest &+= 1
-        let request = annualReadRequest
-        let generation = modulesGeneration
-        let expected = modulesCorpus
-        let localOnly = isGuestProfile || !BearySyncRouter.allowsBearyServerSync(accountId: account)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            // A complete marker is required for synced accounts. Never use the recoverable
-            // or server payload as report content, including when it carries an equal ID.
-            let complete = localOnly || BearyEntrySyncStore.loadAllEntries(accountId: account, requireComplete: true) != nil
-            let strict = complete ? opening.readingAnnual(for: account) : nil
-            let expectedIDs = Set(expected.lazy.filter(\.isCountable).compactMap(\.id))
-            let verified = strict?.proof?.annualRows.map { Set($0.compactMap(\.id)) == expectedIDs } ?? false
-            DispatchQueue.main.async { [weak self] in
-                guard let self, request == self.annualReadRequest, self.yearReviewPageActive,
-                      self.presentedViewController == nil, self.viewIfLoaded?.isHidden == false,
-                      UIApplication.shared.applicationState == .active else { return }
-                guard verified, generation == self.modulesGeneration, self.photoSource === original,
-                      self.photoSourceIsCurrent, self.yearReviewCurrentSourceOwner() == owner,
-                      let ticket = strict, ticket.isCurrent, ticket.owner == owner,
-                      let countable = ticket.proof?.annualRows,
-                      self.renderedYearEntrance == entrance, self.renderedYearEntranceOwner == owner,
-                      BearyProfilePersonalLogic.yearReviewEntrance(countable: countable, isOwn: true) == entrance
-                else { self.annualSourceUnknown(); return }
-                let sheet = BearyYearReviewFancyViewController(year: entrance.year, allEntries: countable, isOwn: true)
-                sheet.bindReviewSource(ticket)
-                sheet.onOpenEntry = { [weak self] entry in
-                    guard let self, let id = entry.id, ticket.isCurrent,
-                          self.yearReviewCurrentSourceOwner() == owner, self.photoSourceIsCurrent,
-                          let current = ticket.proof?.annualRows?.first(where: { $0.id == id && $0.isContentExposable }),
-                          ticket.isCurrent else { return }
-                    self.onOpenEntry?(current)
-                }
-                guard ticket.isCurrent else { return }
-                BearySystemSheet.presentPageSheet(sheet, from: self)
-            }
-        }
-        return true
-    }
-
-    private func annualSourceUnknown() {
-        refreshYearEntranceForCurrentDate()
-        BearyToast.show(in: view, message: NSLocalizedString("profile.modules.load_failed_retry", comment: ""))
-        if !photoSourceIsCurrent { photoAuthorityChanged() }
-    }
-
     // MARK: 批 D —— 那年今日
 
     @objc func thisDayContentTapped() {

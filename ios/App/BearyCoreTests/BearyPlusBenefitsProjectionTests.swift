@@ -1,8 +1,8 @@
 import XCTest
 
 final class BearyPlusBenefitsProjectionTests: XCTestCase {
-    func testCoverBenefitRetainsItsSingleSlotAcrossAllFifteenBenefits() {
-        let ids = ["video_size", "image", "privacy_shield", "pin", "chart", "tags", "trash", "beta",
+    func testCoverBenefitRetainsItsSingleSlotAcrossAllFourteenBenefits() {
+        let ids = ["video_size", "image", "privacy_shield", "pin", "tags", "trash", "beta",
                    "snapshot_retention", "diary_books", "mcp", "support", "transcribe", "app_icon", "widget"]
         let defaults = BearyPlusBenefitsProjection.defaultLayouts()
         XCTAssertEqual(defaults.map(\.id), ids)
@@ -10,6 +10,15 @@ final class BearyPlusBenefitsProjectionTests: XCTestCase {
             PlusBenefitServerItem(id: $0.id, order: $0.order, visible: true, serverTitle: nil, serverDesc: nil)
         }
         XCTAssertEqual(BearyPlusBenefitsProjection.project(server: items + items).map(\.id), ids)
+    }
+
+    func testRetiredAnnualReportCannotReappearFromServerOrCachedLayout() {
+        let retired = PlusBenefitLayout(id: "chart", order: 5, visible: true)
+        let server = PlusBenefitServerItem(id: retired.id, order: retired.order, visible: true,
+                                           serverTitle: "Old annual", serverDesc: "Old annual copy")
+        XCTAssertTrue(BearyPlusBenefitsProjection.project(server: [server]).isEmpty)
+        let staleCatalog = ["chart": PlusBenefitLocalCopy(title: "Old annual", desc: "Old annual copy", icon: "icon_chart")]
+        XCTAssertTrue(BearyPlusBenefitsProjection.localize([retired], catalog: staleCatalog).isEmpty)
     }
 
     private let zhCatalog: [String: PlusBenefitLocalCopy] = [

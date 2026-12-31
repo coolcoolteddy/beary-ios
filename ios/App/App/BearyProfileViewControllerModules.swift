@@ -68,7 +68,6 @@ extension BearyProfileViewController {
     func buildPersonalModuleCards() {
         thisDayCard.setReviewGlyph(.anniversary)
         randomCard.setReviewGlyph(.memory)
-        yearCard.setReviewGlyph(.year)
         // 热力与统计同组，先读日期，再读两个原口径的统计值。
         func makeStatBlock(valueLabel: UILabel, keyText: String) -> UIView {
             let key = BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)
@@ -233,26 +232,16 @@ extension BearyProfileViewController {
             randomShuffleButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
-        // 年度回顾入口只展示篇数，不重复照片模块；详情页不变。
-        yearCard.useAnnualPaperEntrance(summary: yearSummaryLabel)
-        yearCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(yearReviewTapped)))
-        yearCard.isAccessibilityElement = true
-        yearCard.accessibilityTraits = .button
-        yearCard.accessibilityActivateHandler = { [weak self] in
-            self?.openYearReview() ?? false
-        }
-
         modulesStack.addArrangedSubview(statsCard)
         modulesStack.addArrangedSubview(thisDayCard)
         modulesStack.addArrangedSubview(randomCard)
-        modulesStack.addArrangedSubview(yearCard)
         modulesStack.addArrangedSubview(modulesRetryRow)
 
         // 全卡统一 surface1 底（Li 2026-12-17 定版，推翻 12-16 奇偶暖灰
         // 微差：暖档写死在卡上，藏卡后相邻还会撞色）；只留整卡轻按压。
         // 统计卡本身不可点（点按只在热力区）：按压反馈只挂热力区，
-        // 与外卡不叠双层缩放；其余三卡整卡可点挂整卡。
-        for card in [thisDayCard, randomCard, yearCard] {
+        // 与外卡不叠双层缩放；其余两卡整卡可点挂整卡。
+        for card in [thisDayCard, randomCard] {
             card.bearyAddCardPressFeedback()
         }
         mapEntryRow.bearyAddCardPressFeedback()
@@ -265,7 +254,7 @@ extension BearyProfileViewController {
         guard !modulesEntrancePlayed, modulesCorpusComplete, !modulesCorpus.isEmpty,
               !modulesContainer.isHidden, view.window != nil else { return false }
         // 热力在统计卡内：入场只播外卡一层，不与内层叠淡入/位移。
-        let cards: [UIView] = [statsCard, thisDayCard, randomCard, yearCard]
+        let cards: [UIView] = [statsCard, thisDayCard, randomCard]
             .filter { !$0.isHidden }
         guard !cards.isEmpty else { return false }
         modulesEntrancePlayed = true
@@ -638,7 +627,6 @@ extension BearyProfileViewController {
                     for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                         BearyMotion.setHidden(true, on: card)
                     }
-                    renderYearFromSnapshot()
                 }
             } else {
                 showingCachedStats = false
@@ -649,7 +637,6 @@ extension BearyProfileViewController {
                 renderStats(visible: countable)
                 renderThisDay(visible: visible)
                 renderRandom(visible: visible)
-                renderYear(visible: countable)
             }
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
@@ -671,7 +658,6 @@ extension BearyProfileViewController {
             for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                 BearyMotion.setHidden(true, on: card)
             }
-            renderYearFromSnapshot()
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
             // 容器落终值不淡入，加载行淡入为唯一一层（防嵌套相乘）。
@@ -691,8 +677,7 @@ extension BearyProfileViewController {
         renderStats(visible: countable)
         renderThisDay(visible: visible)
         renderRandom(visible: visible)
-        renderYear(visible: countable)
-        let anyVisible = [statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [statsCard, thisDayCard, randomCard].contains { !$0.isHidden }
         // 整页空态按真日记判定：只有示例／暗格／占位也算没有日记，整页只显空态
         // （2026-12-19 Li 定）；上锁篇是真日记，计入不空。
         let showEmptyState = countable.isEmpty

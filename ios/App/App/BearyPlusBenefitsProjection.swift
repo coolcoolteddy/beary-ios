@@ -32,13 +32,12 @@ enum BearyPlusBenefitsProjection {
         let order: Int
     }
 
-    /// 定版 15 项的本地图标与默认顺序。未知 id 不在此表，也不进展示。
+    /// 年报已停用：未知或退役 id 不在本地白名单里，也不进展示。
     static let defaultSpecs: [Spec] = [
         Spec(id: "video_size", icon: "ink_form_plus_video_size", order: 1),
         Spec(id: "image", icon: "icon_image", order: 2),
         Spec(id: "privacy_shield", icon: "icon_shield", order: 3),
         Spec(id: "pin", icon: "icon_pin", order: 4),
-        Spec(id: "chart", icon: "icon_chart", order: 5),
         Spec(id: "tags", icon: "icon_tag", order: 6),
         Spec(id: "trash", icon: "icon_trash", order: 7),
         Spec(id: "beta", icon: "icon_bolt", order: 8),
@@ -94,7 +93,7 @@ enum BearyPlusBenefitsProjection {
         catalog: [String: PlusBenefitLocalCopy]
     ) -> [(layout: PlusBenefitLayout, copy: PlusBenefitLocalCopy)] {
         layouts.compactMap { layout in
-            guard let copy = catalog[layout.id],
+            guard catalogIDs.contains(layout.id), let copy = catalog[layout.id],
                   blankToNil(copy.title) != nil,
                   blankToNil(copy.desc) != nil,
                   blankToNil(copy.icon) != nil else { return nil }

@@ -18,39 +18,34 @@ assert "reviewCalendar(entries: countable)" in shared
 assert "yearEntries(entries: countable, year: year, calendar: calendar).count" in shared
 assert "entry.diaryCalendar.component(.year, from: date) == year" in shared
 assert "entry.isCountable" in shared
-assert "yearReviewEntrance(countable: visible" in live
-assert "yearReviewEntrance(countable: countable" in tap
-assert "renderedYearEntrance == entrance" in tap
-assert "renderedYearEntranceOwner == owner" in tap
-assert "guard yearReviewPageActive, isViewLoaded, !view.isHidden" in tap
-assert "modulesCorpusComplete, !modulesCorpusPartial, !modulesLoadFailed" in tap
-assert "opening.readingAnnual" in tap and "ticket.proof?.annualRows" in tap
-assert "year: entrance.year" in tap and "availableYears.first" not in tap
-cold = snapshot.split("func renderYearFromSnapshot()", 1)[1].split("func refreshYearEntranceForCurrentDate", 1)[0]
-assert "applyYearEntrance(nil, owner: nil, animated: false)" in cold
-assert "cancelYearReviewBoundary()" in cold
-assert "snap.yearCounts" not in cold
+# Historical season model stays available for pure unit tests, but all production
+# and developer routes have been retired. Ordinary Review ownership checks remain.
+assert "yearReviewEntrance(countable: visible" not in live
+assert "opening.readingAnnual" not in tap and "openYearReview" not in tap
+assert "BearyYearReviewFancyViewController(" not in tap
+assert "yearCard" not in modules and "renderYear(" not in modules
+assert "renderYearFromSnapshot" not in snapshot
 assert "yearReviewLocalOwner == owner" in live
 assert "modulesServerCorpus.isEmpty || yearReviewServerOwner == owner" in live
 assert "isConfirmedLocalGuest" in live
-assert "owner.flatMap" in live
 assert "yearReviewLocalOwner = bookmarkSourceOwner.accountId == profileId" in modules
 assert "requestOwner == BearyBookmarkStore.currentOwner()" in modules
 assert "sourceOwner: requestOwner, yearOwnerProofValid: ownerProofValid" in modules
-assert "nextEntranceBoundary" in live
-assert "repeats: false" in live and "yearReviewBoundaryTimer === timer" in live
-assert "cancelYearReviewBoundary()" in live
 helpers = (app / "BearyProfileViewControllerHelpers.swift").read_text()
 vc = (app / "BearyProfileViewController.swift").read_text()
 stats = (app / "BearyProfileViewControllerStats.swift").read_text()
-assert "refreshYearEntranceForCurrentDate()" in helpers.split("func pageDidReturn()", 1)[1].split("func pageDidLeave()", 1)[0]
-assert "cancelYearReviewBoundary()" in helpers.split("func pageDidLeave()", 1)[1]
 assert "yearReviewPageActive = true" in vc.split("override func viewWillAppear", 1)[1]
-assert "cancelYearReviewBoundary()" in vc.split("override func viewDidDisappear", 1)[1]
 assert "yearReviewLocalOwner = nil" in stats and "yearReviewServerOwner = nil" in stats
-assert "refreshYearEntranceForCurrentDate()" in snapshot.split("func checkBeijingDayRollover()", 1)[1]
-assert "self?.openYearReview() ?? false" in modules
-assert "applyYearEntrance(entrance, owner: owner, animated: animated)" in live
+for source in (live, snapshot, helpers, vc, stats):
+    assert "refreshYearEntranceForCurrentDate" not in source
+    assert "yearReviewBoundaryTimer" not in source
+    assert "cancelYearReviewBoundary" not in source
+chrome = (app / "BearyChromePages.swift").read_text()
+legacy = chrome.split("case .yearreview, .annualreport:", 1)[1].split("case .map:", 1)[0]
+assert "showPage(.me)" in legacy and "present(" not in legacy
+dev = (app / "BearyDeveloperModeViewController.swift").read_text()
+assert "triggerYearReview" not in dev and "annual_report_force" not in dev
+assert "static let annualReportForcePreview = false" in (app / "BearyDevPreviewState.swift").read_text()
 
 def entrance(instant, zone, counts, own=True):
     if not own or zone is None:
@@ -79,20 +74,6 @@ for instant, zone, expected in [
 assert entrance("2026-12-31T15:00:00+00:00", east, {2027: 9}) is None
 assert entrance("2026-12-31T15:00:00+00:00", None, counts) is None
 assert entrance("2026-12-31T15:00:00+00:00", east, counts, False) is None
-# A cold numeric count is not a live actionable source; exact count and epoch
-# both matter even when year or account number has not changed (ABA).
-def can_open(rendered, live, rendered_owner, current_owner, page_active=True):
-    return (page_active and live is not None and live == rendered
-            and rendered_owner is not None and rendered_owner == current_owner)
-owner_a = (42, 1, 5)
-owner_b = (42, 2, 7)
-assert not can_open((2026, 2), None, owner_a, owner_a)
-assert not can_open((2026, 2), (2026, 3), owner_a, owner_a)
-assert not can_open((2026, 2), (2026, 2), owner_a, owner_b)
-assert not can_open((2026, 2), (2026, 2), owner_a, owner_a, False)
-assert can_open((2026, 2), (2026, 2), owner_a, owner_a)
-# Actual page-return at the first instant of Tokyo December: LA still Nov30,
-# no device day notification needed; a recomputed entrance becomes available.
-assert entrance("2026-11-30T14:59:59+00:00", east, counts) is None
-assert entrance("2026-11-30T15:00:00+00:00", east, counts) == (2026, 2)
-print("annual entrance source wiring, seasonal/calendar and stale ownership fixtures passed")
+# The seasonal oracle only checks the historical pure implementation; it must
+# never install a live entry point now that the report is retired.
+print("Retired annual route guards; normal Review authority and historical pure seasonal fixtures passed")

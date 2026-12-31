@@ -62,10 +62,8 @@ class FooterSinglePass(unittest.TestCase):
         self.assertEqual(cached.count("refreshFooter()"), 1)
         self.assertNotIn("layoutHeaderForced(", cached)
         self.assertLess(cached.index("refreshFooter()"), cached.index("fadeInViewIfAppearing"))
-        boundary = section(snap, "func refreshYearEntranceForCurrentDate(", "func renderThisDayFromSnapshot")
-        self.assertEqual(boundary.count("refreshFooter()"), 1)
-        self.assertNotIn("layoutHeaderForced(", boundary)
-        self.assertIn("syncModulesContainerVisibilityAfterAsyncStats()", boundary)
+        self.assertNotIn("func refreshYearEntranceForCurrentDate(", snap)
+        self.assertNotIn("renderYearFromSnapshot()", cached)
 
     def test_focus_preservation_precedes_the_only_layout(self):
         helpers = read("Helpers")

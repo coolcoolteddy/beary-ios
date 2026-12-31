@@ -61,6 +61,10 @@ for zone in ['Asia/Shanghai','America/Los_Angeles']:
 core=(app.parent/'BearyCoreTests/BearyAnnualCopyTests.swift').read_text('utf8')
 ui=(app.parent/'BearyScreenshotTests/BearyScreenshotTests.swift').read_text('utf8')
 assert 'canImport' not in core and '@testable import App' not in core and 'AnnualReportFillLogic.seasonYear' in core
-assert all(q in ui for q in ['test58AnnualReportQuoteGeometry','testAnnualEnglishDecemberImage','testAnnualEnglishJanuaryFallback','2026 Year in Review','2026 Annual Report','annual.image.1080x1440','annual.text.past.2026.16'])
+assert all(q in ui for q in ['test58AnnualReportRetiredRoute','test25YearReviewRetiredRoute',
+                              'testAnnualRetiredFromOrdinaryReview','testAnnualRetiredDespiteOldPreviewFlags'])
+chrome=(app/'BearyChromePages.swift').read_text()
+assert 'case .yearreview, .annualreport:' in chrome
+assert 'func openYearReview(' not in (app/'BearyProfileViewControllerThisDay.swift').read_text()
 assert 'annualReportForcePreview' not in ui
 print('OK:',len(keys),'catalog bindings x 2 languages; source guards, count forms, transitions and UTC oracles. No native execution.')

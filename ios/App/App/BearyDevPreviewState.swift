@@ -123,10 +123,8 @@ enum BearyDevPreviewState {
     /// 只管积雪层，不动圣诞帽／图标／飘雪。
     static var snowCapForce: Bool?
 
-    /// 年度报告入口强制开（仅内存）：不在 12 月至次年 1 月的季节内
-    /// 也显示回顾页右上角胶囊，点按按当前选中年进报告，供随时测。
-    /// 开发者模式关着时不生效，退出开发者模式／重启 App 即清。
-    static var annualReportForcePreview = false
+    // Retired: the old report sources remain dormant and cannot be forced on.
+    static let annualReportForcePreview = false
 
     // MARK: - 清理
 
@@ -151,6 +149,5 @@ enum BearyDevPreviewState {
         locationDeniedPreview = false
         draftCorruptPreview = false
         snowCapForce = nil
-        annualReportForcePreview = false
     }
 }

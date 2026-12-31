@@ -219,18 +219,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_review", comment: ""), rows: [
-            actionRow(title: NSLocalizedString("devmode.trigger.year_empty", comment: "")) { [weak self] in
-                self?.triggerYearReview(full: false)
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.year_full", comment: "")) { [weak self] in
-                self?.triggerYearReview(full: true)
-            },
             actionRow(title: NSLocalizedString("devmode.trigger.heatmap_streak", comment: "")) { [weak self] in
                 self?.triggerHeatmapStreak()
-            },
-            switchRow(title: NSLocalizedString("devmode.trigger.annual_report_force", comment: ""), detail: NSLocalizedString("devmode.trigger.annual_report_force_detail", comment: ""), isOn: BearyDevPreviewState.annualReportForcePreview) { isOn in
-                BearyDevPreviewState.annualReportForcePreview = isOn
-                BearyDeveloperMode.shared.postChange(kind: "preview")
             },
             switchRow(title: NSLocalizedString("devmode.trigger.welcome_back", comment: ""), detail: NSLocalizedString("devmode.trigger.welcome_back_detail", comment: ""), isOn: BearyDevPreviewState.welcomeBackPreview) { [weak self] isOn in
                 BearyDevPreviewState.welcomeBackPreview = isOn
@@ -651,40 +641,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     private func triggerLocationDenied() {
         BearyDevPreviewState.locationDeniedPreview = true
         BearyLocationPicker.show(from: self, currentLocation: nil, onSelect: { _ in }, onClear: {})
-    }
-
-    /// 年度回顾空年／丰满年：假日记只放内存，不写本地库与统计缓存。
-    private func triggerYearReview(full: Bool) {
-        let year = Calendar.current.component(.year, from: Date())
-        let entries = full ? makeFakeYearEntries(year: year) : []
-        let page = BearyYearReviewFancyViewController(year: year, allEntries: entries, isOwn: true)
-        BearySystemSheet.presentPageSheet(page, from: self)
-    }
-
-    private func makeFakeYearEntries(year: Int) -> [Entry] {
-        let calendar = Calendar.current
-        var entries: [Entry] = []
-        for dayOffset in stride(from: 0, to: 360, by: 2) {
-            var components = DateComponents()
-            components.year = year
-            components.month = 1
-            components.day = 1
-            components.hour = 9 + dayOffset % 12
-            guard let base = calendar.date(from: components),
-                  let date = calendar.date(byAdding: .day, value: dayOffset, to: base),
-                  calendar.component(.year, from: date) == year else { continue }
-            var entry = Entry()
-            entry.id = "dev-fake-year-\(dayOffset)"
-            entry.content = String(
-                format: NSLocalizedString("devmode.trigger.year_fake_content", comment: ""),
-                dayOffset + 1
-            )
-            entry.createdAt = Int(date.timeIntervalSince1970 * 1000)
-            entry.publishedAt = entry.createdAt
-            entry.isMine = true
-            entries.append(entry)
-        }
-        return entries
     }
 
     /// 热力长连写：连写 180 天的假日记喂真实热力视图。

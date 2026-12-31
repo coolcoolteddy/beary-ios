@@ -158,14 +158,11 @@ class BearyProfileViewController: UIViewController {
     /// 那年今日锚点走查看设备时区：上次渲染「那年今天」的设备时区日期
     /// （yyyy-MM-dd，.current），与 lastBeijingDateRendered 同口径并行比对。
     var lastDeviceDateRendered: String?
-    var renderedYearEntrance: AnnualReportFillLogic.Entrance?
-    var renderedYearEntranceOwner: BearyBookmarkProjection.Owner?
     var yearReviewLocalOwner: BearyBookmarkProjection.Owner?
     var yearReviewServerOwner: BearyBookmarkProjection.Owner?
     var yearReviewPageActive = false
     var peopleRecognitionScanScope: BearyPeopleStore.ExposureScope?
     let peopleRecognitionScanOwner = UUID()
-    var yearReviewBoundaryTimer: Timer?
     /// 113 模块分页失败态：失败不再静默全灭——本轮已拉到的页（或旧全量语料）
     /// 照常渲染，另加重试行明示失败；从未拉到页时只显重试行。
     var modulesLoadFailed = false
@@ -262,7 +259,6 @@ class BearyProfileViewController: UIViewController {
         return modulesServerCorpus.isEmpty || serverPhotoSource?.isCurrent == true
     }
 
-    var annualReadRequest = 0
     var reviewDayTimer: Timer?
     var reviewPhotoRevision = 0
     var reviewPhotoPending: Int?
@@ -671,9 +667,6 @@ class BearyProfileViewController: UIViewController {
         return buttonValue
     }()
 
-    /// 年度回顾入口卡：只本人可见；平时只显示今年已写篇数与连续天数，
-    /// 点进年报最小版（BearyYearReviewViewController）。
-    let yearCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.year_review.title", comment: ""), showsChevron: true)
     /// 113 模块分页失败重试行：surface2 底圆角行 + 灰字说明 + 现成重试 pill；
     /// 只在 modulesLoadFailed 时显，成功态永不进栈视觉（isHidden）。
     lazy var modulesRetryLabel: UILabel = {
@@ -713,15 +706,6 @@ class BearyProfileViewController: UIViewController {
             stackValue.bottomAnchor.constraint(equalTo: rowValue.bottomAnchor, constant: -8),
         ])
         return rowValue
-    }()
-    let yearSummaryLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
-        return labelValue
     }()
     /// 批 E 日记地图入口行（挪位后）：不再进 header，改由 refreshFooter 放进
     /// tableFooterView、排在批 C 照片区下方（与 tab 切换无关，不是 tab 内容行；
@@ -802,7 +786,6 @@ class BearyProfileViewController: UIViewController {
         statsSnapshotWrite?.cancel()
         randomMemoryWork?.cancel()
         BearyFaceScanner.cancel(owner: peopleRecognitionScanOwner)
-        yearReviewBoundaryTimer?.invalidate()
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
@@ -1096,7 +1079,6 @@ class BearyProfileViewController: UIViewController {
         clearRandomPersonMemory()
         resetPeopleRecognitionVisit()
         retireSproutVisit()
-        cancelYearReviewBoundary()
     }
 
     /// 列宽：modal 态且仅 iPad 宽 ≥821 时内容列 600 居中（D-1）；容器页态 view 本身

@@ -23,11 +23,15 @@ guard = read("ReviewPresentation")
 check(guard, "ticket.proof?.annualRows", "BearyProfilePhotoSource.invalidations", "willResignActiveNotification",
       "ticket.isCurrent", "parent.presentedViewController === root", "obscure()", "cover.accessibilityViewIsModal",
       "onReportRetire?()", "onRetire?()", "bearySetImage(url: nil)", "removeFromSuperview()")
-entry = read("ProfileViewControllerThisDay").split("func openYearReview", 1)[1].split("func annualSourceUnknown",1)[0]
-check(entry, "ticket.isCurrent", "bindReviewSource(ticket)", "ticket.proof?.annualRows", "isContentExposable",
-      "requireComplete: true", "opening.readingAnnual(", "generation == self.modulesGeneration", "guard verified")
-assert "currentExposure" not in entry
+entry = read("ProfileViewControllerThisDay")
+assert "func openYearReview" not in entry and "readingAnnual(" not in entry
+assert "BearyYearReviewFancyViewController(" not in entry
+check(entry, "liveReviewEntry(thisDayMainEntry?.id)")
+chrome = read("ChromePages")
+legacy = chrome.split("case .yearreview, .annualreport:", 1)[1].split("case .map:", 1)[0]
+assert "showPage(.me)" in legacy and "present(" not in legacy
+assert "BearyYearReviewFancyViewController(" not in read("DeveloperModeViewController")
 check(read("ProfilePhotoItem"), "strictPeopleProjectionEntries(", "strictPeopleTrashIds(", "strictPeopleBlockedIds(",
       "annualProjection(primary: primary, excluded: blocked.union(trash))", "var metadata = Entry()")
 check(read("Wordprint"), "BearyDesktop.columnWidth", "monthCount == maxMonthCount")
-print("Original artwork, monthly and 6x2 photos, strict read, retry and both share paths wired.")
+print("Annual routes retired; dormant annual rendering retains old privacy and share safeguards.")

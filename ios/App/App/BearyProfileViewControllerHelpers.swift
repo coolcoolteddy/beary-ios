@@ -66,7 +66,6 @@ extension BearyProfileViewController {
         yearReviewPageActive = true
         if sprout.button.isHidden { refreshReviewWeek() }
         startPeopleRecognitionIfNeeded()
-        refreshYearEntranceForCurrentDate()
         // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
         // 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
         if view.transform != .identity {
@@ -83,7 +82,6 @@ extension BearyProfileViewController {
         yearReviewPageActive = false
         retireSproutVisit()
         resetPeopleRecognitionVisit()
-        cancelYearReviewBoundary()
         setCardGIFOverlaysVisible(false)
     }
 

@@ -56,7 +56,7 @@ def routes(chrome, apply, modules, heat):
     cached, empty = branch.split("if !showingCachedStats {", 1)
     assert retire not in cached and hide not in cached
     assert "renderHeatmap(visible: countable)" in empty and "renderHeatmap(visible: countable)" in loading
-    return tuple(s.split("renderYearFromSnapshot()", 1)[0] for s in (empty, loading))
+    return (empty.split("}\n            } else {", 1)[0], loading.split("updateModulesRetryRow()", 1)[0])
 
 def actions(branch):
     # Preserve order, including the pre-fix route which performed hide alone.
