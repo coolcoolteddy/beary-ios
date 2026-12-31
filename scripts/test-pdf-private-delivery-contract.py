@@ -91,9 +91,16 @@ class SourceContract(unittest.TestCase):
         self.assertIn("String(UIAccessibility.isReduceMotionEnabled)", primary)
         reduce = ui.split("private func enablePDFNativeReduceMotion()", 1)[1].split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[0]
         for token in ('XCUIApplication(bundleIdentifier: "com.apple.Preferences")', 'tapRow("Accessibility")',
-                      'tapRow("Motion")', 'preferences.switches["Reduce Motion"]', 'reduce.tap()',
+                      'tapRow("Motion")', 'preferences.switches["Reduce Motion"]',
+                      'if initial == "0"', 'frame.width > 100', 'hit.tap()',
+                      'XCTWaiter.wait(for: [enabled], timeout: 8)', 'reverted.isInverted = true',
+                      'XCTWaiter.wait(for: [reverted], timeout: 1)',
                       'XCTAssertEqual(reduce.value as? String, "1"'):
             self.assertIn(token, reduce)
+        self.assertEqual(reduce.count('hit.tap()'), 1)
+        self.assertNotIn('reduce.tap()', reduce)
+        self.assertLess(reduce.index('hit.tap()'), reduce.index('XCTWaiter.wait(for: [enabled]'))
+        self.assertLess(reduce.index('XCTWaiter.wait(for: [enabled]'), reduce.index('XCTWaiter.wait(for: [reverted]'))
         self.assertLess(primary.index('guard status == "ready"'), primary.index("chrome.showPage(.today)"))
         self.assertNotIn("chrome.ensureTimelineVC().reloadTimeline()", primary)
         self.assertNotIn("chrome.presentSettings()", primary)

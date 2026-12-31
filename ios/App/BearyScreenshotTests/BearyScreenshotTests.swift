@@ -400,7 +400,37 @@ final class BearyScreenshotTests: XCTestCase {
         let reduce = preferences.switches["Reduce Motion"].firstMatch
         _ = try XCTUnwrap(reduce.waitForExistence(timeout: 10) && reduce.isHittable ? reduce : nil,
                           "Reduce Motion switch not reachable")
-        if reduce.value as? String != "1" { reduce.tap() }
+        let initial = try XCTUnwrap(reduce.value as? String, "Reduce Motion has no accessible value")
+        let frame = reduce.frame
+        print("[PDFNative] system Reduce Motion initial=\(initial) frame=\(frame)")
+        guard initial == "0" || initial == "1" else {
+            XCTFail("Unexpected Reduce Motion switch state")
+            return
+        }
+        if initial == "0" {
+            // Settings can expose the whole labeled row as one accessibility
+            // switch. Its default hit point can land on the non-toggle label.
+            // For a row-wide element aim into the trailing switch control;
+            // for a compact element the center already is the real switch.
+            let x: CGFloat = frame.width > 100 ? max(0.5, 1 - 45 / frame.width) : 0.5
+            let hit = reduce.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+            print("[PDFNative] system Reduce Motion tapping normalized x=\(x)")
+            hit.tap()
+        }
+        // The previous test sampled the value only 0.29s after event
+        // synthesis. Wait for real AX state propagation; never blindly tap
+        // again (a delayed first event could turn the switch back off).
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: reduce)
+        guard XCTWaiter.wait(for: [enabled], timeout: 8) == .completed else {
+            XCTFail("Reduce Motion did not turn on; final AX value: \(String(describing: reduce.value))")
+            return
+        }
+        // Require the state to remain enabled through a bounded stability
+        // window before terminating Settings and launching the actual app.
+        let reverted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "1"), object: reduce)
+        reverted.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [reverted], timeout: 1), .completed,
+                       "Reduce Motion must stay enabled before leaving Settings")
         XCTAssertEqual(reduce.value as? String, "1", "System Reduce Motion must be on")
         print("[PDFNative] system Reduce Motion enabled before app launch")
     }
