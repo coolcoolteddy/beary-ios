@@ -2403,9 +2403,16 @@ enum BearyDiaryImport {
             }
             return
         }
-        let importAuthEpoch = SessionManager.shared.currentAuthEpoch
         let total = entries.count
         var outcome = Outcome(imported: 0, skipped: 0, failed: 0, photosSkipped: 0, dayKeys: [])
+        // An already stale request must not even index the old owner's archive.
+        guard shouldContinue() else {
+            outcome.cancelledAccountSwitched = true
+            let cancelled = outcome
+            DispatchQueue.main.async { completion(cancelled) }
+            return
+        }
+        let importAuthEpoch = SessionManager.shared.currentAuthEpoch
         // 去重键含正文哈希：同日同题不同文不误杀；id 索引防重导覆盖
         // 已编辑版（导入后改过标题/正文，去重键已变但 id 不变）。
         var existingByKey: [String: Entry] = [:]

@@ -34,6 +34,36 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 流程代次：识别中页点返回取消后自增，迟到的解析／AI 回调按代次
     /// 不符直接丢弃并清临时文件，不把已取消的导入又弹回来。
     private var flowGeneration = 0
+    // Snapshot the chosen file's session, including same-account logout/login.
+    private struct GeneralImportScope {
+        let accountId: Int
+        let authEpoch: Int
+        let sessionGeneration: Int
+
+        var isCurrent: Bool {
+            let session = SessionManager.shared
+            return (session.currentUser?.id ?? -1) == accountId
+                && session.currentAuthEpoch == authEpoch
+                && session.currentSessionGeneration == sessionGeneration
+        }
+    }
+    private var generalImportScope: GeneralImportScope?
+    private var cloudConsentGeneration: Int?
+
+    private func admitsGeneralImport(_ accountId: Int, generation: Int) -> Bool {
+        guard generation == flowGeneration, presenter != nil,
+              let scope = generalImportScope else { return false }
+        if scope.accountId == accountId && scope.isCurrent { return true }
+        resetDiaryImportState()
+        presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+        return false
+    }
+
+    private func allowsCloudImport(_ accountId: Int, generation: Int) -> Bool {
+        guard generation == flowGeneration, cloudConsentGeneration == generation,
+              let scope = generalImportScope, scope.accountId == accountId else { return false }
+        return scope.isCurrent && presenter != nil && !SessionManager.shared.cloudSessionExpired
+    }
     /// 是否仍在识别阶段（识别中页延迟呈现的守卫：小文件解析太快时
     /// 识别中页还没弹出来结果就到了，不许它再盖到预览页上）。
     private var isRecognizing = false
@@ -49,6 +79,10 @@ final class BearyDiaryImportCoordinator: NSObject {
         self.onImportingChanged = onImportingChanged
         self.presentPage = presentPage
         super.init()
+        let session = SessionManager.shared
+        generalImportScope = GeneralImportScope(accountId: session.currentUser?.id ?? -1,
+                                               authEpoch: session.currentAuthEpoch,
+                                               sessionGeneration: session.currentSessionGeneration)
     }
 
     /// 设置页入口：进度写行尾副文案，预览／手动页走设置页呈现。
@@ -174,6 +208,8 @@ final class BearyDiaryImportCoordinator: NSObject {
         // 复位即作废在途回调：解析／AI 迟到回来按代次不符丢弃，
         // 不复活已结束的流程（取消路径已自增，这里再增无妨）。
         flowGeneration += 1
+        generalImportScope = nil
+        cloudConsentGeneration = nil
         isRecognizing = false
         dismissRecognizingPage()
         isImporting = false
@@ -266,6 +302,7 @@ final class BearyDiaryImportCoordinator: NSObject {
         let generation = flowGeneration
         presentRecognizingPage(state: .recognizing)
         let accountId = SessionManager.shared.currentUser?.id ?? -1
+        cloudConsentGeneration = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // ZIP 流式解压到临时文件，不整包读进内存；认不出走兜底
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
@@ -325,6 +362,10 @@ final class BearyDiaryImportCoordinator: NSObject {
                         result: result, package: package, accountId: accountId)
                     return
                 }
+                guard self.admitsGeneralImport(accountId, generation: generation) else {
+                    result?.cleanupTempFiles()
+                    return
+                }
                 if let result = result, !result.entries.isEmpty {
                     if result.budgetExceeded || result.extractionIncomplete {
                         // 部分内容因超限／损坏未解出：先明说再进预览，
@@ -343,7 +384,11 @@ final class BearyDiaryImportCoordinator: NSObject {
                                 : "settings.import.budget_exceeded_partial", comment: ""),
                             actions: [
                                 BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.budget_exceeded_continue", comment: ""), style: .default, handler: { [weak self] in
-                                    self?.presentImportPreview(result: result, accountId: accountId)
+                                    guard let self, self.admitsGeneralImport(accountId, generation: generation) else {
+                                        result.cleanupTempFiles()
+                                        return
+                                    }
+                                    self.presentImportPreview(result: result, accountId: accountId)
                                 }),
                                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
                                     result.cleanupTempFiles()
@@ -424,7 +469,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                         message: NSLocalizedString("settings.import.ai_consent_message", comment: ""),
                         actions: [
                             BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_confirm", comment: ""), style: .default, handler: { [weak self] in
-                                guard let self = self else { return }
+                                guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
+                                self.cloudConsentGeneration = generation
                                 BearyDiaryImportAnalyze.recordConsent(accountId: accountId)
                                 if structure.textLines != nil {
                                     self.analyzeThenSegment(structure: structure, accountId: accountId)
@@ -433,11 +479,13 @@ final class BearyDiaryImportCoordinator: NSObject {
                                 }
                             }),
                             BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.manual_title", comment: ""), style: .cancel, handler: { [weak self] in
-                                self?.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                                guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
+                                self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
                             }),
                         ],
                         onDismissWithoutAction: { [weak self] in
-                            self?.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                            guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
+                            self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
                         }
                     )
                 }
@@ -620,9 +668,21 @@ final class BearyDiaryImportCoordinator: NSObject {
     }
 
     private func presentImportPreview(result: BearyDiaryImport.ParseResult, accountId: Int) {
+        let generation = flowGeneration
+        guard admitsGeneralImport(accountId, generation: generation), let scope = generalImportScope else {
+            result.cleanupTempFiles()
+            return
+        }
         // 预告要读本机全量日记算重复，走后台算完再弹预览，首帧数字即准；
         // 顺序传 result.entries 原序，与 runImport 实际导入顺序一致。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard scope.isCurrent else {
+                DispatchQueue.main.async {
+                    _ = self?.admitsGeneralImport(accountId, generation: generation)
+                    result.cleanupTempFiles()
+                }
+                return
+            }
             var forecast = BearyDiaryImport.previewForecast(
                 entries: result.entries, accountId: accountId,
                 batchSkippedMedia: result.skippedMedia,
@@ -631,7 +691,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             forecast.otherSkipped += result.skippedEntries
             let finalForecast = forecast
             DispatchQueue.main.async {
-                guard let self = self else {
+                guard let self, self.admitsGeneralImport(accountId, generation: generation) else {
                     result.cleanupTempFiles()
                     return
                 }
@@ -640,15 +700,18 @@ final class BearyDiaryImportCoordinator: NSObject {
                 preview.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
                 preview.onConfirm = { [weak self, weak preview] in
                     preview?.dismiss(animated: BearyMotion.animated(true))
-                    self?.runDiaryImport(result: result, accountId: accountId)
+                    guard let self, self.admitsGeneralImport(accountId, generation: generation) else {
+                        result.cleanupTempFiles()
+                        return
+                    }
+                    self.runDiaryImport(result: result, accountId: accountId)
                 }
                 preview.onCancel = { [weak self] in
                     result.cleanupTempFiles()
                     self?.resetDiaryImportState()
                 }
-                let generation = self.flowGeneration
                 self.dismissRecognizingPage { [weak self] in
-                    guard let self = self, generation == self.flowGeneration else {
+                    guard let self, self.admitsGeneralImport(accountId, generation: generation) else {
                         result.cleanupTempFiles()
                         return
                     }
@@ -662,17 +725,21 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 缺日期／正文时不采信建议，纯手动；AI 不可用／限流／断网时带一句
     /// 提示回落手动。未登录（401）等其余失败静默回落手动。
     private func analyzeThenMap(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
-        guard structure.allowsCloudAnalysis else {
+        let generation = flowGeneration
+        guard admitsGeneralImport(accountId, generation: generation) else { return }
+        guard structure.allowsCloudAnalysis,
+              allowsCloudImport(accountId, generation: generation) else {
             presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
             return
         }
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
-        let generation = flowGeneration
         presentRecognizingPage(state: .analyzing)
-        BearyDiaryImportAnalyze.analyze(structure: structure) { [weak self] result in
+        BearyDiaryImportAnalyze.analyze(structure: structure, authorized: { [weak self] in
+            self?.allowsCloudImport(accountId, generation: generation) == true
+        }) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, generation == self.flowGeneration else { return }
-                guard self.diaryImportAccountStillCurrent(accountId) else { return }
+                guard self.admitsGeneralImport(accountId, generation: generation) else { return }
                 switch result {
                 case .success(let mapping)
                     where mapping.isUsable && mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
@@ -708,22 +775,26 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 不出来、低置信度、或 AI 不可用／限流／断网时，回落手动对字段页
     /// （roles 可预填 segment 的映射建议，日期行即分界）。绝不编造日期。
     private func analyzeThenSegment(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
-        guard let textLines = structure.textLines else {
+        let generation = flowGeneration
+        guard admitsGeneralImport(accountId, generation: generation) else { return }
+        guard structure.allowsCloudAnalysis, allowsCloudImport(accountId, generation: generation), let textLines = structure.textLines else {
             presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
             return
         }
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
-        let generation = flowGeneration
         presentRecognizingPage(state: .analyzing)
         let desensitized = BearyDiaryImportDesensitize.desensitize(lines: textLines)
         BearyDiaryImportAnalyze.segment(
             fileKind: structure.fileKind,
             structure: desensitized.structure,
-            samples: desensitized.samples
+            samples: desensitized.samples,
+            authorized: { [weak self] in
+                self?.allowsCloudImport(accountId, generation: generation) == true
+            }
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, generation == self.flowGeneration else { return }
-                guard self.diaryImportAccountStillCurrent(accountId) else { return }
+                guard self.admitsGeneralImport(accountId, generation: generation) else { return }
                 switch result {
                 case .success(let segment)
                     where segment.isUsable && segment.mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
@@ -773,9 +844,14 @@ final class BearyDiaryImportCoordinator: NSObject {
         noteKey: String?,
         accountId: Int
     ) {
+        let generation = flowGeneration
+        guard admitsGeneralImport(accountId, generation: generation) else { return }
         setDiaryImportProgress(nil)
         let manual = BearyDiaryImportManualMappingViewController(
-            structure: structure, suggestion: suggestion, noteKey: noteKey)
+            structure: structure, suggestion: suggestion, noteKey: noteKey,
+            cloudAuthorized: { [weak self] in
+                self?.allowsCloudImport(accountId, generation: generation) == true
+            })
         manual.modalPresentationStyle = .fullScreen
         manual.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         manual.onConfirm = { [weak self, weak manual] mapping in
@@ -783,15 +859,15 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 仍是手动页，presentSettingsPage 的 guard 会把预览吞掉且
             // 导入行锁死（D11-1）。
             manual?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.confirmManualMapping(structure: structure, mapping: mapping, accountId: accountId)
+                guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
+                self.confirmManualMapping(structure: structure, mapping: mapping, accountId: accountId)
             }
         }
         manual.onCancel = { [weak self] in
             self?.resetDiaryImportState()
         }
-        let generation = flowGeneration
         dismissRecognizingPage { [weak self] in
-            guard let self = self, generation == self.flowGeneration else { return }
+            guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
             self.presentPage(manual)
         }
     }
@@ -803,7 +879,7 @@ final class BearyDiaryImportCoordinator: NSObject {
         mapping: BearyDiaryImport.FieldMapping,
         accountId: Int
     ) {
-        guard diaryImportAccountStillCurrent(accountId) else { return }
+        guard admitsGeneralImport(accountId, generation: flowGeneration) else { return }
         let built = BearyDiaryImport.buildEntries(from: structure, mapping: mapping)
         guard !built.entries.isEmpty else {
             resetDiaryImportState()
@@ -825,12 +901,12 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// （导入／跳过含解析跳过／失败／未导照片），部分失败不吞失败篇数。
     /// 整批失败（0 篇导入且无跳过）才报失败重试。
     private func runDiaryImport(result: BearyDiaryImport.ParseResult, accountId: Int) {
-        guard diaryImportAccountStillCurrent(accountId) else {
+        guard admitsGeneralImport(accountId, generation: flowGeneration), let scope = generalImportScope else {
             result.cleanupTempFiles()
             return
         }
         BearyDiaryImport.runImport(entries: result.entries, collections: result.collections, accountId: accountId, shouldContinue: {
-            (SessionManager.shared.currentUser?.id ?? -1) == accountId
+            scope.isCurrent
         }, progress: { [weak self] done, total in
             self?.setDiaryImportProgress(String(format: NSLocalizedString("settings.import.importing", comment: ""), done, total))
         }, completion: { [weak self] outcome in

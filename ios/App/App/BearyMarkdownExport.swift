@@ -43,6 +43,10 @@ enum BearyMarkdownExport {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
             }
+            guard BearyBackupPackage.classicStoredZipCanFitEntries(entries.count) else {
+                DispatchQueue.main.async { completion(.failure(ExportError.buildFailed)) }
+                return
+            }
             // 空间预检（10 主要 4，R3-14 M1 补全）：按峰值占用估——
             // 图片／附件／语音先拷进暂存再写 zip，两份同时在盘计
             // 双份；视频／实况本地原文件只引用、zip 写一份计单份。

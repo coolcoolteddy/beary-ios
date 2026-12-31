@@ -76,6 +76,7 @@ enum BearyDiaryImportAnalyze {
 
     static func analyze(
         structure: BearyDiaryImport.UnrecognizedStructure,
+        authorized: () -> Bool,
         completion: @escaping (Result<Mapping, Failure>) -> Void
     ) {
         // Typed request boundary covers both initial mapping and retry.
@@ -84,11 +85,15 @@ enum BearyDiaryImportAnalyze {
             completion(.failure(.forbidden))
             return
         }
+        guard authorized() else {
+            completion(.failure(.unauthorized))
+            return
+        }
         guard let sample = structure.aiMappingSample else {
             completion(.failure(.invalidResponse))
             return
         }
-        post(fileKind: structure.fileKind, mode: nil, structure: sample.structure, samples: sample.samples) { result in
+        post(fileKind: structure.fileKind, mode: nil, structure: sample.structure, samples: sample.samples, authorized: authorized) { result in
             switch result {
             case .failure(let failure):
                 completion(.failure(failure))
@@ -115,9 +120,10 @@ enum BearyDiaryImportAnalyze {
         fileKind: String,
         structure: [String: Any],
         samples: [String],
+        authorized: () -> Bool,
         completion: @escaping (Result<SegmentResult, Failure>) -> Void
     ) {
-        post(fileKind: fileKind, mode: "segment", structure: structure, samples: samples) { result in
+        post(fileKind: fileKind, mode: "segment", structure: structure, samples: samples, authorized: authorized) { result in
             switch result {
             case .failure(let failure):
                 completion(.failure(failure))
@@ -173,11 +179,12 @@ enum BearyDiaryImportAnalyze {
         mode: String?,
         structure: [String: Any],
         samples: [String],
+        authorized: () -> Bool,
         completion: @escaping (Result<[String: Any], Failure>) -> Void
     ) {
         // 功能本地化续查 17：未登录／云端会话过期／未明示同意绝不发
         // 请求（调用方门控之外的兜底），按未授权回落手动对字段。
-        guard let accountId = SessionManager.shared.currentUser?.id,
+        guard authorized(), let accountId = SessionManager.shared.currentUser?.id,
               !SessionManager.shared.cloudSessionExpired,
               hasConsent(accountId: accountId) else {
             completion(.failure(.unauthorized))
@@ -185,6 +192,10 @@ enum BearyDiaryImportAnalyze {
         }
         let body = BearyDiaryImportDesensitize.requestPayload(
             fileKind: fileKind, mode: mode, structure: structure, samples: samples)
+        guard authorized() else {
+            completion(.failure(.unauthorized))
+            return
+        }
         // perform 返回的 task 不需要保留：请求已 resume，回调里收结果。
         _ = BearyAPI.shared.perform(
             "/api/import/analyze", method: "POST", jsonBody: body, timeout: 20

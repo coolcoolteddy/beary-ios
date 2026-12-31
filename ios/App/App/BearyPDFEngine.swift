@@ -28,6 +28,8 @@ enum BearyPDFEngine {
     static func render(_ options: BearyPDFOptions, source: Source) throws -> BearyPDFOutput {
         let rows = options.collection ? source.rows : source.rows.filter { $0.id == options.selected }
         guard !rows.isEmpty else { throw PDFIssue.unavailable }
+        // Each selected row needs at least one page; a collection cover needs one more.
+        guard rows.count <= 500 - (options.collection && options.cover ? 1 : 0) else { throw PDFIssue.size }
         let bounds = CGRect(x:0,y:0,width:options.letter ? 612 : 595,height:options.letter ? 792 : 842)
         let margin: CGFloat = options.layout == .margin ? 132 : 48
         let width = bounds.width-margin-48
@@ -61,6 +63,9 @@ enum BearyPDFEngine {
                 var photos = 0
                 try source.forEachEntry(rows) { row,entry,imagesForRow in
                     try check()
+                    // The admitted row has already decoded its canonical photo references.
+                    // Refuse a known over-limit row before typesetting or decoding images.
+                    guard imagesForRow.count <= 200 - photos else { throw PDFIssue.size }
                     let title = entry.title ?? ""
                     let body = entry.content ?? ""
                     guard !(title+body).trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
