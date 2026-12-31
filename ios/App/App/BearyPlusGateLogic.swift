@@ -41,6 +41,14 @@ enum BearyPlusGateLogic {
         return .allowed
     }
 
+    /// Pre-copy rejection uses only known free membership; it never grants
+    /// video admission, which still requires the full measured-file checks.
+    static func rejectOversizeVideoCopy(bytes: Int64?, confirmedGuest: Bool, confirmedAccount: Bool,
+                                        serverPlus: Bool?, storeSynced: Bool, canUsePlus: Bool) -> Bool {
+        guard let bytes, bytes > Int64(freeVideoMaxBytes), !canUsePlus else { return false }
+        return confirmedGuest || (confirmedAccount && serverPlus == false && storeSynced)
+    }
+
     /// 真实 Plus 三态：true 已确认 Plus；false 已确认不是；
     /// nil 未确认（三字段都缺失，调用方不得直接判非 Plus）。
     static func realPlusState(plus: Bool?, plusFree: Bool?,

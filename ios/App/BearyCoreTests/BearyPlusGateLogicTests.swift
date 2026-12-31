@@ -8,6 +8,28 @@ final class BearyPlusGateLogicTests: XCTestCase {
     private var now: Double { Double(nowMs) }
     private let dayMs: Double = 24 * 3600 * 1000
 
+    func testVideoCopyPreflightRequiresBothKnownSizeAndKnownFreeMembership() {
+        let limit = Int64(BearyPlusGateLogic.freeVideoMaxBytes)
+        func reject(_ bytes: Int64?, guest: Bool = false, account: Bool = false,
+                    server: Bool? = nil, synced: Bool = false, plus: Bool = false) -> Bool {
+            BearyPlusGateLogic.rejectOversizeVideoCopy(bytes: bytes, confirmedGuest: guest,
+                confirmedAccount: account, serverPlus: server, storeSynced: synced, canUsePlus: plus)
+        }
+        for bytes in [nil, 0, limit - 1, limit] as [Int64?] {
+            XCTAssertFalse(reject(bytes, guest: true))
+            XCTAssertFalse(reject(bytes, account: true, server: false, synced: true))
+        }
+        XCTAssertTrue(reject(limit + 1, guest: true))
+        XCTAssertTrue(reject(limit + 1, account: true, server: false, synced: true))
+        XCTAssertFalse(reject(limit + 1))
+        XCTAssertFalse(reject(limit + 1, account: true, server: nil, synced: true))
+        XCTAssertFalse(reject(limit + 1, account: true, server: false, synced: false))
+        XCTAssertFalse(reject(limit + 1, account: false, server: false, synced: true))
+        XCTAssertFalse(reject(limit + 1, account: true, server: true, synced: true))
+        XCTAssertFalse(reject(limit + 1, guest: true, plus: true))
+        XCTAssertFalse(reject(limit + 1, account: true, server: false, synced: true, plus: true))
+    }
+
     // MARK: 真实 Plus 三态
 
     func testRealPlusStateConfirmedPlus() {

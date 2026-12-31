@@ -401,6 +401,26 @@ extension BearyComposerViewController {
                 }
                 return
             }
+            // The provider URL exists only during this callback. Read stat
+            // metadata here; never send that URL to main or to a later task.
+            let bytes = BearyDraftImageStore.VideoFileFingerprint.read(url)?.bytes
+            if let bytes, bytes > Int64(BearyPlusGateLogic.freeVideoMaxBytes) {
+                // UIKit and owner-bound entitlement readers are main-only.
+                // The provider queue waits for a short decision, not file IO
+                // or network work on main. The existing copied-file gate will
+                // still remeasure bytes, duration, owner and actual Plus.
+                let shouldCopy: Bool
+                if Thread.isMainThread {
+                    shouldCopy = MainActor.assumeIsolated {
+                        self.admitOversizeVideoCopy(bytes: bytes, scope: scope)
+                    }
+                } else {
+                    shouldCopy = DispatchQueue.main.sync {
+                        self.admitOversizeVideoCopy(bytes: bytes, scope: scope)
+                    }
+                }
+                guard shouldCopy else { return }
+            }
             let tmpURL = BearyPaths.temporary
                 .appendingPathComponent("beary-video-pick-\(UUID().uuidString).mov")
             do {
@@ -414,6 +434,34 @@ extension BearyComposerViewController {
             }
             DispatchQueue.main.async { self.handleVideoFile(url: tmpURL, scope: scope) }
         }
+    }
+
+    /// An early refusal is only an optimization. Missing identity, a stale
+    /// account or unconfirmed membership never becomes a free entitlement.
+    @MainActor private func admitOversizeVideoCopy(bytes: Int64, scope: BearyVideoPickScope) -> Bool {
+        guard acceptsVideoPick(scope) else { return false }
+        let session = SessionManager.shared
+        let user = session.currentUser
+        let identityKnown = !session.authUnknown && !session.cloudSessionExpired
+        let localGuest = identityKnown && session.isConfirmedLocalGuest &&
+            (scope.ownerAccountId == nil || scope.ownerAccountId == SessionManager.localAccountId)
+        let knownAccount: Bool
+        if let id = user?.id, scope.ownerAccountId == id {
+            knownAccount = identityKnown && session.hasCurrentConfirmedMeCredential(accountId: id, epoch: scope.authEpoch)
+        } else {
+            knownAccount = false
+        }
+        let reject = BearyPlusGateLogic.rejectOversizeVideoCopy(
+            bytes: bytes, confirmedGuest: localGuest, confirmedAccount: knownAccount,
+            serverPlus: BearyPlusGate.realPlusState(user: user),
+            storeSynced: BearyRevenueCat.shared.hasSyncedEntitlement,
+            canUsePlus: BearyPlusGate.canUsePlusFeature(user: user))
+        guard acceptsVideoPick(scope) else { return false }
+        if reject {
+            showToast(message: NSLocalizedString("composer.video.over_free_limit_size", comment: ""))
+            return false
+        }
+        return true
     }
 
     /// 本次选视频是否走原图路：设置选原图即走原图（2026-12-11 Li 定
