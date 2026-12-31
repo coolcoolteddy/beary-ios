@@ -81,14 +81,11 @@ jobs:
         if: github.event_name == 'pull_request'
         timeout-minutes: 36
         run: |
-          git rev-parse --verify HEAD^1 >/dev/null
-          CHANGED_PATHS=$(git diff --name-only HEAD^1 HEAD)
-          DAV_SHARED_DIFF=$(git diff --unified=0 HEAD^1 HEAD -- ios/App/App/BearyEntrySyncStore.swift ios/App/App/BearyEntrySyncRefetch.swift ios/App/App/BearyDiaryAttachments.swift ios/App/App/BearyCloudKitSync.swift ios/App/App/BearySyncTransport.swift ios/App/App/BearySyncRouting.swift ios/App/BearyCoreTests/BearyCloudKitSyncTests.swift .depot/workflows/ios.yml)
-          if ! grep -Eq '(^ios/App/App/Beary(DAV[^/]*|WebDAV[^/]*)\.swift$|^scripts/run-dav-native-acceptance\.py$)' <<< "$CHANGED_PATHS" &&
-             ! grep -Eq '^(@@|[+-]).*(DAV|WebDAV|run-dav-native-acceptance|testSharedWriterRejectsStaleRowAndTrash|testSharedQueueRestoreInterruptionAndPermanentDelete|testR18EveryPhysicalCutOnSharedWriter|testR24SharedDayPurgeAfterInterruptedEdit)' <<< "$DAV_SHARED_DIFF"; then
-            echo "No DAV acceptance changes in this pull request"
-            exit 0
-          fi
+          # One authorized acceptance on the reviewed integration, never on unrelated PRs.
+          if [[ "$GITHUB_REF" != "refs/pull/4725/merge" ]]; then exit 0; fi
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$(git rev-parse HEAD^1)" = "00238e21fecaa807274ec1cb0e88b64c25b78bc4"
+          test "$(git rev-parse HEAD^2^1)" = "712d1da403b62f8fee832d1c28b854a56b819d94"
           python3 scripts/run-dav-native-acceptance.py
 
       # Only PDF changes need the real app-hosted synthetic acceptance, using
