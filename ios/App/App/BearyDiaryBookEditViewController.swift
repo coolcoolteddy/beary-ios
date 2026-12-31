@@ -862,12 +862,33 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     private func applyColor(_ hex: String) {
         guard editorOwnerIsCurrent, !didCommitSave else { return }
+        // Beary-Book-Fonts-First: the existing solid cover interpolates its
+        // background colour for 150ms; no image snapshot, no extra motion.
+        // Read the currently displayed colour so rapid swatches retarget
+        // from the in-flight frame instead of flashing the old model colour.
+        let layer = previewCoverView.layer
+        let previousColor: CGColor?
+        if case .onSolid = previewStyle, viewIfLoaded?.window != nil,
+           BearyMotion.animated(true), UIView.areAnimationsEnabled, !UIAccessibility.isReduceMotionEnabled {
+            previousColor = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+        } else {
+            previousColor = nil
+        }
+        layer.removeAnimation(forKey: "bearyBookSolidColour")
         photoRequest = nil
         pendingCoverColorHex = hex
         pendingCoverImage = nil
         coverIntent = .color
         selectedChoice = .custom
         updateDraftUI()
+        if let previousColor, let next = layer.backgroundColor, previousColor != next {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.fromValue = previousColor
+            fade.toValue = next
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .default)
+            layer.add(fade, forKey: "bearyBookSolidColour")
+        }
     }
 
     @objc private func didTapSwatch(_ sender: UIButton) {
