@@ -324,7 +324,7 @@ final class BearyReviewMomentView: UIStackView {
         let body = owner.personalExcerptAttributed(entry: entry, limit: 160, font: excerpt.font)
         excerpt.attributedText = !name.isEmpty && name == (entry.content ?? "").trimmed ? nil : body
         excerpt.isHidden = (excerpt.attributedText?.length ?? 0) == 0
-        tags.text = entry.tags?.prefix(3).map { "#" + $0 }.joined(separator: "  ")
+        tags.text = entry.tags?.prefix(3).compactMap { $0.diaryTagDisplayTitle }.joined(separator: "  ")
         tags.isHidden = tags.text?.isEmpty != false
         if name.isEmpty && excerpt.isHidden && tags.isHidden {
             headline.text = NSLocalizedString("profile.week.read_entry", comment: "")

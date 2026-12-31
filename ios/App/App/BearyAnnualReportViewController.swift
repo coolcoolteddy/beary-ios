@@ -554,12 +554,12 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         topBarCloseButton.isHidden = currentIndex == 0
         segRow?.accessibilityValue = String(format: NSLocalizedString("annual_report.page_value", comment: ""), currentIndex + 1, pages.count)
         let isNight = pages[currentIndex] == .night
-        let foreground = isNight ? AnnualReportPalette.paper : AnnualReportPalette.ink
+        let foreground = isNight ? AnnualReportPalette.nightPaper : AnnualReportPalette.ink
         topBarTitle.textColor = foreground
         topBarCloseButton.tintColor = foreground
         for (index, fill) in segFills.enumerated() {
             fill.isHidden = index >= currentIndex
-            fill.backgroundColor = isNight ? AnnualReportPalette.paper : AnnualReportPalette.orange
+            fill.backgroundColor = isNight ? AnnualReportPalette.nightPaper : AnnualReportPalette.orange
         }
     }
 
