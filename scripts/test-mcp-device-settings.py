@@ -55,7 +55,7 @@ class DeviceSettings(unittest.TestCase):
         self.assertIn("UIScreen.capturedDidChangeNotification", SHEET)
         self.assertIn("UIApplication.willResignActiveNotification", SHEET)
         create = DEVICE.split("private func create(", 1)[1].split("private func deadline", 1)[0]
-        self.assertLess(create.index("send(.status"), create.index("reveal(client)"))
+        self.assertLess(create.index("verifiedStatus("), create.index("reveal(client)"))
 
     def test_retirement_and_dispatch(self):
         for gate in ["capturePrivateRead", "permit?.isCurrent", "generation == run",
@@ -77,16 +77,53 @@ class DeviceSettings(unittest.TestCase):
         self.assertIn("let end = min(leaseExpiry, refreshed)", poll)
         refresh = DEVICE.split("private func refresh(", 1)[1].split("private func fail(", 1)[0]
         self.assertIn("matches(proof, token: token)", refresh)
-        self.assertIn("membership(allowBeta: useBeta)", refresh)
-        self.assertIn("send(.status, token)", refresh)
+        self.assertIn("membership(allowBeta: useBeta, matching: token)", refresh)
+        self.assertIn("verifiedStatus(token, proof: proof)", refresh)
         self.assertGreaterEqual(refresh.count("previous > Date()"), 3)
         self.assertGreaterEqual(refresh.count("try check(run)"), 3)
-        self.assertLess(refresh.index("send(.status"), refresh.index("try installExpiry("))
+        self.assertLess(refresh.index("verifiedStatus("), refresh.index("try installExpiry("))
         self.assertIn("min(try deadline(reply), proof.expires)", DEVICE)
         install = DEVICE.split("private func installExpiry(", 1)[1].split("private func refresh(", 1)[0]
         self.assertLess(install.index("expiration?.cancel()"), install.index("expiresAt = end"))
         self.assertIn("generation == run && !Task.isCancelled", install)
         self.assertIn("if remaining <= 0 { fail(Failure.denied, run); return }", install)
+
+    def test_exact_membership_selection(self):
+        member = DEVICE.split("private func membership(", 1)[1].split("private func verifiedStatus(", 1)[0]
+        self.assertLess(member.index("if allowBeta"), member.index("currentEntitlements"))
+        self.assertNotIn("originalPurchaseDate", DEVICE)
+        self.assertIn("if let expectedToken, !matches(proof, token: expectedToken) { continue }", member)
+        self.assertIn("previous.expires > proof.expires", member)
+        self.assertIn("previous.purchase <= proof.purchase", member)
+        self.assertIn("selected.expires > Date()", member)
+        self.assertIn('purchase: source + "sub:"', member)
+        self.assertIn('purchase: source + "life:"', member)
+        self.assertIn("verification.jwsRepresentation", member)
+        # Synthetic model, independent of StoreKit and without real identifiers.
+        def choose(items, binding=None):
+            valid = [(kind, end, ident) for kind, end, ident, active in items
+                     if active and end > 0 and (binding is None or ident == binding)]
+            return sorted(valid, key=lambda x:(-x[1], x[2]))[0][2] if valid else None
+        lifetime = ("life", 99999, "life-a", True)
+        sub = ("sub", 30, "sub-b", True)
+        for items in ([lifetime, sub], [sub, lifetime]):
+            self.assertEqual(choose(items), "life-a")
+            self.assertEqual(choose(items, "sub-b"), "sub-b")
+            self.assertEqual(choose(items, "life-a"), "life-a")
+            self.assertIsNone(choose(items, "other"))
+        self.assertIsNone(choose([lifetime, ("sub", 30, "sub-b", False)], "sub-b"))
+        self.assertIsNone(choose([lifetime, ("sub", -1, "sub-b", True)], "sub-b"))
+
+    def test_beta_binding_requires_server_confirmation(self):
+        status = DEVICE.split("private func verifiedStatus(", 1)[1].split("func restore()", 1)[0]
+        self.assertIn('beta ? ["appTransactionJWS": proof.jws] : [:]', status)
+        self.assertIn('reply["bindingVerified"]', status)
+        self.assertIn('CFGetTypeID(value) == CFBooleanGetTypeID()', status)
+        self.assertIn("value.boolValue else { throw Failure.denied }", status)
+        self.assertEqual(DEVICE.count("try await verifiedStatus("), 3)
+        self.assertIn("matching: reveal == nil ? token : nil", DEVICE)
+        self.assertIn('purchase: ""', DEVICE)
+        self.assertNotIn("originalPurchaseDate", DEVICE)
 
     def test_registration_and_languages(self):
         project = (APP.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf-8")

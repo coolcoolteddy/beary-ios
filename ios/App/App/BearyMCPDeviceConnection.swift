@@ -252,34 +252,63 @@ final class BearyMCPDeviceConnection: NSObject {
     }
 
     private func matches(_ proof: Proof, token: String) -> Bool {
-        (proof.field == "appTransactionJWS") == useBeta &&
-        UserDefaults.standard.string(forKey: purchaseMarker) == MCPDeviceVault.digest(token + ":" + proof.purchase)
+        guard (proof.field == "appTransactionJWS") == useBeta else { return false }
+        // For a beta grant only the server can compare verified AppTransaction
+        // identity with its original proofRef. A purchase date is not identity.
+        if useBeta { return true }
+        return UserDefaults.standard.string(forKey: purchaseMarker) ==
+            MCPDeviceVault.digest(token + ":" + proof.purchase)
     }
 
-    private func membership(allowBeta: Bool = false) async throws -> Proof {
+    private func membership(allowBeta: Bool = false, matching expectedToken: String? = nil) async throws -> Proof {
+        // Explicit beta initiation never silently falls back to a paid grant.
+        if allowBeta {
+            let signed = try await AppTransaction.shared
+            try Task.checkCancellation()
+            if case .verified(let app) = signed, app.environment == .sandbox || app.environment == .production {
+                return Proof(field: "appTransactionJWS", jws: signed.jwsRepresentation, expires: .distantFuture, purchase: "")
+            }
+            throw Failure.membership
+        }
+
+        var selected: Proof?
         for await verification in StoreKit.Transaction.currentEntitlements {
             try Task.checkCancellation()
             guard case .verified(let tx) = verification, !tx.isUpgraded, tx.revocationDate == nil,
-                  tx.purchaseDate <= Date(), tx.environment != .xcode else { continue }
+                  tx.purchaseDate <= Date(), tx.environment == .sandbox || tx.environment == .production else { continue }
+            let source = (tx.environment == .production ? "production:" : "sandbox:")
+            let proof: Proof
             switch tx.productID {
             case "plus1mon", "plus1year":
                 guard tx.productType == .autoRenewable, let expiry = tx.expirationDate, expiry > Date() else { continue }
-                return Proof(field: "transactionJWS", jws: verification.jwsRepresentation, expires: expiry, purchase: String(tx.originalID))
+                proof = Proof(field: "transactionJWS", jws: verification.jwsRepresentation, expires: expiry,
+                              purchase: source + "sub:" + String(tx.originalID))
             case "plus_lifetime":
                 guard tx.productType == .nonConsumable, tx.expirationDate == nil else { continue }
-                return Proof(field: "transactionJWS", jws: verification.jwsRepresentation, expires: .distantFuture, purchase: String(tx.originalID))
+                proof = Proof(field: "transactionJWS", jws: verification.jwsRepresentation, expires: .distantFuture,
+                              purchase: source + "life:" + String(tx.originalID))
             default: continue
             }
+            if let expectedToken, !matches(proof, token: expectedToken) { continue }
+            // Lifetime wins for a new pair; ties are deterministic. Resume
+            // filters the entire sequence by the previously bound purchase.
+            if let previous = selected,
+               previous.expires > proof.expires ||
+                 (previous.expires == proof.expires && previous.purchase <= proof.purchase) { continue }
+            selected = proof
         }
-        // A signed app receipt is not Plus. Only an explicit beta request may ask
-        // the server to validate its existing grant; status is still required.
-        if allowBeta {
-            let signed = try await AppTransaction.shared
-            if case .verified(let app) = signed, app.environment == .sandbox || app.environment == .production {
-                return Proof(field: "appTransactionJWS", jws: signed.jwsRepresentation, expires: .distantFuture, purchase: "beta-" + String(app.originalPurchaseDate.timeIntervalSince1970))
-            }
+        guard let selected, selected.expires > Date() else { throw Failure.membership }
+        return selected
+    }
+
+    private func verifiedStatus(_ token: String, proof: Proof) async throws -> JSON {
+        let beta = proof.field == "appTransactionJWS"
+        let reply = try await send(.status, token, beta ? ["appTransactionJWS": proof.jws] : [:])
+        if beta {
+            guard let value = reply["bindingVerified"] as? NSNumber,
+                  CFGetTypeID(value) == CFBooleanGetTypeID(), value.boolValue else { throw Failure.denied }
         }
-        throw Failure.membership
+        return reply
     }
 
     func restore() async -> String {
@@ -359,14 +388,14 @@ final class BearyMCPDeviceConnection: NSObject {
         work = Task {
             do {
                 try check(run)
-                let proof = try await membership(allowBeta: useBeta)
+                let proof = try await membership(allowBeta: useBeta, matching: reveal == nil ? token : nil)
                 try check(run)
                 if let reveal {
                     try await create(requested, proof: proof, run: run, reveal: reveal)
                 } else {
                     guard let token, scope == requested else { throw Failure.storage }
                     guard matches(proof, token: token) else { throw Failure.denied }
-                    let status = try await send(.status, token)
+                    let status = try await verifiedStatus(token, proof: proof)
                     try check(run)
                     expiresAt = try expiry(status, requested, proof)
                 }
@@ -389,13 +418,17 @@ final class BearyMCPDeviceConnection: NSObject {
         let reply = try await send(.pair, management, body)
         try check(run)
         _ = try expiry(reply, requested, proof)
-        let status = try await send(.status, management)
+        let status = try await verifiedStatus(management, proof: proof)
         try check(run)
         expiresAt = try expiry(status, requested, proof)
         guard reveal(client) else { throw Failure.unavailable }
         scope = requested
         useBeta = proof.field == "appTransactionJWS"
-        UserDefaults.standard.set(MCPDeviceVault.digest(management + ":" + proof.purchase), forKey: purchaseMarker)
+        if useBeta {
+            UserDefaults.standard.removeObject(forKey: purchaseMarker)
+        } else {
+            UserDefaults.standard.set(MCPDeviceVault.digest(management + ":" + proof.purchase), forKey: purchaseMarker)
+        }
         UserDefaults.standard.set(binding(management, requested, useBeta), forKey: marker)
     }
 
@@ -431,12 +464,12 @@ final class BearyMCPDeviceConnection: NSObject {
     private func refresh(_ run: UUID, token: String, scope: String, previous: Date) async throws -> Date {
         try check(run)
         guard previous > Date() else { throw Failure.denied }
-        let proof = try await membership(allowBeta: useBeta)
+        let proof = try await membership(allowBeta: useBeta, matching: token)
         try check(run)
         guard previous > Date(), matches(proof, token: token), proof.expires > Date() else {
             throw Failure.denied
         }
-        let status = try await send(.status, token)
+        let status = try await verifiedStatus(token, proof: proof)
         try check(run)
         guard previous > Date(), proof.expires > Date() else { throw Failure.denied }
         let end = try expiry(status, scope, proof)
