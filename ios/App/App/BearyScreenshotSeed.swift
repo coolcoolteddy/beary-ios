@@ -293,13 +293,24 @@ enum BearyScreenshotSeed {
                     // r16 里 10 秒等待后仍是 missing）；等时间线快照文件
                     // 落盘再导航（上限 60 秒），否则首载读到空快照、走网络
                     // 失败、列表一直空。个人页快照文件已随 #3139 删掉，不再等。
+                    #if DEBUG && targetEnvironment(simulator)
+                    // The isolated clip waits on real fixture IDs + the visible page, not legacy files.
+                    let filming = ProcessInfo.processInfo.arguments.contains("-BearyParity161Clip")
+                    waitForCacheFiles(timeout: filming ? 1 : 60)
+                    #else
                     waitForCacheFiles(timeout: 60)
+                    #endif
                     let diagnosis = "seed[\(seedDiagnosis)] navUser=\(SessionManager.shared.currentUser?.id ?? -1) loggedIn=\(SessionManager.shared.isLoggedIn) \(cacheFilesDiagnosis()) \(timelineCacheContentDiagnosis())"
                     chrome.view.accessibilityIdentifier = diagnosis
                     // 种子诊断行：导航瞬间会话是否立起来（run 日志里搜 ScreenshotSeed）。
                     NSLog("[ScreenshotSeed] navigate page=\(page.rawValue) \(diagnosis)")
                 }
                 chrome.screenshotNavigate(to: page, entry: makeDetailEntry(), tag: tagName)
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-BearyParity161Clip") {
+                    DispatchQueue.main.async { parity161ClipStart(chrome: chrome) }
+                }
+                #endif
             }
             // 导航前确认会话：prepare 的保管库恢复在模拟器冷启动时偶发立不
             // 起来，会话没立起来时 showPage 的登录门会拦住时间线／私信／个人页。
@@ -1249,6 +1260,171 @@ struct PDFSystemCopyControl: View {
         }
 
         func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+    }
+}
+#endif
+
+
+#if DEBUG && targetEnvironment(simulator)
+extension BearyScreenshotSeed {
+    @MainActor private static func parity161ClipStart(chrome: BearyChromeViewController) {
+        let args = ProcessInfo.processInfo.arguments
+        if isSeedEnabled, requestedPage == .composer, args.contains("-BearyParity161Clip"),
+           args.contains("-BearyParity161") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak chrome] in
+                guard let editor = chrome?.presentedComposer(), editor.viewIfLoaded?.window != nil,
+                      editor.presentedViewController == nil,
+                      SessionManager.shared.currentUser?.id == seedUserId,
+                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked else { return }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("BearyParity161Clip-editor")
+                try? Data().write(to: url, options: .atomic)
+            }
+            return
+        }
+        guard isSeedEnabled, ["-BearyScreenshotSeed", "-BearyParity161", "-BearyPile3", "-BearyParity161Clip"]
+            .allSatisfy({ args.contains($0) }), requestedPage == .timeline else { return }
+
+        let expected = Set(["seed-pile-0", "seed-pile-1", "seed-pile-2"])
+        let tmp = FileManager.default.temporaryDirectory
+        func signal(_ name: String) {
+            // Only stage names, never user data or identifiers.
+            try? Data().write(to: tmp.appendingPathComponent("BearyParity161Clip-" + name), options: .atomic)
+            NSLog("[ParityClip] %@", name)
+        }
+        func sessionCurrent() -> Bool {
+            SessionManager.shared.currentUser?.id == seedUserId
+                && UIApplication.shared.applicationState == .active
+                && !BearyAppLockManager.shared.isLocked
+                && chrome.viewIfLoaded?.window != nil
+                && chrome.presentedViewController == nil
+        }
+        func exactRows(_ rows: [Entry]) -> Bool {
+            rows.count == expected.count && Set(rows.compactMap(\.id)) == expected
+                && rows.allSatisfy { $0.authorId == seedUserId && $0.isContentExposable }
+        }
+        func fixtureCurrent() -> Bool {
+            sessionCurrent()
+                && (BearyEntrySyncStore.loadAllEntries(accountId: seedUserId, requireComplete: false)
+                    .map { exactRows($0) } ?? false)
+        }
+        func later(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { work() }
+        }
+        var failed = false
+        func stop() {
+            if failed { return }
+            failed = true
+            signal("failed")
+        }
+        func button(_ id: String, under view: UIView) -> UIButton? {
+            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
+            if let button = view as? UIButton, button.accessibilityIdentifier == id,
+               button.isEnabled, let window = button.window,
+               button.convert(button.bounds, to: window).intersects(window.bounds) { return button }
+            for child in view.subviews.reversed() {
+                if let found = button(id, under: child) { return found }
+            }
+            return nil
+        }
+
+        func selectAndFold() {
+            guard !failed, fixtureCurrent(), chrome.currentPage == .timeline,
+                  let timeline = chrome.timelineVC, let batch = timeline.batchSelect,
+                  exactRows(timeline.currentSections().flatMap { $0.entries }.filter { $0.canJoinPaperSelection }),
+                  !BearyBatchSelectController.isAnyActive else { stop(); return }
+            // This is the same selection admission as choosing Select in the
+            // production long-press menu. No destructive actions are dispatched.
+            batch.activate(preselecting: "seed-pile-0")
+            later(1.1) {
+                guard !failed, sessionCurrent(), chrome.currentPage == .timeline, batch.isActive,
+                      let window = chrome.view.window,
+                      let all = button("batch.all", under: window) else { stop(); return }
+                all.sendActions(for: .touchUpInside)
+                later(1.8) {
+                    guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
+                          let fold = button("batch.count", under: window),
+                          fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
+                    signal("batch-three")
+                    let before = fold.accessibilityHint
+                    fold.sendActions(for: .touchUpInside)
+                    later(1.8) {
+                        guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
+                              let fold = button("batch.count", under: window),
+                              fold.accessibilityHint != before,
+                              fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
+                        signal("batch-folded")
+                        fold.sendActions(for: .touchUpInside)
+                        later(1.8) {
+                            guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
+                                  let fold = button("batch.count", under: window),
+                                  fold.accessibilityHint == before,
+                                  let cancel = button("batch.done", under: window) else { stop(); return }
+                            cancel.sendActions(for: .touchUpInside)
+                            later(1.3) {
+                                guard !failed, sessionCurrent(), !batch.isActive,
+                                      !BearyBatchSelectController.isAnyActive else { stop(); return }
+                                signal("done")
+                                later(0.8) {
+                                    guard fixtureCurrent(), chrome.currentPage == .timeline,
+                                          chrome.timelineDrawerVC?.isOpen == false else { return }
+                                    chrome.didTapDrawerMenu()
+                                    later(0.9) {
+                                        if fixtureCurrent(), chrome.timelineDrawerVC?.isOpen == true {
+                                            signal("drawer")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Deliberately exercise actual production transitions including an
+        // interrupted fast reversal. Do not change animator settings or UI.
+        typealias Hop = (page: BearyChromeViewController.ContainerPage, hold: Double)
+        let hops: [Hop] = [
+            (.today, 2.2), (.me, 2.2), (.timeline, 1.4),
+            (.me, 1.4), (.today, 1.4), (.timeline, 1.4),
+            (.today, 0.10), (.timeline, 1.4)
+        ]
+        func hop(_ i: Int, previous: BearyChromeViewController.ContainerPage) {
+            guard !failed, sessionCurrent(), chrome.currentPage == previous else { stop(); return }
+            if i == hops.count {
+                signal("tabs-complete")
+                selectAndFold()
+                return
+            }
+            let step = hops[i]
+            chrome.showPage(step.page)
+            if i == 0 { later(0.8) { if sessionCurrent(), chrome.currentPage == .today { signal("today") } } }
+            if i == 1 { later(0.8) { if sessionCurrent(), chrome.currentPage == .me { signal("review") } } }
+            later(step.hold) { hop(i + 1, previous: step.page) }
+        }
+
+        let deadline = Date().addingTimeInterval(60)
+        func awaitFixture() {
+            if failed { return }
+            guard Date() < deadline else { stop(); return }
+            guard fixtureCurrent(), chrome.currentPage == .timeline,
+                  let timeline = chrome.timelineVC, timeline.isViewLoaded,
+                  exactRows(timeline.currentSections().flatMap { $0.entries }.filter { $0.canJoinPaperSelection })
+            else { later(0.5, awaitFixture); return }
+            signal("ready")
+            awaitGo()
+        }
+        let goDeadline = Date().addingTimeInterval(95)
+        func awaitGo() {
+            guard !failed, Date() < goDeadline, fixtureCurrent(), chrome.currentPage == .timeline else { stop(); return }
+            if FileManager.default.fileExists(atPath: tmp.appendingPathComponent("BearyParity161Clip-go").path) {
+                signal("started")
+                later(0.8) { hop(0, previous: .timeline) }
+            } else {
+                later(0.15, awaitGo)
+            }
+        }
+        later(1, awaitFixture)
     }
 }
 #endif

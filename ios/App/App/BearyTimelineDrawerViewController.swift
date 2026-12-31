@@ -32,6 +32,8 @@ private enum BearyTimelineDrawerMetrics {
     static let flickVelocity: CGFloat = 500
     /// 标题行高（与顶栏 60pt 同高，标题落在与顶栏 logo 行同一高度）。
     static let headerHeight: CGFloat = 60
+    // Beary-Tabs positions title after the status safe area plus the paper margin.
+    static let headerTopMargin: CGFloat = 8
     /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
     static let rowHeight: CGFloat = 52
     /// 标签行高（2026-12-13 Li 定收紧版：行距 46，命中不低于 44）。
@@ -395,7 +397,9 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         NSLayoutConstraint.activate([
             headerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             headerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            headerView.topAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.topAnchor),
+            // Anchor to the full-width root's safe area, not the transformed content column.
+            headerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor,
+                                            constant: BearyTimelineDrawerMetrics.headerTopMargin),
             // UI 审查二轮第 20 项：最小 60，大标题大字号时随字长高不裁。
             headerView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.headerHeight),
         ])
@@ -751,31 +755,16 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             plus.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
             plus.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
         ])
-        let nameLabel = makeCellLabel(text: NSLocalizedString("books.create", comment: ""), font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
-        // 波浪线占位（恒藏）：与选中格同高，横排不参差。
-        let wavy = makeWavyUnderline(seedText: NSLocalizedString("books.create", comment: ""), isSelected: false)
-        let countLabel = makeCellLabel(text: "", font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        // The dashed cover and plus are sufficient visually. The button keeps
+        // its full localized accessibility name and existing creation action.
         button.addSubview(dashed)
-        button.addSubview(nameLabel)
-        button.addSubview(wavy)
-        button.addSubview(countLabel)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
             dashed.topAnchor.constraint(equalTo: button.topAnchor),
             dashed.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             dashed.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             dashed.heightAnchor.constraint(equalTo: dashed.widthAnchor, multiplier: BearyTimelineDrawerMetrics.bookCoverAspectRatio),
-            nameLabel.topAnchor.constraint(equalTo: dashed.bottomAnchor, constant: BearySpace.sm),
-            nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor),
-            wavy.topAnchor.constraint(equalTo: nameLabel.bottomAnchor),
-            wavy.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            wavy.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
-            wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
-            countLabel.topAnchor.constraint(equalTo: wavy.bottomAnchor),
-            countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            dashed.bottomAnchor.constraint(equalTo: button.bottomAnchor),
         ])
         button.addTarget(self, action: #selector(createBookCellTapped), for: .touchUpInside)
         return button
@@ -971,7 +960,11 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         let header = makeSectionHeader(headerText)
         section.addArrangedSubview(header)
         section.setCustomSpacing(BearySpace.sm, after: header)
-        section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
+        // Only show the clear-filter row when there is a real tag selection.
+        // The unfiltered state already has the book scope's All cell/count.
+        if selectedTagFilter != nil {
+            section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
+        }
         for group in groups {
             let parent = makeTagRow(tag: group.name, count: group.aggregateCount, admit: admit)
             guard !group.children.isEmpty else {
@@ -1039,7 +1032,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     private func animateTagSelection(_ next: String?) {
         for row in tagRowWavies {
-            if row.tag == next {
+            if next != nil, row.tag == next {
                 row.wavy.isHidden = false
                 if row.wavy.window != nil { row.wavy.animateDrawIn() }
             } else {
@@ -1054,7 +1047,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
         let title = displayTitle ?? tag ?? NSLocalizedString("books.all", comment: "")
-        let isSelected = selectedTagFilter == tag
+        let isSelected = tag != nil && selectedTagFilter == tag
         button.accessibilityLabel = (tag ?? title) + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
         if isSelected { button.accessibilityTraits.insert(.selected) }
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
@@ -1106,7 +1099,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     // MARK: - 暗格／收藏／回收站分组卡
 
     private func makeGroupCard() -> UIView {
-        let card = UIView()
+        let card = BearySettingsUI.makeCutoutCardView(cornerRadius: BearyCorners.single)
         card.backgroundColor = BearyColors.surface1
         card.layer.cornerRadius = BearyCorners.single
         card.clipsToBounds = true
@@ -1126,7 +1119,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             ])
             return wrap
         }
-        var rows: [UIView] = [
+        let rows: [UIView] = [
             makeGroupRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
             makeGroupDivider(),
             makeGroupRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
@@ -1157,8 +1150,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     /// 分组卡行：图标＋名称＋chevron（官方手绘包图标，逐个不撞形）。
     /// 图标与设置页统一挖空（Li 2026-12-17 定，只此分组卡三行）：
-    /// 复用设置页 makeRowIcon——bg 底容器压在 surface1 卡上如挖空，
-    /// 内 18 灰图标；抽屉其余无分组底的行保持裸图标不变。
+    /// 保留原 36pt 图标槽、18pt 灰图标；共用卡片底层真镂空，不给槽绘制假底色。
     private func makeGroupRow(iconName: String, titleKey: String, action: Selector) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()

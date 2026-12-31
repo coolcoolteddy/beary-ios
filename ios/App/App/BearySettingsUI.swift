@@ -114,9 +114,21 @@ enum BearySettingsUI {
         return card
     }
 
+    /// A real cutout card has its background alone masked. The row, icons,
+    /// separator and accessibility/touch tree stay on the original card.
+    static func makeCutoutCardView(cornerRadius: CGFloat = BearyCorners.single) -> UIView {
+        let card = BearyIconCutoutCardView(frame: .zero)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.backgroundColor = BearyColors.surface1
+        card.layer.borderWidth = 0
+        card.layer.cornerRadius = cornerRadius
+        card.clipsToBounds = true
+        return card
+    }
+
     /// Settings row-group surfaces alone use the shared continuous corner style.
     static func makeGroupedCardView(paperStyle: Bool = false) -> UIView {
-        let card = makeCardView(cornerRadius: BearyCorners.groupedCard)
+        let card = makeCutoutCardView(cornerRadius: BearyCorners.groupedCard)
         card.layer.cornerCurve = .continuous
         if paperStyle { card.backgroundColor = BearyColors.diaryPaper }
         return card
@@ -182,7 +194,7 @@ enum BearySettingsUI {
                 separatorWrap.addSubview(separator)
                 NSLayoutConstraint.activate([
                     separator.topAnchor.constraint(equalTo: separatorWrap.topAnchor),
-                    separator.leadingAnchor.constraint(equalTo: separatorWrap.leadingAnchor, constant: 49),
+                    separator.leadingAnchor.constraint(equalTo: separatorWrap.leadingAnchor, constant: paperStyle ? 64 : 49),
                     separator.trailingAnchor.constraint(equalTo: separatorWrap.trailingAnchor),
                     separator.bottomAnchor.constraint(equalTo: separatorWrap.bottomAnchor),
                 ])
@@ -337,23 +349,22 @@ enum BearySettingsUI {
 
     /// 行图标容器（主页 makeRowIcon 原样收口：36 圆角 single、bg 底、内 18 灰图标）。
     static func makeRowIcon(_ iconName: String, paperStyle: Bool = false, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIView {
-        let container = UIView()
+        let container = BearyRowIconCutoutView(ordinaryColor: paperStyle ? .clear : BearyColors.bg)
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = paperStyle ? .clear : BearyColors.bg
-        container.layer.cornerRadius = paperStyle ? 0 : BearyCorners.single
-        container.clipsToBounds = !paperStyle
+        container.layer.cornerRadius = BearyCorners.single
+        container.clipsToBounds = true
         let imageViewValue = BearyIconImageView.make(
-            image: BearyIconImages.image(named: iconName, pointSize: paperStyle ? 22 : 18))
+            image: BearyIconImages.image(named: iconName, pointSize: 18))
         if paperStyle { imageViewValue.tintColor = BearyColors.ink }
         container.addSubview(imageViewValue)
         onIconImageView?(imageViewValue)
         NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: paperStyle ? 22 : 36),
-            container.heightAnchor.constraint(equalToConstant: paperStyle ? 22 : 36),
+            container.widthAnchor.constraint(equalToConstant: 36),
+            container.heightAnchor.constraint(equalToConstant: 36),
             imageViewValue.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             imageViewValue.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            imageViewValue.widthAnchor.constraint(equalToConstant: paperStyle ? 22 : 18),
-            imageViewValue.heightAnchor.constraint(equalToConstant: paperStyle ? 22 : 18),
+            imageViewValue.widthAnchor.constraint(equalToConstant: 18),
+            imageViewValue.heightAnchor.constraint(equalToConstant: 18),
         ])
         return container
     }
@@ -714,5 +725,160 @@ final class BearySettingsSwitchRowStackView: UIStackView {
         guard !toggleFrame.contains(location) else { return }
         toggle.setOn(!toggle.isOn, animated: true)
         toggle.sendActions(for: .valueChanged)
+    }
+}
+
+
+// MARK: - Real icon openings for grouped settings and drawer cards
+
+/// Only the mask on the background view is punched out. Never mask the card's
+/// layer: doing that would erase the icons as well as the fill.
+private final class BearyIconCutoutCardView: UIView {
+    private let paperFill = UIView()
+    private let openingMask = CAShapeLayer()
+    private var lastBounds = CGRect.null
+    private var lastOpenings: [CGRect] = []
+
+    override var backgroundColor: UIColor? {
+        get { paperFill.backgroundColor }
+        set {
+            super.backgroundColor = .clear
+            paperFill.backgroundColor = newValue
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        super.backgroundColor = .clear
+        paperFill.isOpaque = false
+        paperFill.isUserInteractionEnabled = false
+        paperFill.isAccessibilityElement = false
+        paperFill.accessibilityElementsHidden = true
+        insertSubview(paperFill, at: 0)
+        openingMask.fillRule = .evenOdd
+        openingMask.fillColor = UIColor.black.cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Keep the same continuous outer shape without clipping row contents
+        // to the holes; only the independently coloured background is masked.
+        paperFill.frame = bounds
+        paperFill.layer.cornerRadius = layer.cornerRadius
+        paperFill.layer.cornerCurve = layer.cornerCurve
+        paperFill.clipsToBounds = true
+
+        var openings: [CGRect] = []
+        func collect(_ node: UIView, hidden: Bool) {
+            if node === paperFill || (node !== self && node is BearyIconCutoutCardView) { return }
+            let invisible = hidden || node.isHidden
+            if let icon = node as? BearyRowIconCutoutView {
+                icon.setCutoutActive(true)
+                guard !invisible, !icon.bounds.isEmpty else { return }
+                let rect = icon.convert(icon.bounds, to: paperFill)
+                guard !rect.isEmpty, !rect.isInfinite, !rect.isNull,
+                      paperFill.bounds.contains(rect) else { return }
+                openings.append(rect)
+                return
+            }
+            for child in node.subviews { collect(child, hidden: invisible) }
+        }
+        for child in subviews { collect(child, hidden: false) }
+        guard lastBounds != paperFill.bounds || lastOpenings != openings else { return }
+        lastBounds = paperFill.bounds
+        lastOpenings = openings
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if openings.isEmpty {
+            paperFill.layer.mask = nil
+        } else {
+            let path = UIBezierPath(rect: paperFill.bounds)
+            for rect in openings {
+                let radius = min(BearyCorners.single, rect.width / 2, rect.height / 2)
+                path.append(UIBezierPath(roundedRect: rect, cornerRadius: radius))
+            }
+            openingMask.frame = paperFill.bounds
+            openingMask.path = path.cgPath
+            paperFill.layer.mask = openingMask
+        }
+        CATransaction.commit()
+    }
+}
+
+/// Existing row factory creates this marker. Outside a cutout-aware group
+/// the old container appearance stays exactly as before.
+private final class BearyRowIconCutoutView: UIView {
+    private let ordinaryColor: UIColor
+    private weak var card: BearyIconCutoutCardView?
+    private var lastRect = CGRect.null
+    private var cutoutActive = false
+
+    // A stack can move an unchanged-size icon after collapsing another row.
+    // Origin-only changes do not necessarily call layoutSubviews.
+    override var frame: CGRect {
+        didSet { if oldValue != frame { card?.setNeedsLayout() } }
+    }
+    override var center: CGPoint {
+        didSet { if oldValue != center { card?.setNeedsLayout() } }
+    }
+
+    init(ordinaryColor: UIColor) {
+        self.ordinaryColor = ordinaryColor
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = ordinaryColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setCutoutActive(_ active: Bool) {
+        guard cutoutActive != active else { return }
+        cutoutActive = active
+        backgroundColor = active ? .clear : ordinaryColor
+    }
+
+    private func updateCard() {
+        var ancestor = superview
+        var next: BearyIconCutoutCardView?
+        while let candidate = ancestor {
+            if let group = candidate as? BearyIconCutoutCardView {
+                next = group
+                break
+            }
+            ancestor = candidate.superview
+        }
+        if card !== next {
+            card?.setNeedsLayout()
+            card = next
+            lastRect = .null
+            next?.setNeedsLayout()
+        }
+        setCutoutActive(next != nil)
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        updateCard()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateCard()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateCard()
+        if let card {
+            let rect = convert(bounds, to: card)
+            if rect != lastRect {
+                lastRect = rect
+                card.setNeedsLayout()
+            }
+        }
     }
 }
