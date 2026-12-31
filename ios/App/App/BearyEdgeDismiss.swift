@@ -986,9 +986,13 @@ private final class BearyParallaxDimView: UIView {}
 /// 后页上的视差遮罩（有则复用、无则新建；新建时 alpha 0，调用方定起播值）。
 private func parallaxDimView(in backView: UIView) -> (view: BearyParallaxDimView, isNew: Bool) {
     if let existing = backView.subviews.first(where: { $0 is BearyParallaxDimView }) as? BearyParallaxDimView {
+        existing.isUserInteractionEnabled = false
+        existing.isAccessibilityElement = false
         return (existing, false)
     }
     let dim = BearyParallaxDimView(frame: backView.bounds)
+    dim.isUserInteractionEnabled = false
+    dim.isAccessibilityElement = false
     dim.backgroundColor = .black
     dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     dim.alpha = 0
@@ -1151,7 +1155,9 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         onApplyTitleProgress?(1)
         let animateDuration = BearyParallax.duration
         toView.transform = CGAffineTransform(translationX: width, y: 0)
-        let (dim, _) = parallaxDimView(in: fromView)
+        let originalFromTransform = fromView.transform
+        let (dim, newDim) = parallaxDimView(in: fromView)
+        let originalDimAlpha = dim.alpha
         dim.alpha = 0
         flight?.begin(in: toView, at: 1)
         var pendingCompletions = 1
@@ -1165,6 +1171,8 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             // 标题终值兜底：取消／打断都不残留半透明。
             self.onApplyTitleProgress?(0)
             if transitionContext.transitionWasCancelled {
+                fromView.transform = originalFromTransform
+                if newDim { dim.removeFromSuperview() } else { dim.alpha = originalDimAlpha }
                 BearyMetaTransition.restore(metaSourceItems)
                 BearyMetaTransition.restore(metaTargetItems)
             } else {
@@ -1235,6 +1243,9 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
                 if transitionContext.transitionWasCancelled {
                     fromView.alpha = 1
                     self.onApplyTitleProgress?(0)
+                } else {
+                    // The underlying dim may predate the change to Reduce Motion.
+                    toView.subviews.first(where: { $0 is BearyParallaxDimView })?.removeFromSuperview()
                 }
                 transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
             })

@@ -232,7 +232,9 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         let session = SessionManager.shared
         let user = session.localPresentationUser
         let local = session.isConfirmedLocalGuest
-        edit.isEnabled = local || user?.id != nil
+        // Keep the tap responsive while retaining the same profile read gate.
+        let canReadProfile = local || user?.id != nil
+        edit.isEnabled = true
         let accountName = user.flatMap { user -> String? in
             guard user.id != nil else { return nil }
             return BearySettingsViewController.accountCardText(user: user).name
@@ -241,10 +243,10 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         edit.accessibilityValue = name.text
         let owner = BearyAvatarLocal.accountId
         portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: owner))
-        if edit.isEnabled, let asset = BearyCrayonPortraits.selectedName(accountId: owner),
+        if canReadProfile, let asset = BearyCrayonPortraits.selectedName(accountId: owner),
            let image = BearyCrayonPortraits.image(asset) {
             portrait.image = image
-        } else if edit.isEnabled, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
+        } else if canReadProfile, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
             portrait.image = UIImage(data: data) ?? portrait.image
         } else if let id = user?.id, let url = BearyAvatarLocal.ownAvatarURL(serverPath: user?.avatar, accountId: id) {
             portrait.bearySetImage(url: url)
@@ -256,8 +258,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         portrait.layer.cornerRadius = portrait.bounds.height / 2
     }
 
-    @objc private func editIdentity(_ sender: UIButton, event: UIEvent) {
-        let focusName = event.allTouches?.contains { name.frame.contains($0.location(in: self)) } == true
+    @objc private func editIdentity(_ sender: UIButton, event: UIEvent?) {
+        let focusName = event?.allTouches?.contains { name.frame.contains($0.location(in: self)) } == true
         beginEditingProfile()
         if focusName && editing { name.becomeFirstResponder() }
     }
@@ -283,8 +285,19 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     @objc func beginEditingProfile() {
         guard let host, !editing, host.presentedViewController == nil, !host.isBeingDismissed else { return }
         let session = SessionManager.shared
-        guard session.isConfirmedLocalGuest else { host.editProfileTapped(); return }
-        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        guard session.isConfirmedLocalGuest else {
+            guard session.currentUser?.id != nil, session.localPresentationUser?.id != nil,
+                  host.onEditProfile != nil else {
+                BearyToast.show(in: host.view, message: NSLocalizedString("common.load_failed", comment: ""))
+                return
+            }
+            host.editProfileTapped()
+            return
+        }
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
+            BearyToast.show(in: host.view, message: NSLocalizedString("common.load_failed", comment: ""))
+            return
+        }
         let generation = session.currentSessionGeneration
         let epoch = session.currentAuthEpoch
         let original = BearyLocalDisplayName.value
