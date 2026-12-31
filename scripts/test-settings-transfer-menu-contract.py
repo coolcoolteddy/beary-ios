@@ -49,7 +49,8 @@ assert "onDismissWithoutAction" not in entry and "onDismissWithoutAction" not in
 # These remain the existing export/verification/import code paths, never the menu.
 assert "BearyAppLockSettings.evaluate" in export
 assert "presentMarkdownPhotoChoice" in export
-assert "beginJSONExport()" in export
+assert "self.beginJSONExport(scope: scope)" in export
+assert "private func beginJSONExport(scope: BearyOrdinaryExportScope)" in export
 assert "BearyDiaryImportCoordinator.startFromSettings(self)" in imp
 assert "UIDocumentPickerViewController(forOpeningContentTypes:" in imp
 assert "guard active == nil else { return }" in imp
