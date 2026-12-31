@@ -384,8 +384,9 @@ private final class FestivalMotionDriver: NSObject {
                                   name: UIApplication.didBecomeActiveNotification, object: nil)
         notifications.addObserver(self, selector: #selector(pause(_:)),
                                   name: UIApplication.willResignActiveNotification, object: nil)
-        notifications.addObserver(self, selector: #selector(stateChanged(_:)),
-                                  name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            notifications.addObserver(self, selector: #selector(stateChanged(_:)), name: name, object: nil)
+        }
     }
 
     func attach(_ view: BearyFestivalWallpaperView) {
@@ -403,7 +404,7 @@ private final class FestivalMotionDriver: NSObject {
 
     private func refresh() {
         if subscribers.allObjects.isEmpty || UIApplication.shared.applicationState != .active
-            || UIAccessibility.isReduceMotionEnabled {
+            || !BearyMotion.allowsPersistentAnimation {
             stop()
             subscribers.allObjects.forEach { $0.freeze() }
             return
