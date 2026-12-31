@@ -775,6 +775,23 @@ enum BearyDiaryAttachmentStore {
     // Copy the editor's exact attachment list to a separate entry. Never
     // move, delete, or modify its original or draft files. A retry adopts only
     // matching destination bytes; no manifest is written for a partial list.
+    // Distinct stable identity for an independently deletable attachment.
+    // The display filename includes a sticker's placement, so preserve it verbatim.
+    static func conflictAttachment(_ original: BearyDiaryAttachment, copyID: String) -> BearyDiaryAttachment? {
+        guard isValidSyncId(copyID), isValidSyncId(original.id), isValidStoredNameShape(original.storedName) else { return nil }
+        let material = Data(("beary-conflict-attachment-v1|" + copyID + "|" + original.id).utf8)
+        var bytes = Array(SHA256.hash(data: material).prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x80 // RFC 9562 custom UUID v8
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        let uuid = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        var copy = original
+        copy.id = uuid.uuidString
+        copy.storedName = copy.id + "." + (original.storedName as NSString).pathExtension.lowercased()
+        guard copy.id != original.id, copy.storedName != original.storedName else { return nil }
+        return copy
+    }
+
     static func copyConflictAttachments(_ items: [BearyDiaryAttachment], from sourceID: String,
                                         to copyID: String, accountId: Int, readOnly: Bool,
                                         authorized: () -> Bool) -> Bool {
@@ -787,23 +804,40 @@ enum BearyDiaryAttachmentStore {
               let meta = entryMetaURL(entryId: copyID, accountId: accountId),
               BearyStoreSchema.mayWrite(to: meta),
               let metaStamp = BearyEditorPreparedFile.stamp(meta) else { return false }
+        guard let sourceItems = completeExportAttachments(entryId: sourceID, accountId: accountId),
+              let tombstones = completeExportTombstones() else { return false }
         var expected: [BearyDiaryAttachment] = []
         var plans: [BearyEditorPreparedFile] = []
-        for var item in items {
-            guard authorized(), let destination = entryFileURL(for: item, entryId: copyID, accountId: accountId) else { return false }
-            let candidates = [entryFileURL(for: item, entryId: sourceID, accountId: accountId),
-                              draftFileURL(for: item, accountId: accountId)].compactMap { $0 }
+        for item in items {
+            guard authorized(), var copied = conflictAttachment(item, copyID: copyID),
+                  let hash = item.contentHash?.lowercased(), !hash.isEmpty,
+                  !tombstones.contains(where: { $0.attachmentId == copied.id }),
+                  let destination = entryFileURL(for: copied, entryId: copyID, accountId: accountId) else { return false }
+            let sourceProof = sourceItems.filter { $0.id == item.id || $0.storedName == item.storedName }
+            let entryFile = entryFileURL(for: item, entryId: sourceID, accountId: accountId)
+            let draftFile = draftFileURL(for: item, accountId: accountId)
+            let candidates = [entryFile, draftFile].compactMap { $0 }
             let existing = candidates.filter { BearyEditorPreparedFile.stamp($0) != .absent }
+            // An old manifest may omit its hash, but IDs, filename and size
+            // must establish provenance, and the checkpoint hash proves bytes.
+            if let entryFile, existing.contains(entryFile) {
+                guard sourceProof.count == 1, let proof = sourceProof.first,
+                      proof.id == item.id, proof.storedName == item.storedName,
+                      proof.size == item.size,
+                      proof.contentHash == nil || proof.contentHash?.lowercased() == hash else { return false }
+            }
             guard let source = existing.first,
-                  item.contentHash != nil,
                   let plan = BearyEditorPreparedFile.prepare(source: source, target: destination,
                     allowReplacement: false, isCurrent: authorized), plan.bytes == Int64(item.size),
-                  item.contentHash?.lowercased() == nil || item.contentHash?.lowercased() == plan.hash,
+                  hash == plan.hash,
                   existing.dropFirst().allSatisfy({ BearyEditorPreparedFile.hashFile($0, isCurrent: authorized) == plan.hash }) else { return false }
-            item.contentHash = plan.hash
-            expected.append(item)
+            copied.contentHash = plan.hash
+            expected.append(copied)
             plans.append(plan)
         }
+        guard Set(expected.map(\.id)).count == expected.count,
+              Set(expected.map(\.storedName)).count == expected.count,
+              Set(expected.map(\.id)).isDisjoint(with: items.map(\.id)) else { return false }
         if metaStamp != .absent {
             guard completeExportAttachments(entryId: copyID, accountId: accountId) == expected,
                   plans.allSatisfy({ $0.temporary == nil && $0.isUnchanged() }) else { return false }
