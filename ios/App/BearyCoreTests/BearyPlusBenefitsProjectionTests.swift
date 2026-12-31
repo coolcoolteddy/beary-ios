@@ -1,6 +1,17 @@
 import XCTest
 
 final class BearyPlusBenefitsProjectionTests: XCTestCase {
+    func testCoverBenefitRetainsItsSingleSlotAcrossAllFifteenBenefits() {
+        let ids = ["video_size", "image", "privacy_shield", "pin", "chart", "tags", "trash", "beta",
+                   "snapshot_retention", "diary_books", "mcp", "support", "transcribe", "app_icon", "widget"]
+        let defaults = BearyPlusBenefitsProjection.defaultLayouts()
+        XCTAssertEqual(defaults.map(\.id), ids)
+        let items = defaults.map {
+            PlusBenefitServerItem(id: $0.id, order: $0.order, visible: true, serverTitle: nil, serverDesc: nil)
+        }
+        XCTAssertEqual(BearyPlusBenefitsProjection.project(server: items + items).map(\.id), ids)
+    }
+
     private let zhCatalog: [String: PlusBenefitLocalCopy] = [
         "video_size": PlusBenefitLocalCopy(title: "zh-video-title", desc: "zh-video-desc", icon: "icon_video"),
         "image": PlusBenefitLocalCopy(title: "zh-image-title", desc: "zh-image-desc", icon: "icon_image"),
