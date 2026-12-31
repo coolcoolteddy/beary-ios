@@ -1976,7 +1976,7 @@ extension BearyDAVTransport {
                 }
                 guard prior != nil else { return true }
                 return BearyEntrySyncStore.compareDAVDay(days:days,account:account,id:id,prior:prior,next:nil,authorized:{
-                    guard current(),let read = BearyTrashSyncStore.completeExportItems(accountId:account),
+                    guard current(),let read = BearyTrashSyncStore.completeExportItems(accountId:self.account),
                           let match = read.first(where:{ $0.id == id }) else { return false }
                     do { return try G.encode(match) == G.encode(item) } catch { return false }
                 })
