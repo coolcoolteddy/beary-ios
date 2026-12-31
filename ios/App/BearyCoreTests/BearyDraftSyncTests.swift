@@ -920,6 +920,29 @@ final class BearyDraftSyncTests: XCTestCase {
         }
     }
 
+    func testFailedLegacyInstallPreviewsBothAndRetriesFromOriginalBytes() throws {
+        try withOldDrafts { current, _, v2, _ in
+            let staging = current.appendingPathExtension("tmp")
+            let manager = FileManager.default
+            guard !manager.fileExists(atPath: staging.path) else { return XCTFail("Unexpected staging file") }
+            let first = UserDefaults.standard.data(forKey: BearyDraftStore.v1Key)
+            let second = try Data(contentsOf: v2)
+            try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+            defer { try? manager.removeItem(at: staging) }
+            guard case .failure(.partialSaveFailed(let preview, 2, 0, nil)) =
+                BearyDraftStore.loadAllResult(forAccount: testAccountId) else {
+                return XCTFail("A failed installation cannot report migration success")
+            }
+            XCTAssertEqual(preview.map(\.content), ["second", "first"])
+            XCTAssertFalse(manager.fileExists(atPath: current.path))
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            XCTAssertEqual(UserDefaults.standard.data(forKey: BearyDraftStore.v1Key), first)
+            if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+            XCTAssertEqual(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().count, 2)
+            XCTAssertTrue(manager.fileExists(atPath: current.path))
+        }
+    }
+
     func testExplicitDraftClearRetiresGlobalSourcesAcrossColdReadAndAccountQueue() throws {
         try withOldDrafts { current, old, v2, marker in
             let draft = makeDraft(id: "active", content: "active", updatedAt: 400)
@@ -958,6 +981,31 @@ final class BearyDraftSyncTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: v2), second)
             XCTAssertEqual(UserDefaults.standard.data(forKey: BearyDraftStore.v1Key), first)
             XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+            let root = current.deletingLastPathComponent()
+            var fresh = makeDraft(id: "post-clear", content: "new", updatedAt: 500)
+            fresh.clientReq = "post-clear-request"
+            XCTAssertTrue(BearyDraftStore.saveAll([fresh], forAccount: testAccountId))
+            func inventory() -> BearyDraftStore.PhysicalExportInventory? {
+                BearyDraftStore.physicalExportInventory(in: root, accountId: testAccountId)
+            }
+            let evidence = try XCTUnwrap(inventory())
+            let exported = BearyDraftStore.activeBackupDrafts(forAccount: testAccountId, inventory: evidence)
+            XCTAssertEqual(exported?.map(\.draftId), ["post-clear"])
+            XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+            BearyDraftStore.withStrictReferencedLocalFiles(forAccount: testAccountId) { _ in
+                XCTFail("Retirement is not physical cleanup authority")
+            }
+            try Data([0xff]).writeAtomically(to: marker)
+            XCTAssertNil(inventory())
+            XCTAssertNil(BearyDraftStore.activeBackupDrafts(forAccount: testAccountId, inventory: evidence))
+            try FileManager.default.removeItem(at: marker)
+            XCTAssertNil(inventory())
+            XCTAssertNil(BearyDraftStore.activeBackupDrafts(forAccount: testAccountId, inventory: evidence))
+            try BearyDraftStore.retirementBytes.writeAtomically(to: marker)
+            XCTAssertEqual(try Data(contentsOf: old), global)
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            XCTAssertEqual(UserDefaults.standard.data(forKey: BearyDraftStore.v1Key), first)
+            try FileManager.default.removeItem(at: current)
             try FileManager.default.removeItem(at: old)
             BearyDraftStore.noteCommittedWrite()
             XCTAssertTrue(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().isEmpty)

@@ -498,11 +498,14 @@ enum BearyDraftStore {
             return .failure(error)
         }
         if migrated.v2 != nil || migrated.v1 != nil {
-            if saveAll(migrated.drafts, forAccount: accountId) {
-                migrated.consume()
+            guard saveAll(migrated.drafts, forAccount: accountId) else {
+                clearCachedDrafts()
+                let good = sortedNormalized(migrated.drafts, forAccount: accountId)
+                let error = LoadError.partialSaveFailed(drafts: good, kept: good.count, skipped: 0, backupURL: nil)
+                lastLoadError = error
+                return .failure(error)
             }
-            // As before, a failed install leaves all sources for a retry.
-            storeCachedRawDrafts(migrated.drafts, forAccount: accountId, readVersion: readVersion)
+            migrated.consume()
             lastLoadError = nil
             return .success(sortedNormalized(migrated.drafts, forAccount: accountId))
         }
@@ -511,7 +514,21 @@ enum BearyDraftStore {
         return .success([])
     }
 
-    /// Full backup reads the actual v3 bytes, never the cache or a salvaged subset.
+    /// Only backup may exclude confirmed retired sources. Deletion, cleanup
+    /// and publication callers still require the full physical evidence below.
+    static func activeBackupDrafts(forAccount accountId: Int, inventory: PhysicalExportInventory) -> [BearyDraft]? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let retired = legacyRetired() else { return nil }
+        if !retired { return completeExportDrafts(forAccount: accountId, requireOwnedFile: true) }
+        guard retiredV1IsReadable(), inventory.isCurrent(),
+              let current = fileURL(for: accountId, createDirectory: false),
+              current.deletingLastPathComponent().standardizedFileURL.path == inventory.base.standardizedFileURL.path
+        else { return nil }
+        return readCompleteDraftFiles([current], current: current, requireOwnedFile: true, retired: true)
+    }
+
+    /// Physical inventory reads actual v3 bytes, never the cache or a salvaged subset.
     static func completeExportDrafts(forAccount accountId: Int, requireOwnedFile: Bool = false) -> [BearyDraft]? {
         // Ordinary global-file migration holds this lock. Export must not
         // read a source just as that migration moves it to its destination.
@@ -533,12 +550,16 @@ enum BearyDraftStore {
             // No v2 source: continue checking both v3 files.
         } catch { return nil }
 
+        return readCompleteDraftFiles([current, legacy], current: current,
+                                      requireOwnedFile: requireOwnedFile, retired: retired)
+    }
+
+    private static func readCompleteDraftFiles(_ files: [URL], current: URL,
+                                               requireOwnedFile: Bool, retired: Bool) -> [BearyDraft]? {
         var found: [BearyDraft]?
-        for url in [current, legacy] {
+        for url in files {
             do {
-                // Keep physical ambiguity blocking export and deletion even
-                // after retirement, without decoding a retired global row.
-                if retired && url == legacy {
+                if retired && url != current {
                     _ = try FileManager.default.attributesOfItem(atPath: url.path)
                     return nil
                 }

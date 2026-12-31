@@ -294,8 +294,8 @@ extension BearyDraftStore {
     static let retirementName = "beary-retired-global-drafts-v1"
     static let retirementBytes = Data("retired-v1".utf8)
 
-    static func legacyRetired() -> Bool? {
-        guard let root = BearyPaths.restoredStoreRoot else { return nil }
+    static func legacyRetired(in root: URL? = BearyPaths.restoredStoreRoot) -> Bool? {
+        guard let root else { return nil }
         do {
             let bytes = try Data(contentsOf: root.appendingPathComponent(retirementName)) // local-first: allow App Support legacy draft file only
             return bytes == retirementBytes ? true : nil
@@ -303,6 +303,20 @@ extension BearyDraftStore {
             [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
             return false
         } catch { return nil }
+    }
+
+    // v1 contains remote keys only. Validate it without creating a live draft.
+    static func retiredV1IsReadable() -> Bool {
+        guard let raw = UserDefaults.standard.object(forKey: v1Key) else { return true }
+        guard let data = raw as? Data, !BearyStoreSchema.isNewerThanSupported(data),
+              (try? JSONDecoder().decode(BearyDraftV1Data.self, from: data)) != nil else { return false }
+        return true
+    }
+
+    static func retiredV2References(_ data: Data) -> (String, [BearyDraftImageItem])? {
+        guard !BearyStoreSchema.isNewerThanSupported(data),
+              let slot = try? JSONDecoder().decode(BearyDraftV2Data.self, from: data) else { return nil }
+        return (slot.clientReq, slot.images)
     }
 
     struct LegacyImport {

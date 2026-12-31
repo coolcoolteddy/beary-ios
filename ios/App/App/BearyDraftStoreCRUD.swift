@@ -339,12 +339,15 @@ extension BearyDraftStore {
 
         static func revisions(in base: URL) -> [String: BearyEditorPreparedFile.Stamp]? {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
+            guard let retired = BearyDraftStore.legacyRetired(in: base) else { return nil }
             var result: [String: BearyEditorPreparedFile.Stamp] = [:]
             for name in names {
                 let lowered = name.lowercased()
-                guard lowered.hasPrefix("beary_edit_checkpoint_") || lowered.hasPrefix("beary_draft_v") else { continue }
-                guard name.hasPrefix("beary_edit_checkpoint_") || name.hasPrefix("beary_draft_v3_"),
-                      name.hasSuffix(".json"),
+                let marker = name == BearyDraftStore.retirementName
+                guard marker || lowered.hasPrefix("beary_edit_checkpoint_") || lowered.hasPrefix("beary_draft_v") else { continue }
+                let legacy = retired && (name == "beary_draft_v2.json" || name == "beary_draft_v3.json")
+                let known = name.hasPrefix("beary_edit_checkpoint_") || name.hasPrefix("beary_draft_v3_")
+                guard marker || legacy || (known && name.hasSuffix(".json")),
                       let stamp = BearyEditorPreparedFile.stamp(base.appendingPathComponent(name)),
                       case .present = stamp else { return nil }
                 result[name] = stamp
@@ -376,7 +379,9 @@ extension BearyDraftStore {
         // Only the admitted current bucket is handled by the caller's per-row
         // projection. Every other physical claimant denies that reference.
         guard let names = strictPhysicalReferences(in: base, drafts: [], forLogicalAccountId: accountId,
-            historical: { draft in
+            retiredSlot: { request, images in
+                capture([request], images, nil, [])
+            }, historical: { draft in
                 capture([draft.draftId, draft.clientReq], draft.images, draft.voice, draft.attachments ?? [])
             }, editing: { checkpoint in
                 capture([checkpoint.entryId], checkpoint.images, checkpoint.voice,
@@ -389,6 +394,7 @@ extension BearyDraftStore {
     /// Pure directory-scoped inventory; no migration, cache, or quarantine
     /// writes. Any unreadable/future/recovery evidence keeps bytes untouched.
     static func strictPhysicalReferences(in base: URL, drafts: [BearyDraft], forLogicalAccountId: Int?,
+                                         retiredSlot: ((String, [BearyDraftImageItem]) -> Void)? = nil,
                                          historical: ((BearyDraft) -> Void)? = nil,
                                          editing: ((BearyEditCheckpoint) -> Void)? = nil) -> Set<String>? {
         _ = forLogicalAccountId // Physical inventory intentionally ignores the logical account.
@@ -422,7 +428,16 @@ extension BearyDraftStore {
                 editing?(checkpoint)
                 referenced.formUnion(checkpoint.images.compactMap(\.localFile))
                 referenced.formUnion(checkpoint.referencedVideoFiles)
-            } else if name.hasPrefix("beary_draft_v3_"), name != "beary_draft_v3_-1.json" {
+            } else if name == "beary_draft_v2.json", let retiredSlot {
+                // Backup alone can inventory a retired source as a denial set.
+                // Cleanup never supplies this callback and must still refuse it.
+                guard legacyRetired(in: base) == true,
+                      let bytes = try? Data(contentsOf: url), // local-first: allow local legacy draft inventory
+                      let (request, images) = retiredV2References(bytes) else { return nil }
+                retiredSlot(request, images)
+                referenced.formUnion(images.compactMap(\.localFile))
+            } else if (name.hasPrefix("beary_draft_v3_") && name != "beary_draft_v3_-1.json")
+                        || (name == "beary_draft_v3.json" && retiredSlot != nil) {
                 // A historical per-account source may still own shared bytes.
                 // Preserve all its readable references; unknown source blocks cleanup.
                 guard let data = try? Data(contentsOf: url),

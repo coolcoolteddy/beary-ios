@@ -190,7 +190,7 @@ enum BearyBackup {
             guard scope.accountId == accountId, let projection = scope.projection(includeTrash: true),
                   scope.current(), let base = BearyPaths.appSupport,
                   let inventory = BearyDraftStore.physicalExportInventory(in: base, accountId: accountId),
-                  scope.current(), let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId, requireOwnedFile: true),
+                  scope.current(), let drafts = BearyDraftStore.activeBackupDrafts(forAccount: accountId, inventory: inventory),
                   let templates = BearyDiaryTemplateStore.completeExportState(accountId: accountId),
                   let tombstones = BearyDiaryAttachmentStore.completeExportTombstones(),
                   let assets = BearyProfileAssetsStore.completeExportSet(accountId: accountId)
@@ -915,6 +915,45 @@ enum BearyBackup {
             let checkpoint = directory.appendingPathComponent("beary_edit_checkpoint_77_protected.json")
             func scan() -> BearyDraftStore.PhysicalExportInventory? {
                 BearyDraftStore.physicalExportInventory(in: directory, accountId: scope.accountId)
+            }
+            // Retired sources deny shared bytes, but never contribute rows.
+            do {
+                let marker = directory.appendingPathComponent(BearyDraftStore.retirementName)
+                let global = directory.appendingPathComponent("beary_draft_v3.json")
+                let slot = directory.appendingPathComponent("beary_draft_v2.json")
+                try JSONEncoder().encode([other]).write(to: global)
+                let oldImages = [BearyDraftImageItem(localFile: "retired-only.jpg", serverKey: nil, state: .pending)]
+                let slotImages = try JSONSerialization.jsonObject(with: JSONEncoder().encode(oldImages))
+                let slotBytes = try JSONSerialization.data(withJSONObject: [
+                    "content": "old", "images": slotImages, "clientReq": "retired2", "updatedAt": 200
+                ])
+                try slotBytes.write(to: slot)
+                precondition(scan() == nil)
+                try BearyDraftStore.retirementBytes.write(to: marker)
+                let retired = scan()!
+                precondition(retired.excludedFiles.contains("retired-only"))
+                let unknown = directory.appendingPathComponent("beary_draft_v99.json")
+                try bad.write(to: unknown)
+                precondition(scan() == nil)
+                precondition(BearyDraftStore.strictPhysicalReferences(in: directory, drafts: [],
+                    forLogicalAccountId: scope.accountId) == nil)
+                let untouched = try Data(contentsOf: unknown) // local-first: allow synthetic fixture only
+                precondition(untouched == bad)
+                try FileManager.default.removeItem(at: unknown)
+                let probe = Builder(accountId: scope.accountId, scope: scope)
+                var fresh = draft
+                fresh.images = []
+                fresh.video = nil
+                fresh.voice = nil
+                fresh.attachments = nil
+                precondition(probe.projectDrafts([draft], reserved: [], includedIds: [], inventory: retired))
+                precondition(probe.payload.drafts.isEmpty)
+                let clean = Builder(accountId: scope.accountId, scope: scope)
+                precondition(clean.projectDrafts([fresh], reserved: [], includedIds: [], inventory: retired))
+                precondition(clean.payload.drafts.map(\.draftId) == [fresh.draftId])
+                try bad.write(to: slot, options: .atomic)
+                precondition(!retired.isCurrent() && scan() == nil)
+                for url in [marker, global, slot] { try FileManager.default.removeItem(at: url) }
             }
             let originalInventory = scan()!
             try JSONEncoder().encode([other]).write(to: history)
