@@ -41,7 +41,7 @@ final class BearySearchPull: NSObject, UIGestureRecognizerDelegate {
         guard let table, !inFlight, !table.isEditing else { return false }
         var node = touch.view
         while let view = node, view !== table {
-            if view is UIControl || view is UIScrollView || view is BearyCalendarCardView { return false }
+            if view is UITableViewCell || view is UIControl || view is UIScrollView || view is BearyCalendarCardView { return false }
             node = view.superview
         }
         let x = touch.location(in: table).x

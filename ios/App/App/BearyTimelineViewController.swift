@@ -124,7 +124,14 @@ class BearyTimelineViewController: UIViewController {
         let complete: Bool
         let entries: [Entry]
     }
-    var tagFilterSnapshot: TagFilterSnapshot?
+    var tagFilterSnapshot: TagFilterSnapshot? {
+        didSet { tagDayCounts = nil }
+    }
+    var tagDayCounts: [String: Int]?
+    var tagDayKey: String?
+    var calendarSelectionKey: String? {
+        selectedTagFilter == nil ? selectedDayKey : tagDayKey
+    }
     var tagFilterSnapshotPending = false
     var tagFilterLoadSeq = 0
     var tagFilterLoadKey: String?
@@ -303,7 +310,7 @@ class BearyTimelineViewController: UIViewController {
     }
     /// 标签筛选（2026-12-13 整理负一屏 v8）：nil 为全部；非 nil 时时间线
     /// 只展示带该标签的本机可见日记（暗格／上锁口径与抽屉篇数一致），
-    /// 日历收起，顶部出筛选条。只影响展示，不删数据。
+    /// 日历只可点命中日，纸签清除筛选。只影响展示，不删数据。
     var selectedTagFilter: String? {
         didSet {
             cachedSections = nil
@@ -334,10 +341,10 @@ class BearyTimelineViewController: UIViewController {
     var pendingPinHighlightEntryId: String?
     /// 筛选变化通知容器（同步抽屉选中态）。
     var onTagFilterChanged: ((String?) -> Void)?
-    /// 筛选条（表头内，日历卡上方；筛选态显示、日历隐藏）。
-    let tagFilterBar = UIView()
-    let tagFilterLabel = UILabel()
-    let tagFilterClearButton = BearyHit44Button(type: .custom)
+    private var tagReturn: (anchors: [SyncViewportAnchor], offset: CGPoint, top: Bool,
+                            owner: BearyBookmarkProjection.Owner, clear: BearyLocalClearDurableState.LocalMutationTicket,
+                            anchor: (year: Int, month: Int, day: Int)?, month: (year: Int, month: Int)?,
+                            mode: BearyCalendarCardView.ViewMode)?
     /// 第 3 项翻周/翻月选区跟随：新视图月份缓存未到齐时挂起，到达后在
     /// fetchCalendarMonth 回包里重试（tryStepFollowSelection）。
     var pendingStepFollow = false
@@ -495,6 +502,7 @@ class BearyTimelineViewController: UIViewController {
         tagFilterLoadKey = nil
         tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
+        tagReturn = nil
         selectedBookId = nil
         if selectedTagFilter != nil {
             selectedTagFilter = nil
@@ -508,6 +516,7 @@ class BearyTimelineViewController: UIViewController {
     /// 内容过渡走 transitionFilterContent（同级切换，新内容自下方入）。
     func setBookScope(_ bookId: String?) {
         guard selectedBookId != bookId else { return }
+        tagReturn = nil
         selectedBookId = bookId
         clearStaggerEntries()
         if selectedTagFilter != nil {
@@ -529,7 +538,14 @@ class BearyTimelineViewController: UIViewController {
     func setTagFilter(_ tag: String?, entryDirection: CGFloat? = nil) {
         guard selectedTagFilter != tag else { return }
         let direction: CGFloat = entryDirection ?? (tag == nil ? -1 : 1)
+        if selectedTagFilter == nil, let clear = BearyLocalClearDurableState.captureLocalMutation() {
+            tagReturn = (captureSyncViewportAnchors(), tableView.contentOffset, isAtTop,
+                         BearyBookmarkStore.currentOwner(), clear, calendarAnchor, calendarDisplayedMonth, calendarMode)
+        }
+        tagFilterSnapshot = nil
         selectedTagFilter = tag
+        tagDayKey = tag == nil ? nil : selectedDayKey
+        pendingStepFollow = false
         tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagFilterLoadSeq += 1
@@ -537,13 +553,24 @@ class BearyTimelineViewController: UIViewController {
         onTagFilterChanged?(tag)
         clearStaggerEntries()
         transitionFilterContent(entryDirection: direction) {
+            if tag == nil, let origin = self.tagReturn,
+               origin.owner == BearyBookmarkStore.currentOwner(),
+               BearyLocalClearDurableState.acceptsLocalMutation(origin.clear) {
+                self.calendarAnchor = origin.anchor
+                self.calendarDisplayedMonth = origin.month
+                self.calendarMode = origin.mode
+            }
             self.updateTagFilterBar()
             self.tableView.reloadData()
             self.updateChrome()
             if tag != nil {
-                // 滚动重置在提交内、快照层之下完成，新行按顶位入场，
-                // 不与入场位移打架；清除筛选保持原滚动位置（旧口径）。
                 self.tableView.setContentOffset(CGPoint(x: 0, y: -self.tableView.adjustedContentInset.top), animated: false)
+            } else if let origin = self.tagReturn {
+                self.tagReturn = nil
+                guard origin.owner == BearyBookmarkStore.currentOwner(),
+                      BearyLocalClearDurableState.acceptsLocalMutation(origin.clear) else { return }
+                self.tableView.layoutIfNeeded()
+                self.restoreSyncViewport(origin.anchors, fallback: origin.offset, wasAtTop: origin.top)
             }
         }
     }
@@ -615,71 +642,12 @@ class BearyTimelineViewController: UIViewController {
         })
     }
 
-    /// 筛选条显隐与文案（筛选态藏日历卡，表头高度随之重算）。
-    /// 互换走 0.15s crossfade＋表头高度同钟（旧写法瞬时互换、
-    /// 高度跳变）；同态重复调用只刷文案不重播。减动效/未进
-    /// 窗口直设终值。 outgoing 用快照叠层淡出，incoming 淡入。
     func updateTagFilterBar() {
-        let willShowFilter = selectedTagFilter != nil
-        let visibilityChanged = tagFilterBar.isHidden == willShowFilter
-        let outgoing: UIView? = visibilityChanged ? (willShowFilter ? calendarCard : tagFilterBar) : nil
-        let outgoingSnapshot: UIView? = {
-            guard let outgoing = outgoing, BearyMotion.animated(true),
-                  outgoing.window != nil, !outgoing.isHidden,
-                  let snapshot = outgoing.snapshotView(afterScreenUpdates: false) else { return nil }
-            snapshot.frame = outgoing.convert(outgoing.bounds, to: view)
-            snapshot.isUserInteractionEnabled = false
-            return snapshot
-        }()
-        let oldHeaderHeight = headerContainer.frame.height
-        if let tag = selectedTagFilter {
-            var text = tag
-            if let selectedBookId = selectedBookId {
-                let accountId = SessionManager.shared.currentUser?.id ?? -1
-                if let bookName = BearyDiaryBookStore.loadState(accountId: accountId).books
-                    .first(where: { $0.id == selectedBookId })?.name {
-                    text += " · " + bookName
-                }
-            }
-            tagFilterLabel.text = text + " · " + NSLocalizedString("drawer.tag_filtering", comment: "")
-            tagFilterBar.isHidden = false
-            calendarCard.isHidden = true
-        } else {
-            tagFilterBar.isHidden = true
-            calendarCard.isHidden = false
-        }
+        calendarCard.setFilter(tag: selectedTagFilter, count: nil, keys: nil)
+        renderCalendar()
         refreshHeaderHeight()
-        guard visibilityChanged, BearyMotion.animated(true), view.window != nil else {
-            outgoingSnapshot?.removeFromSuperview()
-            return
-        }
-        let incoming: UIView = willShowFilter ? tagFilterBar : calendarCard
-        let newHeaderHeight = headerContainer.frame.height
-        if let snapshot = outgoingSnapshot {
-            view.addSubview(snapshot)
-        }
-        incoming.alpha = 0
-        // 高度同钟：表头先回旧高，动画块内落新高并 layout，
-        // 表体行随高度平滑让位（performCalendarTransition 同款）。
-        if abs(newHeaderHeight - oldHeaderHeight) >= 1, oldHeaderHeight > 0 {
-            headerContainer.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: oldHeaderHeight)
-            tableView.tableHeaderView = headerContainer
-        }
-        UIView.animate(withDuration: 0.15, delay: 0, // beary-lint: allow（筛选条/日历卡互换定版 0.15s）
-                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
-                       animations: {
-            incoming.alpha = 1
-            outgoingSnapshot?.alpha = 0
-            if abs(newHeaderHeight - oldHeaderHeight) >= 1, oldHeaderHeight > 0 {
-                self.headerContainer.frame = CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: newHeaderHeight)
-                self.tableView.tableHeaderView = self.headerContainer
-                self.tableView.layoutIfNeeded()
-            }
-        }, completion: { _ in
-            outgoingSnapshot?.removeFromSuperview()
-            incoming.alpha = 1
-        })
     }
+
     /// 相邻日预取在途集合（key=北京日）：独立通道专用，与正向单槽
     /// （dayKeyForLoad + dayState）完全分开；同日只发一次，失败不留痕。
     var dayPrefetchInFlight: Set<String> = []
