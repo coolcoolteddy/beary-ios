@@ -1028,3 +1028,108 @@ extension BearyScreenshotSeed {
     }
 }
 #endif
+
+#if DEBUG && targetEnvironment(simulator)
+import CryptoKit
+import PDFKit
+import UniformTypeIdentifiers
+
+// Independent positive control. No Studio document, diary source, lease or file.
+struct PDFSystemCopyControl: View {
+    @State private var presented = false
+    @State private var status = "idle"
+    @State private var operation = UUID()
+
+    var body: some View {
+        Button {
+            guard BearyScreenshotSeed.isPDFNativeProbe else { return }
+            operation = UUID()
+            status = "pending"
+            presented = true
+        } label: {
+            Image(systemName: "doc.on.doc")
+        }
+        .accessibilityIdentifier("pdf62.copy.control")
+        .accessibilityValue(Text(verbatim: status))
+        .sheet(isPresented: $presented) {
+            ControlActivity(id: operation) { id, outcome in
+                guard operation == id else { return }
+                status = outcome
+            }
+        }
+    }
+
+    private struct ControlActivity: UIViewControllerRepresentable {
+        let id: UUID
+        let report: @MainActor (UUID, String) -> Void
+
+        func makeUIViewController(context: Context) -> UIActivityViewController {
+            let marker = "CONTROL" + id.uuidString.replacingOccurrences(of: "-", with: "")
+            let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+            let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { renderer in
+                renderer.beginPage()
+                (marker as NSString).draw(at: CGPoint(x: 36, y: 36), withAttributes: nil)
+            }
+            let readable = PDFDocument(data: pdf)?.string?.contains(marker) == true
+            let digest = SHA256.hash(data: pdf)
+            let expectedSize = pdf.count
+            let type = UTType.pdf.identifier
+            let provider = NSItemProvider()
+            provider.suggestedName = "Synthetic-Control.pdf"
+            provider.registerDataRepresentation(forTypeIdentifier: type, visibility: .all) { reply in
+                reply(pdf, nil)
+                return nil
+            }
+            let configuration = UIActivityItemsConfiguration(itemProviders: [provider])
+            let controller = UIActivityViewController(activityItemsConfiguration: configuration)
+            let before = UIPasteboard.general.changeCount
+            controller.completionWithItemsHandler = { [id, report] destination, completed, _, error in
+                let copied = completed && error == nil && destination == .copyToPasteboard
+                Task { @MainActor in
+                    guard readable else { report(id, "control-source-invalid"); return }
+                    guard copied else { report(id, "control-not-copied"); return }
+                    let board = UIPasteboard.general
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    var state = "control-unchanged"
+                    while ContinuousClock.now < deadline {
+                        if board.changeCount != before {
+                            let revision = board.changeCount
+                            let count = board.numberOfItems
+                            let items = board.itemProviders
+                            guard board.changeCount == revision else { report(id, "control-replaced"); return }
+                            state = "control-empty"
+                            if count != 0 || !items.isEmpty {
+                                let typed = items.filter { $0.registeredTypeIdentifiers.contains(type) }
+                                guard count == items.count, typed.count == 1, let item = typed.first else {
+                                    report(id, "control-items-\(count)-providers-\(items.count)-pdf-\(typed.count)")
+                                    return
+                                }
+                                let bytes: Data? = await withCheckedContinuation { continuation in
+                                    item.loadDataRepresentation(forTypeIdentifier: type) { data, failure in
+                                        continuation.resume(returning: failure == nil ? data : nil)
+                                    }
+                                }
+                                guard let bytes, bytes.count == expectedSize,
+                                      SHA256.hash(data: bytes) == digest,
+                                      let document = PDFDocument(data: bytes), document.pageCount == 1,
+                                      document.string?.contains(marker) == true,
+                                      board.changeCount == revision else {
+                                    report(id, "control-invalid-payload")
+                                    return
+                                }
+                                report(id, "control-verified")
+                                return
+                            }
+                        }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                    report(id, state)
+                }
+            }
+            return controller
+        }
+
+        func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+    }
+}
+#endif

@@ -89,6 +89,24 @@ class SourceContract(unittest.TestCase):
         self.assertNotIn("usesScreenshotSeed", handoff)
         self.assertNotIn("isPDFNativeProbe", handoff)
 
+    def test_isolated_system_copy_control_cannot_satisfy_real_delivery(self):
+        seed = read("ScreenshotSeed")
+        control = seed.split("#if DEBUG && targetEnvironment(simulator)\nimport CryptoKit", 1)[1]
+        for token in ("UIGraphicsPDFRenderer", "UIActivityItemsConfiguration(itemProviders:",
+                      "registerDataRepresentation", "UTType.pdf.identifier", "destination == .copyToPasteboard",
+                      "board.changeCount != before", "board.changeCount == revision",
+                      "loadDataRepresentation", "bytes.count == expectedSize",
+                      "SHA256.hash(data: bytes) == digest", "PDFDocument(data: bytes)"):
+            self.assertIn(token, control)
+        for token in ("PDFLease", "probeRetired", "probeStage", "result.bytes", "setData(",
+                      "setItems(", "board.items =", "board.itemProviders =", "PDFNATIVEFIRST"):
+            self.assertNotIn(token, control)
+        test = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
+        cursor = 0
+        for token in ("controlCopy.tap()", 'proof("|retired"', "copy.tap()", 'proof("|delivered"',
+                      'XCTAssertEqual(controlResult, "control-verified"'):
+            cursor = test.index(token, cursor) + len(token)
+
     def test_selected_sheet_only(self):
         view = read("PDFStudio")
         for denied in ("DispatchQueue.main.sync", "NSItemProvider", "registerDataRepresentation"):

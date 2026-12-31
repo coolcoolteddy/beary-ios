@@ -508,6 +508,33 @@ final class BearyScreenshotTests: XCTestCase {
                 NSLocalizedDescriptionKey: "No hittable system Copy destination: " + name
             ])
         }
+        // Record the independent typed-provider result first. Defer its assertion
+        // so an empty system clipboard still exercises the real lease below.
+        let control = app.buttons["pdf62.copy.control"]
+        waitForHittable(app, control, name: "pdf-native-control")
+        control.tap()
+        var tappedControl = false
+        do {
+            let (_, controlCopy) = try systemCopy("pdf-native-control-copy", requireAction: true)
+            controlCopy.tap()
+            tappedControl = true
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: controlCopy)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
+        } catch {
+            print("[PDFNative] no system Copy on typed control")
+            for host in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+                let close = host.buttons["header.closeButton"].firstMatch
+                if close.exists && close.isHittable { close.tap(); break }
+            }
+        }
+        waitForHittable(app, control, name: "pdf-native-control-closed")
+        let finished = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value BEGINSWITH %@", "control-"), object: control
+        )
+        _ = XCTWaiter.wait(for: [finished], timeout: 8)
+        let controlResult = control.value as? String ?? "missing"
+        print("[PDFNative] typed system Copy control=\(controlResult)")
+        waitForHittable(app, share, name: "pdf-native-share-after-control")
         share.tap()
         let (sheetHost, _) = try systemCopy("pdf-native-system-sheet")
         // Dismiss the actual system sheet, rather than substituting a fake
@@ -543,6 +570,8 @@ final class BearyScreenshotTests: XCTestCase {
             return
         }
         proof("|delivered", "pdf-native-selected-destination")
+        XCTAssertTrue(tappedControl, "No typed control Copy action was tapped")
+        XCTAssertEqual(controlResult, "control-verified", "Independent typed system PDF Copy failed")
         if let value = page.value as? String, let shape = value.range(of: " items=") {
             print("[PDFNative] verified Copy" + String(value[shape.lowerBound...]))
         }

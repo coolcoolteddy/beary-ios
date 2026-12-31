@@ -881,7 +881,15 @@ private struct Studio62: View {
                         Spacer()
                         Text(Copy62.title).font(.headline)
                         Spacer()
+                        #if DEBUG && targetEnvironment(simulator)
+                        if BearyScreenshotSeed.isPDFNativeProbe {
+                            PDFSystemCopyControl()
+                        } else {
+                            Text(Copy62.cancel).hidden().accessibilityHidden(true)
+                        }
+                        #else
                         Text(Copy62.cancel).hidden().accessibilityHidden(true)
+                        #endif
                     }.font(.subheadline)
                     settings
                     Button(Copy62.share) {
