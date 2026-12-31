@@ -26,7 +26,12 @@ class GeometryTests(unittest.TestCase):
             self.assertIn(term, EST)
         self.assertIn("Geometry.pinGap", CELL)
         self.assertIn("pinRow.isHidden = paperMarks != nil || !entry.isPinned", CELL)
-        self.assertIn("height += PaperMarks.inset - BearySpace.sm", EST)
+        for term in ("Geometry.paperTop", "Geometry.paperBottom", "Geometry.trailing(margin:", "Geometry.margin("):
+            self.assertIn(term, CELL)
+            self.assertIn(term, EST)
+        self.assertIn("sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset", EST)
+        self.assertIn("sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset", CELL)
+        self.assertEqual(EST.count("PaperMarks.inset"), 1)
         self.assertNotIn("Geometry.pinGap", EST)
         for term in ("BearyTimelineDateRow.Layout(", "BearyDiaryCardDashedAddButton.responseSide",
                      "DiaryLocation(entry: entry).hasCoordinates", "BearyLocationDisplay.display(entry:",
@@ -78,8 +83,12 @@ class GeometryTests(unittest.TestCase):
         for term in ("revealClearedNotification", "didBeginNotification", "authEpochDidChange",
                      "didReceiveMemoryWarningNotification", "self?.invalidateTimelineHeights()"):
             self.assertIn(term, VC)
-        self.assertLess(TABLE.index("let recorder = heightRecorder("), TABLE.index("cell.configure(entry:"))
-        self.assertIn("cell.onMeasuredHeight = recorder", TABLE)
+        # A pile can reuse a cell before the regular row. Never cache pile geometry as the regular row.
+        pile, regular = TABLE.split("let configured = sections[indexPath.section].entries[entryRow]", 1)
+        self.assertNotIn("cell.onMeasuredHeight = recorder", pile)
+        self.assertIn("cell.configure(entry: entry,", pile)
+        self.assertLess(regular.index("let recorder = heightRecorder("), regular.index("cell.configure(entry: configured,"))
+        self.assertLess(regular.index("cell.configure(entry: configured,"), regular.index("cell.onMeasuredHeight = recorder"))
         self.assertIn("horizontal == .required, vertical == .fittingSizeLevel", CELL)
         self.assertEqual(CELL.count("super.systemLayoutSizeFitting("), 1)
         self.assertIn("willSet { onMeasuredHeight?.row.finish() }", CELL)
@@ -159,9 +168,10 @@ class GeometryTests(unittest.TestCase):
             self.assertIn(fragment, CELL)
         self.assertIn("paper && geometry.paperPair ? Geometry.pairHeight", EST)
         self.assertIn("!timelinePaper && (useCarousel || bleedSingle)", CELL)
-        for width in (320, 360):
-            for margin in (0, 42):
-                column = width - 32 - margin
+        for width in (320, 360, 361, 393, 600):
+            for margin in (0, 55 if width <= 360 else 71):
+                column = width - 16 - (24 if margin > 55 else 16) - margin
+                self.assertGreater(column, 0)
                 self.assertAlmostEqual(sum((column - 8) * f for f in (.56, .44)) + 8, column)
 
     def test_media_height_writes_retire_only_the_current_binding_first(self):

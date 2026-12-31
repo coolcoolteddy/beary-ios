@@ -915,7 +915,19 @@ enum BearyScreenshotSeed {
         seedDiagnosis = "save=\(saved) restored=\(restored?.id ?? -1) current=\(SessionManager.shared.currentUser?.id ?? -1) cookie=\(SessionManager.shared.hasCachedSession)"
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
         UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
-        let entries = makeEntries()
+        var entries = makeEntries()
+        #if DEBUG && targetEnvironment(simulator)
+        // One bundled drawing stands in for a photo in the disposable review fixture.
+        if ProcessInfo.processInfo.arguments.contains("-BearyParity161"), isSeedEnabled,
+           entries.count == 3, entries.allSatisfy({ $0.authorId == seedUserId && $0.id?.hasPrefix("seed-pile-") == true }),
+           SessionManager.shared.currentUser?.id == seedUserId,
+           let bytes = UIImage(named: "TodayNote")?.pngData() {
+            let hash = BearyCrypto.sha256Hex(bytes)
+            if BearyProfileAssetsStore.storeAssetData(bytes) == hash {
+                entries[2].images = [hash]
+            }
+        }
+        #endif
         if let first = entries.first, let id = first.id, paperFault("-PaperRecovery", first),
            SessionManager.shared.currentUser?.id == seedUserId {
             let checkpoint = BearyDraftStore.BearyEditCheckpoint(

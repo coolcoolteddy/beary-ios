@@ -178,6 +178,7 @@ final class BearyToday: UITableViewController {
     private func retirePortrait() {
         portraitRevision &+= 1
         paper.showPortrait(nil)
+        paper.showNickname(nil)
     }
 
     // A new permit never replaces the permit captured by an earlier request.
@@ -192,12 +193,24 @@ final class BearyToday: UITableViewController {
         }
         let owner = BearyAppLockOwner(id: account, generation: session.currentSessionGeneration)
         let epoch = session.currentAuthEpoch
-        guard let permit = manager.capturePrivateRead(on: window, owner: owner), permit.isCurrent,
-              let asset = BearyCrayonPortraits.selectedName(accountId: account) else {
+        guard let permit = manager.capturePrivateRead(on: window, owner: owner), permit.isCurrent else {
             retirePortrait()
             return
         }
         portraitRevision &+= 1
+        // Match the local Settings header, without ever consulting a credential profile.
+        let nickname = session.isConfirmedLocalGuest ? BearyLocalDisplayName.value : nil
+        guard permit.isCurrent, session.handoffLocalOwner() == account,
+              session.currentSessionGeneration == owner.generation, session.currentAuthEpoch == epoch,
+              BearyLocalClearDurableState.acceptsLocalMutation(ticket) else {
+            retirePortrait()
+            return
+        }
+        paper.showNickname(nickname)
+        guard let asset = BearyCrayonPortraits.selectedName(accountId: account) else {
+            paper.showPortrait(nil)
+            return
+        }
         let revision = portraitRevision
         if !paper.isShowingPortrait(asset) { paper.showPortrait(nil) }
         BearyCrayonPortraits.load(asset, points: 44, scale: window.screen.scale) { [weak self, weak window] image in
@@ -209,7 +222,7 @@ final class BearyToday: UITableViewController {
                   BearyLocalClearDurableState.acceptsLocalMutation(ticket),
                   manager.capturePrivateRead(on: window, owner: owner) != nil,
                   BearyCrayonPortraits.selectedName(accountId: account) == asset,
-                  permit.isCurrent, let image else {
+                  permit.isCurrent else {
                 self.retirePortrait()
                 return
             }

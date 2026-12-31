@@ -156,6 +156,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         clearMoodTrail()
         canvas.isHidden = true
         summaryLabel.isHidden = true
+        titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
+        legendStack.isHidden = true
         accessibilityElementsHidden = true
         isUserInteractionEnabled = false
     }
@@ -173,7 +175,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         switch monthCount {
         case ...1:
             if isPaperEmbedded && monthCount == 1 && scope == .month {
-                return CGFloat(singleMonthRows) * (BearySpace.xxl + BearySpace.xs)
+                return CGFloat(singleMonthRows) * max(57, axisHeight + 32)
             }
             return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 44
         case 2...5: return CGFloat(monthCount) * 40
@@ -554,11 +556,22 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         for name in BearyProfilePhotoSource.invalidations {
             NotificationCenter.default.addObserver(self, selector: #selector(hideExpiredRead), name: name, object: nil)
         }
-        titleLabel.font = BearyDynamicType.titleBoldFont()
+        titleLabel.font = BearyDynamicType.diaryBodyFont()
         backgroundColor = .clear
         layer.cornerRadius = 0
         clipsToBounds = false
         cardInsetConstraints.forEach { $0.constant = 0 }
+    }
+
+    /// Only the inline Review places its legend alongside the two lifetime counts.
+    /// The fullscreen view keeps its own original legend and layout.
+    func takePaperLegend() -> UIStackView {
+        legendStack.removeFromSuperview()
+        legendStack.setContentHuggingPriority(.required, for: .horizontal)
+        legendStack.spacing = BearySpace.xs
+        legendStack.isHidden = monthsList.isEmpty
+        canvas.bottomAnchor.constraint(equalTo: bottomAnchor).isActive = true
+        return legendStack
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -822,7 +835,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 每排列数：单月 8 列、2–5 月 16 列、6 月起 31 列。
     private var columnsPerRow: Int {
         switch monthsList.count {
-        case 1: return isPaperEmbedded && scope == .month ? 12 : 8
+        case 1: return 8
         case 2...5: return 16
         default: return 31
         }
@@ -855,7 +868,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             return Geometry(originX: pitchX / 2, pitchX: pitchX,
                             blockHeight: height - singleLabelHeight,
                             rowPitch: rowPitch, topInset: singleLabelHeight,
-                            scale: min(min(pitchX, rowPitch) / 17, 2.6))
+                            scale: isPaperEmbedded && scope == .month ? 1.4 : min(min(pitchX, rowPitch) / 17, 2.6))
         }
         let labelWidth = monthLabelWidth
         let available = width - labelWidth - 8
@@ -973,6 +986,15 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         drawGrid(context: context, rect: rect)
     }
 
+    private func inkPoint(_ index: Int, _ day: Int, geo: Geometry) -> CGPoint {
+        var point = center(monthIndex: index, day: day, geo: geo)
+        if isPaperEmbedded && scope == .month && monthsList.count == 1 {
+            point.y -= geo.rowPitch / 2 - 12
+            point.y += Self.jitter(seed: seed(monthsList[index], day: day, layer: 7, vertex: 0)) * 3
+        }
+        return point
+    }
+
     private func drawGrid(context: CGContext, rect: CGRect) {
         guard todayYear > 0 else { return }
         if monthsList.isEmpty {
@@ -1026,6 +1048,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 }
             }
         }
+        let dated = isPaperEmbedded && scope == .month && monthsList.count == 1
         func hasSegment(monthIndex: Int, day: Int) -> Bool {
             let days = gridDays[monthIndex]
             return (day - 1) % columnsPerRow != columnsPerRow - 1
@@ -1046,8 +1069,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 guard lineProgress > segmentStart else { continue }
                 let segmentFraction = totalSegments > 0
                     ? ((lineProgress - segmentStart) * CGFloat(totalSegments)).clampedToUnit : 1
-                let a = center(monthIndex: index, day: day, geo: geo)
-                let b = center(monthIndex: index, day: day + 1, geo: geo)
+                let a = inkPoint(index, day, geo: geo)
+                let b = inkPoint(index, day + 1, geo: geo)
                 let end = CGPoint(x: a.x + (b.x - a.x) * segmentFraction, y: a.y + (b.y - a.y) * segmentFraction)
                 let path = CGMutablePath()
                 path.move(to: a)
@@ -1055,11 +1078,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                     let t = CGFloat(step) / 3
                     guard t < segmentFraction else { break }
                     let wobble = Self.jitter(seed: seed(ref, day: day, layer: 7, vertex: step)) * 0.35 * geo.scale
-                    path.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + wobble))
+                    path.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t + wobble))
                 }
                 path.addLine(to: end)
                 context.addPath(path)
-                context.setStrokeColor(BearyColors.alpha(ink, 0.38).cgColor)
+                context.setStrokeColor(BearyColors.alpha(ink, dated ? 0.8 : 0.38).cgColor)
                 context.setLineWidth(0.9 * geo.scale)
                 context.strokePath()
             }
@@ -1067,8 +1090,22 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         // 点：半径随篇数与档位缩放，铅笔主层＋蜡笔内层（clip 内缩放错位）。
         for (index, ref) in monthsList.enumerated() {
             for day in 1...daysInMonth(ref) where !gridDays[index][day - 1].future {
-                let c = center(monthIndex: index, day: day, geo: geo)
+                let c = inkPoint(index, day, geo: geo)
                 let n = gridDays[index][day - 1].count
+                if dated {
+                    let current = day == todayDay && ref.year == todayYear && ref.month == todayMonth
+                    let font = current ? BearyDynamicType.sectionTitleFont() : monthFont
+                    let number = String(day) as NSString
+                    let width = number.size(withAttributes: [.font: font]).width
+                    let scale = min(1, (geo.pitchX - 2) / max(1, width))
+                    context.saveGState()
+                    context.translateBy(x: c.x, y: CGFloat((day - 1) / columnsPerRow) * geo.rowPitch + 21)
+                    context.scaleBy(x: scale, y: scale)
+                    number.draw(at: CGPoint(x: -width / 2, y: 0), withAttributes: [
+                        .font: font, .foregroundColor: n == 0 && !current ? BearyColors.gray : ink,
+                    ])
+                    context.restoreGState()
+                }
                 if n == 0 {
                     let path = handDotPath(center: c, radius: 1.0 * geo.scale, wobble: 0.15 * geo.scale,
                                            ref: ref, day: day, layer: 0)
@@ -1098,7 +1135,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         }
         // 今天：橙色手绘圈（主副双层微抖，不像印刷圆）。
-        if let todayIndex = monthsList.firstIndex(of: MonthRef(year: todayYear, month: todayMonth)) {
+        if !dated, let todayIndex = monthsList.firstIndex(of: MonthRef(year: todayYear, month: todayMonth)) {
             let ref = monthsList[todayIndex]
             let c = center(monthIndex: todayIndex, day: todayDay, geo: geo)
             let n = count(ref, day: todayDay)
@@ -1340,7 +1377,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
         guard key != activeMoodDay else { return }
         leaveMood()
-        let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
+        let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, isPaperEmbedded && scope == .month ? 20 : 22 * geo.scale)
         let size = CGSize(width: side, height: side)
         let dark = traitCollection.userInterfaceStyle == .dark
         guard let image = BearyEmoteImages.image(for: mood, dark: dark)
@@ -1353,7 +1390,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         icon.isAccessibilityElement = false
         icon.contentMode = .scaleAspectFit
         icon.bounds = CGRect(origin: .zero, size: size)
-        icon.center = center(monthIndex: index, day: day, geo: geo)
+        icon.center = inkPoint(index, day, geo: geo)
         canvas.addSubview(icon)
         moodTrail.append((key, icon))
         activeMoodDay = key
@@ -1495,10 +1532,17 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
         legendStack.isHidden = monthsList.isEmpty
         legendHeightConstraint?.constant = monthsList.isEmpty ? 0 : 20
-        summaryLabel.text = monthsList.isEmpty ? nil : (scope == .month
+        let summary: String? = monthsList.isEmpty ? nil : (scope == .month
             ? monthSummary(monthsList[0])
             : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
                      rangeTotal(), longestStreak()))
+        if isPaperEmbedded && scope == .month {
+            titleLabel.text = summary ?? NSLocalizedString("profile.heatmap.title", comment: "")
+            summaryLabel.text = nil
+        } else {
+            titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
+            summaryLabel.text = summary
+        }
         canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
         rebuildCanvasAccessibility()
     }

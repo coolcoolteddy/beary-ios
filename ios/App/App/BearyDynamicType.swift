@@ -124,7 +124,12 @@ enum BearyDynamicType {
         return font.pointSize * bodyLineHeightRatio / font.lineHeight
     }
 
-    /// 日记标题 18pt 粗体（卡片／详情日记标题；其余页面的名字行亦用本入口；2026-12-10 Li 定：标题须比正文 17pt 大）。
+    /// 详情阅读页 R2，标题和正文独立于列表的字号。
+    static func detailReadingTitleFont() -> UIFont {
+        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 25, weight: .bold)), textStyle: .title2)
+    }
+
+    /// 日记标题 18pt 粗体（卡片；其余页面的名字行亦用本入口；2026-12-10 Li 定：标题须比正文 17pt 大）。
     static func cardTitleFont() -> UIFont {
         scaledFont(for: UIFont.boldSystemFont(ofSize: 18))
     }

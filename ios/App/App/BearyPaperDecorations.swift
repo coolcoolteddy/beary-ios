@@ -119,9 +119,58 @@ final class PaperMarks {
 }
 
 
+/// Cache one small tile per pitch, not a bitmap the height of every entry.
+@MainActor
+final class BearyDiaryLeaf: UIView {
+    private static let grain: [UIColor] = (14...16).map { pitch in
+        let side = CGFloat(pitch)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            BearyColors.diaryGrain.setFill()
+            UIBezierPath(ovalIn: CGRect(x: side / 2 - 0.8, y: side / 2 - 0.8, width: 1.6, height: 1.6)).fill()
+        }
+        return UIColor(patternImage: image)
+    }
+    private let texture = UIView()
+    private var lastSize = CGSize.zero
+
+    func apply(seed: UInt32) {
+        backgroundColor = BearyColors.diaryPaper
+        if texture.superview == nil {
+            texture.isUserInteractionEnabled = false
+            texture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            texture.frame = bounds
+            insertSubview(texture, at: 0)
+        }
+        texture.backgroundColor = Self.grain[Int(seed % 3)]
+        let tilt = (seed % 2 == 1 ? 1.0 : -1.0) * (0.48 + Double(seed % 5) * 0.10)
+        transform = CGAffineTransform(rotationAngle: CGFloat(tilt * .pi / 180))
+        layer.cornerRadius = BearyCorners.diaryLeaf
+        layer.shadowColor = BearyColors.diaryShadow.cgColor
+        setLifted(false)
+    }
+
+    func setLifted(_ lifted: Bool) {
+        layer.shadowOffset = CGSize(width: 0, height: lifted ? 5 : 2)
+        layer.shadowRadius = lifted ? 6 : 4
+        layer.shadowOpacity = lifted ? 0.15 : 0.075
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard lastSize != bounds.size else { return }
+        lastSize = bounds.size
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+    }
+}
+
 @MainActor
 enum BearyPaperFace {
     static func style(_ sheet: UIView, id: String?) {
+        if let leaf = sheet as? BearyDiaryLeaf {
+            let seed = (id ?? "").utf16.reduce(UInt32(7)) { ($0 &* 31) &+ UInt32($1) }
+            leaf.apply(seed: seed)
+            return
+        }
         let variant = (id ?? "").utf8.reduce(0) { ($0 * 31 + Int($1)) % 3 }
         sheet.layer.cornerRadius = CGFloat(4 + variant * 2)
         sheet.layer.maskedCorners = variant == 0 ? [.layerMinXMinYCorner, .layerMaxXMaxYCorner] :

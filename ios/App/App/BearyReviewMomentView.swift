@@ -22,7 +22,7 @@ final class BearyReviewPrints: UIView {
             button.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
             addSubview(button)
         }
-        heightAnchor.constraint(equalTo: widthAnchor, multiplier: 2 / 3).bearyPriority998().isActive = true
+
     }
 
     required init?(coder: NSCoder) { nil }
@@ -30,8 +30,8 @@ final class BearyReviewPrints: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard !ids.isEmpty, bounds.width > 0 else { return }
-        let gap = BearySpace.sm
-        let side = bounds.width * 0.28
+        let gap: CGFloat = 3
+        let side = max(44, (bounds.width - gap) / 2.8)
         let wide = ids.count == 1 ? bounds.width : bounds.width - side - gap
         for (index, button) in prints.enumerated() where ids.indices.contains(index) {
             let h = ids.count == 2 ? bounds.height : (bounds.height - gap) / 2
@@ -122,6 +122,10 @@ final class BearyReviewMomentView: UIStackView {
     private let header = UIStackView()
     private let day = UILabel()
     private let moment = UIStackView()
+    private let weekLine = UIStackView()
+    private let words = UIStackView()
+    private var printWidth: NSLayoutConstraint!
+    private var printHeight: NSLayoutConstraint!
     private let manuscript = BearyReviewInkDate(frame: .zero)
     private let meta = UILabel()
     let place = BearyHit44Button(type: .custom)
@@ -165,9 +169,21 @@ final class BearyReviewMomentView: UIStackView {
         moment.axis = .vertical
         moment.spacing = BearySpace.sm
         addArrangedSubview(moment)
-        moment.addArrangedSubview(photos)
+        setCustomSpacing(14, after: header)
+        setCustomSpacing(BearySpace.xs, after: track)
         moment.addArrangedSubview(manuscript)
-        moment.addArrangedSubview(info)
+        moment.addArrangedSubview(weekLine)
+        weekLine.alignment = .top
+        weekLine.spacing = BearySpace.weekPrintGap // review.html .weekLine
+        weekLine.addArrangedSubview(words)
+        weekLine.addArrangedSubview(photos)
+        printWidth = photos.widthAnchor.constraint(equalToConstant: 0).bearyPriority998()
+        printHeight = photos.heightAnchor.constraint(equalToConstant: 0).bearyPriority998()
+        NSLayoutConstraint.activate([printWidth, printHeight])
+        words.axis = .vertical
+        words.spacing = BearySpace.xs
+        words.addArrangedSubview(info)
+        info.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
         info.alignment = .center
         info.spacing = BearySpace.sm
         info.addArrangedSubview(meta)
@@ -177,12 +193,15 @@ final class BearyReviewMomentView: UIStackView {
         place.titleLabel?.adjustsFontForContentSizeCategory = true
         place.contentHorizontalAlignment = .leading
         place.setImage(BearyIconImages.image(named: "icon_location", pointSize: 16), for: .normal)
-        place.tintColor = BearyColors.ink
-        place.setTitleColor(BearyColors.ink, for: .normal)
+        place.tintColor = BearyColors.gray
+        place.setTitleColor(BearyColors.gray, for: .normal)
         place.accessibilityHint = NSLocalizedString("map.title", comment: "")
         place.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
         place.bearyAddPressFeedback()
+        info.addArrangedSubview(tags)
         info.addArrangedSubview(more)
+        meta.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        place.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         more.setContentCompressionResistancePriority(.required, for: .horizontal)
         more.setContentHuggingPriority(.required, for: .horizontal)
         more.setTitle(NSLocalizedString("profile.week.read_day", comment: ""), for: .normal)
@@ -204,14 +223,15 @@ final class BearyReviewMomentView: UIStackView {
         titleRow.alignment = .center
         text.addArrangedSubview(titleRow)
         text.addArrangedSubview(excerpt)
-        text.addArrangedSubview(tags)
+        titleRow.addArrangedSubview(UIView())
+        headline.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         read.addSubview(text)
         NSLayoutConstraint.activate([
             text.leadingAnchor.constraint(equalTo: read.leadingAnchor), text.trailingAnchor.constraint(equalTo: read.trailingAnchor),
             text.topAnchor.constraint(equalTo: read.topAnchor), text.bottomAnchor.constraint(lessThanOrEqualTo: read.bottomAnchor).bearyPriority998(),
             read.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
-        moment.addArrangedSubview(read)
+        words.addArrangedSubview(read)
         empty.textAlignment = .center
         empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 88).bearyPriority998().isActive = true
         moment.addArrangedSubview(empty)
@@ -222,8 +242,9 @@ final class BearyReviewMomentView: UIStackView {
         }
         headline.numberOfLines = 2
         excerpt.numberOfLines = 3
-        tags.numberOfLines = 2
-        headline.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tags.numberOfLines = 1
+        tags.lineBreakMode = .byTruncatingTail
+        tags.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         clear()
     }
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -238,20 +259,29 @@ final class BearyReviewMomentView: UIStackView {
         title.font = BearyDynamicType.titleBoldFont()
         headline.font = BearyDynamicType.reviewExcerptTitleFont()
         excerpt.font = BearyDynamicType.diaryBodyFont()
-        day.font = BearyDynamicType.secondaryFont()
+        day.font = BearyDynamicType.captionFont()
         more.titleLabel?.font = BearyDynamicType.secondaryFont()
-        meta.font = BearyDynamicType.secondaryFont()
-        place.titleLabel?.font = BearyDynamicType.secondaryFont()
+        meta.font = BearyDynamicType.captionFont()
+        place.titleLabel?.font = BearyDynamicType.captionFont()
         tags.font = BearyDynamicType.captionFont()
         empty.font = BearyDynamicType.secondaryFont()
         let stacked = expanded || title.intrinsicContentSize.width + day.intrinsicContentSize.width + 56 > width - inset * 2
         header.axis = stacked ? .vertical : .horizontal
         header.alignment = stacked ? .leading : .center
+        let available = max(0, width - 2 * inset)
+        let multiple = photos.ids.count > 1
+        let side = min(available * (multiple ? 0.39 : 0.33), available > 500 ? 145 : 156)
+        weekLine.axis = expanded ? .vertical : .horizontal
+        weekLine.alignment = expanded ? .fill : .top
+        printWidth.isActive = !expanded && !photos.isHidden
+        printWidth.constant = side
+        printHeight.constant = photos.isHidden ? 0 : (expanded ? 146 : max(multiple ? 92 : 44, side / (multiple ? 1.35 : 1.24)))
+        let textWidth = expanded || photos.isHidden ? available : available - side - weekLine.spacing
         let components: [UIView] = [meta, place, more]
         let measure = components.filter { !$0.isHidden }.reduce(CGFloat.zero) {
             $0 + max(0, $1.intrinsicContentSize.width) + BearySpace.sm
         }
-        let wrap = expanded || measure > width - 2 * inset
+        let wrap = expanded || measure > textWidth || (!tags.isHidden && measure + 32 > textWidth)
         info.axis = wrap ? .vertical : .horizontal
         info.alignment = wrap ? .leading : .center
         trackWidth.constant = max(0, 308 - width)
@@ -300,6 +330,7 @@ final class BearyReviewMomentView: UIStackView {
         photos.clear()
         marker.clearBinding()
         isHidden = false
+        weekLine.isHidden = entry == nil
         empty.isHidden = entry != nil
         info.isHidden = entry == nil
         read.isHidden = entry == nil
@@ -326,7 +357,7 @@ final class BearyReviewMomentView: UIStackView {
         excerpt.isHidden = (excerpt.attributedText?.length ?? 0) == 0
         tags.text = entry.tags?.prefix(3).compactMap { $0.diaryTagDisplayTitle }.joined(separator: "  ")
         tags.isHidden = tags.text?.isEmpty != false
-        if name.isEmpty && excerpt.isHidden && tags.isHidden {
+        if name.isEmpty && excerpt.isHidden {
             headline.text = NSLocalizedString("profile.week.read_entry", comment: "")
         }
         read.accessibilityLabel = [meta.text, headline.text, excerpt.text, tags.text].compactMap { $0 }.joined(separator: ", ")

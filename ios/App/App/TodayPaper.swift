@@ -6,10 +6,19 @@ final class TodayPaper: UIView {
     let write = UIButton(type: .system)
     private let title = UILabel()
     private let hello = UILabel()
-    private let prompt = UILabel()
+    private let salutation = UILabel()
+
+    func showNickname(_ value: String?) {
+        let name = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty, !name.contains("@"), !name.contains("＠"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            salutation.text = NSLocalizedString("today.hi", comment: "")
+            return
+        }
+        salutation.text = String(format: NSLocalizedString("today.hiNamed", comment: ""), name)
+    }
     func showEntries(_ present: Bool?) {
-        prompt.isHidden = present != false
-        write.isHidden = present == true
+        write.isHidden = present != false
     }
     let date = TimelineInkNumber()
     private let month = TimelineInkNumber()
@@ -34,7 +43,7 @@ final class TodayPaper: UIView {
             displayedPortrait = asset
             profile.setImage(image, for: .normal)
             profile.imageView?.contentMode = .scaleAspectFit
-            profile.backgroundColor = .clear
+            profile.backgroundColor = BearyColors.surface1Warm
             profile.accessibilityValue = BearyCrayonPortraits.label(asset)
         } else {
             displayedPortrait = nil
@@ -51,6 +60,11 @@ final class TodayPaper: UIView {
         title.text = NSLocalizedString("date.relative.today", comment: "")
         title.accessibilityTraits = .header
         showPortrait(nil)
+        showNickname(nil)
+        profile.layer.shadowColor = UIColor.black.cgColor
+        profile.layer.shadowOffset = CGSize(width: 0, height: 1)
+        profile.layer.shadowRadius = 2
+        profile.layer.shadowOpacity = 0.08
         profile.tintColor = BearyColors.ink
         profile.accessibilityLabel = NSLocalizedString("today.preferences", comment: "")
         profile.layer.cornerRadius = profileSize / 2
@@ -59,56 +73,97 @@ final class TodayPaper: UIView {
         date.backgroundColor = BearyColors.orange
         date.clipsToBounds = true
         date.widthAnchor.constraint(equalTo: date.heightAnchor).isActive = true
-        date.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        date.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
         dates.addArrangedSubview(weekday)
-        dates.spacing = BearySpace.compactInset
+        dates.spacing = BearySpace.todayDateGap
         dates.alignment = .center
         let dateLine = UIStackView(arrangedSubviews: [UIView(), dates])
-        let content = UIStackView(arrangedSubviews: [bar, boundary, dateLine, prompt, hello, write])
+        let content = UIStackView(arrangedSubviews: [bar, boundary, dateLine, salutation, hello, write])
         content.axis = .vertical
-        content.alignment = .leading
-        content.spacing = BearySpace.sm
-        content.setCustomSpacing(18, after: bar)
-        content.setCustomSpacing(2, after: prompt)
-        content.setCustomSpacing(8, after: dateLine)
+        content.alignment = .center
+        content.setCustomSpacing(38, after: bar)
+        content.setCustomSpacing(20, after: boundary)
+        content.setCustomSpacing(4, after: dateLine)
+        content.setCustomSpacing(9, after: salutation)
+        content.setCustomSpacing(12, after: hello)
         addSubview(content)
         content.translatesAutoresizingMaskIntoConstraints = false
-        for label in [title, hello, prompt, date, weekday] {
+        for label in [title, hello, salutation, date, weekday, month] {
             label.numberOfLines = 0
             label.adjustsFontForContentSizeCategory = true
-            label.textColor = label === date ? BearyColors.onBrand : BearyColors.ink
-            if label === date { label.textAlignment = .center }
+            label.textColor = BearyColors.ink
         }
-        month.textColor = BearyColors.ink
-        prompt.textColor = BearyColors.gray
+        date.textColor = BearyColors.onBrand
+        date.textAlignment = .center
+        date.numberOfLines = 1
+        month.numberOfLines = 1
         weekday.textColor = BearyColors.gray
+        salutation.numberOfLines = 1
+        salutation.lineBreakMode = .byTruncatingTail
+        dates.semanticContentAttribute = .forceLeftToRight
         boundary.addSubview(picture)
         picture.isUserInteractionEnabled = false
-        write.backgroundColor = BearyColors.surface1Warm
-        write.layer.cornerRadius = BearyCorners.single
-        content.setCustomSpacing(20, after: hello)
-        dates.semanticContentAttribute = .forceLeftToRight
-        var action = UIButton.Configuration.plain()
-        action.title = NSLocalizedString("today.compose", comment: "")
-        action.image = UIImage(named: "TodayNote")?.preparingThumbnail(of: CGSize(width: 54, height: 54))?.withRenderingMode(.alwaysOriginal)
-        action.imagePadding = 10
-        action.baseForegroundColor = BearyColors.ink
-        write.configuration = action
+
+        let note = TodayBlankNote()
+        note.isUserInteractionEnabled = false
+        note.contentMode = .redraw
+        note.isOpaque = false
+        note.backgroundColor = BearyColors.surface1Warm
+        note.translatesAutoresizingMaskIntoConstraints = false
+        note.layer.cornerRadius = BearyCorners.blankNote
+        note.layer.shadowOffset = CGSize(width: 0, height: 4)
+        note.layer.shadowRadius = 7
+        note.layer.shadowOpacity = 0.06
+        note.layer.shadowColor = UIColor.black.cgColor
+        write.addSubview(note)
+        let caption = UILabel()
+        caption.text = NSLocalizedString("today.compose", comment: "")
+        caption.textColor = BearyColors.ink
+        caption.font = BearyDynamicType.diaryBodyFont()
+        caption.adjustsFontForContentSizeCategory = true
+        caption.numberOfLines = 0
+        let pencil = UIImageView(image: UIImage(named: "TodayNote"))
+        pencil.contentMode = .scaleAspectFit
+        for view in [caption as UIView, pencil] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            note.addSubview(view)
+        }
+        write.accessibilityLabel = caption.text
         write.isHidden = true
+        let height = write.heightAnchor.constraint(equalTo: widthAnchor, multiplier: 0.52)
+        height.priority = .defaultHigh
+        let cap = write.heightAnchor.constraint(lessThanOrEqualToConstant: 236)
+        cap.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -28),
-            dateLine.widthAnchor.constraint(equalTo: content.widthAnchor),
-            bar.widthAnchor.constraint(equalTo: content.widthAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            dateLine.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -56),
+            salutation.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -56),
+            hello.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -56),
+            bar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32),
             profile.widthAnchor.constraint(equalToConstant: profileSize),
             profile.heightAnchor.constraint(equalToConstant: profileSize),
-            write.widthAnchor.constraint(equalTo: content.widthAnchor),
-            write.heightAnchor.constraint(greaterThanOrEqualToConstant: 118),
+            write.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -56),
+            height, cap,
+            note.leadingAnchor.constraint(equalTo: write.leadingAnchor),
+            note.trailingAnchor.constraint(equalTo: write.trailingAnchor),
+            note.topAnchor.constraint(equalTo: write.topAnchor),
+            note.bottomAnchor.constraint(equalTo: write.bottomAnchor),
+            caption.topAnchor.constraint(equalTo: note.topAnchor, constant: 20),
+            caption.leadingAnchor.constraint(equalTo: note.leadingAnchor, constant: 20),
+            caption.trailingAnchor.constraint(equalTo: note.trailingAnchor, constant: -20),
+            pencil.trailingAnchor.constraint(equalTo: note.trailingAnchor, constant: -9),
+            pencil.bottomAnchor.constraint(equalTo: note.bottomAnchor, constant: 13),
+            pencil.widthAnchor.constraint(equalToConstant: 91),
+            pencil.heightAnchor.constraint(equalToConstant: 91),
             boundary.widthAnchor.constraint(equalTo: content.widthAnchor),
             boundary.heightAnchor.constraint(equalTo: boundary.widthAnchor, multiplier: 243.0 / 776.0)
         ])
+        let gap = pencil.topAnchor.constraint(greaterThanOrEqualTo: caption.bottomAnchor, constant: 12)
+        gap.priority = UILayoutPriority(998)
+        gap.isActive = true
         update(Date())
     }
 
@@ -118,10 +173,10 @@ final class TodayPaper: UIView {
         picture.show(Self.scenery(on: now, timeZone: timeZone))
         title.font = BearyDynamicType.pageTitleFont()
         hello.font = BearyDynamicType.largeTitleFont()
-        prompt.font = BearyDynamicType.diaryBodyFont()
-        let base = BearyDynamicType.largeTitleFont()
+        salutation.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .medium), textStyle: .body)
+        let base = BearyDynamicType.pageTitleFont()
         date.font = UIFont(name: "BradleyHandITCTT-Bold", size: base.pointSize) ?? base
-        weekday.font = BearyDynamicType.secondaryFont()
+        weekday.font = BearyDynamicType.captionFont()
         dates.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
         let hour = BearyBeijingDay.calendar(timeZone: timeZone).component(.hour, from: now)
         switch hour {
@@ -129,7 +184,6 @@ final class TodayPaper: UIView {
         case 12..<18: hello.text = NSLocalizedString("today.afternoon", comment: "")
         default: hello.text = NSLocalizedString("today.evening", comment: "")
         }
-        prompt.text = NSLocalizedString("today.prompt", comment: "")
         let formatter = DateFormatter()
         formatter.calendar = BearyBeijingDay.calendar(timeZone: timeZone)
         formatter.timeZone = timeZone
@@ -141,7 +195,7 @@ final class TodayPaper: UIView {
         formatter.setLocalizedDateFormatFromTemplate("EEEE")
         weekday.text = formatter.string(from: now)
         dates.alignment = .center
-        date.layer.cornerRadius = max(40, date.font.lineHeight) / 2
+        date.layer.cornerRadius = max(46, date.font.lineHeight) / 2
     }
 
     // New Delhi Lakshmi Puja, local MMDD. Extend only after checking each year at
@@ -181,6 +235,18 @@ final class TodayPaper: UIView {
         super.layoutSubviews()
         date.layer.cornerRadius = date.bounds.height / 2
         picture.frame = boundary.bounds
+    }
+}
+
+private final class TodayBlankNote: UIView {
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.setFillColor(BearyColors.ink.withAlphaComponent(0.10).cgColor)
+        for y in stride(from: CGFloat(7), to: bounds.height, by: 17) {
+            for x in stride(from: CGFloat(8), to: bounds.width, by: 17) {
+                context.fillEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
+            }
+        }
     }
 }
 

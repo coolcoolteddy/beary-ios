@@ -104,6 +104,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     private var lastAnnouncedCount: Int?
     private let actionBar = UIView()
     private var actionButtons: [UIButton] = []
+    private var paperMoreButton: UIButton?
+    private lazy var standardPaperActions = config.actions.map(\.key) == ["move", "tag", "bookmark", "pin", "vault", "delete"]
+    private var usesPaperMenu: Bool { paperTable != nil && standardPaperActions }
     private var visibleBindings = Set<BearyBatchRowBinding>()
     private var refreshLink: CADisplayLink?
     /// 上一帧 layoutChecks 签名（性能口径批 20）：可见行 id/视图/
@@ -135,12 +138,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     /// 操作条单行高／计数胶囊固定高，L1 影形圆角取各自半高。
     /// AX 大字号（N1）：操作钮改两行三列，条高按行数算（行高同单行档），
     /// 圆角改 groupedCard 不再全圆药丸；非 AX 保持单行药丸原样。
-    private let actionBarHeight: CGFloat = 60
+    private var actionBarHeight: CGFloat { usesPaperMenu ? 54 : 60 }
     private var actionBarHeightConstraint: NSLayoutConstraint?
     private var actionBarIsAccessibilityLayout: Bool?
     private var actionBarRowCount: Int {
         guard actionBarIsAccessibilityLayout == true, config.actions.count > 3 else { return 1 }
-        return (config.actions.count + 2) / 3
+        return usesPaperMenu ? 2 : (config.actions.count + 2) / 3
     }
     private let countPillHeight: CGFloat = 28
     /// L1 影跟随缓存：layoutChecks 逐帧跑，只在尺寸／深浅真变时重算，
@@ -439,7 +442,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         actionBar.isHidden = false
         topBar.isUserInteractionEnabled = true
         actionBar.isUserInteractionEnabled = true
-        topBar.backgroundColor = BearyColors.alpha(BearyColors.bg, 0.92)
+        topBar.backgroundColor = usesPaperMenu ? .clear : BearyColors.alpha(BearyColors.bg, 0.92)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(topBar)
 
@@ -492,6 +495,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         selectAllButton.bearyAddPressFeedback()
         selectAllButton.isHidden = !config.allowsSelectAll
         topBar.addSubview(selectAllButton)
+        selectAllIcon.isHidden = usesPaperMenu
+        if usesPaperMenu {
+            for button in [selectAllButton, cancelButton] {
+                button.backgroundColor = BearyColors.alpha(BearyColors.surface1, 0.97)
+                button.layer.cornerRadius = BearyCorners.paperControl
+                button.layer.cornerCurve = .continuous
+                BearyShadow.applyL1(to: button, cornerRadius: BearyCorners.paperControl)
+            }
+            selectAllButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+            selectAllButton.titleLabel?.adjustsFontForContentSizeCategory = true
+            selectAllButton.titleLabel?.numberOfLines = 0
+            selectAllButton.titleLabel?.textAlignment = .center
+            selectAllButton.setTitleColor(BearyColors.ink, for: .normal)
+        }
         selectAllIcon.isUserInteractionEnabled = false
         selectAllIcon.translatesAutoresizingMaskIntoConstraints = false
         selectAllButton.addSubview(selectAllIcon)
@@ -544,20 +561,30 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             countPillHost.trailingAnchor.constraint(lessThanOrEqualTo: paperTable == nil ? selectAllButton.leadingAnchor : cancelButton.leadingAnchor, constant: -BearySpace.sm),
             cancelButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            cancelButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),
-            cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
+            cancelButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: usesPaperMenu ? 6 : BearySpace.sm),
+            cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: usesPaperMenu ? -6 : -BearySpace.sm),
             cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             paperTable == nil ? selectAllButton.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -BearySpace.sm) : selectAllButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.sm),
             selectAllButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            selectAllButton.widthAnchor.constraint(equalToConstant: 44),
-            selectAllButton.heightAnchor.constraint(equalToConstant: 44),
+            usesPaperMenu ? selectAllButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 62) : selectAllButton.widthAnchor.constraint(equalToConstant: 44),
+            usesPaperMenu ? selectAllButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 46) : selectAllButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
+        if usesPaperMenu {
+            NSLayoutConstraint.activate([
+                cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 62),
+                cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
+                selectAllButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
+                selectAllButton.trailingAnchor.constraint(lessThanOrEqualTo: cancelButton.leadingAnchor, constant: BearySpace.sm * -1),
+                selectAllButton.widthAnchor.constraint(lessThanOrEqualTo: topBar.widthAnchor, multiplier: 0.5),
+                cancelButton.widthAnchor.constraint(lessThanOrEqualTo: topBar.widthAnchor, multiplier: 0.38)
+            ])
+        }
         actionBar.backgroundColor = BearyColors.surface1
         // N1：AX 大字号且钮多于 3 个时两行三列；钮少（回收站 2 钮）
         // 单行本就够宽，不硬凑两行留空。
-        let accessibilityLayout = (container.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && container.bounds.width < 384))
+        let accessibilityLayout = (container.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && container.bounds.width < (usesPaperMenu ? 300 : 384)))
             && config.actions.count > 3
         actionBarIsAccessibilityLayout = accessibilityLayout
         // AX 行高加到 76：caption 大字号两行＋图标，60 会截字（互审）。
@@ -598,7 +625,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         actionButtons.removeAll()
         var rowStacks: [UIStackView] = []
         func rowStack(at index: Int) -> UIStackView {
-            let rowIndex = accessibilityLayout ? index / 3 : 0
+            let rowIndex = accessibilityLayout ? index / (usesPaperMenu ? 2 : 3) : 0
             while rowStacks.count <= rowIndex {
                 let row = UIStackView()
                 row.axis = .horizontal
@@ -608,6 +635,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             }
             return rowStacks[rowIndex]
         }
+        paperMoreButton = nil
         for action in config.actions {
             let button = UIButton(type: .system)
             button.accessibilityIdentifier = "batch." + action.key
@@ -630,8 +658,31 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
                 button.imageEdgeInsets = UIEdgeInsets(top: -BearySpace.lg, left: 0, bottom: 0, right: -BearySpace.xxl)
             }
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
-            rowStack(at: actionButtons.count).addArrangedSubview(button)
+            if !usesPaperMenu { rowStack(at: actionButtons.count).addArrangedSubview(button) }
             actionButtons.append(button)
+        }
+        if usesPaperMenu {
+            let more = UIButton(type: .system)
+            more.accessibilityIdentifier = "batch.more"
+            more.accessibilityLabel = NSLocalizedString("settings.help.more_title", comment: "")
+            more.setImage(UIImage(systemName: "ellipsis"), for: .normal)
+            more.tintColor = BearyColors.ink
+            more.showsMenuAsPrimaryAction = true
+            paperMoreButton = more
+            // The displayed order is independent of the original action indices.
+            for (index, button) in [actionButtons[0], actionButtons[2], more, actionButtons[5]].enumerated() {
+                rowStack(at: index).addArrangedSubview(button)
+            }
+            let rule = UIView()
+            rule.backgroundColor = BearyColors.alpha(BearyColors.gray, 0.24)
+            rule.translatesAutoresizingMaskIntoConstraints = false
+            actionBar.addSubview(rule)
+            NSLayoutConstraint.activate([
+                rule.centerYAnchor.constraint(equalTo: foldButton.centerYAnchor),
+                rule.trailingAnchor.constraint(equalTo: foldButton.trailingAnchor),
+                rule.heightAnchor.constraint(equalToConstant: 22),
+                rule.widthAnchor.constraint(equalToConstant: 1 / max(1, container.traitCollection.displayScale))
+            ])
         }
         // 末行不足三列补空位保列宽齐；空位不进无障碍遍历。
         if accessibilityLayout, let lastRow = rowStacks.last {
@@ -641,9 +692,22 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
                 lastRow.addArrangedSubview(spacer)
             }
         }
+        if usesPaperMenu {
+            let relative = actionBar.widthAnchor.constraint(equalTo: topBar.widthAnchor, multiplier: 0.84)
+            relative.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                actionBar.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+                actionBar.widthAnchor.constraint(lessThanOrEqualToConstant: 298),
+                actionBar.widthAnchor.constraint(lessThanOrEqualTo: topBar.widthAnchor),
+                relative
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                actionBar.leadingAnchor.constraint(equalTo: viewport?.leadingAnchor ?? container.leadingAnchor, constant: BearySpace.lg),
+                actionBar.trailingAnchor.constraint(equalTo: viewport?.trailingAnchor ?? container.trailingAnchor, constant: -BearySpace.lg)
+            ])
+        }
         NSLayoutConstraint.activate([
-            actionBar.leadingAnchor.constraint(equalTo: viewport?.leadingAnchor ?? container.leadingAnchor, constant: BearySpace.lg),
-            actionBar.trailingAnchor.constraint(equalTo: viewport?.trailingAnchor ?? container.trailingAnchor, constant: -BearySpace.lg),
             actionBar.bottomAnchor.constraint(equalTo: viewport?.bottomAnchor ?? container.safeAreaLayoutGuide.bottomAnchor,
                                               constant: -BearySpace.md - (viewport == nil ? 0 : container.safeAreaInsets.bottom)),
             stack.topAnchor.constraint(equalTo: actionBar.topAnchor),
@@ -941,7 +1005,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         // N1：多选态开着时系统字号跨 AX 档（设置/快捷方式改字号回前台），
         // 操作条行列须跟着换——本控制器无 trait 回调，逐帧 tick 里比对
         // 档位，跨档才整条重建 overlay（选择态不动）。
-        let wantsAccessibilityLayout = (host.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && host.view.bounds.width < 384))
+        let wantsAccessibilityLayout = (host.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && host.view.bounds.width < (usesPaperMenu ? 300 : 384)))
             && config.actions.count > 3
         if let current = actionBarIsAccessibilityLayout, current != wantsAccessibilityLayout,
            actionBar.superview != nil {
@@ -997,7 +1061,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             }
             let previous = binding.check
             guard let view = binding.showCheck(make: makeCheckView) else { continue }
-            let checkX = rowView is BearyBatchShiftable ? BearySpace.sm : BearySpace.sm - rowShift
+            let checkX = (usesPaperMenu ? 15 : BearySpace.sm) - (rowView is BearyBatchShiftable ? 0 : rowShift)
             view.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
             view.center = CGPoint(x: checkX + 12, y: paperTable == nil ? rowView.bounds.midY : min(lip / 2, rowView.bounds.midY))
             if view !== previous {
@@ -1057,6 +1121,17 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         // 实色圆底垫在图标下：勾选圈压时间线竖线时遮住线段，不穿线。
         let view = UIView()
         view.tag = Self.checkViewTag
+        if usesPaperMenu {
+            let dot = UIImageView(frame: CGRect(x: 1, y: 1, width: 22, height: 22))
+            dot.backgroundColor = BearyColors.orange
+            dot.layer.cornerRadius = dot.bounds.height / 2
+            dot.contentMode = .center
+            dot.tintColor = .white
+            dot.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+            view.isUserInteractionEnabled = false
+            view.addSubview(dot)
+            return view
+        }
         view.backgroundColor = BearyColors.bg
         view.layer.cornerRadius = BearyCorners.single
         view.isUserInteractionEnabled = false
@@ -1078,6 +1153,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         let allSelected = selected.covers(available)
         selectAllButton.accessibilityLabel = NSLocalizedString(
             allSelected ? "batch.deselect_all" : "batch.select_all", comment: "")
+        if usesPaperMenu {
+            if selectAllButton.title(for: .normal) != selectAllButton.accessibilityLabel {
+                selectAllButton.setTitle(selectAllButton.accessibilityLabel, for: .normal)
+            }
+            return
+        }
         guard lastAllSelected != allSelected else { return }
         let animated = lastAllSelected != nil && !UIAccessibility.isReduceMotionEnabled
         lastAllSelected = allSelected
@@ -1128,6 +1209,21 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             foldButton.isEnabled = !selected.isEmpty && !isExecuting
         }
         let enabled = !selected.isEmpty && !isExecuting
+        if let more = paperMoreButton {
+            more.isEnabled = enabled
+            let generation = overlayGeneration
+            let selection = selected.ids
+            let choices = [1, 3, 4].map { index in
+                let action = config.actions[index]
+                return UIAction(title: action.title, image: BearyIconImages.image(named: action.iconName, pointSize: 22),
+                                identifier: UIAction.Identifier("batch.menu." + action.key)) { [weak self] _ in
+                    guard let self, self.overlayGeneration == generation, self.ownsGlobalSelection,
+                          self.selected.ids == selection, self.actionButtons.indices.contains(index) else { return }
+                    self.actionTapped(self.actionButtons[index])
+                }
+            }
+            more.menu = UIMenu(children: choices)
+        }
         for button in actionButtons {
             button.isEnabled = enabled
             BearyMotion.animateAlpha(button, to: enabled ? 1 : 0.35)

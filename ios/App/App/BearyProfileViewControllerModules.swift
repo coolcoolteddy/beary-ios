@@ -71,10 +71,14 @@ extension BearyProfileViewController {
         yearCard.setReviewGlyph(.year)
         // 热力与统计同组，先读日期，再读两个原口径的统计值。
         func makeStatBlock(valueLabel: UILabel, keyText: String) -> UIView {
-            let stack = UIStackView(arrangedSubviews: [valueLabel, BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)])
-            stack.axis = .vertical
-            stack.spacing = 2 // beary-lint: allow
-            stack.alignment = .leading
+            let key = BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)
+            key.numberOfLines = 0
+            key.font = BearyDynamicType.captionFont()
+            key.textColor = BearyColors.gray
+            let stack = UIStackView(arrangedSubviews: [key, valueLabel])
+            stack.axis = .horizontal
+            stack.spacing = BearySpace.xs
+            stack.alignment = .firstBaseline
             return stack
         }
         let statsRow = UIStackView(arrangedSubviews: [
@@ -82,12 +86,11 @@ extension BearyProfileViewController {
             makeStatBlock(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.current_streak", comment: "")),
         ])
         statsRow.axis = .horizontal
-        statsRow.distribution = .fillEqually
+        statsRow.distribution = .fill
         statsRow.alignment = .bottom
         statsRow.spacing = BearySpace.md
         statsGridRowTop = statsRow
         statsCard.useQuietTitle()
-        updateStatsGridLayout()
         heatmapView.setEmbeddedInCard()
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
         // 本月/全年切换改卡高：脚部 frame 高度须重算（与那年今日展开同款），
@@ -137,8 +140,14 @@ extension BearyProfileViewController {
         }
         #endif
         statsCard.contentStack.insertArrangedSubview(heatmapView, at: 0)
-        statsCard.contentStack.setCustomSpacing(BearySpace.xxl, after: heatmapView)
-        statsCard.contentStack.addArrangedSubview(statsRow)
+        statsCard.contentStack.setCustomSpacing(BearySpace.sm, after: heatmapView)
+        let legend = heatmapView.takePaperLegend()
+        legend.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let footer = UIStackView(arrangedSubviews: [statsRow, UIView(), legend])
+        footer.spacing = BearySpace.sm
+        footer.alignment = .center
+        statsCard.contentStack.addArrangedSubview(footer)
+        updateStatsGridLayout()
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
         // 避免手势与按钮双触发）。
@@ -204,17 +213,17 @@ extension BearyProfileViewController {
         }
         randomContentStack.bearyAddRowPressFeedback()
         reviewFragment.spacing = BearySpace.md
-        reviewFragment.alignment = .top
+        reviewFragment.alignment = .center
+        randomBodyLabel.numberOfLines = 5
         reviewFragment.addArrangedSubview(randomContentStack)
         reviewFragment.addArrangedSubview(randomThumbView)
         let thumbHeight = randomThumbView.heightAnchor.constraint(
             equalToConstant: BearyMemoryPhotoLayout.placeholderHeight).bearyPriority998()
         randomThumbHeightConstraint = thumbHeight
         NSLayoutConstraint.activate([
-            randomThumbView.widthAnchor.constraint(equalTo: reviewFragment.widthAnchor, multiplier: 0.33).bearyPriority998(),
+            randomThumbView.widthAnchor.constraint(equalTo: reviewFragment.widthAnchor, multiplier: 0.30).bearyPriority998(),
             thumbHeight,
         ])
-        randomThumbView.transform = CGAffineTransform(rotationAngle: 0.034)
         randomThumbView.backgroundColor = .clear
         randomCard.contentStack.addArrangedSubview(reviewFragment)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
@@ -295,7 +304,11 @@ extension BearyProfileViewController {
         let singleColumn = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         top.axis = singleColumn ? .vertical : .horizontal
         top.alignment = singleColumn ? .fill : .bottom
-        top.distribution = singleColumn ? .fill : .fillEqually
+        if let footer = top.superview as? UIStackView, footer.arrangedSubviews.count == 3, footer.arrangedSubviews.first === top {
+            footer.axis = singleColumn ? .vertical : .horizontal
+            footer.alignment = singleColumn ? .leading : .center
+            footer.arrangedSubviews[1].isHidden = singleColumn
+        }
         styleReviewMetrics()
 
     }

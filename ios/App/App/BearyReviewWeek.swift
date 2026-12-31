@@ -87,16 +87,28 @@ final class BearyReviewWeekRail: UIView {
     weak var flight: WeekInkFlight? { didSet { setNeedsDisplay() } }
     func landing(_ source: BearyCalendarDay, week: BearyReviewWeek) -> (Int, CGPoint, CGFloat)? {
         guard days.count == 7 else { return nil }
-        for (i, day) in days.enumerated() where !day.ids.isEmpty {
+        for (i, day) in days.enumerated() where i == selected {
             guard week.days.indices.contains(i), week.days[i].date == day.date,
                   week.days[i].calendar == day.calendar, week.days[i].ids.first == day.ids.first else { return nil }
             let parts = day.calendar.dateComponents([.year, .month, .day], from: day.date)
             if parts.year == source.year && parts.month == source.month && parts.day == source.day {
-                return (i, CGPoint(x: (CGFloat(i) + 0.5) * bounds.width / 7,
-                                   y: 39 + BearyReviewInk.lift[i] + digitHeight / 2), digitHeight)
+                return (i, dateCenter(i), digitHeight)
             }
         }
         return nil
+    }
+    func nodeCenter(_ slot: Int) -> CGPoint {
+        CGPoint(x: (CGFloat(slot) + 0.5) * bounds.width / 7, y: 14 + BearyReviewInk.lift[slot])
+    }
+    func dateCenter(_ slot: Int) -> CGPoint {
+        let c = nodeCenter(slot)
+        return CGPoint(x: c.x, y: c.y + 25 + digitHeight / 2)
+    }
+    static func stamp(for day: BearyReviewWeek.Day) -> UIImage? {
+        guard !day.ids.isEmpty else { return nil }
+        let name = day.photos.isEmpty ? "icon_diary" : "icon_photos"
+        return BearyIconImages.image(named: name, pointSize: 21)?
+            .withTintColor(.black, renderingMode: .alwaysOriginal)
     }
     private var days: [BearyReviewWeek.Day] = []
     private var selected = 0
@@ -128,7 +140,7 @@ final class BearyReviewWeekRail: UIView {
 
     func set(_ days: [BearyReviewWeek.Day], selected: Int) {
         self.days = days
-        flight?.finish()
+        flight?.releaseInk()
         self.selected = selected
         for (slot, target) in targets.enumerated() {
             target.isHidden = !days.indices.contains(slot)
@@ -182,6 +194,7 @@ final class BearyReviewWeekRail: UIView {
         context.translateBy(x: 0, y: 14)
         BearyReviewInk.path(days.map { $0.ids.count }, width: bounds.width, in: context)
         for (i, day) in days.enumerated() {
+            if flight?.slot == i { continue }
             let active = i == selected
             let c = CGPoint(x: (CGFloat(i) + 0.5) * bounds.width / 7, y: BearyReviewInk.lift[i])
             if active || !day.ids.isEmpty {
@@ -189,13 +202,10 @@ final class BearyReviewWeekRail: UIView {
                 BearyReviewInk.drop(at: c, size: active ? 38 : sizes[min(4, day.ids.count)],
                                     hollow: day.ids.isEmpty, in: context)
                 if active && !day.ids.isEmpty {
-                    let name = day.photos.isEmpty ? "icon_diary" : "icon_photos"
-                    let stamp = BearyIconImages.image(named: name, pointSize: 21)
-                    stamp?.withTintColor(.black, renderingMode: .alwaysOriginal)
-                        .draw(in: CGRect(x: c.x - 10.5, y: c.y - 10.5, width: 21, height: 21))
+                    Self.stamp(for: day)?.draw(in: CGRect(x: c.x - 10.5, y: c.y - 10.5, width: 21, height: 21))
                 }
             }
-            if flight?.slot == i { continue }
+            if flight?.movingSlots.contains(i) == true { continue }
             let pos = CGPoint(x: c.x, y: c.y + 25 + digitHeight / 2)
             BearyReviewInk.digits(String(day.number), center: pos, height: digitHeight,
                                   angle: BearyReviewInk.angle[i], color: active ? BearyColors.ink :

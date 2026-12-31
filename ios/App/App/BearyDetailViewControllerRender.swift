@@ -10,17 +10,18 @@ extension BearyDetailViewController {
         refreshVisibilityViews()
         refreshAuthorActions()
 
-        // 审计 P2-12：标题行（卡片同款，空标题不占位；详情全文页放开换行，
+        // 审计 P2-12：标题行（空标题不占位；详情全文页放开换行，
         // 首页单行截断是唯一偏离，见文件头）。
         let trimmedTitle = (entry.title ?? "").trimmed
-        // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带换行模式，否则默认换行会盖掉 label 的按字换行。
+        // 阅读标题行高为字号的 1.45 倍；段落须自带换行模式，否则默认换行会盖掉 label 的按字换行。
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
+        let readingTitle = BearyDynamicType.detailReadingTitleFont()
+        titleParagraph.lineSpacing = max(0, readingTitle.pointSize * 1.45 - readingTitle.lineHeight)
         titleParagraph.lineBreakMode = .byWordWrapping // polish-p2-1
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: readingTitle, color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
 
-        // 正文 17pt（diaryBodyFont 即 scaled 17），行距 pitch = 字号×1.41（全 App 正文统一，2026-12-14 Li 定收紧）。
+        // 阅读正文 18pt，行高为字号的 1.72 倍。
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
         refreshBodyAnnotations()
@@ -48,10 +49,11 @@ extension BearyDetailViewController {
         let ratio = oldHeight > 0 ? scrollView.contentOffset.y / oldHeight : 0
         let trimmedTitle = (entry.title ?? "").trimmed
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
+        let readingTitle = BearyDynamicType.detailReadingTitleFont()
+        titleParagraph.lineSpacing = max(0, readingTitle.pointSize * 1.45 - readingTitle.lineHeight)
         titleParagraph.lineBreakMode = .byWordWrapping
-        titleLabel.font = BearyDynamicType.cardTitleFont()
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        titleLabel.font = readingTitle
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: readingTitle, color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
         refreshBodyAnnotations()
         refreshGIFOverlays()
@@ -69,12 +71,12 @@ extension BearyDetailViewController {
     /// 后面——用静态熊图附件直接缀在正文 attributed 串末尾（紧贴末字、
     /// 无空格）；无心情时原样返回；正文为空且有心情时只显附件。
     /// 深浅变体按当前 trait 取，主题切换时由 trait handler 重建正文。
-    func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 17) -> NSAttributedString {
+    func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 18) -> NSAttributedString {
         // 正文仅表情放大：1–3 个表情（含 [mood:]/[gif:] 记号）时字号 ×2（与写日记页 #1964、卡片同口径）；
-        // 行间距按统一口径跟字号走（行 pitch = 字号×1.41，首行顶不垫空白）。
+        // 行间距按统一口径跟字号走（行 pitch = 字号×1.72，首行顶不垫空白）。
         let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: font)
+        paragraph.lineSpacing = max(0, font.pointSize * 1.72 - font.lineHeight)
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 内联心情：正文里的记号先转回熊脸附件（与编辑器同一中间层）。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
