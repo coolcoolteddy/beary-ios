@@ -135,6 +135,7 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
                          .bearyLocalEntriesDidChange,
                          .bearyUserDidChange, .bearyLocalDataDidClear,
                          .bearyPeoplePrivacySourcesDidChange,
+                         BearyBeijingDay.weekStartChanged,
                          BearyAppLanguage.didChangeNotification,
                          UIApplication.didBecomeActiveNotification] {
                 NotificationCenter.default.addObserver(

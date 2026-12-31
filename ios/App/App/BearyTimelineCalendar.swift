@@ -679,6 +679,15 @@ private final class BearyCalendarTitleStackView: BearyActivateStackView {
 // MARK: - 日历卡（网页 .cal-card：边框 1 line、圆角 14、padding 16、底色 bg（与页面背景同色））
 
 final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
+    private let weekdayRow = UIStackView()
+
+    func refreshWeekdayOrder() {
+        invalidateHorizontalDrag()
+        for (view, name) in zip(weekdayRow.arrangedSubviews, BearyLocalizedDate.orderedVeryShortWeekdaySymbols) {
+            (view as? UILabel)?.text = name
+        }
+    }
+
     enum ViewMode {
         case week
         case month
@@ -919,17 +928,15 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
 
         // 星期头行走 App 语言统一入口（符号语言跟 App 语言档、首日跟系统地区，
         // 与月历格对齐同源；入口已含首日旋转）。
-        let weekdayRow = UIStackView()
+
         // 星期头行只是视觉参照：日期格已有完整日期文案，单字逐个朗读
         // 是噪音，整行排除无障碍元素。
         weekdayRow.accessibilityElementsHidden = true
         weekdayRow.translatesAutoresizingMaskIntoConstraints = false
         weekdayRow.axis = .horizontal
         weekdayRow.distribution = .fillEqually
-        let weekdayNames = BearyLocalizedDate.orderedVeryShortWeekdaySymbols
-        for offset in 0..<7 {
+        for _ in 0..<7 {
             let label = UILabel()
-            label.text = offset < weekdayNames.count ? weekdayNames[offset] : ""
             // N2/M5：星期单字改走语义入口、跟随系统字号（8-3 例外已废止）。
             label.font = BearyDynamicType.captionFont()
             label.adjustsFontForContentSizeCategory = true
@@ -938,6 +945,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             label.isAccessibilityElement = false
             weekdayRow.addArrangedSubview(label)
         }
+        refreshWeekdayOrder()
 
         gridStack.translatesAutoresizingMaskIntoConstraints = false
         gridStack.axis = .vertical

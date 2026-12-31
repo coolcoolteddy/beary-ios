@@ -164,6 +164,29 @@ final class BearyWatchSnapshotPrivacyTests: XCTestCase {
 }
 
 final class BearyWatchDateProjectionTests: XCTestCase {
+    func testWeekChoiceTracksSystemOnlyWithoutOverride() {
+        for system in 1...7 {
+            for choice in 1...7 {
+                XCTAssertEqual(BearyBeijingDay.resolvedFirstWeekday(choice: choice, system: system), choice)
+            }
+            for choice in [-1, 0, 8] {
+                XCTAssertEqual(BearyBeijingDay.resolvedFirstWeekday(choice: choice, system: system), system)
+            }
+        }
+        XCTAssertEqual(BearyBeijingDay.resolvedFirstWeekday(choice: 0, system: 8), 2)
+    }
+
+    func testWeekColumnsPreserveAnchorAcrossBoundaries() throws {
+        for (year, month, day, weekday) in [(2023, 1, 1, 1), (2024, 2, 29, 5), (2025, 1, 1, 4)] {
+            for first in 1...7 {
+                let start = try XCTUnwrap(BearyBeijingDay.weekStartOf(year: year, month: month, day: day, firstWeekday: first))
+                let anchor = try XCTUnwrap(BearyBeijingDay.shifted(year: start.year, month: start.month, day: start.day,
+                                                                   byDays: (weekday - first + 7) % 7))
+                XCTAssertEqual([anchor.year, anchor.month, anchor.day], [year, month, day])
+            }
+        }
+    }
+
     private func calendar(_ zone: String) throws -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))

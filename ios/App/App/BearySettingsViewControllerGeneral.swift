@@ -96,6 +96,15 @@ extension BearySettingsViewController {
             rows.append(makeAppIconRow())
         }
         rows.append(makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton))
+        let weekTitle = NSLocalizedString("settings.week_start.title", comment: "")
+        let weekDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        weekDetail.text = weekStartName(BearyBeijingDay.weekStartChoice)
+        let weekContent = makeRow(title: weekTitle, detailLabel: weekDetail, iconName: "icon_calendar", showChevron: true)
+        let weekButton = BearySettingsUI.makeCoverButton(accessibilityLabel: weekTitle, accessibilityValue: weekDetail.text, target: self, action: #selector(weekStartTapped))
+        weekStartButton = weekButton
+        weekStartDetail = weekDetail
+        rows.append(makeSettingsTappableRow(content: weekContent, button: weekButton))
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshWeekChoice), name: BearyBeijingDay.weekChoiceChanged, object: nil)
         // 图片画质／自动播放实况（2026-12-23 设置整合：媒体组并入
         // 个性化，行／动作／存储键不变，动作在 Layout 文件）。
         let qualityDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
@@ -148,6 +157,7 @@ extension BearySettingsViewController {
     /// 切换会重建根界面，放最后做。
     private func performRestoreDefaults() {
         guard !BearySettingsIconChange.shared.isPending else { return }
+        applyWeekChoice(0)
         BearyTheme.apply(mode: "system", window: view.window)
         BearyImageLayout.setCurrent(.row)
         BearyFestivalFallSettings.setEnabled(true)
@@ -496,7 +506,45 @@ extension BearySettingsViewController {
     }
 
     /// 刷新个性化卡行尾文案（主题／图片排版在选择框里改，选完即跟上）。
+    private func weekStartName(_ choice: Int) -> String {
+        guard (1...7).contains(choice) else {
+            return NSLocalizedString("settings.theme.follow_system", comment: "")
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = BearyLocalizedDate.locale
+        let names = BearyLocalizedDate.isChinese ? calendar.shortWeekdaySymbols : calendar.standaloneWeekdaySymbols
+        return names[choice - 1]
+    }
+
+    @objc private func refreshWeekChoice() {
+        let value = weekStartName(BearyBeijingDay.weekStartChoice)
+        weekStartDetail?.text = value
+        weekStartButton?.accessibilityValue = value
+    }
+
+    private func applyWeekChoice(_ choice: Int) {
+        guard (0...7).contains(choice), choice != BearyBeijingDay.weekStartChoice else { return }
+        if choice == 0 {
+            UserDefaults.standard.removeObject(forKey: BearyBeijingDay.weekStartKey)
+        } else {
+            UserDefaults.standard.set(choice, forKey: BearyBeijingDay.weekStartKey)
+        }
+        BearyBroadcast.post(name: BearyBeijingDay.weekChoiceChanged, object: nil)
+    }
+
+    @objc private func weekStartTapped() {
+        let current = BearyBeijingDay.weekStartChoice
+        let actions = [0, 2, 3, 4, 5, 6, 7, 1].map { choice in
+            BearyConfirmSheet.Action(title: weekStartName(choice), style: .default, handler: { [weak self] in
+                self?.applyWeekChoice(choice)
+            }, isSelected: choice == current)
+        }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.week_start.title", comment: ""),
+                               message: nil, actions: actions, illustration: .calendar)
+    }
+
     func refreshPersonalizeRowDetails() {
+        refreshWeekChoice()
         if let themeDetailLabel = themeDetailLabel { BearyLabelFade.setText(themeRowDetailText(), on: themeDetailLabel, duration: BearyMotion.micro) }
         themeRowIconView?.image = BearyIconImages.image(named: themeRowIconName(), pointSize: 18)
         if let imageLayoutDetailLabel = imageLayoutDetailLabel { BearyLabelFade.setText(imageLayoutRowDetailText(), on: imageLayoutDetailLabel, duration: BearyMotion.micro) }

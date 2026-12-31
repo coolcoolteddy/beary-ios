@@ -3,7 +3,7 @@ import UIKit
 /// 静态插图独立于单色图标。大小为设计点数，外观和倍率由当前视图决定。
 enum BearyIllustration: String, CaseIterable {
     case search, leaf, clipnote, foldmap, seed
-    case notice, upgrade, reminder, backup
+    case notice, upgrade, reminder, backup, calendar
     case mcpRobot = "mcp_robot"
 
     var side: CGFloat {
@@ -11,7 +11,7 @@ enum BearyIllustration: String, CaseIterable {
         case .mcpRobot: return 76
         case .leaf: return 52
         case .clipnote, .foldmap, .seed: return 48
-        case .search, .notice, .upgrade, .reminder, .backup: return 72
+        case .calendar, .search, .notice, .upgrade, .reminder, .backup: return 72
         }
     }
 
