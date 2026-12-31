@@ -1,0 +1,59 @@
+"""Offline preflight wiring checks; no UIKit, source files or actual media are opened."""
+from pathlib import Path
+import unittest
+
+APP = Path(__file__).resolve().parents[1] / "ios/App/App"
+read = lambda name: (APP / (name + ".swift")).read_text(encoding="utf-8")
+MEDIA, ATTACHMENTS, VOICE = map(read, ("BearyComposerMedia", "BearyDiaryAttachments", "BearyRecordingRecovery"))
+
+def body(source, start, end):
+    return source.split(start, 1)[1].split(end, 1)[0]
+
+class AttachmentPreflight(unittest.TestCase):
+    def test_file_picker_excludes_known_unavailable_media(self):
+        picker = body(MEDIA, "func didTapAddFile()", "enum AttachmentAddResult")
+        for gate in ("editDocumentClearIsCurrent", "!isPublishing", "!isClosing", "!isDraftExitSaving",
+                     "!editOriginFrozen", "!isPublishOriginMismatch()", "presentedViewController == nil"):
+            self.assertLess(picker.index(gate), picker.index("UIDocumentPickerViewController("))
+        self.assertIn("voiceItem == nil && pendingVoiceItem == nil && voiceRecorder == nil", picker)
+        self.assertIn('voiceCapture == nil ? [] : Array(BearyVoiceStore.supportedExtensions)', picker)
+        self.assertIn('videoItem == nil ? ["mp4", "mov", "m4v"] : []', picker)
+        self.assertIn("BearyDiaryAttachmentStore.pickerContentTypes() + mediaTypes", picker)
+        self.assertNotIn("UTType.data", picker)
+        callback = body(MEDIA, "func documentPicker(_ controller:", "private func takeVoiceImport")
+        self.assertIn("consumeVideoPicker(controller)", callback)
+        self.assertIn("videoItem != nil || didRouteVideo", callback)
+        self.assertIn("voiceItem != nil || pendingVoiceItem != nil", callback)
+        self.assertIn("voiceRecorder != nil", callback)
+        self.assertIn("acceptsVoiceDocument(capture.document)", callback)
+        self.assertIn("addAttachmentFile(url: url", callback)
+
+    def test_attachment_source_checks_before_copy_and_staged_checks_after(self):
+        ui = body(MEDIA, "func addAttachmentFile(", "func presentPlusPageAfterAttachmentToast")
+        self.assertLess(ui.index("regularFileSize(at: url), size > 0"), ui.index("saveDraftFile("))
+        self.assertIn("freeAttachmentMaxBytes", ui)
+        size = body(ATTACHMENTS, "func regularFileSize(", "func prepareDraftFile(")
+        self.assertIn("url.isFileURL", size)
+        self.assertIn("attributes[.type] as? FileAttributeType == .typeRegular", size)
+        prep = body(ATTACHMENTS, "func prepareDraftFile(", "func draftFileURL(")
+        self.assertLess(prep.index("isWithinQuota(size: sourceSize"), prep.index("copyItem("))
+        self.assertLess(prep.index("copyItem("), prep.index("regularFileSize(at: staged)"))
+        self.assertLess(prep.index("isWithinQuota(size: size"), prep.index("fileHash(at: staged)"))
+        self.assertIn("guard isAllowedExtension(fileName)", prep)
+        self.assertIn("withLocalMutation(clearTicket)", ATTACHMENTS)
+
+    def test_invalid_import_cannot_reserve_recovery_voice_id(self):
+        voice = body(VOICE, "static func importAudio(", "static func begin(")
+        self.assertLess(voice.index("hasReadableAudio(source)"), voice.index("copyItem("))
+        self.assertLess(voice.index("copyItem("), voice.index("hasReadableAudio(staged)"))
+        self.assertLess(voice.index("hasReadableAudio(staged)"), voice.index("reserve("))
+        self.assertIn("regularFileSize(at: staged) == size", voice)
+        self.assertIn("withLocalMutation(clearTicket)", voice)
+        self.assertIn("appendingPathExtension(ext)", voice)
+        self.assertNotIn("removeItem(at: source)", voice)
+        ui = body(MEDIA, "func handleImportedVoiceFile(", "func createVoiceItem(")
+        self.assertIn("BearyVoiceStore.duration(of: fileURL)", ui)
+        self.assertIn("acceptsVoiceDocument(capture.document)", ui)
+
+if __name__ == "__main__":
+    unittest.main()
