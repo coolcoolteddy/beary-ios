@@ -343,7 +343,7 @@ extension BearyDraftStore {
             var result: [String: BearyEditorPreparedFile.Stamp] = [:]
             for name in names {
                 let lowered = name.lowercased()
-                let marker = name == BearyDraftStore.retirementName
+                let marker = BearyDraftStore.retirementNames.contains(name)
                 guard marker || lowered.hasPrefix("beary_edit_checkpoint_") || lowered.hasPrefix("beary_draft_v") else { continue }
                 let legacy = retired && (name == "beary_draft_v2.json" || name == "beary_draft_v3.json")
                 let known = name.hasPrefix("beary_edit_checkpoint_") || name.hasPrefix("beary_draft_v3_")

@@ -291,18 +291,27 @@ extension BearyDraftStore {
 
     // Only an explicit drained clear retires the old global formats. Absence
     // is distinct from a protected, unreadable or malformed marker.
-    static let retirementName = "beary_retired_global_drafts_v1.marker"
+    private static let retirementComponents = ["beary", "retired", "global", "drafts", "v1"]
+    static let retirementName = retirementComponents.joined(separator: "_") + ".marker"
+    static let previousRetirementName = retirementComponents.joined(separator: "-")
+    static let retirementNames = [retirementName, previousRetirementName]
     static let retirementBytes = Data("retired-v1".utf8)
 
     static func legacyRetired(in root: URL? = BearyPaths.restoredStoreRoot) -> Bool? {
         guard let root else { return nil }
-        do {
-            let bytes = try Data(contentsOf: root.appendingPathComponent(retirementName)) // local-first: allow App Support legacy draft file only
-            return bytes == retirementBytes ? true : nil
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
-            [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
-            return false
-        } catch { return nil }
+        // Neither filename may mask unreadable or damaged evidence in the other.
+        var retired = false
+        for name in retirementNames {
+            do {
+                let bytes = try Data(contentsOf: root.appendingPathComponent(name)) // local-first: allow App Support legacy draft file only
+                guard bytes == retirementBytes else { return nil }
+                retired = true
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+                [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                continue
+            } catch { return nil }
+        }
+        return retired
     }
 
     // v1 contains remote keys only. Validate it without creating a live draft.

@@ -852,7 +852,8 @@ final class BearyDraftSyncTests: XCTestCase {
         let marker = current.deletingLastPathComponent().appendingPathComponent(BearyDraftStore.retirementName)
         let defaults = UserDefaults.standard
         let oldValue = defaults.object(forKey: BearyDraftStore.v1Key)
-        let paths = [current, old, v2, marker]
+        let previousMarker = current.deletingLastPathComponent().appendingPathComponent(BearyDraftStore.previousRetirementName)
+        let paths = [current, old, v2, marker, previousMarker]
         let saved = try paths.map { url -> Data? in
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             return try Data(contentsOf: url)
@@ -943,6 +944,28 @@ final class BearyDraftSyncTests: XCTestCase {
         }
     }
 
+    func testPreviousClearMarkerSurvivesUpgradeWithoutPrimaryDrafts() throws {
+        try withOldDrafts { current, old, v2, marker in
+            let root = current.deletingLastPathComponent()
+            let prior = root.appendingPathComponent("beary-retired-global-drafts-v1")
+            let global = try JSONEncoder().encode([makeDraft(id: "retired", content: "retired", updatedAt: 300)])
+            try global.writeAtomically(to: old)
+            let second = try Data(contentsOf: v2)
+            try BearyDraftStore.retirementBytes.writeAtomically(to: prior)
+            BearyDraftStore.noteCommittedWrite()
+            XCTAssertEqual(BearyDraftStore.legacyRetired(in: root), true)
+            XCTAssertTrue(try BearyDraftStore.loadAllResult(forAccount: testAccountId).get().isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+            XCTAssertEqual(try Data(contentsOf: old), global)
+            XCTAssertEqual(try Data(contentsOf: v2), second)
+            try BearyDraftStore.retirementBytes.writeAtomically(to: marker)
+            XCTAssertEqual(BearyDraftStore.legacyRetired(in: root), true)
+            try Data("bad".utf8).writeAtomically(to: prior)
+            XCTAssertNil(BearyDraftStore.legacyRetired(in: root))
+            XCTAssertNil(BearyDraftStore.physicalExportInventory(in: root, accountId: testAccountId))
+        }
+    }
+
     func testExplicitDraftClearRetiresGlobalSourcesAcrossColdReadAndAccountQueue() throws {
         try withOldDrafts { current, old, v2, marker in
             let draft = makeDraft(id: "active", content: "active", updatedAt: 400)
@@ -971,7 +994,13 @@ final class BearyDraftSyncTests: XCTestCase {
             XCTAssertNotEqual(BearyDraftStore.clearExplicitLocalBucketDraftFiles(), 0)
             XCTAssertEqual(try Data(contentsOf: current), primary)
             try FileManager.default.removeItem(at: marker)
+            let previous = current.deletingLastPathComponent().appendingPathComponent(BearyDraftStore.previousRetirementName)
+            try Data([0xff]).writeAtomically(to: previous)
+            XCTAssertNil(BearyDraftStore.legacyRetired(in: current.deletingLastPathComponent()))
             XCTAssertEqual(BearyDraftStore.clearExplicitLocalBucketDraftFiles(), 0)
+            XCTAssertEqual(try Data(contentsOf: previous), BearyDraftStore.retirementBytes)
+            XCTAssertEqual(BearyDraftStore.legacyRetired(in: current.deletingLastPathComponent()), true)
+            try FileManager.default.removeItem(at: previous)
             BearyLocalClearDurableState.markCompleted()
             BearyDraftStore.setAccount(testAccountId)
             BearyDraftStore.ioQueue.sync {}

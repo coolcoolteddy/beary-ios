@@ -273,6 +273,16 @@ enum BearyDraftStore {
         // fence must not expose an older source on the next cold read.
         do {
             try retirementBytes.writeAtomically(to: base.appendingPathComponent(retirementName))
+            // Only the fully drained, explicit clear can repair prior retirement
+            // evidence. Never follow a directory or symbolic link as a marker.
+            if names.contains(previousRetirementName) {
+                let prior = base.appendingPathComponent(previousRetirementName)
+                let values = try prior.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard values.isRegularFile == true, values.isSymbolicLink == false else { return 1 }
+                let bytes = try Data(contentsOf: prior) // local-first: allow local draft retirement evidence
+                if bytes != retirementBytes { try retirementBytes.writeAtomically(to: prior) }
+            }
+            guard legacyRetired(in: base) == true else { return 1 }
         } catch { return 1 }
         var failures = 0
         for name in names where prefixes.contains(where: { name.hasPrefix($0) }) {
