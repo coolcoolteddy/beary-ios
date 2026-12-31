@@ -245,6 +245,21 @@ extension BearySettingsViewController {
         button.isHidden = true
         button.setTitle(nil, for: .normal)
         button.menu = nil
+        if SessionManager.shared.isConfirmedLocalGuest {
+            let uid = BearyMembershipUID.display
+            let origin = BearyRevenueOwner.current
+            button.setTitle(String(format: NSLocalizedString("settings.uid_format", comment: ""), uid), for: .normal)
+            button.titleLabel?.lineBreakMode = .byCharWrapping
+            button.menu = UIMenu(children: [UIAction(title: NSLocalizedString("settings.about.copy_uid", comment: "")) { _ in
+                guard origin == .current, SessionManager.shared.isConfirmedLocalGuest,
+                      uid == BearyMembershipUID.display else { return }
+                UIPasteboard.general.setItems([["public.utf8-plain-text": uid]], options: [
+                    .localOnly: true, .expirationDate: Date().addingTimeInterval(120)
+                ])
+            }])
+            button.isHidden = false
+            return
+        }
         guard let owner = BearySettingsAuxOwner.current, let user = SessionManager.shared.currentUser,
               user.id == owner.accountId,
               let handle = user.handle, !handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

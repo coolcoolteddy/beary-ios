@@ -29,6 +29,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         _ = BearyPaths.restoreAdmission.blocked
         BearyImportOnboarding.captureStoreBeforeLaunchWrites()
+        if !BearyPaths.restoreAdmission.blocked { _ = BearyMembershipUID.installation }
         NotificationCenter.default.addObserver(self,selector:#selector(davReleased),name:DAVLocalDispatch.released,object:nil)
         for name in [NSLocale.currentLocaleDidChangeNotification, UIApplication.didBecomeActiveNotification,
                      BearyBeijingDay.weekChoiceChanged] {
