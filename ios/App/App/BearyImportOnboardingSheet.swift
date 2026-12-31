@@ -5,36 +5,46 @@ enum BearyImportOnboarding {
     private static let pendingKey = "beary.plantOnboarding.pending.v1"
     private static let initializedKey = "beary.install.syncDefaultsProcessed.v1"
 
-    /// Run on the main thread before migration and sample seeding.
-    static func captureLaunchEligibility() {
+    // Main-thread snapshot, taken once before cleanup, background migration,
+    // session restoration or sample seeding can populate Application Support.
+    private static var initialStoreEmpty: Bool?
+
+    private static func hasHistory(_ defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: seenKey)
+            || defaults.bool(forKey: pendingKey)
+            || BearyCloudKitSync.hasExplicitSyncPreference
+            || defaults.bool(forKey: BearySampleDiaries.seededKey)
+            || defaults.bool(forKey: "beary.importOnboarding.seen")
+    }
+
+    static func captureStoreBeforeLaunchWrites() {
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: initializedKey) else {
-            if defaults.bool(forKey: pendingKey) {
-                defaults.removeObject(forKey: pendingKey)
-            }
+        guard !defaults.bool(forKey: initializedKey) else { return }
+        if hasHistory(defaults) {
+            initialStoreEmpty = false
             return
         }
-        // Record the decision independently of viewing or skipping any UI.
-        defer {
-            defaults.set(true, forKey: initializedKey)
-            if defaults.bool(forKey: pendingKey) {
-                defaults.removeObject(forKey: pendingKey)
-            }
-        }
-        guard !defaults.bool(forKey: seenKey),
-              !defaults.bool(forKey: pendingKey),
-              !BearyCloudKitSync.hasExplicitSyncPreference,
-              !defaults.bool(forKey: BearySampleDiaries.seededKey),
-              !defaults.bool(forKey: "beary.importOnboarding.seen"),
-              !SessionManager.shared.hasPriorSession,
-              !SessionManager.shared.hasCachedSession else { return }
+        initialStoreEmpty = BearyEntrySyncStore.emptyInstallStore(root: BearyPaths.restoredStoreRoot)
+        BearyCloudKitSync.suspendImplicitDefault(initialStoreEmpty != false)
+    }
 
-        // An unreadable guest store is not evidence of a fresh install.
-        guard let existing = BearyEntrySyncStore.loadReadableEntries(
-            accountId: BearySampleDiaries.guestAccountId) else { return }
-        let sampleIds = Entry.sampleEntryIds
-        guard existing.allSatisfy({ sampleIds.contains($0.id ?? "") }) else { return }
-        BearyCloudKitSync.isEnabled = false
+    static func captureLaunchEligibility() {
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: initializedKey) {
+            // A second scene must not mistake this launch's own samples for history.
+            guard let empty = initialStoreEmpty else { return }
+            if !hasHistory(defaults), !SessionManager.shared.hasPriorSession,
+               !SessionManager.shared.hasCachedSession {
+                if empty, !BearyCloudKitSync.hasExplicitSyncPreference {
+                    BearyCloudKitSync.isEnabled = false
+                }
+            }
+            defaults.set(true, forKey: initializedKey)
+            BearyCloudKitSync.suspendImplicitDefault(false)
+        }
+        if defaults.bool(forKey: pendingKey) {
+            defaults.removeObject(forKey: pendingKey)
+        }
     }
 
     /// Compatibility for synthetic fixtures that supply a prior installation.
