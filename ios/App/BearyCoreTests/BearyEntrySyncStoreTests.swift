@@ -2,6 +2,46 @@ import CloudKit
 import CryptoKit
 import XCTest
 
+final class BearyInstallStoreProbeTests: XCTestCase {
+    func testEmptyHistoryAndUnknownAreDistinct() throws {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = parent.appendingPathComponent("Application Support")
+        let bucket = root.appendingPathComponent("beary_entry_sync_-1")
+        func probe() -> Bool? { BearyEntrySyncStore.emptyInstallStore(root: root) }
+
+        XCTAssertNil(BearyEntrySyncStore.emptyInstallStore(root: nil))
+        XCTAssertNil(probe())
+        try fm.createDirectory(at: parent, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: parent) }
+        XCTAssertEqual(probe(), true)
+        XCTAssertFalse(fm.fileExists(atPath: root.path))
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        XCTAssertEqual(probe(), true)
+        try fm.createDirectory(at: bucket, withIntermediateDirectories: false)
+        XCTAssertEqual(probe(), true)
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: bucket.path).isEmpty)
+        try Data().write(to: bucket.appendingPathComponent("2026-12-31.json"))
+        XCTAssertEqual(probe(), false)
+        try fm.removeItem(at: bucket)
+        for name in ["beary_entry_sync_42", "beary_entry_sync_-1.bak", "beary_entry_sync_-1.staging",
+                     "beary_trash_sync_-1", "beary_entry_attachments_-1.restore-intent"] {
+            let path = root.appendingPathComponent(name)
+            try Data().write(to: path)
+            XCTAssertEqual(probe(), false, name)
+            try fm.removeItem(at: path)
+        }
+        try Data().write(to: bucket)
+        XCTAssertNil(probe())
+        try fm.removeItem(at: bucket)
+        try fm.createSymbolicLink(at: bucket, withDestinationURL: parent)
+        XCTAssertNil(probe())
+        try fm.removeItem(at: root)
+        try Data().write(to: root)
+        XCTAssertNil(probe())
+    }
+}
+
 // Hostless XCTest has no app keychain entitlement. Called only under the
 // tombstone lock. Keep real per-process secret material out of defaults.
 enum HostlessReceiptKey {

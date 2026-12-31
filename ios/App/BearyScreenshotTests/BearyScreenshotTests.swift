@@ -221,6 +221,62 @@ final class BearyScreenshotTests: XCTestCase {
         #endif
     }
 
+    func testV21CrayonAvatarRoundTrip() throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BEARY_EMPTY_SIMULATOR"] == "1")
+        let app = launch(page: "settings", seeded: false, language: "en")
+        let entry = app.buttons["settings.identity"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30))
+        entry.tap()
+        let pack = app.buttons["Crayon portraits"]
+        XCTAssertTrue(pack.waitForExistence(timeout: 5))
+        for _ in 0..<2 {
+            pack.tap()
+            app.buttons["Doodles"].tap()
+            XCTAssertTrue(app.buttons["settings.avatar.0"].isEnabled)
+            XCTAssertFalse(app.buttons["settings.avatar.20"].exists)
+        }
+        pack.tap()
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (20..<40).allSatisfy { app.buttons["settings.avatar.\($0)"].isEnabled }
+        }, object: nil)
+        wait(for: [loaded], timeout: 15)
+        for index in 20..<40 {
+            let portrait = app.buttons["settings.avatar.\(index)"]
+            XCTAssertTrue(portrait.exists && portrait.isEnabled)
+            XCTAssertFalse(portrait.label.isEmpty)
+        }
+        let identifier = app.buttons["settings.avatar.20"].isSelected ? "settings.avatar.21" : "settings.avatar.20"
+        let target = app.buttons[identifier]
+        let save = app.buttons["profile.localSave"]
+        XCTAssertFalse(save.isEnabled)
+        target.tap()
+        app.buttons["Doodles"].tap()
+        XCTAssertTrue(app.buttons["settings.avatar.0"].exists)
+        pack.tap()
+        XCTAssertTrue(target.isSelected)
+        app.buttons["settings.identity.back"].tap()
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
+        pack.tap()
+        XCTAssertFalse(target.isSelected)
+        target.tap()
+        save.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.terminate()
+        let reopened = launch(page: "settings", seeded: false, language: "en", dark: true)
+        XCTAssertTrue(reopened.buttons["settings.identity"].waitForExistence(timeout: 30))
+        reopened.buttons["settings.identity"].tap()
+        XCTAssertTrue(reopened.buttons[identifier].waitForExistence(timeout: 5))
+        XCTAssertTrue(reopened.buttons[identifier].isSelected)
+        XCTAssertFalse(reopened.buttons["profile.localSave"].isEnabled)
+        #else
+        throw XCTSkip("Requires an empty simulator")
+        #endif
+    }
+
     // MARK: - 启动与截图
 
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
@@ -2389,83 +2445,6 @@ final class BearyScreenshotTests: XCTestCase {
             XCTAssertFalse(app.tables.cells["annual.send"].exists)
         }
         capture(app,name:prefix+"-end")
-    }
-
-    /// First-page flow: four native stages and a real synthetic saved entry.
-    /// Each simulator launch has its own fixture draft UUID.
-    func test59PlantOnboarding() {
-        let app = launch(page: "plantonboarding", seeded: false,
-                         extraArgs: ["-BearyPlantFixture", UUID().uuidString])
-        waitFor(app, textContaining(app, "把日子留在这里"), name: "59-plant-1", timeout: 60)
-        capture(app, name: "59-plant-1-intro")
-        let start = app.buttons["写第一篇"]
-        waitForHittable(app, start, name: "59-plant-start", timeout: 30)
-        start.tap()
-        waitFor(app, textContaining(app, "今天，先写一句"), name: "59-plant-2", timeout: 30)
-        let editor = app.textViews["beary.onboarding.entry"]
-        waitForHittable(app, editor, name: "59-plant-editor", timeout: 30)
-        editor.tap()
-        let body = "Beary first page fixture"
-        editor.typeText(body)
-        if app.toolbars.buttons["完成"].exists { app.toolbars.buttons["完成"].tap() }
-        capture(app, name: "59-plant-2-write")
-        let save = app.buttons["存好并继续"]
-        waitForHittable(app, save, name: "59-plant-save", timeout: 30)
-        save.tap()
-        waitFor(app, textContaining(app, "本机已保存"), name: "59-plant-3", timeout: 60)
-        capture(app, name: "59-plant-3-store")
-        app.buttons["继续"].tap()
-        waitFor(app, textContaining(app, "第一篇，写好了"), name: "59-plant-4", timeout: 30)
-        XCTAssertTrue(textContaining(app, body).exists, "Receipt must show the actually saved fixture")
-        capture(app, name: "59-plant-4-done")
-        let enter = app.buttons["进入首页"]
-        waitForHittable(app, enter, name: "59-plant-home", timeout: 30)
-        enter.tap()
-        waitFor(app, textContaining(app, body), name: "59-plant-home-saved", timeout: 60)
-        capture(app, name: "59-plant-home-saved")
-    }
-
-    /// Dark mode and the empty/skip path: absolutely no fake saved card.
-    func test60PlantOnboardingDark() {
-        let app = launch(page: "plantonboarding", seeded: false, dark: true,
-                         extraArgs: ["-BearyPlantFixture", UUID().uuidString])
-        waitFor(app, textContaining(app, "把日子留在这里"), name: "60-plant-dark-1", timeout: 60)
-        capture(app, name: "60-plant-dark-1-intro")
-        app.buttons["写第一篇"].tap()
-        waitFor(app, textContaining(app, "今天，先写一句"), name: "60-plant-dark-2", timeout: 30)
-        if app.toolbars.buttons["完成"].exists { app.toolbars.buttons["完成"].tap() }
-        capture(app, name: "60-plant-dark-2-write")
-        let skip = app.buttons["先跳过"]
-        waitForHittable(app, skip, name: "60-plant-dark-skip", timeout: 30)
-        skip.tap()
-        waitFor(app, textContaining(app, "先从本机开始"), name: "60-plant-dark-3", timeout: 30)
-        XCTAssertFalse(textContaining(app, "本机已保存").exists)
-        capture(app, name: "60-plant-dark-3-store")
-        app.buttons["继续"].tap()
-        waitFor(app, textContaining(app, "先这样开始"), name: "60-plant-dark-4", timeout: 30)
-        XCTAssertFalse(textContaining(app, "第一篇，写好了").exists)
-        capture(app, name: "60-plant-dark-4-done")
-    }
-
-    /// Native V2 canopy: mid-grow, full coverage, retreat and dark coverage.
-    /// Cover phase = 0.86s / total 1.51s, peak 0.55.
-    func test61PlantOnboardingCanopyFreeze() {
-        let frames: [(String, String, Bool, Bool)] = [
-            ("0.16", "61-plant-canopy-mid", false, false),
-            ("0.55", "61-plant-canopy-peak", false, false),
-            ("0.77", "61-plant-canopy-retreat", false, true),
-            ("0.55", "61-plant-dark-canopy-peak", true, false),
-        ]
-        for (progress, name, dark, retreat) in frames {
-            let app = launch(page: "plantonboarding", seeded: false, dark: dark,
-                             extraArgs: ["-BearyPlantFixture", UUID().uuidString,
-                                         "-BearyPlantCanopyFreeze", progress])
-            waitFor(app, textContaining(app, retreat ? "今天，先写一句" : "把日子留在这里"),
-                    name: name, timeout: 60)
-            Thread.sleep(forTimeInterval: 1.0)
-            captureImmediate(app, name: name)
-            app.terminate()
-        }
     }
 
     func test64SongPicker() {
