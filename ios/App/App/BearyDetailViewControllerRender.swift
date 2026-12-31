@@ -115,12 +115,23 @@ extension BearyDetailViewController {
     }
 
     func renderHeaderMeta() {
-        // 页标题位常驻日期时间含星期（2026-12-17 Li 定）：日期走
+        // 页标题位常驻日期含星期（2026-12-17 Li 定）：日期走
         // 统一 formatter（中文 12月15日 星期二，跨年带年）；无日期不显。
         // 正文顶部不再重复日期行。公开篇编辑于只进无障碍文案。
+        readingTime.text = nil
+        readingMood.attributedText = nil
+        if let key = BearyText.firstMoodKey(in: entry.content ?? ""),
+           let token = BearyText.inlineMoodToken(for: key) {
+            readingMood.attributedText = BearyText.inlineAttributedText(
+                from: token, font: readingTime.font, color: BearyColors.gray,
+                paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark)
+        }
+        readingMood.isAccessibilityElement = false
+        readingMood.isHidden = readingMood.attributedText == nil
         if let createdAt = entry.createdAt {
             let createdDate = Date(millisecondsSince1970: createdAt)
-            let dateText = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone) + " " + BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
+            let dateText = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone)
+            readingTime.text = BearyLocalizedDate.timeStringPadded(from: createdDate, timeZone: entry.diaryTimeZone)
             topCenterLabel.text = dateText
             topCenterLabel.isHidden = false
             topCenterLabel.isAccessibilityElement = true

@@ -20,7 +20,7 @@ extension BearyChromeViewController {
     /// 卡片点开的唯一落点——日记上锁门（2026-12-11）：已上锁的篇先过 Face ID，
     /// 通过才进详情；取消／失败留在原页、不跳页。每次点开都验，不做会话内免验。
     /// 锁态以本机日文件为准（BearyDiaryLock.isLocked），不只信传入的 flag。
-    func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
+    func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil, todaySource: BearyToday.DetailSource? = nil) {
         // 隐私 c（2026-12-20）：暗格篇直达先过暗格门（深链／引用／
         // 搜索等一切经此入口的落点），验证前不建详情、不预载计数／
         // 缩略图；失败／取消回首页。已解锁宽限内免验，与手动进暗格
@@ -34,26 +34,26 @@ extension BearyChromeViewController {
                     self.showPage(.timeline)
                     return
                 }
-                self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+                self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source, todaySource: todaySource)
             }
             return
         }
         // 剧透泡沫：已上锁未揭示先验锁，验过卡上泡沫逐行消散再进详情；
         // 揭示期内免验直进。找不到在屏卡（深链等）消散步自动跳过。
         BearyDiaryLock.openAfterVerification(entry: entry) { [weak self] in
-            self?.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+            self?.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source, todaySource: todaySource)
         }
     }
 
     /// gotoEntryImmediately 本体（验锁后的落点；原函数体一字不动）。
-    private func gotoEntryImmediatelyVerified(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
+    private func gotoEntryImmediatelyVerified(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil, todaySource: BearyToday.DetailSource? = nil) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // R22-A1：发起时固定账号、会话代次与日记 ID，回包逐一复核。
         let request = captureDetailFetchRequest(entryId: entryId)
         if skipSupplement {
             // 提速：调用方刚为可见性校验拉过同一单篇，详情直接用这份新鲜数据渲染，
             // 不再后台补拉一次（计数 / 回应无需再等一次往返对齐）。
-            guard presentDetail(entry: entry, source: source) != nil else { return }
+            guard presentDetail(entry: entry, source: source, todaySource: todaySource) != nil else { return }
             return
         }
         // 本地优先（2026-12-13 紧急修复）：本机日文件有这篇即以本地
@@ -68,10 +68,10 @@ extension BearyChromeViewController {
                 localEntry = stored
                 localEntry.placeholder = false
             }
-            _ = presentDetail(entry: localEntry, source: source)
+            _ = presentDetail(entry: localEntry, source: source, todaySource: todaySource)
             return
         }
-        guard let detail = presentDetail(entry: entry, source: source) else { return }
+        guard let detail = presentDetail(entry: entry, source: source, todaySource: todaySource) else { return }
         // B3：发补拉时记下各互动字段当前值；回包合并时只合并期间没有变化的字段。
         let supplementBaseline = detail.captureSupplementBaseline()
         BearyAPI.shared.fetchEntry(id: entryId) { [weak self, weak detail] result in
@@ -443,7 +443,12 @@ extension BearyChromeViewController {
     }
 
     @discardableResult
-    func presentDetail(entry: Entry, source: DetailReturnSource? = nil) -> BearyDetailViewController? {
+    func presentDetail(entry: Entry, source: DetailReturnSource? = nil,
+                       todaySource: BearyToday.DetailSource? = nil) -> BearyDetailViewController? {
+        if let todaySource {
+            guard source == nil, currentPage == .today, todaySource.current() else { return nil }
+            BearyShareImageOptionsViewController.retireHost(todayVC)
+        }
         // 开发者模式假日记（仅内存）：点进详情被拦截——假篇没有真实后端记录，详情页的点赞等互动会发带假 id 的请求。
         if entry.id?.hasPrefix("dev-") == true {
             BearyToast.show(in: view.window ?? view, message: NSLocalizedString("common.preview_data_no_detail", comment: ""))
@@ -485,9 +490,35 @@ extension BearyChromeViewController {
         detailEdgeDismiss.onFreezeTitleProgress = { [weak detail] in
             detail?.freezeTitleProgress()
         }
-        // 共享转场（2026-12-13 Li 定全做）：仅时间线卡进详情才候选，
-        // 卡片元素逐个飞；其余来源纯视差。退场／拖动现查源卡元素，
-        // 滚出屏／复用逐元素自动降级。
+        // Today owns a separate table and share host. Keep timeline edit-paper eligibility unchanged.
+        var matchesToday: (() -> Bool)?
+        if let todaySource, BearyEntrySyncStore.sameDisplayedRow(todaySource.snapshot, entry),
+           let id = entry.id, !id.isEmpty, !entry.isFaceLocked,
+           entry.placeholder != true, entry.isContentExposable, !BearyDiaryVaultGate.isArchived(entry: entry) {
+            let matches: () -> Bool = { [weak detail] in
+                guard let value = detail?.entry else { return false }
+                return value.id == id && !value.isArchived && value.isContentExposable && !value.isFaceLocked
+                    && value.placeholder != true && value.updatedAt == entry.updatedAt
+                    && value.images == entry.images && value.content == entry.content && value.title == entry.title
+            }
+            matchesToday = matches
+            detailEdgeDismiss.sharedHeroCandidates = todaySource.heroes(id: id)
+            detailEdgeDismiss.sharedHeroSourceProvider = {
+                matches() ? todaySource.heroes(id: id) : []
+            }
+            detailEdgeDismiss.sharedHeroTargetProvider = { [weak detail] in
+                guard matches(), todaySource.cell() != nil else { return [] }
+                return detail?.sharedElementTargets() ?? []
+            }
+            if let position = todaySource.cell()?.imageStripPosition(entryId: id) {
+                detail.pendingInitialImagePage = position.page
+                detail.pendingInitialImageStripOffset = position.offset
+            }
+            detail.onImageStripPositionChanged = { page, offset in
+                guard matches() else { return }
+                todaySource.cell()?.syncImageStripPosition(entryId: id, page: page, offset: offset)
+            }
+        }
         if source == .timeline, let entryId = entry.id, !entryId.isEmpty {
             detailEdgeDismiss.sharedHeroCandidates = timelineVC?.sharedElementSources(entryId: entryId) ?? []
             detailEdgeDismiss.sharedHeroSourceProvider = { [weak self] in
@@ -511,7 +542,14 @@ extension BearyChromeViewController {
         // 画面时、正式退场动画起播前各恢复一次（不消费上下文）；正式的消费型
         // 恢复仍由 viewDidDisappear 的 onDismissed 走，上下文一次只消费一次。
         if let entryId = entry.id, !entryId.isEmpty {
-            detailEdgeDismiss.onSourceViewWillReveal = { [weak self, weak detail] in
+            detailEdgeDismiss.onSourceViewWillReveal = { [weak self, weak detail, matchesToday] in
+                if let todaySource {
+                    guard matchesToday?() == true, todaySource.cell() != nil, let detail else { return }
+                    todaySource.restore()
+                    let position = detail.currentImageStripPosition
+                    detail.onImageStripPositionChanged?(position.page, position.offset)
+                    return
+                }
                 self?.prepareDetailReturnPosition(entryId: entryId)
                 // 兜底同步图片位置（实时上报漏掉的减动效切页等）：本钩子
                 // 在返程源捕获之前跑，同步完源／目标同图再起飞。

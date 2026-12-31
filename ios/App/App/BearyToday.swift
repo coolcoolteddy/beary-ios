@@ -7,7 +7,7 @@ extension BearyChromeViewController {
         todayVC = page
         page.write = { [weak self] in self?.didTapCompose() }
         page.settings = { [weak self] in self?.presentSettings() }
-        page.read = { [weak self] in self?.gotoEntryImmediately(entry: $0) }
+        page.read = { [weak self] in self?.gotoEntryImmediately(entry: $0, todaySource: $1) }
         page.quote = { [weak self] in self?.gotoEntry(entryId: $0) }
         page.tag = { [weak self] in self?.presentTagPage(tag: $0) }
         page.timeline = { [weak self] in self?.ensureTimelineVC() }
@@ -19,7 +19,7 @@ extension BearyChromeViewController {
 final class BearyToday: UITableViewController {
     var write: (() -> Void)?
     var settings: (() -> Void)?
-    var read: ((Entry) -> Void)?
+    var read: ((Entry, DetailSource) -> Void)?
     var quote: ((String) -> Void)?
     var tag: ((String) -> Void)?
     var timeline: (() -> BearyTimelineViewController?)?
@@ -457,7 +457,56 @@ final class BearyToday: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: false)
         guard shells.isEmpty, batchSelect?.isActive != true, valid?() == true, rows.indices.contains(indexPath.row) else { return }
-        read?(rows[indexPath.row])
+        guard let valid, let cell = tableView.cellForRow(at: indexPath) as? BearyTimelineCell else { return }
+        let entry = rows[indexPath.row]
+        let binding = cell.lockBlurView.bindingGeneration
+        let viewport = tableView.rectForRow(at: indexPath).minY - tableView.contentOffset.y
+        let source = DetailSource(snapshot: entry, current: { [weak self] in
+            guard let self, valid(), !BearyAppLockManager.shared.isLocked,
+                  self.batchSelect?.isActive != true, self.shells.isEmpty,
+                  self.rows.indices.contains(indexPath.row) else { return false }
+            return self.rows[indexPath.row].id == entry.id
+        }, resolve: { [weak self, weak cell] in
+            guard let self, let cell, !cell.isHidden, !cell.isLockFoamActive,
+                  cell.lockBlurView.bindingGeneration == binding,
+                  self.tableView.indexPath(for: cell) == indexPath,
+                  self.tableView.indexPathsForVisibleRows?.contains(indexPath) == true else { return nil }
+            return cell
+        }, restore: { [weak self] in
+            guard let table = self?.tableView, !table.isDragging, !table.isDecelerating else { return }
+            let top = -table.adjustedContentInset.top
+            let bottom = max(top, table.contentSize.height + table.adjustedContentInset.bottom - table.bounds.height)
+            let target = min(bottom, max(top, table.rectForRow(at: indexPath).minY - viewport))
+            if abs(target - table.contentOffset.y) > 1 {
+                table.setContentOffset(CGPoint(x: table.contentOffset.x, y: target), animated: false)
+                table.layoutIfNeeded()
+            }
+        })
+        read?(entry, source)
+    }
+
+    /// One tap owns one binding. Never look up a replacement by ID after a reload.
+    @MainActor struct DetailSource {
+        let snapshot: Entry
+        let current: () -> Bool
+        let resolve: () -> BearyTimelineCell?
+        let restore: () -> Void
+
+        func cell() -> BearyTimelineCell? {
+            current() ? resolve() : nil
+        }
+
+        func heroes(id: String) -> [BearySharedHeroSource] {
+            guard !UIAccessibility.isReduceMotionEnabled, let source = cell() else { return [] }
+            return source.sharedElementSources(entryId: id).map { item in
+                BearySharedHeroSource(key: item.key, entryId: item.entryId, frameInWindow: item.frameInWindow,
+                                      hideViews: item.hideViews, makeFlyView: item.makeFlyView,
+                                      isStillValid: { [weak source] in
+                                          guard let source else { return false }
+                                          return self.cell() === source && item.isStillValid()
+                                      }, image: item.image)
+            }
+        }
     }
 }
 

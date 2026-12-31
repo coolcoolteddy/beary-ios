@@ -300,7 +300,25 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         lb.setContentCompressionResistancePriority(.required, for: .horizontal)
         return lb
     }()
-    /// 天气组（图标 15 + 中文名 + 气温，间距 6，与旧天气行同款；并进地址行后
+    let readingTime: UILabel = {
+        let label = UILabel()
+        label.font = BearyDynamicType.secondaryFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.isAccessibilityElement = false // The navigation date already announces the time.
+        return label
+    }()
+    let readingMood = UILabel()
+    lazy var readingMeta: UIStackView = {
+        let space = UIView()
+        space.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [readingTime, weatherGroup, readingMood, space])
+        row.spacing = BearySpace.sm
+        row.alignment = .center
+        return row
+    }()
+
+    /// 天气组（图标、天气名、气温，
     /// 仍是独立一组，三个子视图各自显隐、全藏时整组不占位）。
     lazy var weatherGroup: UIStackView = {
         let st = UIStackView(arrangedSubviews: [weatherWrapLabel, weatherNameLabel, weatherTempLabel])
@@ -452,17 +470,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         lb.lineBreakMode = .byTruncatingTail
         return lb
     }()
-    /// 地址与天气之间的间隔（宽 4，与栈间距 4 合计 12pt；无地址时与地址组
-    /// 同藏，天气顶到左边缘；固定宽，不被栈拉伸）。
-    let detailLocationWeatherSpacer: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        return v
-    }()
-    /// 行尾吸余 spacer：满宽行富余宽度全由它吸掉（横向抱紧／抗压均为 1），
-    /// 天气组贴在地址右侧、不被顶到右边缘；无地址时它仍在行尾，天气顶左。
-    /// 不接手势，不挡详情点按。
+    /// 行尾吸收富余宽度，保持地址靠左。
     let detailLocationTrailingSpacer: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -471,12 +479,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         v.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
         return v
     }()
-    /// 底行（左下角、正文区下面）：地址在左、天气组在地址右侧；无地址时
-    /// 地址组与间隔同藏，天气组顶到左边缘；地址与天气全无时整行由
-    /// updateDetailBottomRowVisibility 藏起、不占位。行尾
-    /// detailLocationTrailingSpacer 吸掉富余宽度，天气组贴地址、不顶右缘。
+    /// 无地址时整行收起。
     lazy var detailLocationLineRow: UIStackView = {
-        let st = UIStackView(arrangedSubviews: [detailLocationIconView, detailLocationLabel, detailLocationWeatherSpacer, weatherGroup, detailLocationTrailingSpacer])
+        let st = UIStackView(arrangedSubviews: [detailLocationIconView, detailLocationLabel, detailLocationTrailingSpacer])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = BearySpace.xs
