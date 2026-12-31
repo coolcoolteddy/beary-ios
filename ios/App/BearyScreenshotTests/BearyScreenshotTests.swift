@@ -282,7 +282,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
     /// 都经启动参数传给 App 侧种子（BearyScreenshotSeed 解析），
     /// 默认值即原口径（简中、浅色、默认字号、无强制态）。
-    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil, extraArgs: [String] = []) -> XCUIApplication {
+    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil, extraArgs: [String] = [], extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         var args = [
             "-BearyScreenshotPage", page,
@@ -295,6 +295,7 @@ final class BearyScreenshotTests: XCTestCase {
         if let forcedState { args += ["-BearyScreenshotForcedState", forcedState] }
         args += extraArgs
         app.launchArguments = args
+        if !extraEnvironment.isEmpty { app.launchEnvironment = extraEnvironment }
         app.launch()
         return app
     }
@@ -434,6 +435,245 @@ final class BearyScreenshotTests: XCTestCase {
         let app = launch(page: "search", seeded: true)
         waitFor(app, textContaining(app, "搜索"), name: "12-search", timeout: 60)
         capture(app, name: "12-search")
+    }
+
+    // Use the actual OS accessibility setting on the workflow's fresh
+    // simulator. Unlike forcing XCTest's idle gate off, this exercises the
+    // app's supported accessibility flow and retains real UI actions.
+    private func enablePDFNativeReduceMotion() throws {
+        let preferences = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        preferences.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        preferences.launch()
+        defer { preferences.terminate() }
+        func tapRow(_ label: String) throws {
+            let row = preferences.staticTexts[label].firstMatch
+            for _ in 0..<5 where !row.isHittable { preferences.swipeUp() }
+            _ = try XCTUnwrap(row.isHittable ? row : nil, "System Settings row not reachable: " + label)
+            row.tap()
+        }
+        try tapRow("Accessibility")
+        try tapRow("Motion")
+        let reduce = preferences.switches["Reduce Motion"].firstMatch
+        _ = try XCTUnwrap(reduce.waitForExistence(timeout: 10) && reduce.isHittable ? reduce : nil,
+                          "Reduce Motion switch not reachable")
+        let initial = try XCTUnwrap(reduce.value as? String, "Reduce Motion has no accessible value")
+        let frame = reduce.frame
+        print("[PDFNative] system Reduce Motion initial=\(initial) frame=\(frame)")
+        guard initial == "0" || initial == "1" else {
+            XCTFail("Unexpected Reduce Motion switch state")
+            return
+        }
+        if initial == "0" {
+            // Settings can expose the whole labeled row as one accessibility
+            // switch. Its default hit point can land on the non-toggle label.
+            // For a row-wide element aim into the trailing switch control;
+            // for a compact element the center already is the real switch.
+            let x: CGFloat = frame.width > 100 ? max(0.5, 1 - 45 / frame.width) : 0.5
+            let hit = reduce.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+            print("[PDFNative] system Reduce Motion tapping normalized x=\(x)")
+            hit.tap()
+        }
+        // The previous test sampled the value only 0.29s after event
+        // synthesis. Wait for real AX state propagation; never blindly tap
+        // again (a delayed first event could turn the switch back off).
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: reduce)
+        guard XCTWaiter.wait(for: [enabled], timeout: 8) == .completed else {
+            XCTFail("Reduce Motion did not turn on; final AX value: \(String(describing: reduce.value))")
+            return
+        }
+        // Require the state to remain enabled through a bounded stability
+        // window before terminating Settings and launching the actual app.
+        let reverted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "1"), object: reduce)
+        reverted.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [reverted], timeout: 1), .completed,
+                       "Reduce Motion must stay enabled before leaving Settings")
+        XCTAssertEqual(reduce.value as? String, "1", "System Reduce Motion must be on")
+        print("[PDFNative] system Reduce Motion enabled before app launch")
+    }
+
+    // Real app/PDFKit on an offline synthetic simulator. The same method
+    // runs on iPhone and iPad. It does not claim to exercise physical printing.
+    func testPDFNativeOrdinaryRenderAndFileExport() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dedicatedDevice = env["BEARY_PDF_NATIVE_ACCEPTANCE"] else {
+            throw XCTSkip("Only run on a newly created disposable PDF acceptance simulator")
+        }
+        // Never change system preferences on a shared or ordinary simulator.
+        guard env["SIMULATOR_UDID"]?.uppercased() == dedicatedDevice.uppercased() else {
+            XCTFail("PDF acceptance requires the exact disposable simulator")
+            return
+        }
+        try enablePDFNativeReduceMotion()
+        let app = launch(page: "settings", seeded: true, language: "en",
+                         extraArgs: ["-BearyPDFNativeProbe", "-beary_app_language", "en"],
+                         extraEnvironment: ["BEARY_PDF_NATIVE_ACCEPTANCE": dedicatedDevice])
+        defer { app.terminate() }
+        // No menu operation until the actual post-root physical seed receipt.
+        let primary = app.descendants(matching: .any).matching(identifier: "pdf62.native.seed.ready").firstMatch
+        waitFor(app, primary, name: "pdf-native-primary-receipt", timeout: 60)
+        // The launch fixture now selects Today via the production page
+        // switch, after physical receipt. Still tap the real Settings avatar.
+        let settings = app.buttons["pdf62.native.today.settings"]
+        waitForHittable(app, settings, name: "pdf-native-today-settings")
+        XCTAssertEqual(settings.label, "Settings")
+        let motionSnapshot = settings.value as? String ?? "missing"
+        XCTAssertTrue(motionSnapshot.hasPrefix("before=[") && motionSnapshot.contains("] after=["))
+        print("[PDFNative] motion snapshot " + motionSnapshot)
+        guard motionSnapshot.hasSuffix(" reduceMotion=true uiAnimations=false") else {
+            XCTFail("The real Beary process did not observe Reduce Motion and the dedicated functional animation policy")
+            return
+        }
+        settings.tap()
+        // Match the actual button accessibility labels, not the visually
+        // drawn title alone. BearySheetCardView.makeActionRow combines a
+        // subtitle with the title using U+FF0C. Assert the correct sheet
+        // through its unique sibling before touching its intended action.
+        func exactButton(_ title: String, subtitle: String? = nil, name: String) -> XCUIElement {
+            let label = subtitle.map { title + "\u{FF0C}" + $0 } ?? title
+            let matches = app.buttons.matching(NSPredicate(format: "label == %@", label))
+            let element = matches.firstMatch
+            waitForHittable(app, element, name: name)
+            XCTAssertEqual(matches.count, 1, "Expected a unique actual button: " + label)
+            return element
+        }
+        // The fresh simulator opens Settings at its top. The real Settings
+        // AX hierarchy from the previous run shows this row in the viewport.
+        let transferRow = app.buttons["Import & Export"]
+        // The shorter fresh device may leave this group below the fold.
+        for _ in 0..<4 where !transferRow.isHittable { app.swipeUp() }
+        let transfer = exactButton("Import & Export", name: "pdf-native-transfer")
+        transfer.tap()
+        let importChoice = exactButton("Import", subtitle: "Import diaries, or restore a backup",
+                                       name: "pdf-native-entry-choice-sheet")
+        let export = exactButton("Export", name: "pdf-native-export")
+        export.tap()
+        _ = exactButton("Backup (restorable)", subtitle: "Diaries, media, drafts, trash, templates and settings",
+                        name: "pdf-native-format-choice-sheet")
+        XCTAssertFalse(importChoice.exists, "The first transfer choice sheet must have retired")
+        XCTAssertFalse(export.exists, "The first Export action must have retired")
+        let pdf = exactButton("Export PDF", subtitle: "Ordinary only · No locked or vault entries",
+                              name: "pdf-native-format")
+        pdf.tap()
+        let page = app.descendants(matching: .any).matching(identifier: "pdf62.page").firstMatch
+        func proof(_ value: String, _ name: String) {
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", value), object: page)
+            if XCTWaiter.wait(for: [expected], timeout: 60) != .completed {
+                // Only the disposable PDF fixture reaches here. The generic
+                // hierarchy logger prints its first 8K, which can omit the
+                // actual presented controller after the Settings content.
+                let hierarchy = app.debugDescription
+                let relevant = hierarchy.split(separator: "\n").filter {
+                    $0.contains("pdf62") || $0.contains("Export PDF") || $0.contains("Share PDF")
+                }.joined(separator: "\n")
+                print("[PDFNative] expected=\(value) pageExists=\(page.exists) pageValue=\(page.exists ? String(describing: page.value) : "absent")")
+                print("[PDFNative] relevant hierarchy:\n" + relevant)
+                print("[PDFNative] trailing hierarchy:\n" + String(hierarchy.suffix(12000)))
+                diagnose(app, name: name)
+                XCTFail("Actual PDF/lease proof missing: " + value)
+            }
+        }
+        proof("pdf62.native.single", "pdf-native-single")
+        let collection = app.buttons["Collection"]
+        waitForHittable(app, collection, name: "pdf-native-collection-option")
+        collection.tap()
+        proof("pdf62.native.collection", "pdf-native-multipage")
+        let share = app.buttons["Share PDF"]
+        waitForHittable(app, share, name: "pdf-native-share")
+        XCTAssertTrue(app.frame.contains(share.frame))
+        XCTAssertTrue(app.frame.contains(page.frame))
+        XCTAssertLessThan(page.frame.midY, share.frame.midY)
+        let save = app.buttons["Save PDF"]
+        waitForHittable(app, save, name: "pdf-native-save")
+        save.tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        let hosts = [app, system, files]
+        // The picker is generally hosted inside Beary's process or a system
+        // scene, not in a separately launched Files app. Merely querying
+        // descendants of a non-running XCUIApplication fails the test.
+        func foregroundHosts() -> [XCUIApplication] {
+            hosts.filter { $0.state == .runningForeground }
+        }
+        // Select only an unambiguously local location. Never save into an
+        // automatically selected iCloud/third-party folder or overwrite files.
+        let local = UIDevice.current.userInterfaceIdiom == .pad ? "On My iPad" : "On My iPhone"
+        func localNavigation(_ host: XCUIApplication) -> Bool {
+            guard host.state == .runningForeground else { return false }
+            return host.navigationBars[local].firstMatch.exists ||
+                host.navigationBars.containing(.staticText, identifier: local).firstMatch.exists
+        }
+        func localSaveHost() -> XCUIApplication? {
+            foregroundHosts().first { host in
+                guard localNavigation(host) else { return false }
+                let button = host.buttons["Save"].firstMatch
+                return button.exists && button.isHittable
+            }
+        }
+        func localRow(_ host: XCUIApplication) -> XCUIElement? {
+            // A title isn't a row. The picker may already be on the local
+            // root; don't tap its navigation title and inadvertently leave it.
+            let rows = [host.cells.matching(NSPredicate(format: "label == %@", local)).firstMatch,
+                        host.cells.containing(.staticText, identifier: local).firstMatch]
+            return rows.first { $0.exists && $0.isHittable }
+        }
+        let localDeadline = Date().addingTimeInterval(30)
+        var confirmedHost: XCUIApplication?
+        repeat {
+            confirmedHost = localSaveHost()
+            if confirmedHost != nil { break }
+            for host in foregroundHosts() {
+                if localNavigation(host) { continue } // Wait for its Save control.
+                if let row = localRow(host) { row.tap(); break }
+                let navigation = [host.navigationBars.buttons["Browse"].firstMatch,
+                                  host.tabBars.buttons["Browse"].firstMatch,
+                                  host.navigationBars.buttons["Locations"].firstMatch,
+                                  host.navigationBars.buttons["Back"].firstMatch]
+                if let button = navigation.first(where: { $0.exists && $0.isHittable }) {
+                    button.tap(); break
+                }
+            }
+            sleep(1)
+        } while Date() < localDeadline
+        guard let saveHost = confirmedHost else {
+            diagnose(app, name: "pdf-native-local-not-confirmed"); XCTFail("No confirmed local Files root and Save action on one foreground host"); return
+        }
+        // The product gives each request a random name. Verify the same
+        // foreground host's local root immediately before Save.
+        guard saveHost.state == .runningForeground, localNavigation(saveHost) else {
+            XCTFail("Local Files destination changed before Save"); return
+        }
+        let candidateSave = saveHost.buttons["Save"].firstMatch
+        let saveAction = try XCTUnwrap(candidateSave.exists && candidateSave.isHittable ? candidateSave : nil,
+                                       "System Save button missing from confirmed local root")
+        saveAction.tap()
+        // Never approve overwrite or other unexpected confirmation. The
+        // receipt reads only the exact final file URL provided by the OS.
+        proof("|retired|file-saved", "pdf-native-final-file")
+        waitForHittable(app, share, name: "pdf-native-share-after-save")
+        share.tap()
+        let listDeadline = Date().addingTimeInterval(30)
+        var host: XCUIApplication?
+        repeat {
+            host = [app, system].first { $0.state == .runningForeground && $0.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch.exists }
+            if host != nil { break }
+            sleep(1)
+        } while Date() < listDeadline
+        let sheetHost = try XCTUnwrap(host, "Native share sheet missing")
+        let list = sheetHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
+        XCTAssertTrue(list.exists)
+        let copyID = UIActivity.ActivityType.copyToPasteboard.rawValue
+        XCTAssertFalse(list.descendants(matching: .any).matching(identifier: copyID).firstMatch.exists,
+                       "Unavailable Copy destination must not be offered")
+        XCTAssertFalse(list.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch.exists)
+        let close = list.buttons.matching(identifier: "header.closeButton").firstMatch
+        waitForHittable(app, close, name: "pdf-native-system-close")
+        close.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: list)
+        guard XCTWaiter.wait(for: [dismissed], timeout: 10) == .completed else {
+            diagnose(app, name: "pdf-native-sheet-still-open"); XCTFail("Native share sheet remained visible after Close"); return
+        }
+        proof("|retired", "pdf-native-retired")
+        print("[PDFNative] verified actual OS saved file and retired share lease")
     }
 
     func test13Settings() {
