@@ -1316,6 +1316,22 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: day), futureDay)
     }
 
+    func testSeparateNewDiariesWithIdenticalTextAndDateKeepBothIDs() throws {
+        let firstID = BearyDraftStore.newClientReq()
+        let secondID = BearyDraftStore.newClientReq()
+        XCTAssertNotEqual(firstID, secondID)
+        let first = BearySyncTestHelpers.makeEntry(id: firstID, createdAtMs: 1735689600000, title: "Same", content: "Same text")
+        let second = BearySyncTestHelpers.makeEntry(id: secondID, createdAtMs: 1735689600000, title: "Same", content: "Same text")
+        let day = "2025-01-01"
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [day: [first, second]]))
+        let saved = try XCTUnwrap(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: day))
+        XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(Set(saved.compactMap(\.id)), Set([firstID, secondID]))
+        var proposed = first
+        proposed.content = "Edit only the first entry"
+        XCTAssertNil(BearyEntrySyncStore.mergeEditProposal(original: first, proposal: proposed, current: second))
+    }
+
     func testPublicationReceiptRejectsUnsupportedDaySchema() throws {
         let existing = BearySyncTestHelpers.makeEntry(id: "existing", createdAtMs: 1735689600000)
         XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: ["2025-01-01": [existing]]))

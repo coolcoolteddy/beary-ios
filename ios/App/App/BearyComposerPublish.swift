@@ -1442,13 +1442,15 @@ extension BearyComposerViewController {
 
     /// 编辑保存失败收尾：解冻、提示、检查点立即落盘保留，
     /// 本地文件与编辑内容原样留着可重试（失败保留不丢）。
-    private func presentEditConflictCopy() {
+    private func presentEditConflictCopy(confirmedChange: Bool = false) {
         guard !isPublishing, editDocumentClearIsCurrent, !isEditOriginMismatch(),
               viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         let owner = BearyBookmarkStore.currentOwner()
         let version = editorEditVersion
         let document = draftDocumentIdentity.generation
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.edit.conflict_title", comment: ""),
+        let title = confirmedChange ? NSLocalizedString("composer.edit.conflict_title", comment: "")
+            : NSLocalizedString("composer.edit.conflict_unconfirmed", comment: "")
+        BearyConfirmSheet.show(from: self, title: title,
             message: NSLocalizedString("composer.edit.conflict_kept", comment: ""), actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("composer.edit.conflict_save_copy", comment: ""), style: .default) { [weak self] in
                     guard let self, !self.isPublishing, self.editDocumentClearIsCurrent,
@@ -1839,6 +1841,7 @@ extension BearyComposerViewController {
             var savedEntry = updated
             var previousEntry = original
             var conflict = false
+            var confirmedChange = false
             var savedSong: BearySongReceipt?
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
@@ -1852,9 +1855,14 @@ extension BearyComposerViewController {
                     else { return false }
                     guard let source = BearyEntrySyncStore.RowSnapshot.capture(),
                           let current = BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
-                              original: original, source: source, authorized: attemptIsCurrent),
-                          let merged = BearyEntrySyncStore.mergeEditProposal(original: original, proposal: updated, current: current),
+                              original: original, source: source, authorized: attemptIsCurrent) else {
+                        conflict = true
+                        return false
+                    }
+                    guard let merged = BearyEntrySyncStore.mergeEditProposal(original: original, proposal: updated, current: current),
                           source.current(), attemptIsCurrent() else {
+                        confirmedChange = source.current() && attemptIsCurrent()
+                            && current.id == original.id && !BearyEntrySyncStore.sameDisplayedRow(original, current)
                         conflict = true
                         return false
                     }
@@ -1862,6 +1870,7 @@ extension BearyComposerViewController {
                     // Never combine such work with a concurrent primary revision.
                     if !BearyEntrySyncStore.sameDisplayedRow(original, current),
                        dateMoved || preparedVoice != nil || removeVoice || writeBook || songIntent != nil || attachments.hasChanges {
+                        confirmedChange = true
                         conflict = true
                         return false
                     }
@@ -1947,6 +1956,7 @@ extension BearyComposerViewController {
             let committedEntry = savedEntry
             let beforeCommit = previousEntry
             let editConflict = conflict
+            let hasNewRevision = confirmedChange
             let committedSong = savedSong
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
@@ -1956,7 +1966,7 @@ extension BearyComposerViewController {
                         self.isPublishing = false
                         self.updatePublishState()
                         self.saveEditCheckpointNow { saved in
-                            if saved { self.presentEditConflictCopy() } else { self.showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: "")) }
+                            if saved { self.presentEditConflictCopy(confirmedChange: hasNewRevision) } else { self.showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: "")) }
                         }
                     } else { self.failEditSave() }
                     return
