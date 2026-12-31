@@ -84,6 +84,13 @@ extension BearyTimelineViewController {
     }
 
     func didSelectCalendarDay(_ day: BearyCalendarDay) {
+        if selectedTagFilter != nil {
+            guard let index = currentSections().firstIndex(where: { $0.dayKey == day.key }),
+                  index < tableView.numberOfSections, tableView.numberOfRows(inSection: index) > 0 else { return }
+            tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top,
+                                  animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
         selectDay(key: day.key)
     }
 

@@ -14,8 +14,8 @@ extension BearyChromeViewController {
     /// 选中态初值时间线，之后由 updateTabSelection 与 currentPage 同步。
     func buildBottomTabBar() -> UITabBar {
         let names = [
-            NSLocalizedString("date.relative.today", comment: ""),
             NSLocalizedString("memory.tab.timeline", comment: ""),
+            NSLocalizedString("date.relative.today", comment: ""),
             NSLocalizedString("memory.tab.review", comment: ""),
         ]
         let specs = (0..<names.count).map { index in
@@ -26,6 +26,7 @@ extension BearyChromeViewController {
                 name: names[index])
         }
         let tabBar = BearyBottomTabBar.make(items: specs)
+        tabBar.selectedItem = tabBar.items?[1]
         tabBar.delegate = self
         return tabBar
     }
@@ -57,8 +58,8 @@ extension BearyChromeViewController {
         guard let tabBar = bottomTabBar, let items = tabBar.items else { return }
         let target: UITabBarItem?
         switch currentPage {
-        case .today: target = items.first
-        case .timeline, .search: target = items[1]
+        case .today: target = items[1]
+        case .timeline, .search: target = items.first
         case .me: target = items.last
         default: target = nil
         }
@@ -84,8 +85,8 @@ extension BearyChromeViewController: UITabBarDelegate {
     /// 自带回顶／刷新分支）；振动口径不变：切换 selection、
     /// 重拍 press，不叠震。
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        let isRetap = (item.tag == 0 && currentPage == .today)
-            || (item.tag == 1 && currentPage == .timeline)
+        let isRetap = (item.tag == 1 && currentPage == .today)
+            || (item.tag == 0 && currentPage == .timeline)
             || (item.tag == 2 && currentPage == .me)
         if isRetap {
             BearyHaptics.press()
@@ -93,8 +94,8 @@ extension BearyChromeViewController: UITabBarDelegate {
             BearyHaptics.selection()
         }
         switch item.tag {
-        case 0: showPage(.today)
-        case 1: didTapTimeline()
+        case 1: showPage(.today)
+        case 0: didTapTimeline()
         case 2: didTapMe()
         default: break
         }

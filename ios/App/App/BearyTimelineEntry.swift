@@ -1316,7 +1316,7 @@ extension BearyTimelineViewController {
         }
     }
 
-    private struct SyncViewportAnchor {
+    struct SyncViewportAnchor {
         let occurrence: BearyEntrySyncStore.TimelineSyncOccurrence
         let viewportOffset: CGFloat
     }
@@ -1325,7 +1325,7 @@ extension BearyTimelineViewController {
         sections.map { .init(dayKey: $0.dayKey, ids: $0.entries.map(\.id)) }
     }
 
-    private func captureSyncViewportAnchors() -> [SyncViewportAnchor] {
+    func captureSyncViewportAnchors() -> [SyncViewportAnchor] {
         let sections = currentSections()
         let identities = syncOccurrenceSections(sections)
         return (tableView.indexPathsForVisibleRows ?? []).sorted().compactMap { path in
@@ -1340,7 +1340,7 @@ extension BearyTimelineViewController {
         }
     }
 
-    private func restoreSyncViewport(_ anchors: [SyncViewportAnchor], fallback: CGPoint, wasAtTop: Bool) {
+    func restoreSyncViewport(_ anchors: [SyncViewportAnchor], fallback: CGPoint, wasAtTop: Bool) {
         let identities = syncOccurrenceSections(currentSections())
         let inset = tableView.adjustedContentInset
         let minimum = -inset.top

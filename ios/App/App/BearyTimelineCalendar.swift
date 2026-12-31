@@ -525,6 +525,11 @@ final class BearyCalendarDayButton: UIButton {
         if !badgeView.isPlayingNow { badgeView.play() }
     }
 
+    func emphasize(_ keys: Set<String>?) {
+        guard let day = dayValue else { return }
+        markView.alpha = keys?.contains(day.key) == false ? 0.25 : 1
+    }
+
     func configure(day: BearyCalendarDay) {
         numberLabel.flight?.finish()
         dayValue = day
@@ -702,7 +707,22 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let titleRow = UIStackView()
     /// 本月篇数与年月同组；今天入口占固定右侧槽位（Li 2026-12-23 定）。
     let paperOrder = BearyHit44Button(type: .system)
-    let statsLabel = UILabel()
+    let filterButton = BearyHit44Button(type: .custom)
+    private var filterDays: Set<String>?
+
+    func setFilter(tag: String?, count: Int?, keys: Set<String>?) {
+        filterDays = keys
+        for day in dayButtons { day.emphasize(keys) }
+        filterButton.isHidden = tag == nil
+        let label = tag.map { name in
+            let suffix = count.map {
+                NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total_compact", comment: "") as NSString, $0) as String
+            }
+            return [name.hasPrefix("#") ? name : "#" + name, suffix].compactMap { $0 }.joined(separator: " ")
+        }
+        filterButton.accessibilityLabel = label
+        filterButton.setTitle(label.map { "  \($0)  \u{00D7}  " }, for: .normal)
+    }
     private let todayButton = BearyHit44Button(type: .system)
     private var todayVisible = false
     private let selectionRing = UIView()
@@ -898,23 +918,25 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         paperOrder.showsMenuAsPrimaryAction = true
         paperOrder.widthAnchor.constraint(equalToConstant: 44).isActive = true
         paperOrder.accessibilityIdentifier = "calendar.paperOrder"
-        statsLabel.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel.font = BearyDynamicType.captionFont()
-        statsLabel.adjustsFontForContentSizeCategory = true
-        statsLabel.textColor = BearyColors.gray
-        statsLabel.setContentHuggingPriority(.required, for: .horizontal)
-        statsLabel.lineBreakMode = .byTruncatingTail
-        statsLabel.setContentCompressionResistancePriority(.init(500), for: .horizontal)
-        // 宽度不足时让步顺序：spacer 先归零、篇数（500）再截断、年月组最后。
+        filterButton.isHidden = true
+        filterButton.accessibilityIdentifier = "calendar.tagFilter"
+        filterButton.accessibilityHint = NSLocalizedString("common.clear", comment: "")
+        filterButton.titleLabel?.font = BearyDynamicType.captionFont()
+        filterButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        filterButton.titleLabel?.lineBreakMode = .byTruncatingMiddle
+        filterButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        filterButton.backgroundColor = BearyColors.orange.withAlphaComponent(0.18)
+        filterButton.layer.cornerRadius = BearyCorners.single
+        filterButton.setContentCompressionResistancePriority(.init(500), for: .horizontal)
+        filterButton.bearyAddPressFeedback()
         todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        statsLabel.accessibilityIdentifier = "calendar.monthStats"
+        titleRow.addArrangedSubview(filterButton)
         titleRow.setCustomSpacing(BearySpace.xs, after: toggleButton)
         titleRow.addArrangedSubview(titleSpacer)
         // 日期按钮保留完整文字；窄屏篇数先让步，年月组也可适度压缩。
         titleTextStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         titleRow.addArrangedSubview(todayButton)
         titleRow.setCustomSpacing(BearySpace.sm, after: todayButton)
-        titleRow.addArrangedSubview(statsLabel)
         titleRow.addArrangedSubview(paperOrder)
 
         // 星期头行走 App 语言统一入口（符号语言跟 App 语言档、首日跟系统地区，
@@ -1235,6 +1257,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             // 日期、同步篇数回包都复用原有行；只配置确实变化的格子。
             for (button, day) in zip(dayButtons, days) where button.dayValue != day {
                 button.configure(day: day)
+                button.emphasize(filterDays)
             }
             gridStack.layoutIfNeeded()
             updateSelectionRing(animated: oldSelection != selectedRingKey)
@@ -1325,6 +1348,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     }
                     button.drawsOwnSelectionRing = !reuseButtons
                     button.configure(day: day)
+                    button.emphasize(filterDays)
                     button.removeFromSuperview()
                     row.addArrangedSubview(button)
                     if reuseButtons {

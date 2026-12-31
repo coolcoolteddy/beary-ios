@@ -64,6 +64,12 @@ extension BearyTimelineViewController {
                 ($0.dayKey == Self.pinnedSectionDayKey || $0.dayKey == selectedDayKey) }
             built = Array(fixed) + built.dropFirst(fixed.count).sorted { $0.dayKey < $1.dayKey }
         }
+        if let tag = selectedTagFilter {
+            let complete = tagFilterSnapshot?.complete == true
+            calendarCard.setFilter(tag: tag,
+                                   count: complete ? built.reduce(0) { $0 + $1.entries.count } : nil,
+                                   keys: complete ? Set(built.map(\.dayKey)) : nil)
+        }
         cachedSections = built
         return built
     }
@@ -238,6 +244,7 @@ extension BearyTimelineViewController {
         cachedSections = nil
         tagFilterSnapshotPending = true
         if isViewLoaded {
+            updateTagFilterBar()
             tableView.reloadData()
             scheduleTagFilterRetry()
         }

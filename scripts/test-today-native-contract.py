@@ -2,7 +2,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]/"ios/App/App"
 def source(name):return (root/(name+".swift")).read_text(encoding="utf8")
 assert "case .today: return ensureToday" in source("BearyChromePages")
-assert "case 0: showPage(.today)" in source("BearyChromeBottomBar")
+assert "case 1: showPage(.today)" in source("BearyChromeBottomBar")
 t=source("BearyToday")
 for key in ["strictProjection","proof.current()", "acceptsLocalMutation","currentOwner()", "isContentExposable","willResignActiveNotification","didBecomeActiveNotification","BearyTimelineCell","didTapCompose()","gotoEntryImmediately","NSCalendarDayChanged","BearyImageLayout.didChangeNotification"]: assert key in t,key
 assert "showPage(.search)" in source("BearySearchPull")
@@ -74,3 +74,13 @@ for key in ["receipt.matchesVisibleCell", "playPinTwist(entryId: receipt.id, pin
     assert key in source("BearyTimelineCell"), key
 assert "vc.onPaperPinCommitted =" in source("BearyChromePages")
 print("Today paper action bindings, reuse guards and secondary surfaces present")
+
+bar = source("BearyChromeBottomBar")
+for key in ["case 0: didTapTimeline()", "case 2: didTapMe()", "case .today: target = items[1]", "tabBar.selectedItem = tabBar.items?[1]"]:
+    assert key in bar, key
+assert '"TabPagesFilled", "TabDawnFilled", "TabMemoriesFilled"' in source("SceneDelegate")
+assert "UITableViewCell" in pull
+assert "calendar.monthStats" not in source("BearyTimelineCalendar")
+assert "calendar.tagFilter" in source("BearyTimelineCalendar")
+assert "count: complete ? built.reduce" in source("BearyTimelineSections")
+assert "restoreSyncViewport(origin.anchors" in source("BearyTimelineViewController")

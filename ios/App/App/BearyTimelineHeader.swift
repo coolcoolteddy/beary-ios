@@ -665,47 +665,16 @@ extension BearyTimelineViewController {
         guestBackupCard.onOpenSync = { [weak self] in self?.onOpenSyncSettings?() }
         guestBackupCard.onDismiss = { [weak self] in self?.dismissGuestBackupCard() }
         guestBackupCardView = guestBackupCard
-        // 标签筛选条（2026-12-13 v8）：#标签 · 正在筛选＋清除钮，筛选态
-        // 显示并藏日历卡（见 updateTagFilterBar）；微明度底、圆角卡。
-        tagFilterBar.backgroundColor = BearyColors.surface1
-        tagFilterBar.layer.cornerRadius = BearyCorners.single
-        tagFilterBar.clipsToBounds = true
-        tagFilterBar.isHidden = true
-        tagFilterBar.translatesAutoresizingMaskIntoConstraints = false
-        tagFilterLabel.font = BearyDynamicType.secondaryFont()
-        tagFilterLabel.adjustsFontForContentSizeCategory = true
-        tagFilterLabel.textColor = BearyColors.ink
-        tagFilterLabel.numberOfLines = 1
-        tagFilterLabel.lineBreakMode = .byTruncatingTail
-        tagFilterLabel.translatesAutoresizingMaskIntoConstraints = false
-        tagFilterClearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
-        tagFilterClearButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
-        tagFilterClearButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        tagFilterClearButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        tagFilterClearButton.accessibilityLabel = NSLocalizedString("common.clear", comment: "")
-        tagFilterClearButton.translatesAutoresizingMaskIntoConstraints = false
-        tagFilterClearButton.addAction(UIAction { [weak self] _ in
+        calendarCard.filterButton.addAction(UIAction { [weak self] _ in
+            guard self?.batchSelect?.isActive != true else { return }
             self?.setTagFilter(nil)
         }, for: .touchUpInside)
-        tagFilterClearButton.bearyAddPressFeedback()
-        tagFilterBar.addSubview(tagFilterLabel)
-        tagFilterBar.addSubview(tagFilterClearButton)
-        NSLayoutConstraint.activate([
-            tagFilterBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            tagFilterLabel.leadingAnchor.constraint(equalTo: tagFilterBar.leadingAnchor, constant: BearySpace.lg),
-            tagFilterLabel.centerYAnchor.constraint(equalTo: tagFilterBar.centerYAnchor),
-            tagFilterLabel.trailingAnchor.constraint(lessThanOrEqualTo: tagFilterClearButton.leadingAnchor, constant: -BearySpace.sm),
-            tagFilterClearButton.trailingAnchor.constraint(equalTo: tagFilterBar.trailingAnchor, constant: -BearySpace.sm),
-            tagFilterClearButton.centerYAnchor.constraint(equalTo: tagFilterBar.centerYAnchor),
-            tagFilterClearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
-        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, guestBackupCard, tagFilterBar, calendarCard])
+        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, guestBackupCard, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
         stack.setCustomSpacing(12, after: welcomeBackCard)
         stack.setCustomSpacing(12, after: guestBackupCard)
-        stack.setCustomSpacing(12, after: tagFilterBar)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: BearySpace.xs),
@@ -860,21 +829,6 @@ extension BearyTimelineViewController {
         if calendarCard.setLoadFailed(!failedUncached.isEmpty || !failedStale.isEmpty, text: failedText) {
             refreshHeaderHeight()
         }
-        // 标题紧邻月份时只显示紧凑篇数；读屏仍报完整“本月共 X 篇”。
-        // 没有可用数据时继续隐藏计数，不把未知态当成 0。
-        var text = ""
-        var accessibilityText: String?
-        let anyVisibleFailed = visibleKeys.contains { calendarFailed.contains($0) && calendarCache[$0] == nil }
-        if !anyVisibleFailed, let primaryKey = primaryStatsMonthKey(), let data = calendarCache[primaryKey] {
-            let monthTotal = data.monthTotal ?? 0
-            text = NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total_compact", comment: "") as NSString, monthTotal) as String
-            accessibilityText = NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total", comment: "") as NSString, monthTotal) as String
-        }
-        guard text != lastStatsLineSignature else { return }
-        lastStatsLineSignature = text
-        calendarCard.statsLabel.accessibilityLabel = accessibilityText
-        calendarCard.statsLabel.isAccessibilityElement = accessibilityText != nil
-        setLabelTextFaded(calendarCard.statsLabel, text)
     }
 
     /// 旧统计行入口（statsButton 已删）：统一走合并统计行。
