@@ -65,8 +65,9 @@ final class QuietLandscape: UIView {
         isOpaque = false
         contentMode = .redraw
         accessibilityTraits = .image
-        NotificationCenter.default.addObserver(self, selector: #selector(refresh),
-            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(self, selector: #selector(motionPolicyChanged(_:)), name: name, object: nil)
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -123,10 +124,12 @@ final class QuietLandscape: UIView {
         setNeedsDisplay()
     }
 
-    @objc private func refresh() {
+    @objc private func motionPolicyChanged(_ notification: Notification) { refresh() }
+
+    private func refresh() {
         motion.stopDeviceMotionUpdates()
         recenter()
-        guard visible, window != nil, art != nil, !UIAccessibility.isReduceMotionEnabled,
+        guard visible, window != nil, art != nil, BearyMotion.allowsPersistentAnimation,
               motion.isDeviceMotionAvailable else { return }
         motion.deviceMotionUpdateInterval = 1.0 / 20
         motion.startDeviceMotionUpdates(to: .main) { [weak self] sample, _ in

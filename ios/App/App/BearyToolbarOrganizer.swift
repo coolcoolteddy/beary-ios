@@ -120,7 +120,7 @@ extension BearyComposerViewController {
         ])
         editor.didMove(toParent: self)
         view.layoutIfNeeded()
-        UISelectionFeedbackGenerator().selectionChanged()
+        BearyHaptics.selection()
         editor.focusDone()
         return editor
     }
@@ -450,7 +450,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         guard draft != before else { return false }
         undo = nil
         render()
-        UISelectionFeedbackGenerator().selectionChanged()
+        BearyHaptics.selection()
         UIAccessibility.post(notification: .layoutChanged, argument: cells[id]?.accessibilityElements?.first)
         return true
     }

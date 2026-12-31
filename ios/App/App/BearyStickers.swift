@@ -578,14 +578,14 @@ private final class ShelfGate: @unchecked Sendable {
         bin.clipsToBounds = true
         editor.view.addSubview(bin)
         UIView.animate(withDuration: BearyMotion.stickerPickup) { self.place(node); node.alpha = 0.91 }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45)
+        BearyHaptics.stickerImpact(style: .soft, intensity: 0.45)
     }
     fileprivate func target(_ point: CGPoint) {
         let over = bin.frame.insetBy(dx: -14,dy: -14).contains(point)
         guard over != deleting else { return }
         deleting = over
         bin.tintColor = over ? .systemRed : .secondaryLabel
-        UISelectionFeedbackGenerator().selectionChanged()
+        BearyHaptics.selection()
     }
     fileprivate func cancel() {
         guard active != nil else { return }
@@ -619,7 +619,7 @@ private final class ShelfGate: @unchecked Sendable {
         change(node.id, to: remove ? nil : item)
         flow.suspended = false
         flush()
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.35)
+        BearyHaptics.stickerImpact(style: .light, intensity: 0.35)
     }
     private var nextZ: Int { min(1000000000,(records.compactMap { $0.diaryStamp?.z }.max() ?? 0)+1) }
     private func change(_ id: String, to proposed: BearyDiaryAttachment?, at position: Int? = nil) {

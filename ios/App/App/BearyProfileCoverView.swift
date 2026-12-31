@@ -178,8 +178,9 @@ public final class ProfileCoverView: UIView {
             name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(willResignActive(_:)),
             name: UIApplication.willResignActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(activityChanged(_:)),
-            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(self, selector: #selector(activityChanged(_:)), name: name, object: nil)
+        }
         // 底图在后台线程全幅解码后回填主线程；没到之前 draw() 走 poster 兜底
         //（与原来 backdrop == nil 的分支一致），个人页首帧不阻塞。
         CoverBackdropCache.shared.load(theme: theme) { [weak self] image in
@@ -283,7 +284,7 @@ public final class ProfileCoverView: UIView {
 
     private func refreshActivity() {
         guard isPlaying, !isMotionSuspended, !isHidden, window != nil, UIApplication.shared.applicationState == .active,
-              !UIAccessibility.isReduceMotionEnabled else {
+              BearyMotion.allowsPersistentAnimation else {
             CoverMotionDriver.shared.detach(self)
             freeze()
             return
@@ -1328,8 +1329,9 @@ private final class CoverMotionDriver: NSObject {
                            name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(pause(_:)),
                            name: UIApplication.willResignActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(stateChanged(_:)),
-                           name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            center.addObserver(self, selector: #selector(stateChanged(_:)), name: name, object: nil)
+        }
     }
 
     func attach(_ view: ProfileCoverView) {
@@ -1347,7 +1349,7 @@ private final class CoverMotionDriver: NSObject {
 
     private func refresh() {
         if subscribers.allObjects.isEmpty || UIApplication.shared.applicationState != .active
-            || UIAccessibility.isReduceMotionEnabled {
+            || !BearyMotion.allowsPersistentAnimation {
             stop()
             subscribers.allObjects.forEach { $0.freeze() }
             return

@@ -39,6 +39,10 @@ enum BearyHaptics {
         guard isEnabled else { return }
         selectionGen().selectionChanged()
     }
+    static func stickerImpact(style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat) {
+        guard isEnabled else { return }
+        UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: intensity)
+    }
     private static var mediumGenerator: UIImpactFeedbackGenerator?
     private static func mediumGen() -> UIImpactFeedbackGenerator {
         if mediumGenerator == nil { mediumGenerator = UIImpactFeedbackGenerator(style: .medium) }
