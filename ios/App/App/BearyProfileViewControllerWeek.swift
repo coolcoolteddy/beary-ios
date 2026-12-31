@@ -3,6 +3,7 @@ import UIKit
 extension BearyProfileViewController {
     func installReviewWeek() {
         reviewMoment.rail.onPick = { [weak self] in self?.pickReviewDay($0, animate: true) }
+        reviewMoment.rail.onOpenSelected = { [weak self] in self?.readReviewMoment() }
         reviewMoment.read.addTarget(self, action: #selector(readReviewMoment), for: .touchUpInside)
         reviewMoment.more.addTarget(self, action: #selector(showReviewDay), for: .touchUpInside)
         reviewMoment.more.bearyAddPressFeedback()
@@ -188,3 +189,4 @@ extension BearyProfileViewController {
         present(nav, animated: BearyMotion.animated(true))
     }
 }
+

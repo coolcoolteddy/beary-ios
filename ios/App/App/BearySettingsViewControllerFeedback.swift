@@ -46,7 +46,7 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: faqContent, button: faqButton),
             makeSettingsTappableRow(content: aboutContent, button: aboutButton),
         ]
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: helpRows)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: helpRows, paperStyle: true)
         dataFeedbackWrap.addArrangedSubview(group.card)
         // 组底折叠：查看诊断日志（记录开关在诊断页内）／分享
         // Beary／开发者模式。

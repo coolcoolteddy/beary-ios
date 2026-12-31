@@ -10,18 +10,20 @@ extension BearySettingsViewController {
     /// 图标一律走 BearyIconImages（官方 sprite 渲染的黑色描边 PNG + alwaysTemplate），
     /// 不用 SF Symbol；iconName 为 nil 的行（网页本身无图标的 Plus/ID 卡行）不补图标。
     func makeRowIcon(_ iconName: String) -> UIView {
-        BearySettingsUI.makeRowIcon(iconName)
+        BearySettingsUI.makeRowIcon(iconName, paperStyle: true)
     }
 
     // 第十轮审计文案 a：可点行删「查看」二字——行标题＋行尾箭头已表达可进入。
     // detailLabel 传 nil 时不占位；showChevron 时行尾补官方右箭头（与 Plus
     // 入口行同款：spacer 吸剩余宽度、箭头顶到行尾）。
     func makeRow(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = false, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIStackView {
-        BearySettingsUI.makeNavContent(title: title, detailLabel: detailLabel, iconName: iconName, showChevron: showChevron, onIconImageView: onIconImageView)
+        BearySettingsUI.makeNavContent(title: title, detailLabel: detailLabel, iconName: iconName, showChevron: showChevron, spacerBeforeDetail: showChevron, paperStyle: true, onIconImageView: onIconImageView)
     }
 
     func makeCardView() -> UIView {
-        BearySettingsUI.makeCardView()
+        let card = BearySettingsUI.makeCardView()
+        card.backgroundColor = BearyColors.diaryPaper
+        return card
     }
 
     func makeCard(_ inner: UIStackView) -> UIView {
@@ -38,7 +40,7 @@ extension BearySettingsViewController {
     }
 
     func makeDisclosureCard(title: String, rows: [UIView]) -> SettingsDisclosure {
-        let card = BearySettingsUI.makeGroupedCardView()
+        let card = BearySettingsUI.makeGroupedCardView(paperStyle: true)
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
@@ -52,7 +54,7 @@ extension BearySettingsViewController {
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ])
         // 标题行：组标题 + 吸宽 spacer + 下箭头，可点区域盖满整行留白。
-        let titleLabelValue = BearySettingsUI.makeSectionTitle(title)
+        let titleLabelValue = BearySettingsUI.makeSectionTitle(title, kern: nil)
         titleLabelValue.translatesAutoresizingMaskIntoConstraints = false
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_down", pointSize: 16))
         chevron.translatesAutoresizingMaskIntoConstraints = false
@@ -77,10 +79,11 @@ extension BearySettingsViewController {
         headerWrap.addSubview(headerButton)
         headerWrap.bearyAddRowPressFeedback()
         NSLayoutConstraint.activate([
-            headerContent.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: BearySpace.cardInset),
+            headerContent.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: 8),
             headerContent.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
             headerContent.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
-            headerContent.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor, constant: -BearySpace.cardInset),
+            headerContent.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor, constant: -8),
+            headerWrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
             headerButton.topAnchor.constraint(equalTo: headerWrap.topAnchor),
             headerButton.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor),
             headerButton.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor),
@@ -95,7 +98,7 @@ extension BearySettingsViewController {
         bodyStack.alignment = .fill
         bodyStack.isHidden = true
         bodyStack.addArrangedSubview(BearyDividerView.make())
-        let grouped = BearySettingsUI.appendGroupRows(to: bodyStack, rows: rows, repinCoverButtons: true)
+        let grouped = BearySettingsUI.appendGroupRows(to: bodyStack, rows: rows, repinCoverButtons: true, paperStyle: true)
         let wrappers = grouped.wrappers
         let separators = grouped.separators
         stack.addArrangedSubview(bodyStack)
@@ -296,7 +299,7 @@ extension BearySettingsViewController {
         plusEntryRowButton = plusEntryButton
         let plusEntryRow = makeSettingsTappableRow(content: plusEntryContent, button: plusEntryButton)
         // F4：标题入卡内（网页 Plus 会员 group-title 口径）；Plus 组网页行本身无图标，不补。
-        let plusGroup = BearySettingsUI.makeGroupCard(title: nil, rows: [plusEntryRow])
+        let plusGroup = BearySettingsUI.makeGroupCard(title: nil, rows: [plusEntryRow], paperStyle: true)
         plusWrap.addArrangedSubview(plusGroup.card)
     }
 
@@ -335,7 +338,7 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: syncContent, button: syncButton),
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: importExportContent, button: importExportButton),
-        ])
+        ], paperStyle: true)
         storageDataWrap.addArrangedSubview(group.card)
     }
 
@@ -506,7 +509,7 @@ extension BearySettingsViewController {
             mcpRow,
             makeSettingsTappableRow(content: logoutContent, button: logoutButton),
             deleteAccountRowContainer,
-        ], captureTitle: { [weak self] in self?.profileGroupTitle = $0 })
+        ], paperStyle: true, captureTitle: { [weak self] in self?.profileGroupTitle = $0 })
         mcpRowWrapper = group.wrappers[group.wrappers.count - 3]
         mcpRowSeparator = group.separators[group.separators.count - 3]
         logoutWrapper = group.wrappers[group.wrappers.count - 2]

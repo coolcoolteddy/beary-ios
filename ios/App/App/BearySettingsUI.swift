@@ -115,9 +115,10 @@ enum BearySettingsUI {
     }
 
     /// Settings row-group surfaces alone use the shared continuous corner style.
-    static func makeGroupedCardView() -> UIView {
+    static func makeGroupedCardView(paperStyle: Bool = false) -> UIView {
         let card = makeCardView(cornerRadius: BearyCorners.groupedCard)
         card.layer.cornerCurve = .continuous
+        if paperStyle { card.backgroundColor = BearyColors.diaryPaper }
         return card
     }
 
@@ -130,8 +131,8 @@ enum BearySettingsUI {
     /// （第十一轮审计 1：通知提示行与开发者模式行只藏 row，残留 wrap 内边距与分隔线）。
     /// - Parameter repinCoverButtons: 默认 true：可点行的覆盖按钮改钉外层
     ///   wrap 四边（含留白）；传 false 的调用方（如导入映射行自挂手势）保持原样。
-    static func makeGroupCard(title: String?, rows: [UIView], repinCoverButtons: Bool = true, captureTitle: ((UILabel) -> Void)? = nil) -> (card: UIView, wrappers: [UIView], separators: [UIView]) {
-        let card = makeGroupedCardView()
+    static func makeGroupCard(title: String?, rows: [UIView], repinCoverButtons: Bool = true, paperStyle: Bool = false, captureTitle: ((UILabel) -> Void)? = nil) -> (card: UIView, wrappers: [UIView], separators: [UIView]) {
+        let card = makeGroupedCardView(paperStyle: paperStyle)
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
@@ -145,21 +146,21 @@ enum BearySettingsUI {
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ])
         if let titleText = title {
-            let titleLabelValue = makeSectionTitle(titleText)
+            let titleLabelValue = makeSectionTitle(titleText, kern: paperStyle ? nil : 1)
             captureTitle?(titleLabelValue)
             titleLabelValue.translatesAutoresizingMaskIntoConstraints = false
             let titleWrap = UIView()
             titleWrap.translatesAutoresizingMaskIntoConstraints = false
             titleWrap.addSubview(titleLabelValue)
             NSLayoutConstraint.activate([
-                titleLabelValue.topAnchor.constraint(equalTo: titleWrap.topAnchor, constant: 16),
+                titleLabelValue.topAnchor.constraint(equalTo: titleWrap.topAnchor, constant: paperStyle ? 14 : 16),
                 titleLabelValue.leadingAnchor.constraint(equalTo: titleWrap.leadingAnchor, constant: 16),
                 titleLabelValue.trailingAnchor.constraint(equalTo: titleWrap.trailingAnchor, constant: -16),
                 titleLabelValue.bottomAnchor.constraint(equalTo: titleWrap.bottomAnchor, constant: -8),
             ])
             stack.addArrangedSubview(titleWrap)
         }
-        let grouped = appendGroupRows(to: stack, rows: rows, repinCoverButtons: repinCoverButtons)
+        let grouped = appendGroupRows(to: stack, rows: rows, repinCoverButtons: repinCoverButtons, paperStyle: paperStyle)
         return (card, grouped.wrappers, grouped.separators)
     }
 
@@ -167,7 +168,7 @@ enum BearySettingsUI {
     /// 行间 0.5pt 分隔、行 wrap 内边距 14／16、覆盖钮按需重钉 wrap 四边。
     /// 逐行数值与原 makeGroupCard 内联实现一致，只抽共用、不改视觉。
     @discardableResult
-    static func appendGroupRows(to stack: UIStackView, rows: [UIView], repinCoverButtons: Bool) -> (wrappers: [UIView], separators: [UIView]) {
+    static func appendGroupRows(to stack: UIStackView, rows: [UIView], repinCoverButtons: Bool, paperStyle: Bool = false) -> (wrappers: [UIView], separators: [UIView]) {
         var wrappers: [UIView] = []
         var separators: [UIView] = []
         for (index, row) in rows.enumerated() {
@@ -193,11 +194,17 @@ enum BearySettingsUI {
             row.translatesAutoresizingMaskIntoConstraints = false
             wrap.addSubview(row)
             NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.cardInset),
+                row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: paperStyle ? 8 : BearySpace.cardInset),
                 row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 16),
                 row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
-                row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -BearySpace.cardInset),
+                row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: paperStyle ? -8 : -BearySpace.cardInset),
             ])
+            if paperStyle {
+                // Hidden arranged rows must be able to collapse without fighting a required minimum.
+                let minimumRowHeight = wrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 52)
+                minimumRowHeight.priority = .defaultHigh
+                minimumRowHeight.isActive = true
+            }
             if repinCoverButtons {
                 // 审计三轮第 4 项：可点行的覆盖按钮改钉外层 wrap 四边（含 14pt 留白），
                 // 视觉内边距仍由内容容器控制。判定标准：按钮已零边距钉满内层四边
@@ -247,7 +254,7 @@ enum BearySettingsUI {
     /// - iconName: 非 nil 时走主页音效行形态（图标＋标题＋spacer＋开关，detail 应为 nil）。
     /// - lineBreakMode: 主页／生物锁标签走 makeLabel 的 byCharWrapping（默认）；
     ///   子页原手工标签为默认断行，传 .byTruncatingTail 保现行。
-    static func makeSwitchRow(title: String, detail: String?, isOn: Bool, isEnabled: Bool = true, iconName: String? = nil, titleLines: Int = 0, lineBreakMode: NSLineBreakMode = .byCharWrapping, target: Any?, action: Selector) -> (row: UIStackView, toggle: UISwitch) {
+    static func makeSwitchRow(title: String, detail: String?, isOn: Bool, isEnabled: Bool = true, iconName: String? = nil, titleLines: Int = 0, lineBreakMode: NSLineBreakMode = .byCharWrapping, paperStyle: Bool = false, target: Any?, action: Selector) -> (row: UIStackView, toggle: UISwitch) {
         let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.numberOfLines = titleLines // P1-7：开关行正文标题多行（生物锁现行单行传 1）
@@ -266,7 +273,7 @@ enum BearySettingsUI {
         }
         let parts: [UIView]
         if let iconName = iconName {
-            parts = [makeRowIcon(iconName), titleLabel, makeRowSpacer(), toggle]
+            parts = [makeRowIcon(iconName, paperStyle: paperStyle), titleLabel, makeRowSpacer(), toggle]
         } else {
             var textParts: [UIView] = [titleLabel]
             if let detail = detail {
@@ -322,23 +329,24 @@ enum BearySettingsUI {
     }
 
     /// 行图标容器（主页 makeRowIcon 原样收口：36 圆角 single、bg 底、内 18 灰图标）。
-    static func makeRowIcon(_ iconName: String, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIView {
+    static func makeRowIcon(_ iconName: String, paperStyle: Bool = false, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIView {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = BearyColors.bg
-        container.layer.cornerRadius = BearyCorners.single
-        container.clipsToBounds = true
+        container.backgroundColor = paperStyle ? .clear : BearyColors.bg
+        container.layer.cornerRadius = paperStyle ? 0 : BearyCorners.single
+        container.clipsToBounds = !paperStyle
         let imageViewValue = BearyIconImageView.make(
-            image: BearyIconImages.image(named: iconName, pointSize: 18))
+            image: BearyIconImages.image(named: iconName, pointSize: paperStyle ? 22 : 18))
+        if paperStyle { imageViewValue.tintColor = BearyColors.ink }
         container.addSubview(imageViewValue)
         onIconImageView?(imageViewValue)
         NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 36),
-            container.heightAnchor.constraint(equalToConstant: 36),
+            container.widthAnchor.constraint(equalToConstant: paperStyle ? 22 : 36),
+            container.heightAnchor.constraint(equalToConstant: paperStyle ? 22 : 36),
             imageViewValue.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             imageViewValue.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            imageViewValue.widthAnchor.constraint(equalToConstant: 18),
-            imageViewValue.heightAnchor.constraint(equalToConstant: 18),
+            imageViewValue.widthAnchor.constraint(equalToConstant: paperStyle ? 22 : 18),
+            imageViewValue.heightAnchor.constraint(equalToConstant: paperStyle ? 22 : 18),
         ])
         return container
     }
@@ -394,7 +402,7 @@ enum BearySettingsUI {
     /// 两套现行差异以参数保留、不改视觉：主页 detailLabel 由调用方持有刷新、
     /// spacer 只在箭头前、标签走 makeLabel 的 byCharWrapping；子页 detail 为
     /// 字符串、spacer 在 detail 前、标签默认断行（传 .byTruncatingTail）。
-    static func makeNavContent(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = true, spacerBeforeDetail: Bool = false, lineBreakMode: NSLineBreakMode = .byCharWrapping, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIStackView {
+    static func makeNavContent(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = true, spacerBeforeDetail: Bool = false, paperStyle: Bool = false, lineBreakMode: NSLineBreakMode = .byCharWrapping, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIStackView {
         let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.numberOfLines = 0
@@ -403,10 +411,11 @@ enum BearySettingsUI {
         if let detailLabel = detailLabel {
             detailLabel.numberOfLines = 0
             detailLabel.textAlignment = .right
+            if paperStyle { detailLabel.font = BearyDynamicType.captionFont() }
         }
         var parts: [UIView] = []
         if let iconName = iconName {
-            parts.append(makeRowIcon(iconName, onIconImageView: onIconImageView))
+            parts.append(makeRowIcon(iconName, paperStyle: paperStyle, onIconImageView: onIconImageView))
         }
         parts.append(titleLabel)
         if spacerBeforeDetail {

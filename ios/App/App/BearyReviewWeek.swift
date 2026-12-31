@@ -78,7 +78,7 @@ struct BearyReviewWeek {
     }
 
     func selection(retaining previous: Date?) -> Int {
-        days.firstIndex(where: { $0.date == previous }) ?? days.lastIndex(where: { !$0.ids.isEmpty }) ?? 6
+        days.firstIndex(where: { $0.date == previous && !$0.ids.isEmpty }) ?? days.lastIndex(where: { !$0.ids.isEmpty }) ?? 6
     }
 }
 
@@ -114,6 +114,7 @@ final class BearyReviewWeekRail: UIView {
     private var selected = 0
     private var initialSlot: Int?
     var onPick: ((Int) -> Void)?
+    var onOpenSelected: (() -> Void)?
     private var digitHeight: CGFloat { min(29, BearyDynamicType.secondaryFont().lineHeight) }
     override var intrinsicContentSize: CGSize { CGSize(width: 308, height: 82 + digitHeight) }
 
@@ -148,6 +149,7 @@ final class BearyReviewWeekRail: UIView {
             target.accessibilityValue = nil
             guard days.indices.contains(slot) else { continue }
             let day = days[slot]
+            target.isEnabled = !day.ids.isEmpty
             target.accessibilityLabel = day.label
             target.accessibilityValue = day.photos.isEmpty ? day.count :
                 [day.count, NSLocalizedString("profile.photos.title", comment: "")].joined(separator: ", ")
@@ -169,7 +171,9 @@ final class BearyReviewWeekRail: UIView {
     }
 
     @objc private func tapped(_ button: UIButton) {
-        if selected != button.tag { onPick?(button.tag) }
+        guard days.indices.contains(button.tag), !days[button.tag].ids.isEmpty else { return }
+        if selected == button.tag { onOpenSelected?() }
+        else { onPick?(button.tag) }
     }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
@@ -185,7 +189,7 @@ final class BearyReviewWeekRail: UIView {
         guard let initialSlot else { return }
         let x = pan.location(in: self).x / bounds.width
         let slot = pan.state == .cancelled || pan.state == .failed ? initialSlot : min(6, max(0, Int(x * 7)))
-        if slot != selected { onPick?(slot) }
+        if slot != selected && !days[slot].ids.isEmpty { onPick?(slot) }
     }
 
     override func draw(_ rect: CGRect) {
@@ -197,11 +201,15 @@ final class BearyReviewWeekRail: UIView {
             if flight?.slot == i { continue }
             let active = i == selected
             let c = CGPoint(x: (CGFloat(i) + 0.5) * bounds.width / 7, y: BearyReviewInk.lift[i])
-            if active || !day.ids.isEmpty {
+            if day.ids.isEmpty {
+                // The preview's gray seed distinguishes a blank day from missing UI.
+                context.setFillColor(BearyColors.gray.withAlphaComponent(0.44).cgColor)
+                context.fillEllipse(in: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7))
+            } else {
                 let sizes: [CGFloat] = [0, 7, 10.5, 14, 17]
                 BearyReviewInk.drop(at: c, size: active ? 38 : sizes[min(4, day.ids.count)],
-                                    hollow: day.ids.isEmpty, in: context)
-                if active && !day.ids.isEmpty {
+                                    hollow: false, in: context)
+                if active {
                     Self.stamp(for: day)?.draw(in: CGRect(x: c.x - 10.5, y: c.y - 10.5, width: 21, height: 21))
                 }
             }
@@ -214,3 +222,4 @@ final class BearyReviewWeekRail: UIView {
         context.restoreGState()
     }
 }
+

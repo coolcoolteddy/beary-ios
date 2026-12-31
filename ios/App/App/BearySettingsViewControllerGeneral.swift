@@ -36,13 +36,13 @@ extension BearySettingsViewController {
         languageRowButton = languageButton
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
-        let soundSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", target: self, action: #selector(soundSwitchValueChanged(_:)))
+        let soundSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", paperStyle: true, target: self, action: #selector(soundSwitchValueChanged(_:)))
         soundToggle = soundSwitch.toggle
         let soundSwitchRow = soundSwitch.row
         // 2026-12-13 Li 定：振动开关与音效同组（默认开，关后全部触感反馈停，
         // 见 BearyHaptics 门控）。官方手绘包无振动图标，2026-12-14 Li 指出行缺图标，
         // 按手绘包笔触定版 icon_haptics_refined（窄手机＋两侧震动弧，与音效/铃铛/设备手机不撞）。
-        let hapticsSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics_refined", target: self, action: #selector(hapticsSwitchValueChanged(_:)))
+        let hapticsSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics_refined", paperStyle: true, target: self, action: #selector(hapticsSwitchValueChanged(_:)))
         hapticsToggle = hapticsSwitch.toggle
         let hapticsSwitchRow = hapticsSwitch.row
         // 通知行：点进通知子页（写日记提醒、那年今日、
@@ -61,7 +61,7 @@ extension BearySettingsViewController {
             hapticsSwitchRow,
             makeSettingsTappableRow(content: languageContent, button: languageButton),
         ]
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.general_group", comment: ""), rows: rows)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.general_group", comment: ""), rows: rows, paperStyle: true)
         generalNotifyWrap.addArrangedSubview(group.card)
     }
 
@@ -113,16 +113,16 @@ extension BearySettingsViewController {
         let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image_quality", showChevron: true)
         let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
         rows.append(makeSettingsTappableRow(content: qualityContent, button: qualityButton))
-        rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row)
+        rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", paperStyle: true, target: self, action: #selector(autoplaySwitchChanged(_:))).row)
         // 节日飘落开关（2026-12-15 Li 定版）：默认开，节日当天首次进
         // 时间线飘一次；无现成图标不硬凑（图标须先与现有对过再定）。
-        let festivalFallSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, target: self, action: #selector(festivalFallSwitchChanged(_:)))
+        let festivalFallSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, paperStyle: true, target: self, action: #selector(festivalFallSwitchChanged(_:)))
         festivalFallToggle = festivalFallSwitch.toggle
         rows.append(festivalFallSwitch.row)
         // 恢复默认（D9 增量）：个性化卡末行，也能搜到；只覆盖
         // 个性化／通用一组，确认后才动（见 restoreDefaultsTapped）。
         rows.append(makeRestoreDefaultsRow())
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows, paperStyle: true)
         personalizeWrap.addArrangedSubview(group.card)
     }
 

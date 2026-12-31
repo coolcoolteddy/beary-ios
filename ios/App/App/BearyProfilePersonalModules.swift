@@ -1714,6 +1714,12 @@ final class BearyProfilePersonalModulesCard: UIView {
         headerStack.insertArrangedSubview(BearyReviewPaper.glyph(glyph), at: 0)
     }
 
+    /// The writing heatmap supplies its own heading; a duplicate stats
+    /// heading would separate the footer from the data it describes.
+    func hideReviewHeading() {
+        headerStack.isHidden = true
+    }
+
     func useQuietTitle() {
         titleLabel.font = BearyDynamicType.secondaryFont()
         titleLabel.textColor = BearyColors.gray
@@ -1785,3 +1791,4 @@ final class BearyProfilePersonalModulesCard: UIView {
         return label
     }
 }
+
