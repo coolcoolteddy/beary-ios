@@ -390,6 +390,19 @@ extension BearyTimelineViewController {
         )
     }
 
+    @objc func weekStartChanged() {
+        calendarCard.refreshWeekdayOrder()
+        pendingStepFollow = false
+        renderCalendar()
+        refreshHeaderHeight()
+        // Only a week straddling a month boundary can expose uncached days.
+        guard calendarMode == .week else { return }
+        let missing = monthKeysForCurrentView().filter { calendarCache[$0] == nil && !calendarFetching.contains($0) }
+        guard !missing.isEmpty else { return }
+        restoreCalendarSnapshots(keys: missing)
+        for key in missing { fetchCalendarMonth(key: key) }
+    }
+
     func renderCalendar() {
         guard let days = buildCalendarDays(mode: calendarMode, anchor: calendarAnchor, displayed: calendarDisplayedMonth) else { return }
         if let tag = selectedTagFilter, days.first?.dataLoaded != true {

@@ -861,6 +861,8 @@ class BearyTimelineViewController: UIViewController {
         // 发布后补拉待办变迁（第三批体验检查第 1 项）：选中日有待办入队/落盘时刷新当日面板（表头“同步中”）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePendingRefetchChanged(_:)), name: .bearyPendingRefetchDidChange, object: nil)
         // 图片排版切档时重刷各行（设置里改完当场生效，含老日记）。
+        calendarCard.refreshWeekdayOrder()
+        NotificationCenter.default.addObserver(self, selector: #selector(weekStartChanged), name: BearyBeijingDay.weekStartChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // 留灯·回来卡片：发布新日记落盘后重评估（写了新日记卡即消失）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
