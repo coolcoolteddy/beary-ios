@@ -518,11 +518,12 @@ extension BearySettingsViewController {
     }
 
     @objc func openMCPSettingsPage() {
-        guard SessionManager.shared.currentUser?.id != nil else { return }
-        let vc = BearyMCPSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
+        guard SessionManager.shared.currentUser?.id != nil,
+              viewIfLoaded?.window != nil, !isPresentingSettingsPage,
+              presentedViewController == nil, !BearyMotion.isPageTransitionActive(self) else { return }
+        isPresentingSettingsPage = true
+        defer { isPresentingSettingsPage = false }
+        BearySystemSheet.present(BearyMCPSettingsViewController(), from: self)
     }
 
     /// 隐私子页：隐私遮罩、自动获取定位、自动获取天气。
