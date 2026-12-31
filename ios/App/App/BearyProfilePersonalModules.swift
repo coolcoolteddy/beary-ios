@@ -387,6 +387,9 @@ enum BearyProfilePersonalLogic {
     static func yearReviewEntrance(countable: [Entry], isOwn: Bool, now: Date = Date()) -> AnnualReportFillLogic.Entrance? {
         // 未来篇不点亮入口、不进计数（11-N1，与年报胶囊同判据）；
         // 回顾日历也只看已发生篇，未来篇时区不平移季节判定。
+        #if DEBUG && targetEnvironment(simulator)
+        let now = BearyScreenshotSeed.annualInstant ?? now
+        #endif
         let countable = BearyReviewCutoff.entries(countable, now: now)
         let calendar = reviewCalendar(entries: countable)
         return AnnualReportFillLogic.seasonalEntrance(now: now, calendar: calendar, isOwn: isOwn) { year in

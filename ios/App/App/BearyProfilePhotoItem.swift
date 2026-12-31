@@ -19,6 +19,16 @@ struct BearyProfilePhotoID: Hashable {
 /// primary once per module load. Count all copies before filtering, including
 /// hidden copies and rows without photos. Keep only eligible photo entries.
 struct BearyProfilePhotoProof {
+    // Only the original PDF ticket establishes a confirmed guest. A cold
+    // loader has no account until the first session-change callback.
+    static func admitsPDFImage(account: Int, loaderAccount: Int?, ticketCurrent: Bool) -> Bool {
+        guard ticketCurrent else { return false }
+        if account == BearyGuestLANIdentity.accountId {
+            return loaderAccount == nil || loaderAccount == account
+        }
+        return account > 0 && loaderAccount == account
+    }
+
     private let permitted: [String: Entry]
     // Constructed only for the annual presentation, never cached in the album.
     private(set) var annualRows: [Entry]?
@@ -80,6 +90,23 @@ struct BearyProfilePhotoProof {
             if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             return ($0.id ?? "") > ($1.id ?? "")
         }
+    }
+
+    // O(1) identity and occurrence proof from the strict opening primary read.
+    // A shared hash never grants another row's photo, even in the same account.
+    // AnnualAlbum uses the raw image-array index, unlike the photo wall's
+    // per-key occurrence ordinal. Keep the two coordinate systems explicit.
+    struct AnnualOccurrence: Equatable {
+        let entryId: String
+        let imageKey: String
+        let imageIndex: Int
+    }
+    func permitsAnnualPhoto(_ id: AnnualOccurrence) -> Bool {
+        guard annualRows != nil, let row = permitted[id.entryId], row.isMine == true,
+              row.isCountable, row.isContentExposable, !row.isFaceLocked,
+              let keys = row.images, keys.indices.contains(id.imageIndex), !id.imageKey.isEmpty
+        else { return false }
+        return keys[id.imageIndex] == id.imageKey
     }
 
     /// Return the primary body, date and live-media references. Neither a cache

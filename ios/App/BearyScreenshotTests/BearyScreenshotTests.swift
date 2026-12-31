@@ -1920,6 +1920,218 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "58-annualreport-quote")
     }
 
+    // Exercise the actual year card and its strict local read. The existing direct
+    // annualreport screenshot remains a separate regression for the old controller.
+    func testAnnualEnglishDecemberImage() {
+        checkEnglishAnnual(january:false)
+    }
+
+    func testAnnualEnglishJanuaryFallback() {
+        checkEnglishAnnual(january:true)
+    }
+
+    func testAnnualPrivatePhotoReadResumesOnlyAfterForeground() {
+        checkEnglishAnnual(january: false, resumeProbe: true)
+    }
+
+    func testAnnualIPadSharePausesOutstandingWorkAndResumesAfterCancel() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        checkEnglishAnnual(january: false, shareProbe: true)
+    }
+
+    private func checkEnglishAnnual(january: Bool, resumeProbe: Bool = false, shareProbe: Bool = false) {
+        let args = ["-BearyAnnualEnglish2026", "-beary_app_language", "en",
+                    "-beary_developer_mode_enabled", "YES", "-beary_developer_mode_plus_override_mode", "forceOn"]
+        let app=launch(page:"timeline",seeded:true,language:"en",extraArgs:args + (january ? ["-AnnualJanuary","-AnnualImageFailure"] : []) + (shareProbe ? ["-AnnualSharePauseProbe"] : []))
+        let prefix=january ? "annual-en-jan" : "annual-en-dec"
+        func find(_ label: String) -> XCUIElement {
+            app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@",label)).firstMatch
+        }
+        func tapVisible(_ item: XCUIElement, _ name: String) {
+            for _ in 0..<10 {
+                if item.exists && item.isHittable { break }
+                app.swipeUp()
+            }
+            waitForHittable(app,item,name:prefix+name)
+            item.tap()
+        }
+        let review=app.buttons["Review"]
+        waitForHittable(app,review,name:prefix+"-tab",timeout:60)
+        review.tap()
+        let entrance=app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@","2026 Year in Review")).firstMatch
+        waitFor(app,entrance,name:prefix+"-entrance",timeout:60)
+        tapVisible(entrance,"-open")
+        let report=app.buttons.matching(NSPredicate(format:"label == %@","2026 Annual Report")).firstMatch
+        waitFor(app,report,name:prefix+"-button",timeout:30)
+        XCTAssertEqual(report.identifier,"annual.report.capsule")
+        tapVisible(report,"-report")
+        let cover=app.descendants(matching:.any).matching(identifier:"annual.reader.page").firstMatch
+        waitFor(app,cover,name:prefix+"-cover",timeout:60)
+        XCTAssertTrue(cover.label.contains("Page 1 of 17. Annual Report"))
+        XCTAssertTrue(cover.label.contains("2026"))
+        XCTAssertTrue(cover.label.contains("16 entries"))
+        XCTAssertTrue(cover.label.contains("16 days"))
+        capture(app,name:prefix+"-01")
+        func jump(_ n:Int,_ title:String) {
+            let menu=app.buttons["Contents"]
+            waitForHittable(app,menu,name:prefix+"-menu")
+            menu.tap()
+            let row=app.tables.cells.matching(NSPredicate(format:"label ENDSWITH %@",title)).firstMatch
+            tapVisible(row,"-jump-\(n)")
+            waitFor(app,find("Page \(n) of 17. "+title),name:prefix+"-page-\(n)")
+            if n==17 {
+                let summary=app.descendants(matching:.any).matching(identifier:"annual.reader.page").firstMatch
+                XCTAssertTrue(summary.label.contains("characters in all"))
+                XCTAssertFalse(summary.label.contains("this year"))
+            }
+            capture(app,name:prefix+"-\(n)")
+        }
+        if resumeProbe {
+            // Existing fixture contains legacy noncanonical photo keys. No real
+            // photo is loaded, and the same chapter must remain usable after a
+            // real scene resign/activation instead of an old callback revival.
+            jump(13,"Photos")
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            waitFor(app,find("Page 13 of 17. Photos"),name:prefix+"-private-resume",timeout:60)
+            XCTAssertTrue(app.buttons["Contents"].isHittable)
+            capture(app,name:prefix+"-private-resume")
+            app.terminate()
+            return
+        }
+        jump(4,"Your writing calendar")
+        let jan=app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@","January, 2 days, 2 entries")).firstMatch
+        waitForHittable(app,jan,name:prefix+"-jan")
+        jan.tap()
+        waitFor(app,find("January, 2 days, 2 entries total"),name:prefix+"-jan-detail")
+        capture(app,name:prefix+"-january")
+        tapVisible(app.tables.cells["Back"],"-back")
+        jump(9,"When you wrote")
+        jump(10,"A late-night entry")
+        jump(11,"Words you used")
+        jump(15,"Moods")
+        jump(17,"Year in review")
+        let save=app.buttons["Save page"]
+        waitForHittable(app,save,name:prefix+"-save");save.tap()
+        waitFor(app,find("Only the year and totals"),name:prefix+"-preview")
+        capture(app,name:prefix+"-keepsake")
+        tapVisible(app.tables.cells["annual.send"],"-send")
+        let id=shareProbe ? "annual.share.paused" : (january ? "annual.text.past.2026.16" : "annual.image.1080x1440")
+        let payload=app.descendants(matching:.any).matching(identifier:id).firstMatch
+        waitFor(app,payload,name:prefix+"-payload",timeout:30)
+        XCTAssertTrue(payload.exists)
+        if shareProbe {
+            // Tap outside the real iPad popover, not a share destination.
+            XCTAssertFalse(app.tables.cells["annual.send"].isHittable)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap()
+            waitForHittable(app, app.tables.cells["annual.send"], name: prefix+"-share-cancel", timeout: 30)
+            // Start another attempt, then resign the actual scene; old grant
+            // must not lend the new report a private photo authorization.
+            app.tables.cells["Back"].tap()
+            waitForHittable(app,save,name:prefix+"-save-again");save.tap()
+            tapVisible(app.tables.cells["annual.send"],"-send-again")
+            waitFor(app,payload,name:prefix+"-pause-again",timeout:30)
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            waitFor(app,find("Page 17 of 17. Year in review"),name:prefix+"-share-foreground",timeout:60)
+            XCTAssertFalse(payload.exists)
+        }
+        // No destination selection, file write or external handoff.
+        app.terminate()
+    }
+
+    func testAnnualChineseFreeJanuary() {
+        checkAnnualCapsule(chinese:true,plus:false,flags:["-AnnualJanuary"])
+    }
+
+    func testAnnualChinesePlusDecember() {
+        checkAnnualCapsule(chinese:true,plus:true,flags:[])
+    }
+
+    func testAnnualEnglishFreeAccessibility() {
+        checkAnnualCapsule(chinese:false,plus:false,flags:["-AnnualJanuary"],large:true)
+    }
+
+    func testAnnualLockedOnlyHasNoReport() {
+        checkAnnualCapsule(chinese:false,plus:true,flags:["-AnnualLockedOnly"])
+    }
+
+    func testAnnualOutsideSeasonHasNoYearCard() {
+        checkAnnualCapsule(chinese:false,plus:true,flags:["-AnnualFebruary"])
+    }
+
+    private func checkAnnualCapsule(chinese: Bool, plus: Bool, flags: [String], large: Bool = false) {
+        let language = chinese ? "zh-Hans" : "en"
+        let args = ["-BearyAnnualEnglish2026", "-beary_app_language", language,
+                    "-beary_developer_mode_enabled", "YES", "-beary_developer_mode_plus_override_mode", plus ? "forceOn" : "forceOff"]
+        let app = launch(page:"timeline",seeded:true,language:language,ax3:large,extraArgs:args+flags+(large ? ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityXL"] : []))
+        defer { app.terminate() }
+        let prefix = "annual-"+language+(plus ? "-plus" : "-free")+(flags.first ?? "-dec")
+        let tab = app.buttons[chinese ? "回顾" : "Review"]
+        waitForHittable(app,tab,name:prefix+"-tab",timeout:60)
+        tab.tap()
+        let year = chinese ? "2026 年度回顾" : "2026 Year in Review"
+        let card = app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@",year)).firstMatch
+        if flags.contains("-AnnualFebruary") {
+            waitFor(app,textContaining(app,"16 entries"),name:prefix+"-corpus",timeout:60)
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertFalse(card.waitForExistence(timeout:3))
+            capture(app,name:prefix+"-no-year")
+            return
+        }
+        waitFor(app,card,name:prefix+"-card",timeout:60)
+        for _ in 0..<10 where !card.isHittable { app.swipeUp() }
+        waitForHittable(app,card,name:prefix+"-card-tap")
+        card.tap()
+        let report = app.buttons["annual.report.capsule"]
+        if flags.contains("-AnnualLockedOnly") {
+            waitFor(app,app.staticTexts["Year in Review"],name:prefix+"-fancy")
+            XCTAssertFalse(report.waitForExistence(timeout:3))
+            capture(app,name:prefix+"-no-report")
+            return
+        }
+        waitFor(app,report,name:prefix+"-capsule",timeout:30)
+        for _ in 0..<6 where !report.isHittable { app.swipeUp() }
+        waitForHittable(app,report,name:prefix+"-capsule-tap")
+        XCTAssertEqual(report.label,chinese ? "2026 年度报告" : "2026 Annual Report")
+        XCTAssertEqual(app.buttons.matching(identifier:"annual.report.capsule").count,1)
+        XCTAssertGreaterThanOrEqual(report.frame.height,44)
+        XCTAssertGreaterThanOrEqual(report.frame.width,44)
+        XCTAssertGreaterThanOrEqual(report.frame.minX,0)
+        XCTAssertLessThanOrEqual(report.frame.maxX,app.frame.maxX+0.5)
+        capture(app,name:prefix+"-capsule")
+        report.tap()
+        let menu = chinese ? "章节目录" : "Contents"
+        if large {
+            waitFor(app,app.tables.cells[menu],name:prefix+"-large-menu",timeout:60)
+            XCTAssertTrue(app.tables.cells[menu].isHittable)
+            app.tables.cells[menu].tap()
+        } else {
+            let first = app.descendants(matching:.any).matching(identifier:"annual.reader.page").firstMatch
+            waitFor(app,first,name:prefix+"-first",timeout:60)
+            let count = plus ? 17 : 5
+            let expected = chinese ? "第 1 页，共 \(count) 页。年度报告" : "Page 1 of \(count). Annual Report"
+            XCTAssertTrue(first.label.hasPrefix(expected))
+            XCTAssertTrue(first.label.contains("2026"))
+            app.buttons[menu].tap()
+        }
+        let title = plus ? "年度纪念页" : chinese ? "完整版" : "Full report"
+        let target=app.tables.cells.matching(NSPredicate(format:"label ENDSWITH %@",title)).firstMatch
+        for _ in 0..<12 where !target.isHittable { app.swipeUp() }
+        waitForHittable(app,target,name:prefix+"-target")
+        target.tap()
+        let end = plus ? "保存纪念页" : chinese ? "查看 Plus 说明" : "Explore Plus"
+        let action=app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",end)).firstMatch
+        for _ in 0..<6 where !action.isHittable { app.swipeUp() }
+        waitFor(app,action,name:prefix+"-end")
+        if !plus {
+            XCTAssertFalse(app.buttons["Save page"].exists)
+            XCTAssertFalse(app.buttons["保存纪念页"].exists)
+            XCTAssertFalse(app.tables.cells["annual.send"].exists)
+        }
+        capture(app,name:prefix+"-end")
+    }
+
     /// First-page flow: four native stages and a real synthetic saved entry.
     /// Each simulator launch has its own fixture draft UUID.
     func test59PlantOnboarding() {
