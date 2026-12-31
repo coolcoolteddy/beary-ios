@@ -89,10 +89,13 @@ class DraftAttachmentRestore(unittest.TestCase):
                 "try FileManager.default.removeItem(at: url)", "files.committed()", "removeAttachments(doomedAttachments)",
                 "let ok = saveAll(kept", "if ok {", "removeAttachments(doomedAttachments)")
         self.assertEqual(deletion.count("removeAttachments("), 2)
-        ordered(source("ComposerPublish"), "prepareEditAttachments(", "let assembled = assembled, let attachments",
-                "self.failEditSave()", "commitPreparedEditAttachments(attachments)",
-                "guard complete, attemptIsCurrent() else", "self.failEditSave()", "return",
-                "self.finishCommittedEditAttachments()")
+        ordered(source("ComposerPublish"), "let attachments = copyRequested ? nil :", "prepareEditAttachments(",
+                "let assembled = assembled, (copyRequested || attachments != nil)", "self.failEditSave()",
+                "if let attachments, !copyRequested", "if copyRequested {", "saveConflictCopy(proposed: updated",
+                "return", "guard let attachments else { failEditSave(); return }",
+                "commitPreparedEditAttachments(attachments)", "guard complete, attemptIsCurrent() else",
+                "if editConflict {", "saveEditCheckpointNow", "if saved { self.presentEditConflictCopy(",
+                "self.failEditSave()", "return", "self.finishCommittedEditAttachments()")
         ordered(source("PublishCenter"), "adoptDraftAttachments(", "guard success else { return false }",
                 "BearyDraftStore.delete(draftId:")
         ordered(body("DraftStore", "func clearExplicitLocalBucketDraftFiles()"), "writeLock.lock()",

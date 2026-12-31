@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "ios/App/App"
-SOURCE = (APP / "BearyAnnualReportViewController.swift").read_text()
+SOURCE = (APP / "BearyAnnualReportViewController.swift").read_text() + (APP / "BearyAnnualReportData.swift").read_text("utf-8") + (APP / "BearyAnnualReportRenderingViews.swift").read_text("utf-8")
 STRINGS = json.loads((APP / "Localizable.xcstrings").read_text())["strings"]
 
 
