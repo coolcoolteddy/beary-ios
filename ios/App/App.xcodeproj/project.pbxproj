@@ -141,6 +141,7 @@
 		2C04CF954379DBD1D2AAED80 /* BearyChromeBottomBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */; };
 		6841270DF122F81E324957F4 /* BearySearchPull.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447C586BF349AE48B58BCBE8 /* BearySearchPull.swift */; };
 		24A850E795934F841F8E37EB /* TodayPaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DE02210B4FE1ABF7E6C216 /* TodayPaper.swift */; };
+		A1A850E795934F841F8E37EB /* QuietLandscape.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2DE02210B4FE1ABF7E6C216 /* QuietLandscape.swift */; };
 		3ACB07DD2D4BD466CF7EB385 /* BearyToday.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F289760E7F3BAB94925C57 /* BearyToday.swift */; };
 		AB54E7C9C20F47ED8DD9E640 /* BearyBottomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C142B233372492E86F54476 /* BearyBottomTabBar.swift */; };
 		CB0304786E254799ACCD44DD /* BearyBottomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C142B233372492E86F54476 /* BearyBottomTabBar.swift */; };
@@ -770,6 +771,7 @@
 		1938F81450975213C5CE2010 /* japan-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = B18573473A12570FBD9DB089 /* japan-poster.png */; };
 		C73ABC14EF8C1B595064A827 /* usa-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = 95FB0D0AFDFEF9F5C38C947B /* usa-poster.png */; };
 		3A970A89A5411DB05EA8D92C /* BearyFestivalWallpapers.json in Resources */ = {isa = PBXBuildFile; fileRef = C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */; };
+		A3970A89A5411DB05EA8D92C /* QuietMotion in Resources */ = {isa = PBXBuildFile; fileRef = A49BECF80F639F3B86A1C5F7 /* QuietMotion */; };
 		531E0B9773E8DC35B5EEB577 /* Motion.json in Resources */ = {isa = PBXBuildFile; fileRef = A0792A4767EF792E044F1183 /* Motion.json */; };
 		4497343DBC967B83178641E1 /* agree_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 37B9943EDEF2C3A792782E9E /* agree_dark.json */; };
 		CDA0A2B54ACB1DC177AE9866 /* altarclothunrolls_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CD94D4555B44908D47C98D2 /* altarclothunrolls_dark.json */; };
@@ -1729,6 +1731,7 @@
 		843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeBottomBar.swift; sourceTree = "<group>"; };
 		447C586BF349AE48B58BCBE8 /* BearySearchPull.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchPull.swift; sourceTree = "<group>"; };
 		38DE02210B4FE1ABF7E6C216 /* TodayPaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPaper.swift; sourceTree = "<group>"; };
+		A2DE02210B4FE1ABF7E6C216 /* QuietLandscape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuietLandscape.swift; sourceTree = "<group>"; };
 		61F289760E7F3BAB94925C57 /* BearyToday.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyToday.swift; sourceTree = "<group>"; };
 		1C142B233372492E86F54476 /* BearyBottomTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBottomTabBar.swift; sourceTree = "<group>"; };
 		CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeLaunchVeil.swift; sourceTree = "<group>"; };
@@ -2324,6 +2327,7 @@
 		83F9E849A8524DB6B1B70A05 /* marigold-petal-3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/marigold-petal-3.png; sourceTree = "<group>"; };
 		6D27C7127DA84CBEA31FF651 /* marigold-petal-4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/marigold-petal-4.png; sourceTree = "<group>"; };
 		C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BearyFestivalWallpapers.json; sourceTree = "<group>"; };
+		A49BECF80F639F3B86A1C5F7 /* QuietMotion */ = {isa = PBXFileReference; lastKnownFileType = folder; path = QuietMotion; sourceTree = "<group>"; };
 		A0792A4767EF792E044F1183 /* Motion.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Motion.json; sourceTree = "<group>"; };
 		37B9943EDEF2C3A792782E9E /* agree_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/agree_dark.json; sourceTree = "<group>"; };
 		92C65765D2650E6997B9E778 /* altarclothunrolls.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/altarclothunrolls.json; sourceTree = "<group>"; };
@@ -3257,6 +3261,7 @@
 				843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */,
 				447C586BF349AE48B58BCBE8 /* BearySearchPull.swift */,
 				38DE02210B4FE1ABF7E6C216 /* TodayPaper.swift */,
+				A2DE02210B4FE1ABF7E6C216 /* QuietLandscape.swift */,
 				61F289760E7F3BAB94925C57 /* BearyToday.swift */,
 				1C142B233372492E86F54476 /* BearyBottomTabBar.swift */,
 				CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */,
@@ -3421,6 +3426,7 @@
 				D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */,
 				196C9B4834CFFEBAD600AA0F /* BearyFestivalFall.swift */,
 				C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */,
+				A49BECF80F639F3B86A1C5F7 /* QuietMotion */,
 				A0792A4767EF792E044F1183 /* Motion.json */,
 				7B1C032A6C0F4B51BD65D3E6 /* BearyQuoteCardView.swift */,
 				009D1C4789D54436BA953274 /* BearyEmoteFlowView.swift */,
@@ -4940,6 +4946,7 @@
 				925D172940F3988068B7F344 /* PrivacyInfo.xcprivacy in Resources */,
 				93F45F628E22C5045A1EF58F /* agree.json in Resources */,
 				3A970A89A5411DB05EA8D92C /* BearyFestivalWallpapers.json in Resources */,
+				A3970A89A5411DB05EA8D92C /* QuietMotion in Resources */,
 				531E0B9773E8DC35B5EEB577 /* Motion.json in Resources */,
 				4497343DBC967B83178641E1 /* agree_dark.json in Resources */,
 				CDA0A2B54ACB1DC177AE9866 /* altarclothunrolls_dark.json in Resources */,
@@ -5831,6 +5838,7 @@
 				2C04CF954379DBD1D2AAED80 /* BearyChromeBottomBar.swift in Sources */,
 				6841270DF122F81E324957F4 /* BearySearchPull.swift in Sources */,
 				24A850E795934F841F8E37EB /* TodayPaper.swift in Sources */,
+				A1A850E795934F841F8E37EB /* QuietLandscape.swift in Sources */,
 				3ACB07DD2D4BD466CF7EB385 /* BearyToday.swift in Sources */,
 				CB0304786E254799ACCD44DD /* BearyBottomTabBar.swift in Sources */,
 				AB6F72B4957676B2DCB778CF /* BearyChromeLaunchVeil.swift in Sources */,

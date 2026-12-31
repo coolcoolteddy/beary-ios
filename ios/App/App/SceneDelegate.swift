@@ -125,7 +125,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         #if DEBUG && targetEnvironment(simulator)
-        if let scene = scene as? UIWindowScene, let probe = BearyScreenshotSeed.twilightModalWindow(in: scene) {
+        if let scene = scene as? UIWindowScene, let probe = TodayPaper.sceneryWindow(in: scene) ?? BearyScreenshotSeed.twilightModalWindow(in: scene) {
             window = probe
             probe.makeKeyAndVisible()
             return

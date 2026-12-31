@@ -2,12 +2,7 @@ import PhotosUI
 import UIKit
 
 // ===== 新建／重命名日记本（2026-12-06 Li 定，本地优先改造）=====
-// 底部 sheet：名字输入框＋封面网格（一格「自定义」在前，15 款封面主题
-// 在后，只裁不新画，见 BearyDiaryBookCoverView）＋保存钮。
-// 2026-12-14 Li 定：自定义纯色与自定义图片整合为一个入口（点开进自定义
-// 封面页，上半色板含任意色、下半选图），「默认」主题格去掉，新建默认
-// 选中第一个景深主题「中国·归舟」；存量 coverTheme="none" 的本子不迁移，
-// 编辑时网格无格选中、不动封面保存仍保留 none。
+// 新建默认纯色；旧主题只作为当前封面预览，点击进入纯色／照片编辑。
 // 自定义图片走系统图片选择器（编辑资料同款 PHPicker）＋ Mantis 固定 1:1
 // 裁剪（App 唯一裁剪实现），缩到 512px 存本地。编辑器只按已验证的本地回执
 // 完成，提交后由现有同步腿处理封面；自定义纯色 #RRGGBB 存模型，
@@ -26,8 +21,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     /// 自定义封面图 JPEG 质量（边长在自定义封面页裁剪时定，512px）。
     private static let coverImageJPEGQuality: CGFloat = 0.85
 
-    /// 封面选择：自定义（纯色或图片，靠待存字段区分）／15 款主题之一。
-    /// 存量 none 本子编辑时是 .theme(.none)，网格里无此格、无选中态。
+    /// 旧主题只预览，不再提供新的主题选择。
     private enum CoverChoice: Equatable {
         case custom
         case theme(BearyProfileViewController.FestivalTheme)
@@ -39,9 +33,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private let editorAuthEpoch: Int
     private let editorSessionGeneration: Int
     private var didCommitSave = false
-    private var selectedTheme: BearyProfileViewController.FestivalTheme
-    /// 当前封面选择；选主题时才改 selectedTheme，选自定义时 selectedTheme
-    /// 留作兜底（图片文件丢了时退回该主题封面，同步也只推它）。
+    /// 保留存量主题作为原本的封面兜底。
+    private let selectedTheme: BearyProfileViewController.FestivalTheme
     private var selectedChoice: CoverChoice
     /// 待存自定义图片（选图后裁好、未落盘）；nil = 未选或已清掉。
     private var pendingCoverImage: UIImage?
@@ -53,16 +46,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     /// 待存封面字体 id（BearyBookCoverFont）；nil = 从未选过、不印本名。
     /// 编辑存量本带入原值，点字体片才改；选系统字体是显式 id 不是 nil。
     private var selectedCoverFont: String?
-    /// 封面选项：一格自定义在前，15 款主题在后（默认格已去掉，只在编辑页
-    /// 滤掉 none，不动 allThemeRawValues——播种逻辑与测试还在用它）。
-    private var coverChoices: [CoverChoice] {
-        var choices: [CoverChoice] = [.custom]
-        for rawValue in BearyDiaryBookStore.allThemeRawValues where rawValue != "none" {
-            choices.append(.theme(BearyProfileViewController.FestivalTheme(rawValue: rawValue) ?? .none))
-        }
-        return choices
-    }
-
     private let scrollView = UIScrollView()
     private let stackView = UIStackView()
     private let titleLabel = UILabel()
@@ -90,14 +73,12 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         self.editorAuthEpoch = SessionManager.shared.currentAuthEpoch
         self.editorSessionGeneration = SessionManager.shared.currentSessionGeneration
         self.editorTransaction = BearyDiaryBookStore.EditorTransaction(book: book, admission: BearyDiaryBookStore.editorAdmission())
-        // 新建默认选中第一个景深主题「中国·归舟」（2026-12-14 Li 定）；
-        // 编辑存量本按其 coverTheme，none 原样保留、网格无格选中。
-        if let book = book {
-            self.selectedTheme = BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none
-        } else {
-            self.selectedTheme = .china
-        }
-        if book?.customCoverImageFileName != nil || book?.customCoverImageKey != nil {
+        self.selectedTheme = BearyProfileViewController.FestivalTheme(rawValue: book?.coverTheme ?? "none") ?? .none
+        if book == nil {
+            self.selectedChoice = .custom
+            self.pendingCoverColorHex = "#F3E7D7"
+            self.coverIntent = .color
+        } else if book?.customCoverImageFileName != nil || book?.customCoverImageKey != nil {
             self.selectedChoice = .custom
             let accountId = SessionManager.shared.currentUser?.id ?? -1
             if let fileName = book?.customCoverImageFileName,
@@ -109,6 +90,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             self.pendingCoverColorHex = hex
         } else {
             self.selectedChoice = .theme(self.selectedTheme)
+            self.coverIntent = .theme
         }
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = BearySpace.sm
@@ -272,7 +254,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         // 大字号下按 caption 行高＋xs 撑开，主题名不裁）。
         let titleRowHeight = max(BearySpace.xxl, ceil(BearyDynamicType.captionFont().lineHeight) + BearySpace.xs)
         layout.itemSize = CGSize(width: itemWidth, height: itemWidth + titleRowHeight)
-        let rows = ceil(CGFloat(coverChoices.count) / columns)
+        let rows: CGFloat = 1
         let height = rows * (itemWidth + titleRowHeight) + lineSpacing * (rows - 1)
         if collectionViewHeightConstraint?.constant != height {
             collectionViewHeightConstraint?.constant = height
@@ -363,8 +345,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     /// 选中封面格上的本名预览随名字／字体即时更新（只刷那一格，
     /// 不整表 reload 重建景深预览）。
     private func refreshCoverNamePreview() {
-        guard let index = coverChoices.firstIndex(of: selectedChoice),
-              let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? BearyDiaryBookCoverCell else { return }
+        guard let cell = collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? BearyDiaryBookCoverCell else { return }
         cell.updateCoverNamePreview(name: nameField.text, fontId: selectedCoverFont)
     }
 
@@ -422,7 +403,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             }
         }
         guard let committed = BearyDiaryBookStore.saveEditorBook(accountId: editorAccountId,
-            transaction: editorTransaction, name: name, theme: selectedTheme.rawValue,
+            transaction: editorTransaction, name: name, theme: editingBook?.coverTheme ?? selectedTheme.rawValue,
             font: selectedCoverFont, cover: cover, ownerIsCurrent: {
                 guard case .image = cover else { return self.editorOwnerIsCurrent }
                 return BearyDiaryBookStore.EditorCover.permitsPhotoWrite(ownerIsCurrent: self.editorOwnerIsCurrent,
@@ -446,38 +427,17 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     /// 点「自定义」格进自定义封面页（纯色＋图片一页）；页内草稿点完成才
     /// 回写待存字段并切到自定义档，取消不动当前选择。
-    /// 存量本是否已在用自定义封面（纯色或图片）；存量不回退、不动
-    /// 封面保存照常，只拦新建／新换自定义封面（与主题门同口径）。
-    private var hasStockCustomCover: Bool {
-        if editingBook?.customCoverImageFileName != nil { return true }
-        if let hex = editingBook?.customCoverColorHex, hex.isEmpty == false { return true }
-        return false
-    }
-
     private func presentCustomCoverPage() {
-        guard presentedViewController == nil else { return }
-        // 自定义封面（纯色／图片）Plus 专属：新建本、或存量本当前不是
-        // 自定义封面时，点「自定义」即撞门；存量已用自定义的放行进页，
-        // 页内真换了新图／新色在 onDone 再拦（原样完成不拦、不回退）。
-        if hasStockCustomCover == false,
-           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            BearyPlusGate.presentPlusPage(from: self)
-            return
-        }
+        guard presentedViewController == nil, editorOwnerIsCurrent else { return }
         let page = BearyDiaryBookCustomCoverViewController(
             initialImage: selectedChoice == .custom ? pendingCoverImage : nil,
             initialColorHex: selectedChoice == .custom ? pendingCoverColorHex : nil)
         page.ownerIsCurrent = { [weak self] in self?.editorOwnerIsCurrent == true }
         page.onDone = { [weak self] image, hex, imageChanged in
             guard let self = self, self.editorOwnerIsCurrent else { return }
-            // 存量自定义封面原样完成（图未新裁、色未变）不拦；新裁图或
-            // 换了新纯色属新换自定义封面，免费档撞门且不回写待存字段，
-            // 当前选择与存量封面原样保留。
             let nextIntent = self.coverIntent.acceptingCustom(hasImage: image != nil,
                 imageChanged: imageChanged, previousWasCustom: self.selectedChoice == .custom)
-            let isNewCustomCover = nextIntent == .image
-                || (hex != nil && hex != self.editingBook?.customCoverColorHex)
-            if isNewCustomCover,
+            if nextIntent == .image,
                !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
                 BearyPlusGate.presentPlusPage(from: self)
                 return
@@ -705,20 +665,20 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
 extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollectionViewDelegate {
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        return coverChoices.count
+        return 1
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         guard let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "BearyDiaryBookCoverCell", for: indexPath) as? BearyDiaryBookCoverCell else {
             return UICollectionViewCell()
         }
-        switch coverChoices[indexPath.item] {
+        switch selectedChoice {
         case .custom:
-            cell.configureCustom(image: pendingCoverImage, hex: pendingCoverColorHex, selected: selectedChoice == .custom, coverName: nameField.text, coverFontId: selectedCoverFont)
+            cell.configureCustom(image: pendingCoverImage, hex: pendingCoverColorHex, selected: true, coverName: nameField.text, coverFontId: selectedCoverFont)
             cell.accessibilityLabel = NSLocalizedString("books.cover_custom", comment: "")
         case .theme(let theme):
-            cell.configure(theme: theme, selected: selectedChoice == .theme(theme), coverName: nameField.text, coverFontId: selectedCoverFont)
-            cell.accessibilityLabel = theme.title
+            cell.configure(theme: theme, selected: true, coverName: nameField.text, coverFontId: selectedCoverFont)
+            cell.accessibilityLabel = [theme.title, NSLocalizedString("books.cover_custom", comment: "")].joined(separator: ", ")
         }
         return cell
     }
@@ -734,24 +694,7 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        switch coverChoices[indexPath.item] {
-        case .theme(let theme):
-            // 高级封面（景深主题）Plus 专属；存量本已用的主题不回退、仍可
-            // 重选，只拦新换高级封面（新建默认归舟不经点选，见 init）。
-            if theme != .none, editingBook?.coverTheme != theme.rawValue,
-               !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-                BearyPlusGate.presentPlusPage(from: self)
-                return
-            }
-            selectedTheme = theme
-            selectedChoice = .theme(theme)
-            pendingCoverImage = nil
-            coverIntent = .theme
-            pendingCoverColorHex = nil
-            BearyMotion.crossfade(collectionView) { self.collectionView.reloadData() }
-        case .custom:
-            presentCustomCoverPage()
-        }
+        presentCustomCoverPage()
     }
 }
 

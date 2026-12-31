@@ -904,6 +904,24 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "28-feedback")
     }
 
+    func testTodayLocalScenery() throws {
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearySceneryProbe"])
+        let button = app.buttons["scenery.next"]
+        let expected = ["newyear", "germany", "canada", "korea", "china", "usa", "japan",
+                        "spring", "lantern", "easter", "qixi", "midautumn", "halloween", "muertos",
+                        "christmas", "halloween", "canada", "halloween"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        for (index, name) in expected.enumerated() {
+            if index > 0 { button.tap() }
+            let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "\(index) \(name)"), object: button)
+            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 5), .completed)
+            let frame = XCTAttachment(screenshot: app.screenshot())
+            frame.name = "Today-\(index)-\(name)"
+            frame.lifetime = .keepAlways
+            add(frame)
+        }
+    }
+
     // Run on a foreground Debug simulator with Reduce Motion off. Every stage needs
     // the app scene. The hostless push/pop test cannot satisfy this contract.
     func testTwilightFullScreenModalLifecycle() throws {
