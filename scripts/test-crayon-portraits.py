@@ -15,7 +15,7 @@ def source(name):
 
 
 WINK = source('BearyWinkfoldAvatars')
-ROWS = re.findall(r'\("(beary-crayon-\d\d)", "([a-f0-9]{64})", "(avatar.crayon.\d\d)"\)', WINK)
+ROWS = re.findall(r'\("(winkfold-crayon-\d\d)", "([a-f0-9]{64})", "(avatar.crayon.\d\d)"\)', WINK)
 
 
 class CrayonPortraits(unittest.TestCase):
@@ -24,12 +24,12 @@ class CrayonPortraits(unittest.TestCase):
         self.assertEqual(len({digest for _, digest, _ in ROWS}), 20)
         self.assertEqual({p.stem for p in ASSETS.glob('*.dataset')}, {row[0] for row in ROWS})
         for index, (name, digest, key) in enumerate(ROWS, 1):
-            self.assertEqual(name, f'beary-crayon-{index:02}')
+            self.assertEqual(name, f'winkfold-crayon-{index:02}')
             self.assertEqual(key, f'avatar.crayon.{index:02}')
             folder = ASSETS / (name + '.dataset')
             data, = json.loads((folder / 'Contents.json').read_bytes())['data']
             self.assertEqual(data['idiom'], 'universal')
-            self.assertEqual(data['filename'], f'{index:02}-RM.png')
+            self.assertEqual(data['filename'], f'{name}.png')
             png = (folder / data['filename']).read_bytes()
             self.assertEqual(hashlib.sha256(png).hexdigest(), digest)
             self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
