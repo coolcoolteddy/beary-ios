@@ -27,8 +27,6 @@ extension BearySettingsViewController {
         let user = SessionManager.shared.localPresentationUser
         profileGroupTitle?.text = NSLocalizedString(profileGroupKey, comment: "")
         let hasLiveAccount = user?.id != nil
-        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }
-        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
         if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount) }
         if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !hasLiveAccount) }
         if let logoutWrapper { setSettingsWrapHidden(logoutWrapper, !hasLiveAccount) }

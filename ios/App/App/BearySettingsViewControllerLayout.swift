@@ -507,8 +507,6 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: logoutContent, button: logoutButton),
             deleteAccountRowContainer,
         ], captureTitle: { [weak self] in self?.profileGroupTitle = $0 })
-        mcpRowWrapper = group.wrappers[group.wrappers.count - 3]
-        mcpRowSeparator = group.separators[group.separators.count - 3]
         logoutWrapper = group.wrappers[group.wrappers.count - 2]
         logoutSeparator = group.separators[group.separators.count - 2]
         deleteAccountRowWrapper = group.wrappers.last
@@ -518,8 +516,7 @@ extension BearySettingsViewController {
     }
 
     @objc func openMCPSettingsPage() {
-        guard SessionManager.shared.currentUser?.id != nil,
-              viewIfLoaded?.window != nil, !isPresentingSettingsPage,
+        guard viewIfLoaded?.window != nil, !isPresentingSettingsPage,
               presentedViewController == nil, !BearyMotion.isPageTransitionActive(self) else { return }
         isPresentingSettingsPage = true
         defer { isPresentingSettingsPage = false }

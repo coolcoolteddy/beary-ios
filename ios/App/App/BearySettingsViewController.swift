@@ -138,10 +138,6 @@ final class BearySettingsViewController: UIViewController {
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；
     // 标题“加载失败”＋紧凑描边“重试”钮，动作仍是 loadAll；“请”字随旧文案并入动作）。
     let failureStateView = BearyStateView()
-    /// MCP 行的 wrap／前分隔线：游客无账号，整行连分隔线一起藏
-    /// （账号与隐私组结构常驻，只换账号行内容，不整组消失）。
-    var mcpRowWrapper: UIView?
-    var mcpRowSeparator: UIView?
     /// 注销末行容器（账号与隐私卡末行）：游客整行连分隔线藏。
     let deleteAccountRowContainer = UIView()
     var deleteAccountRowWrapper: UIView?
