@@ -371,13 +371,7 @@ final class BearyMCPDeviceConnection: NSObject {
                     expiresAt = try expiry(status, requested, proof)
                 }
                 guard let end = expiresAt else { throw Failure.denied }
-                expiration = Task {
-                    while generation == run && !Task.isCancelled {
-                        let remaining = end.timeIntervalSinceNow
-                        if remaining <= 0 { fail(Failure.denied, run); return }
-                        try? await Task.sleep(nanoseconds: UInt64(min(remaining, 3600) * 1_000_000_000))
-                    }
-                }
+                try installExpiry(end, run: run)
                 resuming = true
                 publish("online", busy: true)
                 poll(run)
@@ -418,6 +412,39 @@ final class BearyMCPDeviceConnection: NSObject {
         return min(try deadline(reply), proof.expires)
     }
 
+    private func installExpiry(_ end: Date, run: UUID) throws {
+        guard current(run), end > Date() else { throw Failure.denied }
+        expiration?.cancel()
+        expiresAt = end
+        expiration = Task {
+            while generation == run && !Task.isCancelled {
+                let remaining = end.timeIntervalSinceNow
+                if remaining <= 0 { fail(Failure.denied, run); return }
+                try? await Task.sleep(nanoseconds: UInt64(min(remaining, 3600) * 1_000_000_000))
+            }
+        }
+    }
+
+    // The server's rolling proof TTL is shorter than many real memberships.
+    // Refresh in the serial poll, not a second concurrent network task. A
+    // response received after the prior grant has expired must never reopen it.
+    private func refresh(_ run: UUID, token: String, scope: String, previous: Date) async throws -> Date {
+        try check(run)
+        guard previous > Date() else { throw Failure.denied }
+        let proof = try await membership(allowBeta: useBeta)
+        try check(run)
+        guard previous > Date(), matches(proof, token: token), proof.expires > Date() else {
+            throw Failure.denied
+        }
+        let status = try await send(.status, token)
+        try check(run)
+        guard previous > Date(), proof.expires > Date() else { throw Failure.denied }
+        let end = try expiry(status, scope, proof)
+        try installExpiry(end, run: run)
+        publish("online", busy: true)
+        return end
+    }
+
     private func fail(_ error: Error, _ run: UUID) {
         guard generation == run else { return }
         resuming = false
@@ -435,7 +462,12 @@ final class BearyMCPDeviceConnection: NSObject {
             do {
                 if delay { try await Task.sleep(nanoseconds: 6_000_000_000) }
                 try check(run)
-                guard let token, let scope, let limit = expiresAt, limit > Date() else { throw Failure.denied }
+                guard let token, let scope, var limit = expiresAt, limit > Date() else { throw Failure.denied }
+                if limit.timeIntervalSinceNow <= 60 {
+                    limit = try await refresh(run, token: token, scope: scope, previous: limit)
+                }
+                try check(run)
+                guard limit > Date() else { throw Failure.denied }
                 let reply = try await send(.claim, token)
                 try check(run)
                 guard limit > Date() else { throw Failure.denied }
@@ -451,12 +483,8 @@ final class BearyMCPDeviceConnection: NSObject {
                         (type == "create_diary_entry" && permission == "write")
                 else { throw Failure.denied }
                 let leaseExpiry = try deadline(command)
-                let proof = try await membership(allowBeta: useBeta)
-                guard matches(proof, token: token) else { throw Failure.denied }
-                try check(run)
-                let status = try await send(.status, token)
-                try check(run)
-                let end = min(leaseExpiry, limit, try expiry(status, scope, proof))
+                let refreshed = try await refresh(run, token: token, scope: scope, previous: limit)
+                let end = min(leaseExpiry, refreshed)
                 guard end > Date() else { throw Failure.denied }
                 execute(run, id: id, type: type, payload: payload, scope: permission,
                         token: token, lease: lease, end: end)

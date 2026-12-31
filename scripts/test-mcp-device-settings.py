@@ -70,6 +70,24 @@ class DeviceSettings(unittest.TestCase):
         self.assertIn("BearyMCPDeviceCommands.execute(", DEVICE)
         self.assertIn("MCPDeviceTransport.shared.start(.result", DEVICE)
 
+    def test_rolling_server_expiry(self):
+        poll = DEVICE.split("private func poll(", 1)[1].split("private func execute(", 1)[0]
+        self.assertLess(poll.index("limit.timeIntervalSinceNow <= 60"), poll.index("send(.claim"))
+        self.assertIn("limit = try await refresh(", poll)
+        self.assertIn("let end = min(leaseExpiry, refreshed)", poll)
+        refresh = DEVICE.split("private func refresh(", 1)[1].split("private func fail(", 1)[0]
+        self.assertIn("matches(proof, token: token)", refresh)
+        self.assertIn("membership(allowBeta: useBeta)", refresh)
+        self.assertIn("send(.status, token)", refresh)
+        self.assertGreaterEqual(refresh.count("previous > Date()"), 3)
+        self.assertGreaterEqual(refresh.count("try check(run)"), 3)
+        self.assertLess(refresh.index("send(.status"), refresh.index("try installExpiry("))
+        self.assertIn("min(try deadline(reply), proof.expires)", DEVICE)
+        install = DEVICE.split("private func installExpiry(", 1)[1].split("private func refresh(", 1)[0]
+        self.assertLess(install.index("expiration?.cancel()"), install.index("expiresAt = end"))
+        self.assertIn("generation == run && !Task.isCancelled", install)
+        self.assertIn("if remaining <= 0 { fail(Failure.denied, run); return }", install)
+
     def test_registration_and_languages(self):
         project = (APP.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
         for name in ["BearyMCPDeviceCommands", "BearyMCPDeviceConnection"]:
