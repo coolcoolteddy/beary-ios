@@ -1051,7 +1051,8 @@ extension BearyComposerViewController {
         return TimeZone.current
     }
 
-    private var clearSkyArtwork: String {
+    // Shared with the paper intro: the stored clear-sky key stays "sun".
+    var clearSkyArtwork: String {
         let ms: Int?
         if let entry = editingEntry {
             if let selectedDiaryDate {
