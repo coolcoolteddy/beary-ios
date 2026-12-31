@@ -270,9 +270,9 @@ final class BearyToday: UITableViewController {
     private func receive(_ name: Notification.Name) {
         guard selected else { return }
         if name == BearyAppLockManager.privateReadsRetired {
-            paper.dismissPostcard()
             firstPaperPending = false
             stopArrival()
+            paper.dismissPostcard()
             retirePortrait()
             return
         }
