@@ -255,8 +255,24 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
     }
 
+    @MainActor private var canDisconnectForRestore: Bool {
+        let session = SessionManager.shared
+        return isConfigured && session.identityResolved && !session.authUnknown && !session.cloudSessionExpired
+            && session.isConfirmedLocalGuest && session.currentSessionToken() == nil
+            && !BearyPaths.restoreAdmission.blocked
+    }
+
+    @MainActor func restoreDisconnect(owner: BearyRevenueOwner) -> BearyRestoreDisconnect? {
+        guard canDisconnectForRestore, owner.isCurrent, owner.accountId == nil else { return nil }
+        let sdk = sdkIdentity
+        guard !sdk.anonymous, !sdk.appUserID.isEmpty else { return nil }
+        return BearyRestoreDisconnect(owner: owner, sdk: sdk, revision: lane.generation)
+    }
+
     @MainActor @discardableResult
-    private func prepareIdentity(exit: BearyRevenueExit? = nil) -> Ticket? {
+    private func prepareIdentity(exit: BearyRevenueExit? = nil, forRestore: Bool = false,
+                                 disconnect: BearyRestoreDisconnect? = nil,
+                                 visible: @escaping @MainActor () -> Bool = { true }) -> Ticket? {
         let owner = BearyRevenueOwner.current
         if pendingExit?.destination != owner { pendingExit = nil }
         guard isConfigured else { return nil }
@@ -276,16 +292,28 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     if let id = owner.accountId {
                         info = try await Purchases.shared.logIn(String(id)).customerInfo
                     } else {
+                        if disconnect != nil && Purchases.shared.isAnonymous {
+                            _ = lane.finish(ticket, current: nil, success: nil)
+                            return
+                        }
                         if !Purchases.shared.isAnonymous {
-                            guard let exit, pendingExit == exit,
-                                  exit.permits(current: .current, sdk: sdkIdentity,
-                                      local: SessionManager.shared.isConfirmedLocalGuest && !SessionManager.shared.authUnknown)
-                            else {
+                            let authorized: Bool
+                            if let disconnect {
+                                authorized = visible() && canDisconnectForRestore && disconnect.owner == owner
+                                    && disconnect.sdk == sdkIdentity && ticket.generation == lane.generation
+                            } else if let exit, pendingExit == exit {
+                                authorized = exit.permits(current: .current, sdk: sdkIdentity,
+                                    local: SessionManager.shared.isConfirmedLocalGuest && !SessionManager.shared.authUnknown)
+                            } else {
+                                authorized = false
+                            }
+                            guard authorized else {
                                 _ = lane.finish(ticket, current: nil, success: nil)
                                 return
                             }
                             _ = try await Purchases.shared.logOut()
                             guard lane.requested == ticket, owner.isCurrent, pendingExit == exit,
+                                  disconnect == nil || (visible() && canDisconnectForRestore),
                                   SessionManager.shared.isConfirmedLocalGuest, Purchases.shared.isAnonymous else {
                                 _ = lane.finish(ticket, current: nil, success: nil)
                                 return
@@ -297,7 +325,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     guard lane.finish(ticket, current: owner.isCurrent ? owner : nil,
                                       success: sdkIdentity) else { return }
                     if let info { applyCustomerInfo(info, for: ticket) }
-                    else if exit == nil { resumeMembership(ticket) }
+                    else if exit == nil && !forRestore { resumeMembership(ticket) }
                 } catch {
                     // An offline login can leave the SDK on its previous ID.
                     // Release only this request. The next explicit read can retry.
@@ -874,10 +902,26 @@ extension BearyRevenueCat {
     enum LocalResult { case success, cancelled, pending, failed, unconfirmed }
 
     @MainActor func localCommerce(owner: BearyRevenueOwner, purchase: BearyPlusProduct?,
+                                  disconnect: BearyRestoreDisconnect? = nil,
                                   visible: @escaping @MainActor () -> Bool,
                                   completion: @escaping @MainActor (LocalResult) -> Void) {
-        if purchase == nil, let exit = pendingExit, exit.destination == owner,
-           owner.isCurrent, visible(), let retry = prepareIdentity(exit: exit) {
+        if disconnect != nil || (purchase == nil && lane.requested == nil) {
+            guard purchase == nil, owner.accountId == nil, owner.isCurrent, visible(),
+                  canDisconnectForRestore else { completion(.failed); return }
+            if let disconnect {
+                guard disconnect.owner == owner,
+                      disconnect.permits(current: .current, live: sdkIdentity, revision: lane.generation,
+                                         local: canDisconnectForRestore) else { completion(.failed); return }
+                pendingExit = nil
+                lane.invalidate()
+            } else if !sdkIdentity.anonymous {
+                completion(.failed)
+                return
+            }
+            guard let retry = prepareIdentity(forRestore: true, disconnect: disconnect, visible: visible) else {
+                completion(.failed)
+                return
+            }
             lane.enqueue { [self] in
                 guard localBound(retry), visible() else { completion(.failed); return }
                 runMembership(owner: owner, purchase: nil, renewal: nil, visible: visible, completion: completion)

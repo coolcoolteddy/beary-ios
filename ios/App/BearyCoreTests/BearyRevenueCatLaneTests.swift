@@ -30,6 +30,20 @@ final class BearyRevenueCatLaneTests: XCTestCase {
         XCTAssertTrue(lane.finish(next, current: b, success: sdkB))
     }
 
+    @MainActor func testRestoreConfirmationPinsSDKAndSessionAcrossFIFO() {
+        let local = BearyRevenueOwner(accountId: nil, session: 4, epoch: 5)
+        let lane = BearyRevenueCatLane()
+        let consent = BearyRestoreDisconnect(owner: local, sdk: sdkA, revision: lane.generation)
+        XCTAssertTrue(consent.permits(current: local, live: sdkA, revision: lane.generation, local: true))
+        XCTAssertFalse(consent.permits(current: local, live: sdkB, revision: lane.generation, local: true))
+        XCTAssertFalse(consent.permits(current: local, live: sdkA, revision: lane.generation, local: false))
+        XCTAssertFalse(consent.permits(current: a2, live: sdkA, revision: lane.generation, local: true))
+        XCTAssertFalse(consent.permits(current: .init(accountId: nil, session: 4, epoch: 6),
+                                       live: sdkA, revision: lane.generation, local: true))
+        lane.invalidate()
+        XCTAssertFalse(consent.permits(current: local, live: sdkA, revision: lane.generation, local: true))
+    }
+
     func testOverlappingLifetimeAndSubscriptionProofs() {
         let lifetime = BearyLocalProofID(id: 10, product: "L", expiry: nil)
         let sub = BearyLocalProofID(id: 20, product: "M", expiry: Date(timeIntervalSince1970: 1000))

@@ -590,14 +590,14 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    private func runLocalCommerce(_ plan: BearyPlusProduct?) {
+    private func runLocalCommerce(_ plan: BearyPlusProduct?, disconnect: BearyRestoreDisconnect? = nil) {
         let owner = pageOwner
         guard canDispatch, owner == .current, !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
         isRestoring = plan == nil
         isPurchasing = plan != nil
         restoreNoneDate = nil
         applyMainButtonState()
-        BearyRevenueCat.shared.localCommerce(owner: owner, purchase: plan, visible: { [weak self] in
+        BearyRevenueCat.shared.localCommerce(owner: owner, purchase: plan, disconnect: disconnect, visible: { [weak self] in
             guard let self, self.canDispatch, self.pageOwner == owner else { return false }
             return plan == nil ? self.isRestoring : self.isPurchasing
         }) { [weak self] result in
@@ -837,7 +837,21 @@ final class BearyPlusPageViewController: UIViewController {
         guard !isRestoring, !isPurchasing,
               membershipState == .none || membershipState == .serverGrant else { return }
         if SessionManager.shared.isConfirmedLocalGuest {
-            runLocalCommerce(nil)
+            guard canDispatch, pageOwner == .current else { return }
+            if let disconnect = BearyRevenueCat.shared.restoreDisconnect(owner: pageOwner) {
+                BearyConfirmSheet.show(from: self,
+                    title: NSLocalizedString("plus.restore.disconnect_title", comment: ""),
+                    message: NSLocalizedString("plus.restore.disconnect_message", comment: ""), actions: [
+                        .init(title: NSLocalizedString("plus.restore.disconnect_action", comment: ""), style: .default) { [weak self] in
+                            guard let self, self.pageOwner == disconnect.owner, self.pageOwner == .current,
+                                  self.membershipState == .none || self.membershipState == .serverGrant else { return }
+                            self.runLocalCommerce(nil, disconnect: disconnect)
+                        },
+                        .init(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel)
+                    ])
+            } else {
+                runLocalCommerce(nil)
+            }
             return
         }
         guard SessionManager.shared.isLoggedIn else { showPurchaseToast(key: "plus.restore.unconfirmed"); return }

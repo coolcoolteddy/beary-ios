@@ -37,6 +37,18 @@ struct BearyRevenueExit: Equatable {
     }
 }
 
+/// One presented confirmation. Never persisted or reconstructed from a display UID.
+struct BearyRestoreDisconnect: Equatable {
+    let owner: BearyRevenueOwner
+    let sdk: BearyRevenueIdentity
+    let revision: Int
+
+    func permits(current: BearyRevenueOwner, live: BearyRevenueIdentity, revision: Int, local: Bool) -> Bool {
+        local && owner.accountId == nil && current == owner && self.revision == revision
+            && !sdk.anonymous && !sdk.appUserID.isEmpty && live == sdk
+    }
+}
+
 struct BearyLocalProofID: Equatable {
     let id: UInt64
     let product: String
@@ -76,7 +88,7 @@ final class BearyRevenueCatLane {
         let generation: Int
     }
 
-    private var generation = 0
+    private(set) var generation = 0
     private(set) var requested: Ticket?
     private var bound: BearyRevenueIdentity?
     private var tail: Task<Void, Never>?
@@ -103,6 +115,7 @@ final class BearyRevenueCatLane {
     }
 
     func invalidate() {
+        generation += 1
         requested = nil
         bound = nil
     }

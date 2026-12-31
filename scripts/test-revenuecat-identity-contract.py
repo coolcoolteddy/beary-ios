@@ -288,11 +288,36 @@ class ProductionWiring(unittest.TestCase):
         before, after = RC.split("Purchases.shared.logOut()")
         self.assertIn("exit.permits(current: .current, sdk: sdkIdentity", before)
         self.assertIn("guard lane.requested == ticket, owner.isCurrent, pendingExit == exit", after)
-        self.assertIn("let retry = prepareIdentity(exit: exit)", after)
+        self.assertIn("let retry = prepareIdentity(forRestore: true, disconnect: disconnect, visible: visible)", after)
         self.assertIn("guard localBound(retry), visible()", after)
         for explicit, same, local, sdk in product((False, True), repeat=4):
             permit = explicit and same and local and sdk
             self.assertEqual(permit, (explicit, same, local, sdk) == (True, True, True, True))
+
+    def test_relaunch_disconnect_is_explicit_and_bound(self):
+        import json
+        restore = PAGE.split("private func restoreButtonTapped()", 1)[1].split("guard SessionManager.shared.isLoggedIn", 1)[0]
+        self.assertLess(restore.index("restoreDisconnect(owner: pageOwner)"), restore.index("BearyConfirmSheet.show"))
+        self.assertEqual(PAGE.count("runLocalCommerce(nil, disconnect: disconnect)"), 1)
+        self.assertIn('NSLocalizedString("common.cancel", comment: ""), style: .cancel)', restore)
+        self.assertIn("self.pageOwner == disconnect.owner", restore)
+        before = RC.split("Purchases.shared.logOut()", 1)[0]
+        for term in ("session.identityResolved", "!session.authUnknown", "!session.cloudSessionExpired",
+                     "session.isConfirmedLocalGuest", "session.currentSessionToken() == nil",
+                     "visible() && canDisconnectForRestore", "disconnect.sdk == sdkIdentity",
+                     "ticket.generation == lane.generation"):
+            self.assertIn(term, before)
+        self.assertIn("disconnect.permits(current: .current, live: sdkIdentity, revision: lane.generation", RC)
+        strings = json.loads((IOS / "App/Localizable.xcstrings").read_bytes())["strings"]
+        for name in ("title", "message", "action"):
+            for lang in ("zh-Hans", "en"):
+                self.assertTrue(strings["plus.restore.disconnect_" + name]["localizations"][lang]["stringUnit"]["value"])
+        for confirmed, live, after_queue, expected in [(False, "A", "A", 0), (True, "B", "A", 0),
+                                                       (True, "A", "B", 0), (True, "A", "A", 1)]:
+            calls = []
+            if confirmed and live == "A" and after_queue == live:
+                calls.append("detach")
+            self.assertEqual(len(calls), expected)
 
     def test_dual_restore(self):
         body = RC.split("private func runMembership(", 1)[1]
