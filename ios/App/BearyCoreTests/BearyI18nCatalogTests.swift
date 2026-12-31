@@ -619,10 +619,11 @@ final class BearySettingsStructureTests: XCTestCase {
         XCTAssertEqual(try captures(#"contentStack\.addArrangedSubview\((\w+Wrap)\)"#, in: layout),
                        ["plusWrap", "storageDataWrap", "personalizeWrap", "accountSecurityWrap",
                         "dataFeedbackWrap", "generalNotifyWrap", "versionFooterWrap"])
-        let formatKeys = ["settings.backup.title", "settings.markdown_export.title", "settings.json_export.title"]
+        let formatKeys = ["settings.backup.title", "settings.markdown_export.title", "pdf.r62.title", "settings.json_export.title"]
         let menu = try XCTUnwrap(layout.range(of: "private func showImportExportChoices("))
         let formats = try XCTUnwrap(layout.range(of: "private func showExportFormats("))
         let end = try XCTUnwrap(layout.range(of: "@objc func openStorageSettingsPage()"))
+        XCTAssertTrue(layout.contains(#"title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary""#))
         let actionPattern = #"BearyConfirmSheet.Action\(title: NSLocalizedString\("([^"]+)""#
         XCTAssertEqual(try captures(actionPattern, in: String(layout[menu.lowerBound..<formats.lowerBound])),
                        ["settings.import.confirm", "settings.import_export.export"])

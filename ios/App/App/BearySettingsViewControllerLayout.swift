@@ -398,7 +398,13 @@ extension BearySettingsViewController {
     private func transferMenuAction(_ scope: TransferMenuScope,
                                     _ operation: @escaping (BearySettingsViewController) -> Void) -> () -> Void {
         { [weak self] in
-            guard let self, self.canPresentTransferMenu(scope) else { return }
+            guard let self else { return }
+            guard self.canPresentTransferMenu(scope) else {
+                #if DEBUG && targetEnvironment(simulator)
+                BearyPDFStudio.nativeTrace(self, "transfer-action-rejected")
+                #endif
+                return
+            }
             operation(self)
         }
     }
@@ -423,12 +429,19 @@ extension BearySettingsViewController {
 
     private func showExportFormats(scope: TransferMenuScope) {
         guard canPresentTransferMenu(scope) else { return }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.export", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.export", comment: ""), message: nil, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), subtitle: NSLocalizedString("settings.backup.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.backupButtonTapped()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), subtitle: NSLocalizedString("settings.markdown_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.exportMarkdownButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("pdf.r62.title", comment: ""), subtitle: NSLocalizedString("pdf.r62.ordinary", comment: ""), style: .default, handler: transferMenuAction(scope) { host in
+                #if DEBUG && targetEnvironment(simulator)
+                BearyPDFStudio.nativeTrace(host, "transfer-pdf-action")
+                #endif
+                BearyPDFStudio.present(from: host, account: scope.accountId ?? BearyEntrySyncStore.localBucketAccountId,
+                                       isCurrent: { scope == .current })
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.json_export.title", comment: ""), subtitle: NSLocalizedString("settings.json_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.exportButtonTapped()
