@@ -246,6 +246,61 @@ final class BearyLANLoopbackScope {
     }
 }
 
+/// Only uses fresh in-memory gates. No accounts, simulator state or network.
+final class BearyTransportReadOrderTests: XCTestCase {
+    func testReadCanFinishWhileCommitWaitsForStore() {
+        let lifetime = BearyTransportLifetime()
+        let store = DispatchSemaphore(value: 0)
+        let entered = DispatchSemaphore(value: 0)
+        let readDone = DispatchSemaphore(value: 0)
+        let commitDone = DispatchSemaphore(value: 0)
+        DispatchQueue(label: "test.transport.commit").async {
+            let accepted = lifetime.performIfActive { () -> Bool in
+                entered.signal()
+                return store.wait(timeout: .now() + 8) == .success
+            }
+            XCTAssertEqual(accepted, true)
+            commitDone.signal()
+        }
+        guard entered.wait(timeout: .now() + 3) == .success else {
+            store.signal()
+            return XCTFail("Commit did not start")
+        }
+        DispatchQueue(label: "test.transport.store").async {
+            XCTAssertTrue(lifetime.isActive)
+            XCTAssertNil(lifetime.tryPerformIfActive { true })
+            readDone.signal()
+        }
+        // Old lock order times out here; always release the simulated store.
+        let read = readDone.wait(timeout: .now() + 2)
+        store.signal()
+        XCTAssertEqual(read, .success)
+        XCTAssertEqual(commitDone.wait(timeout: .now() + 3), .success)
+    }
+
+    func testRevokeWaitsForAdmittedWorkAndDeniesFurtherCommits() {
+        let lifetime = BearyTransportLifetime()
+        let start = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let admitted = lifetime.performIfActive { () -> Bool in
+            DispatchQueue(label: "test.transport.revoke").async {
+                start.signal()
+                lifetime.revoke()
+                finished.signal()
+            }
+            XCTAssertEqual(start.wait(timeout: .now() + 3), .success)
+            XCTAssertEqual(finished.wait(timeout: .now() + 0.1), .timedOut)
+            return lifetime.isActive
+        }
+        XCTAssertEqual(admitted, true)
+        XCTAssertEqual(finished.wait(timeout: .now() + 3), .success)
+        XCTAssertFalse(lifetime.isActive)
+        XCTAssertNil(lifetime.performIfActive { true })
+        XCTAssertNil(lifetime.tryPerformIfActive { true })
+        XCTAssertTrue(BearyTransportLifetime().isActive)
+    }
+}
+
 final class BearyLANSyncTests: XCTestCase {
 
     private let testAccountId = 987654321

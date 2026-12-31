@@ -1826,32 +1826,34 @@ enum BearyTombstoneStore {
 /// get a fresh instance; an old reference never becomes active again.
 final class BearyTransportLifetime: @unchecked Sendable {
     private let lock = NSRecursiveLock()
+    // A read of the revocation bit can occur with a diary store lock held.
+    // A commit may need that same store lock. Never wait for the commit
+    // gate to read the bit; the state mutex never wraps a callback or I/O.
+    private let stateLock = NSLock()
     private var revoked = false
 
     var isActive: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !revoked
+        stateLock.withLock { !revoked }
     }
 
     func revoke() {
         lock.lock()
-        revoked = true
-        lock.unlock()
+        defer { lock.unlock() }
+        stateLock.withLock { revoked = true }
     }
 
     /// Media publication already owns its own lock: never wait on lifetime here.
     func tryPerformIfActive<T>(_ action: () -> T) -> T? {
         guard lock.try() else { return nil }
         defer { lock.unlock() }
-        guard !revoked else { return nil }
+        guard isActive else { return nil }
         return action()
     }
 
     func performIfActive<T>(_ action: () -> T) -> T? {
         lock.lock()
         defer { lock.unlock() }
-        guard !revoked else { return nil }
+        guard isActive else { return nil }
         return action()
     }
 }
