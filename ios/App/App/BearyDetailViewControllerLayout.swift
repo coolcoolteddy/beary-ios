@@ -208,9 +208,8 @@ extension BearyDetailViewController {
         recipientRow.isUserInteractionEnabled = false
         headerStack.addArrangedSubview(recipientRow)
 
-        // 头行：@ 行在前（有 @ 才显）、标题在后；日期时间常驻页标题位
-        // （顶栏中间，2026-12-17 Li 定），正文上方不重复日期行；
-        // ⋯ 钮不进头行，挂顶栏（见下）。
+        headerStack.addArrangedSubview(readingMeta)
+        headerStack.setCustomSpacing(BearySpace.tightGap, after: readingMeta)
         headerStack.addArrangedSubview(titleLabel)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
         // polish-p2-4：天气图标盒随次要字号缩放——盒高不小于天气名/气温
@@ -664,10 +663,6 @@ extension BearyDetailViewController {
             detailLocationIconView.heightAnchor.constraint(equalTo: detailLocationLabel.heightAnchor, multiplier: locationIconRatio),
             detailLocationIconView.widthAnchor.constraint(equalTo: detailLocationIconView.heightAnchor),
         ])
-        // 地址与天气的间隔固定 4 宽（与栈间距合计 12pt）；隐藏时栈自动压零。
-        let spacerWidth = detailLocationWeatherSpacer.widthAnchor.constraint(equalToConstant: 4)
-        spacerWidth.priority = UILayoutPriority(999)
-        spacerWidth.isActive = true
     }
 
     /// 详情标签行（卡片 refreshTagsRow 同款口径）：位置行之后、操作行之前；

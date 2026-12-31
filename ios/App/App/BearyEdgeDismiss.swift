@@ -37,7 +37,28 @@ import ObjectiveC
 
 final class BearyWeakViewBox {
     weak var view: UIView?
-    init(_ view: UIView) { self.view = view }
+    private let onHide: ((BearyWeakViewBox) -> Void)?
+    private var saved: (alpha: CGFloat, interaction: Bool)?
+    init(_ view: UIView, onHide: ((BearyWeakViewBox) -> Void)? = nil) {
+        self.view = view
+        self.onHide = onHide
+    }
+
+    func willHide() {
+        guard let view, let onHide, saved == nil else { return }
+        saved = (view.alpha, view.isUserInteractionEnabled)
+        onHide(self)
+    }
+
+    func didRestore() { saved = nil }
+
+    func resetForRebinding() {
+        guard let view, let saved else { return }
+        view.layer.removeAnimation(forKey: "opacity")
+        view.alpha = saved.alpha
+        view.isUserInteractionEnabled = saved.interaction
+        didRestore()
+    }
 }
 
 /// 一个共享元素的源：key 配对、window 坐标 frame、要藏起的真元素、
@@ -120,13 +141,38 @@ final class BearySharedHeroFlight {
         let targetAlphas: [CGFloat]
     }
 
-    let elements: [Element]
+    private(set) var elements: [Element]
     var progress: CGFloat = 0
     /// 认领代次：取消飞回未跑完又开拖认领时 +1，旧 completion 不清理。
     var generation = 0
     private var cleanedUp = false
 
+    private var observers: [NSObjectProtocol] = []
+
     init(elements: [Element]) { self.elements = elements }
+
+    // Own these observers on the flight itself: an animator can take over a
+    // drag, and a stationary finger may never deliver another changed event.
+    private func observeWithdrawal() {
+        let events: [Notification.Name] = [
+            UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+            UIScene.willDeactivateNotification, UIApplication.didBecomeActiveNotification,
+            .bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow local invalidation only
+            BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+            BearyDiaryLock.revealClearedNotification, .bearyPeoplePrivacySourcesDidChange,
+            .bearyLocalEntriesDidChange, .bearySyncDidComplete,
+            UIAccessibility.reduceMotionStatusDidChangeNotification
+        ]
+        observers = events.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.cleanup()
+            }
+        }
+    }
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
 
     private func localFrame(_ element: Element, at progress: CGFloat) -> CGRect {
         let t = progress.clampedToUnit
@@ -144,6 +190,12 @@ final class BearySharedHeroFlight {
     /// 动画块终态共用；动画块内调用即被 UIView 动画插值）。
     func apply(progress: CGFloat) {
         self.progress = progress
+        guard !cleanedUp else { return }
+        guard !BearyAppLockManager.shared.isLocked,
+              elements.allSatisfy({ $0.source.isStillValid() }) else {
+            cleanup()
+            return
+        }
         let t = progress.clampedToUnit
         // 交叉淡化只走中段：两端定格纯源／纯目标排版，落地不跳变。
         let fade = ((t - 0.3) / 0.4).clampedToUnit
@@ -171,6 +223,14 @@ final class BearySharedHeroFlight {
 
     /// 起飞：飞层挂详情 view 最上层、两端真元素同帧藏起（防双影）。
     func begin(in detailView: UIView, at progress: CGFloat) {
+        guard !cleanedUp, observers.isEmpty else { return }
+        guard UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+              elements.allSatisfy({ $0.source.isStillValid() }) else {
+            cleanedUp = true
+            elements.removeAll()
+            return
+        }
+        observeWithdrawal()
         for element in elements {
             element.container.clipsToBounds = true
             element.container.isUserInteractionEnabled = false
@@ -181,7 +241,10 @@ final class BearySharedHeroFlight {
             }
             element.container.addSubview(element.sourceFly)
             detailView.addSubview(element.container)
-            for box in element.source.hideViews { box.view?.alpha = 0 }
+            for box in element.source.hideViews {
+                box.willHide()
+                box.view?.alpha = 0
+            }
             for box in element.target.hideViews { box.view?.alpha = 0 }
         }
         apply(progress: progress)
@@ -192,16 +255,25 @@ final class BearySharedHeroFlight {
     func cleanup() {
         guard !cleanedUp else { return }
         cleanedUp = true
-        for element in elements {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        // Retire only the snapshots. UIKit still owns cancellation, progress
+        // and completion. A handed-off flight cannot create a second overlay.
+        let retiring = elements
+        elements.removeAll()
+        for element in retiring {
+            element.container.removeFromSuperview()
+        }
+        for element in retiring {
             for (index, box) in element.target.hideViews.enumerated() {
                 box.view?.alpha = index < element.targetAlphas.count ? element.targetAlphas[index] : 1
             }
             if element.source.isStillValid() {
                 for (index, box) in element.source.hideViews.enumerated() {
+                    box.didRestore()
                     box.view?.alpha = index < element.sourceAlphas.count ? element.sourceAlphas[index] : 1
                 }
             }
-            element.container.removeFromSuperview()
         }
     }
 }
@@ -264,7 +336,8 @@ enum BearyMetaTransition {
     static func isMetaKey(_ key: String) -> Bool { metaKeys.contains(key) }
 
     struct Item {
-        weak var view: UIView?
+        let box: BearyWeakViewBox
+        var view: UIView? { box.view }
         let alpha: CGFloat
         let transform: CGAffineTransform
         let interaction: Bool
@@ -283,7 +356,7 @@ enum BearyMetaTransition {
         for (boxes, valid) in groups {
             for box in boxes {
                 guard let view = box.view, !view.isHidden, seen.insert(ObjectIdentifier(view)).inserted else { continue }
-                items.append(Item(view: view, alpha: view.alpha, transform: view.transform, interaction: view.isUserInteractionEnabled, isStillValid: valid))
+                items.append(Item(box: box, alpha: view.alpha, transform: view.transform, interaction: view.isUserInteractionEnabled, isStillValid: valid))
             }
         }
         // 逐项顺序按画面位置（上→下、左→右），不按捕获顺序乱跳。
@@ -296,7 +369,8 @@ enum BearyMetaTransition {
 
     /// 出发端提前淡出（约 100ms，转场全程 0.23s 内先消失不穿越）。
     static func fadeOut(_ items: [Item]) {
-        for item in items {
+        for item in items where item.isStillValid() {
+            item.box.willHide()
             item.view?.isUserInteractionEnabled = false
             UIView.animate(withDuration: fadeOutDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
                 item.view?.alpha = 0
@@ -306,8 +380,9 @@ enum BearyMetaTransition {
     /// 到达端预备：只藏起（alpha 0），不下移；主体动画块内
     /// applyIn 同钟只淡入（去上移，复合动效减一层）。
     static func prepareIn(_ items: [Item]) {
-        for item in items {
+        for item in items where item.isStillValid() {
             guard let view = item.view else { continue }
+            item.box.willHide()
             view.layer.removeAllAnimations()
             view.alpha = 0
             view.isUserInteractionEnabled = false
@@ -316,7 +391,7 @@ enum BearyMetaTransition {
     /// 与主体同钟淡入：调用方在主体动画块内调，元数据 alpha
     /// 随主体同一时长同一曲线插值，不再落位后延迟逐项错峰。
     static func applyIn(_ items: [Item]) {
-        for item in items {
+        for item in items where item.isStillValid() {
             item.view?.alpha = item.alpha
             item.view?.transform = item.transform
         }
@@ -328,12 +403,14 @@ enum BearyMetaTransition {
             view.alpha = item.alpha
             view.transform = item.transform
             view.isUserInteractionEnabled = item.interaction
+            item.box.didRestore()
         }
     }
     /// 幂等恢复终值（源端已复用则不动新卡）。
     static func restore(_ items: [Item]) {
         for item in items where item.isStillValid() {
             guard let view = item.view else { continue }
+            item.box.didRestore()
             view.layer.removeAllAnimations()
             view.alpha = item.alpha
             view.transform = item.transform
