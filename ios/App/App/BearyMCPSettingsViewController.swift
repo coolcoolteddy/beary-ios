@@ -280,7 +280,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
             }
         }
         let note = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
-        var lines = [deviceText(restoreNote ?? device.state)]
+        var lines = [deviceText(device.state == "rebind" ? "rebind" : (restoreNote ?? device.state))]
         if let scope = device.scope { lines.append(deviceText(scope)) }
         if let end = device.expiresAt {
             lines.append(deviceText("until") + BearyLocalizedDate.shortDateTimeString(from: end))

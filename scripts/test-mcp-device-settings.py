@@ -125,6 +125,39 @@ class DeviceSettings(unittest.TestCase):
         self.assertIn('purchase: ""', DEVICE)
         self.assertNotIn("originalPurchaseDate", DEVICE)
 
+    def test_legacy_upgrade_is_revoke_only(self):
+        self.assertIn('"beary.mcp.device.installation.v2"', DEVICE)
+        self.assertIn('"beary.mcp.device.purchase.v2"', DEVICE)
+        self.assertIn('"beary.mcp.device.installation.v1"', DEVICE)
+        self.assertIn('"beary.mcp.device.purchase.v1"', DEVICE)
+        load = DEVICE.split("private func reload()", 1)[1].split("private func binding(", 1)[0]
+        self.assertIn("if !hasLegacy", load)
+        self.assertIn("isV2Digest(purchase)", load)
+        self.assertIn("needsRebind = scope == nil", load)
+        self.assertIn('needsRebind ? "rebind" : "paused"', load)
+        self.assertNotIn("defaults.set(", load)
+        self.assertIn("var canResume: Bool { scope != nil", DEVICE)
+        self.assertIn('device.state == "rebind" ? "rebind"', SHEET)
+        revoke = DEVICE.split("func revoke()", 1)[1].split("func resume(", 1)[0]
+        self.assertLess(revoke.index("send(.revoke"), revoke.index("removeObject(forKey: retiredMarker)"))
+        # Synthesize installation metadata, not real credentials.
+        def state(has_key, old, install_match, beta, purchase):
+            if not has_key:
+                return "idle"
+            is_v2 = isinstance(purchase, str) and purchase.startswith("v2:") and len(purchase) == 67 and all(c in "0123456789abcdef" for c in purchase[3:])
+            eligible = not old and install_match and (purchase is None if beta else is_v2)
+            return "paused" if eligible else "rebind"
+        good = "v2:" + "ab" * 32
+        self.assertEqual(state(True, True, False, False, "a"*64), "rebind")
+        self.assertEqual(state(True, True, True, True, None), "rebind")
+        self.assertEqual(state(True, False, False, False, good), "rebind")
+        self.assertEqual(state(True, False, True, False, "v2:malformed"), "rebind")
+        self.assertEqual(state(True, False, True, False, None), "rebind")
+        self.assertEqual(state(True, False, True, True, good), "rebind")
+        self.assertEqual(state(True, False, True, False, good), "paused")
+        self.assertEqual(state(True, False, True, True, None), "paused")
+        self.assertEqual(state(False, True, False, True, None), "idle")
+
     def test_registration_and_languages(self):
         project = (APP.parent / "App.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
         for name in ["BearyMCPDeviceCommands", "BearyMCPDeviceConnection"]:
@@ -133,7 +166,7 @@ class DeviceSettings(unittest.TestCase):
         self.assertIn(r'NSLocalizedString("settings.mcp_device.\(id)", comment: "")', SHEET)
         names = set("""again authorize beta cancelled checking denied device failed found idle
             membership once online pair pairing paused plus read read_confirm restore restoring
-            resume retired revoke revoked revoking storage unknown until verify verify_beta
+            resume retired rebind revoke revoked revoking storage unknown until verify verify_beta
             write write_confirm""".split())
         prefix = "settings.mcp_device."
         self.assertEqual({key[len(prefix):] for key in catalog if key.startswith(prefix)}, names)

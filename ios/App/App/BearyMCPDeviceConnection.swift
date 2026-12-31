@@ -109,7 +109,9 @@ final class BearyMCPDeviceConnection: NSObject {
     static let shared = BearyMCPDeviceConnection()
     static let changed = Notification.Name("bearyMCPDeviceState")
     private typealias JSON = [String: Any]
-    private let marker = "beary.mcp.device.installation.v1"
+    private let marker = "beary.mcp.device.installation.v2"
+    private let retiredMarker = "beary.mcp.device.installation.v1"
+    private let retiredPurchaseMarker = "beary.mcp.device.purchase.v1"
     private var generation = UUID()
     private var pending: URLSessionDataTask?
     private var work: Task<Void, Never>?
@@ -118,7 +120,8 @@ final class BearyMCPDeviceConnection: NSObject {
     private var permit: BearyAppLockReadAuthority.Permit?
     private weak var window: UIWindow?
     private var token: String?
-    private let purchaseMarker = "beary.mcp.device.purchase.v1"
+    private let purchaseMarker = "beary.mcp.device.purchase.v2"
+    private var needsRebind = false
     private var resuming = false
     private var useBeta = false
     private var expiration: Task<Void, Never>?
@@ -136,7 +139,7 @@ final class BearyMCPDeviceConnection: NSObject {
             UserDefaults.standard.removeObject(forKey: marker)
             UserDefaults.standard.removeObject(forKey: purchaseMarker)
             scope = nil
-            if hasKey { state = "retired" }
+            if hasKey { state = needsRebind ? "rebind" : "retired" }
         }
         let nc = NotificationCenter.default
         for name in [UIApplication.willResignActiveNotification, BearyAppLockManager.didInstallLock,
@@ -157,20 +160,41 @@ final class BearyMCPDeviceConnection: NSObject {
             token = try MCPDeviceVault.read()
             scope = nil
             if let token {
-                let stamp = UserDefaults.standard.string(forKey: marker)
-                for candidate in ["read", "write"] {
-                    for beta in [false, true] where binding(token, candidate, beta) == stamp {
-                        scope = candidate
-                        useBeta = beta
+                let defaults = UserDefaults.standard
+                // Old or unknown markers can never become current authority.
+                // The unchanged Keychain service lets the user revoke them.
+                let stamp = defaults.string(forKey: marker)
+                let purchase = defaults.string(forKey: purchaseMarker)
+                let hasLegacy = defaults.object(forKey: retiredMarker) != nil ||
+                    defaults.object(forKey: retiredPurchaseMarker) != nil
+                if !hasLegacy {
+                    for candidate in ["read", "write"] {
+                        for beta in [false, true] where binding(token, candidate, beta) == stamp {
+                            let validPurchase = beta ? defaults.object(forKey: purchaseMarker) == nil :
+                                isV2Digest(purchase)
+                            guard validPurchase else { continue }
+                            scope = candidate
+                            useBeta = beta
+                        }
                     }
                 }
+                needsRebind = scope == nil
             }
-            state = token == nil ? "idle" : (scope == nil ? "retired" : "paused")
+            state = token == nil ? "idle" : (needsRebind ? "rebind" : "paused")
         } catch { state = "storage" }
     }
 
     private func binding(_ key: String, _ permission: String, _ beta: Bool) -> String {
-        MCPDeviceVault.digest(key + ":" + permission + (beta ? ":beta" : ":store"))
+        v2Digest(key + ":" + permission + (beta ? ":beta" : ":store"))
+    }
+
+    private func v2Digest(_ material: String) -> String {
+        "v2:" + MCPDeviceVault.digest("v2:" + material)
+    }
+
+    private func isV2Digest(_ stamp: String?) -> Bool {
+        guard let stamp, stamp.hasPrefix("v2:"), stamp.utf8.count == 67 else { return false }
+        return stamp.dropFirst(3).allSatisfy { "0123456789abcdef".contains($0) }
     }
 
     private func publish(_ value: String, busy: Bool = false) {
@@ -211,13 +235,13 @@ final class BearyMCPDeviceConnection: NSObject {
         scope = nil
         if state == "revoking" { return }
         stop()
-        publish(hasKey ? "retired" : "idle")
+        publish(hasKey ? (needsRebind ? "rebind" : "retired") : "idle")
     }
 
     @objc private func pause() {
         guard state != "revoking" else { return }
         stop()
-        publish(hasKey ? (scope == nil ? "retired" : "paused") : "idle")
+        publish(hasKey ? (needsRebind ? "rebind" : (scope == nil ? "retired" : "paused")) : "idle")
     }
 
     @objc private func wake() {
@@ -257,7 +281,7 @@ final class BearyMCPDeviceConnection: NSObject {
         // identity with its original proofRef. A purchase date is not identity.
         if useBeta { return true }
         return UserDefaults.standard.string(forKey: purchaseMarker) ==
-            MCPDeviceVault.digest(token + ":" + proof.purchase)
+            v2Digest(token + ":" + proof.purchase)
     }
 
     private func membership(allowBeta: Bool = false, matching expectedToken: String? = nil) async throws -> Proof {
@@ -343,6 +367,11 @@ final class BearyMCPDeviceConnection: NSObject {
                 guard generation == run else { return }
                 try MCPDeviceVault.remove()
                 self.token = nil
+                // Only a confirmed revoke retires legacy markers. Never
+                // upgrade them in place or overwrite them during resume.
+                UserDefaults.standard.removeObject(forKey: retiredMarker)
+                UserDefaults.standard.removeObject(forKey: retiredPurchaseMarker)
+                needsRebind = false
                 publish("revoked")
             } catch {
                 guard generation == run else { return }
@@ -358,6 +387,11 @@ final class BearyMCPDeviceConnection: NSObject {
 
     func pair(scope: String, allowBeta: Bool, on window: UIWindow, reveal: @escaping (String) -> Bool) {
         guard !hasKey, !busy, scope == "read" || scope == "write" else { return }
+        // No device key exists. Remove orphaned marker metadata only as part
+        // of the new, explicitly authorized pairing.
+        UserDefaults.standard.removeObject(forKey: retiredMarker)
+        UserDefaults.standard.removeObject(forKey: retiredPurchaseMarker)
+        needsRebind = false
         useBeta = allowBeta
         start(scope, window: window, reveal: reveal)
     }
@@ -427,7 +461,7 @@ final class BearyMCPDeviceConnection: NSObject {
         if useBeta {
             UserDefaults.standard.removeObject(forKey: purchaseMarker)
         } else {
-            UserDefaults.standard.set(MCPDeviceVault.digest(management + ":" + proof.purchase), forKey: purchaseMarker)
+            UserDefaults.standard.set(v2Digest(management + ":" + proof.purchase), forKey: purchaseMarker)
         }
         UserDefaults.standard.set(binding(management, requested, useBeta), forKey: marker)
     }
