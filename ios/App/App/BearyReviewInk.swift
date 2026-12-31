@@ -55,24 +55,132 @@ enum BearyReviewInk {
         }
     }
 
+    // PaperFinal Ink.write: sample all three pressure coordinates at ten
+    // points per Catmull-Rom segment. The outline and both end caps are
+    // subpaths of one fill; independent strokes can leave seams at 2x/3x.
+    // A fixed winding prevents caps and crossing strokes from cancelling.
+    private static func pressureOutline(_ nodes: [[CGFloat]], in path: CGMutablePath) {
+        guard nodes.count > 1, let last = nodes.last else { return }
+        func round2(_ x: CGFloat) -> CGFloat { (x * 100).rounded() / 100 }
+        func curve(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ t: CGFloat) -> CGFloat {
+            let first = c - a
+            let second = 2 * a - 5 * b + 4 * c - d
+            let third = 3 * b - 3 * c + d - a
+            return b + 0.5 * t * (first + t * (second + t * third))
+        }
+        var samples = [[CGFloat]]()
+        for i in 1..<nodes.count {
+            let a = nodes[max(i - 2, 0)], b = nodes[i - 1]
+            let c = nodes[i], d = nodes[min(i + 1, nodes.count - 1)]
+            for k in 0..<10 {
+                samples.append((0..<3).map {
+                    curve(a[$0], b[$0], c[$0], d[$0], CGFloat(k) / 10)
+                })
+            }
+        }
+        samples.append(last)
+        func edge(_ i: Int, _ side: CGFloat) -> CGPoint {
+            let a = samples[max(i - 1, 0)], b = samples[min(i + 1, samples.count - 1)]
+            let p = samples[i], dx = b[0] - a[0], dy = b[1] - a[1]
+            let length = 2 * hypot(dx, dy)
+            let w = side * p[2] / (length > 0 ? length : 1)
+            return CGPoint(x: round2(p[0] - w * dy), y: round2(p[1] + w * dx))
+        }
+        var polygon = samples.indices.map { edge($0, 1) }
+        polygon.append(contentsOf: samples.indices.reversed().map { edge($0, -1) })
+        // Nonzero winding is intentional: genuine counters (0/6/8/9) stay
+        // open, overlapping pen marks stay opaque. Never use even-odd fill.
+        let area = polygon.indices.reduce(CGFloat.zero) { value, i in
+            let a = polygon[i], b = polygon[(i + 1) % polygon.count]
+            return value + a.x * b.y - b.x * a.y
+        }
+        if area > 0 { polygon.reverse() }
+        path.addLines(between: polygon)
+        path.closeSubpath()
+
+        // Explicit decreasing-angle cubic circles, same orientation as the
+        // stroke polygon. Do not depend on addEllipse's winding direction.
+        for end in [nodes[0], last] {
+            appendCap(center: CGPoint(x: end[0], y: end[1]), radius: round2(end[2] / 2), in: path)
+        }
+    }
+
+    private static func appendCap(center: CGPoint, radius r: CGFloat, in path: CGMutablePath) {
+        let x = center.x, y = center.y, k = r * 0.5522847498307936
+        path.move(to: CGPoint(x: x + r, y: y))
+        path.addCurve(to: CGPoint(x: x, y: y - r),
+                      control1: CGPoint(x: x + r, y: y - k), control2: CGPoint(x: x + k, y: y - r))
+        path.addCurve(to: CGPoint(x: x - r, y: y),
+                      control1: CGPoint(x: x - k, y: y - r), control2: CGPoint(x: x - r, y: y - k))
+        path.addCurve(to: CGPoint(x: x, y: y + r),
+                      control1: CGPoint(x: x - r, y: y + k), control2: CGPoint(x: x - k, y: y + r))
+        path.addCurve(to: CGPoint(x: x + r, y: y),
+                      control1: CGPoint(x: x + k, y: y + r), control2: CGPoint(x: x + r, y: y + k))
+        path.closeSubpath()
+    }
+
+    // Only 40 uncolored paths are retained, independent of the user's dates,
+    // color, device scale and animation. No per-frame pressure resampling.
+    private static let glyphs: [[CGPath]] = {
+        let shifts: [CGFloat] = [2, 1, 3, 0]
+        let tilts: [CGFloat] = [-5, 3, 1, 5]
+        return strokes.map { digit in
+            let original = CGMutablePath()
+            for line in digit { pressureOutline(line, in: original) }
+            return (0..<4).map { slot in
+                let rotated = CGMutablePath()
+                let pose = CGAffineTransform(translationX: 11, y: 20 + shifts[slot])
+                    .rotated(by: tilts[slot] * .pi / 180)
+                    .translatedBy(x: -11, y: -20)
+                rotated.addPath(original, transform: pose)
+                return rotated
+            }
+        }
+    }()
+
+    private static let period: CGPath = {
+        let path = CGMutablePath()
+        appendCap(center: CGPoint(x: 2, y: 32), radius: 3.2, in: path)
+        return path
+    }()
+
+    static func digitWidth(_ value: String) -> CGFloat {
+        value.reduce(CGFloat(3)) { $0 + ($1 == "." ? 11 : ($1.wholeNumberValue == 1 ? 21 : 28)) }
+    }
+
+    /// The common, approved 42-unit ink alphabet. Accents, hue, external
+    /// pose and size remain with the caller, e.g. the annual report spreads.
+    static func drawDigits(_ value: String, from origin: CGPoint, height: CGFloat,
+                           color: UIColor, in context: CGContext) {
+        let path = CGMutablePath()
+        var x: CGFloat = 3
+        var slot = 0
+        for ch in value {
+            if ch == "." {
+                path.addPath(period, transform: CGAffineTransform(translationX: x, y: 0))
+                x += 11
+            } else if let digit = ch.wholeNumberValue, glyphs.indices.contains(digit) {
+                path.addPath(glyphs[digit][slot % 4], transform: CGAffineTransform(translationX: x, y: 0))
+                x += digit == 1 ? 21 : 28
+                slot += 1
+            }
+        }
+        context.saveGState()
+        context.translateBy(x: origin.x, y: origin.y)
+        context.scaleBy(x: height / 42, y: height / 42)
+        context.setFillColor(color.cgColor)
+        context.addPath(path)
+        context.drawPath(using: .fill)
+        context.restoreGState()
+    }
+
     static func digits(_ value: String, center: CGPoint, height: CGFloat, angle: CGFloat,
                        color: UIColor, in context: CGContext) {
-        let width = value.reduce(CGFloat.zero) { $0 + ($1 == "." ? 12 : ($1 == "1" ? 21 : 28)) }
         context.saveGState()
         context.translateBy(x: center.x, y: center.y)
         context.rotate(by: angle * .pi / 180)
-        context.scaleBy(x: height / 42, y: height / 42)
-        context.translateBy(x: -width / 2 + 2, y: -19)
-        for ch in value {
-            if let digit = ch.wholeNumberValue, strokes.indices.contains(digit) {
-                for line in strokes[digit] { write(line, color: color, in: context) }
-                context.translateBy(x: digit == 1 ? 21 : 28, y: 0)
-            } else {
-                context.setFillColor(color.cgColor)
-                context.fillEllipse(in: CGRect(x: 1, y: 30, width: 6, height: 6))
-                context.translateBy(x: 12, y: 0)
-            }
-        }
+        drawDigits(value, from: CGPoint(x: -digitWidth(value) * height / 84, y: -height / 2),
+                   height: height, color: color, in: context)
         context.restoreGState()
     }
 

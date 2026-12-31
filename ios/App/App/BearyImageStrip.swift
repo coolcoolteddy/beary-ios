@@ -53,6 +53,20 @@ enum BearyImageStrip {
     /// 撑满列宽，高按页宽 3:4 统一（所有页同高，滑动切换不跳高），
     /// 夹在 [216, 340]——极端长图／宽图在上限内 aspect fit 完整放下，
     /// 空白走 carouselBackdrop 暖底。详情单图同走本公式。
+    /// Full-width without cropping. Unknown sizes retain the existing placeholder;
+    /// callers refresh the current page once real dimensions become available.
+    static func fullWidthHeight(forKey key: String, dims: [String: [Int]]?, pageWidth: CGFloat) -> CGFloat {
+        guard pageWidth > 0 else { return height }
+        let size: CGSize?
+        if let cached = BearyStripDimsCache.size(forKey: key) { size = cached }
+        else if let pair = dims?[key], pair.count >= 2, pair[0] > 0, pair[1] > 0 {
+            size = CGSize(width: CGFloat(pair[0]), height: CGFloat(pair[1]))
+        } else { size = nil }
+        guard let size, size.width > 0, size.height > 0 else { return carouselHeight(pageWidth: pageWidth) }
+        let result = pageWidth * size.height / size.width
+        return result.isFinite && result > 0 && result <= pageWidth * 24 ? result : carouselHeight(pageWidth: pageWidth)
+    }
+
     static func carouselHeight(pageWidth: CGFloat) -> CGFloat {
         guard pageWidth > 0 else { return height }
         return min(340, max(height, (pageWidth * 0.75).rounded()))
@@ -407,6 +421,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
         installReduceMotionPan(on: scrollView)
         refreshMotionMode()
         syncLayout()
+        refreshCurrentPageGeometry()
         // 宽已落位且未变时 syncLayout 不动偏移，initialPage 定页须当场落偏移；
         // 无 initialPage 的重渲染不碰偏移，不与进行中的拖拽打架。
         if initialPage != nil, scrollView.bounds.width > 0 {
@@ -419,6 +434,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     func setPage(_ page: Int) {
         guard isActive, !interactionBlocked, pageCount > 0 else { return }
         currentPage = max(0, min(pageCount - 1, page))
+        refreshCurrentPageGeometry()
         dotsView?.configure(count: pageCount, current: currentPage)
         if let scrollView = scrollView, scrollView.bounds.width > 0 {
             scrollView.setContentOffset(CGPoint(x: scrollView.bounds.width * CGFloat(currentPage), y: 0), animated: false)
@@ -460,7 +476,32 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
         let page = max(0, min(pageCount - 1, Int(round(scrollView.contentOffset.x / scrollView.bounds.width))))
         guard page != currentPage else { return }
         currentPage = page
+        refreshCurrentPageGeometry()
         dotsView?.configure(count: pageCount, current: currentPage)
+    }
+
+    func refreshCurrentPageGeometry() {
+        guard isActive, !interactionBlocked, let scrollView, scrollView.bounds.width > 0 else { return }
+        applyPageWidth?(scrollView.bounds.width)
+    }
+
+    private var awaitingHeightPass = false
+
+    /// The parent table owns row heights. Coalesce height corrections and preserve
+    /// its scroll anchor; never disturb the separate selection-paper stack.
+    @MainActor func scheduleHeightPass(for cell: UITableViewCell) {
+        guard !awaitingHeightPass, cell.window != nil, !BearyBatchSelectController.isAnyActive else { return }
+        awaitingHeightPass = true
+        DispatchQueue.main.async { [weak self, weak cell] in
+            guard let self else { return }
+            self.awaitingHeightPass = false
+            guard let cell, cell.window != nil, self.isActive, !self.interactionBlocked,
+                  !BearyBatchSelectController.isAnyActive else { return }
+            var parent = cell.superview
+            while let view = parent, !(view is UITableView) { parent = view.superview }
+            guard let table = parent as? UITableView, table.indexPath(for: cell) != nil else { return }
+            BearyLockRowUpdate.remeasure(table, cell: cell)
+        }
     }
 
     private func refreshMotionMode() {

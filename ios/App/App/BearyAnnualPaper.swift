@@ -112,74 +112,12 @@ final class AnnualPaper: UIView {
     func mid(_ x: CGFloat, _ y: CGFloat, _ s: String, _ size: CGFloat = 16, _ c: UIColor? = nil, _ w: CGFloat = 310, _ strong: Bool = false) {
         text(x,y,s,size,c,bold:strong,center:true,width:w)
     }
-    // R5.1 Ink.digits: preserve the pressure outlines and per-position tilt.
-    // Precompute once for the ten digits, independent of the actual dates being read.
-    private static let glyphs: [CGPath] = {
-        let nums: [[[[CGFloat]]]] = [
-            [[[12,3,3.3],[5,7,4],[2,20,4.4],[4,32,4.7],[11,36,4],[17,31,4.5],[20,17,4],[18,6,4.1],[11,3,3.7]]],
-            [[[1,12,3.7],[6,8,3.9],[12,3,4.4],[12,10,4.2],[11,25,4.8],[12,36,4.4]]],
-            [[[1,10,3.8],[6,4,4.5],[14,2,4],[19,7,4.3],[17,16,4.2],[9,26,4.4],[2,34,4.7],[9,34,4.5],[20,33,3.8]]],
-            [[[1,7,4],[8,3,4],[17,4,4.5],[14,13,4],[7,18,4],[16,18,4.4],[20,25,4.1],[16,33,4.4],[7,36,4.9],[1,32,4]]],
-            [[[12,2,4.1],[6,14,4.4],[1,24,4.5],[9,24,4.2],[22,23,3.7]],[[17,10,4],[16,20,4.5],[17,36,4.7]]],
-            [[[20,3,4.2],[8,3,4],[4,5,4.4],[3,18,4.2],[12,15,4],[19,19,4.1],[19,29,4.3],[13,35,4],[4,34,4.6],[1,31,4.2]]],
-            [[[17,2,4],[9,8,4.4],[2,26,4.2],[7,35,4.5],[15,34,4],[20,25,4.2],[16,19,4],[10,18,4.2],[2,25,4]]],
-            [[[1,4,4.1],[9,3,4.6],[21,3,4.1],[17,12,4.2],[12,25,4.4],[9,36,4.9]]],
-            [[[14,2,4],[6,4,4.2],[3,11,4.3],[11,19,4.2],[20,28,4.2],[17,35,4.1],[6,36,4.5],[2,29,4],[9,20,4],[17,13,4.1],[18,6,4.3],[14,2,3.8]]],
-            [[[18,15,4.4],[14,5,4.4],[7,3,4.2],[1,14,4.4],[5,20,4],[14,19,4.3],[19,11,4],[18,24,4.4],[13,32,4.2],[7,36,4.4]]]
-        ]
-        func round2(_ x: CGFloat) -> CGFloat { (x*100).rounded()/100 }
-        func curve(_ a: CGFloat,_ b: CGFloat,_ c: CGFloat,_ d: CGFloat,_ t: CGFloat) -> CGFloat {
-            let first=c-a, second=2*a-5*b+4*c-d, third=3*b-3*c+d-a
-            return b+0.5*t*(first+t*(second+t*third))
-        }
-        return nums.map { strokes -> CGPath in
-            let path=CGMutablePath()
-            for nodes in strokes {
-                guard let last=nodes.last else { continue }
-                var samples=[[CGFloat]]()
-                for i in 1..<nodes.count {
-                    let a=nodes[max(i-2,0)],b=nodes[i-1],c=nodes[i],d=nodes[min(i+1,nodes.count-1)]
-                    for k in 0..<10 {
-                        samples.append((0..<3).map { curve(a[$0],b[$0],c[$0],d[$0],CGFloat(k)/10) })
-                    }
-                }
-                samples.append(last)
-                for side in [CGFloat(1),-1] {
-                    for j in samples.indices {
-                        let i=side>0 ? j : samples.count-1-j
-                        let a=samples[max(i-1,0)],b=samples[min(i+1,samples.count-1)],p=samples[i]
-                        let dx=b[0]-a[0],dy=b[1]-a[1],length=2*hypot(dx,dy)
-                        let w=side*p[2]/(length>0 ? length : 1)
-                        let point=CGPoint(x:round2(p[0]-w*dy),y:round2(p[1]+w*dx))
-                        if side>0 && j==0 { path.move(to:point) } else { path.addLine(to:point) }
-                    }
-                }
-                path.closeSubpath()
-                for end in [nodes[0],last] {
-                    let r=round2(end[2]/2)
-                    path.addEllipse(in:CGRect(x:end[0]-r,y:end[1]-r,width:2*r,height:2*r))
-                }
-            }
-            return path
-        }
-    }()
     func digits(_ s: String, _ x: CGFloat, _ y: CGFloat, _ height: CGFloat, _ c: UIColor, left: Bool = false) {
         if collecting { spoken.append(s); return }
-        guard let ctx=UIGraphicsGetCurrentContext() else { return }
-        let width=s.reduce(CGFloat(3)) { $0+($1=="." ? 11 : $1=="1" ? 21 : 28) }
-        ctx.saveGState();defer { ctx.restoreGState() }
-        ctx.translateBy(x:left ? x : x-width*height/84,y:y);ctx.scaleBy(x:height/42,y:height/42);ctx.setFillColor(c.cgColor)
-        var i=0
-        ctx.translateBy(x:3,y:0)
-        for ch in s {
-            guard let digit=ch.wholeNumberValue,Self.glyphs.indices.contains(digit) else {
-                ctx.fillEllipse(in:CGRect(x:-1.2,y:28.8,width:6.4,height:6.4));ctx.translateBy(x:11,y:0);continue
-            }
-            ctx.saveGState();ctx.translateBy(x:11,y:20+[CGFloat(2),1,3,0][i%4])
-            ctx.rotate(by:[CGFloat(-5),3,1,5][i%4] * .pi/180);ctx.translateBy(x:-11,y:-20)
-            ctx.addPath(Self.glyphs[digit]);ctx.fillPath();ctx.restoreGState()
-            ctx.translateBy(x:digit==1 ? 21 : 28,y:0);i+=1
-        }
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let width = BearyReviewInk.digitWidth(s)
+        let origin = CGPoint(x: left ? x : x - width * height / 84, y: y)
+        BearyReviewInk.drawDigits(s, from: origin, height: height, color: c, in: context)
     }
     func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ c: UIColor) {
         guard !collecting else { return }

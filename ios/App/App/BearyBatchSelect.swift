@@ -2,8 +2,8 @@ import UIKit
 
 // ===== 批量多选（长按进入、点按勾选）=====
 // 统一选择模式：长按卡片进入（该卡选中），点按勾选/取消，滑动只滚动，
-// 顶部黑胶囊计数 + 全选动态图标，底部悬浮胶囊操作条。选中卡右移露
-// 选中图标、未选卡不动（Li 2026-12-13 纠正），不改各页 cell 布局。
+// 今日和日记按 PaperFinal 显示全选、完成，底部为篇数和四个入口。
+// 其他宿主保留原有多选外观及操作。
 // 接入方提供：条目列、可见行 frame、操作列与执行回调；离开页面清空选择。
 
 /// 多选右移落点：表格行须把右移加在 contentView 内层视图上——
@@ -104,6 +104,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     private var lastAnnouncedCount: Int?
     private let actionBar = UIView()
     private var actionButtons: [UIButton] = []
+    private weak var paperWordmark: UIImageView?
     private var paperMoreButton: UIButton?
     private lazy var standardPaperActions = config.actions.map(\.key) == ["move", "tag", "bookmark", "pin", "vault", "delete"]
     private var usesPaperMenu: Bool { paperTable != nil && standardPaperActions }
@@ -282,7 +283,29 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         let point = gesture.location(in: host.view)
         guard let entryId = rowId(at: point) else { return }
         BearyHaptics.medium()
-        activate(preselecting: entryId)
+        guard usesPaperMenu else {
+            activate(preselecting: entryId)
+            return
+        }
+        // PaperFinal: pressing only offers selection. Dismissing is a no-op.
+        guard host.presentedViewController == nil,
+              let row = config.visibleRows().first(where: { $0.0 == entryId })?.2,
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        let generation = selectionGeneration
+        let select = BearyConfirmSheet.Action(title: NSLocalizedString("batch.select", comment: ""),
+            handler: { [weak self, weak row, weak host] in
+                guard let self, let row, let host, self.host === host,
+                      self.selectionGeneration == generation, !Self.isAnyActive, !self.isExecuting,
+                      host.viewIfLoaded?.window != nil, row.window === host.viewIfLoaded?.window,
+                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+                      owner == BearyBookmarkStore.currentOwner(),
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                      self.config.visibleRows().contains(where: { $0.0 == entryId && $0.2 === row }),
+                      self.config.allIds().contains(entryId) else { return }
+                self.activate(preselecting: entryId)
+            }, iconName: "icon_check_circle")
+        BearyConfirmSheet.show(from: host, title: "", message: nil, actions: [select])
     }
 
     func activate(preselecting entryId: String? = nil) {
@@ -320,6 +343,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             }
             return false
         }
+        if usesPaperMenu { (paperTable?.tableHeaderView as? TodayPaper)?.setPickingPapers(true) }
         buildOverlay(in: host.view)
         installGestures(in: host.view)
         // 进多选先清可见行横向残留（复用/左滑/入场动画留下的 tx），
@@ -372,6 +396,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         isActive = false
         selectionGeneration = UUID()
         isExecuting = false
+        if usesPaperMenu { (paperTable?.tableHeaderView as? TodayPaper)?.setPickingPapers(false) }
         config.onActiveChanged?(false)
         lastAnnouncedCount = nil
         for binding in visibleBindings { binding.clearActions() }
@@ -442,7 +467,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         actionBar.isHidden = false
         topBar.isUserInteractionEnabled = true
         actionBar.isUserInteractionEnabled = true
-        topBar.backgroundColor = usesPaperMenu ? .clear : BearyColors.alpha(BearyColors.bg, 0.92)
+        topBar.backgroundColor = usesPaperMenu ? BearyColors.bg : BearyColors.alpha(BearyColors.bg, 0.92)
+        paperWordmark?.removeFromSuperview()
         topBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(topBar)
 
@@ -581,7 +607,32 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
                 cancelButton.widthAnchor.constraint(lessThanOrEqualTo: topBar.widthAnchor, multiplier: 0.38)
             ])
         }
-        actionBar.backgroundColor = BearyColors.surface1
+        // The normal navigation chrome is hidden in batch mode. Keep its wordmark
+        // in the Diary slot only, never on top of the Today illustration.
+        if usesPaperMenu, host is BearyTimelineViewController {
+            let mark = UIImageView(image: UIImage(named: "DiaryWordmark")?.withRenderingMode(.alwaysTemplate))
+            mark.tintColor = BearyColors.ink
+            mark.contentMode = .scaleAspectFit
+            mark.translatesAutoresizingMaskIntoConstraints = false
+            mark.isAccessibilityElement = false
+            mark.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            topBar.addSubview(mark)
+            paperWordmark = mark
+            let width = mark.widthAnchor.constraint(equalToConstant: 62)
+            width.priority = .defaultLow
+            let left = mark.leadingAnchor.constraint(greaterThanOrEqualTo: selectAllButton.trailingAnchor)
+            let right = mark.trailingAnchor.constraint(lessThanOrEqualTo: cancelButton.leadingAnchor)
+            left.priority = .defaultHigh
+            right.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                width, left, right,
+                mark.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
+                mark.heightAnchor.constraint(equalToConstant: 29),
+                mark.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+                mark.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
+            ])
+        }
+        actionBar.backgroundColor = usesPaperMenu ? BearyColors.surface1Warm : BearyColors.surface1
         // N1：AX 大字号且钮多于 3 个时两行三列；钮少（回收站 2 钮）
         // 单行本就够宽，不硬凑两行留空。
         let accessibilityLayout = (container.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || (paperTable != nil && container.bounds.width < (usesPaperMenu ? 300 : 384)))
@@ -686,7 +737,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         }
         // 末行不足三列补空位保列宽齐；空位不进无障碍遍历。
         if accessibilityLayout, let lastRow = rowStacks.last {
-            while lastRow.arrangedSubviews.count < 3 {
+            while lastRow.arrangedSubviews.count < (usesPaperMenu ? 2 : 3) {
                 let spacer = UIView()
                 spacer.isAccessibilityElement = false
                 lastRow.addArrangedSubview(spacer)
@@ -695,6 +746,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         if usesPaperMenu {
             let relative = actionBar.widthAnchor.constraint(equalTo: topBar.widthAnchor, multiplier: 0.84)
             relative.priority = .defaultHigh
+            let minimum = actionBar.widthAnchor.constraint(greaterThanOrEqualToConstant: 264)
+            minimum.priority = UILayoutPriority(999)
+            minimum.isActive = true
             NSLayoutConstraint.activate([
                 actionBar.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
                 actionBar.widthAnchor.constraint(lessThanOrEqualToConstant: 298),
@@ -837,12 +891,17 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         if let table = paperTable, selected.contains(entryId),
            let cell = table.visibleCells.compactMap({ $0 as? BearyTimelineCell }).first(where: { $0.displayedEntryId == entryId }),
            let probe = cell.paperAXProbe {
-            let succeeded = probe(gesture.location(in: table).x >= 44 ? 0 : 1)
+            let x = gesture.location(in: table).x - table.bounds.minX
+            let leading = table.effectiveUserInterfaceLayoutDirection == .rightToLeft ? table.bounds.width - x : x
+            let succeeded = probe(leading >= 49 ? 0 : 1)
             foldButton.accessibilityValue = succeeded ? "handler.ok" : "handler.noop"
             return
         }
         #endif
-        if let table = paperTable, selected.contains(entryId), gesture.location(in: table).x >= 44 {
+        if let table = paperTable, selected.contains(entryId) {
+            let x = gesture.location(in: table).x - table.bounds.minX
+            let leading = table.effectiveUserInterfaceLayoutDirection == .rightToLeft ? table.bounds.width - x : x
+            if leading < 49 { toggle(entryId); return }
             expandPaper(entryId)
             return
         }
@@ -884,7 +943,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             // 未选 [minX-rowShift, maxX]、选中 [minX-2*rowShift, maxX]，
             // 左界同为原位左侧 rowShift，取消后原地再点仍命中。
             let hit: CGRect
-            if isActive, rowView is BearyBatchShiftable {
+            if isActive, usesPaperMenu, rowView is BearyTimelineCell {
+                // A paper row spans its cell; the leading rail is inside it in both directions.
+                hit = frame
+            } else if isActive, rowView is BearyBatchShiftable {
                 // 表格行 frame 不含右移（右移在内层）：选中卡视觉
                 // 右缘在 frame 右缘外 rowShift，勾选圈在 frame 内
                 // 左侧，命中区右扩 rowShift、左界取 frame 左界；
@@ -924,9 +986,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     private func applyRowShift(animated: Bool, rows: [(String, CGRect, UIView?)]? = nil) {
         for (entryId, _, rowView) in rows ?? config.visibleRows() {
             guard let rowView = rowView else { continue }
-            let targetTx = selected.contains(entryId) ? rowShift : 0
+            let amount = usesPaperMenu && rowView.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -rowShift : rowShift
+            let targetTx: CGFloat = selected.contains(entryId) ? amount : 0
             for shiftView in shiftViews(for: rowView) {
-                if targetTx == rowShift { shiftedViews.add(shiftView) }
+                if targetTx != 0 { shiftedViews.add(shiftView) }
                 guard shiftView.transform.tx != targetTx else { continue }
                 // tx 不是 0/rowShift 的是复用、左滑或入场动画残留，逐帧
                 // 直接纠正到目标位；旧写法跳过这类行，残留左移永远不
@@ -1055,15 +1118,29 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         applyRowShift(animated: animatedShift, rows: rows)
         for binding in bindings {
             guard let rowView = binding.row else { continue }
-            guard selected.contains(binding.entryID) else {
+            let marked = selected.contains(binding.entryID)
+            guard marked || usesPaperMenu else {
                 hideCheck(binding, exiting: false, animated: true)
                 continue
             }
             let previous = binding.check
             guard let view = binding.showCheck(make: makeCheckView) else { continue }
-            let checkX = (usesPaperMenu ? 15 : BearySpace.sm) - (rowView is BearyBatchShiftable ? 0 : rowShift)
+            var checkX = BearySpace.sm + 12 - (rowView is BearyBatchShiftable ? 0 : rowShift)
+            var checkY = paperTable == nil ? rowView.bounds.midY : min(lip / 2, rowView.bounds.midY)
+            if usesPaperMenu, let cell = rowView as? BearyTimelineCell {
+                checkX = cell.paperCheckCenter
+                checkY = min(marked ? 29 : 25, cell.bounds.midY)
+                if cell.effectiveUserInterfaceLayoutDirection == .rightToLeft { checkX = cell.bounds.width - checkX }
+                if let dot = view.subviews.first as? UIImageView {
+                    dot.backgroundColor = marked ? BearyColors.orange : BearyColors.surface1Warm
+                    dot.layer.borderWidth = marked ? 0 : 1.5
+                    dot.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.gray, 0.6)
+                    dot.image = marked ? UIImage(systemName: "checkmark", withConfiguration:
+                        UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)) : nil
+                }
+            }
             view.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
-            view.center = CGPoint(x: checkX + 12, y: paperTable == nil ? rowView.bounds.midY : min(lip / 2, rowView.bounds.midY))
+            view.center = CGPoint(x: checkX, y: checkY)
             if view !== previous {
                 BearyMotion.popIn(view)
             } else if view.alpha < 1 {
@@ -1127,7 +1204,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             dot.layer.cornerRadius = dot.bounds.height / 2
             dot.contentMode = .center
             dot.tintColor = .white
-            dot.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+            dot.isAccessibilityElement = false
             view.isUserInteractionEnabled = false
             view.addSubview(dot)
             return view
@@ -1316,7 +1393,9 @@ extension BearyBatchSelectController {
 
     func paperEstimate(_ path: IndexPath) -> CGFloat {
         if emptyPaths.contains(path) { return 0 }
-        if let id = paperEstimates[path], order.folded || order.focus != id { return lip }
+        if let id = paperEstimates[path], order.folded || order.focus != id {
+            return lip + (order.folded ? CGFloat(min(2, max(0, order.shown.count - 1))) * 5 : 0)
+        }
         return 180
     }
 
@@ -1336,6 +1415,7 @@ extension BearyBatchSelectController {
         cell.isHidden = false
         cell.prepareTodaySheet()
         cell.configure(entry: entry, paper: true, footerSourceOwner: owner)
+        cell.setFoldedPaperDepth(order.folded ? min(2, max(0, order.shown.count - 1)) : 0)
         cell.setPaperExposure(order.folded || order.focus != id ? lip : nil)
         cell.accessibilityIdentifier = order.folded ? "paper.folded" : (order.focus == id ? "paper.open" : "paper.covered")
         cell.isAccessibilityElement = true
@@ -1498,7 +1578,9 @@ extension BearyBatchSelectController {
         let point = pan.location(in: table)
         let start = CGPoint(x: point.x, y: point.y - pan.translation(in: table).y)
         let next = index + (velocity.y < 0 ? 1 : -1)
-        guard abs(velocity.y) > abs(velocity.x), start.x > 44, order.shown.indices.contains(next),
+        let leading = table.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? table.bounds.maxX - start.x : start.x - table.bounds.minX
+        guard abs(velocity.y) > abs(velocity.x), leading >= 49, order.shown.indices.contains(next),
               let path = table.indexPathForRow(at: start),
               let cell = table.cellForRow(at: path) as? BearyTimelineCell,
               cell.displayedEntryId == focus, start.y - cell.frame.minY < lip,

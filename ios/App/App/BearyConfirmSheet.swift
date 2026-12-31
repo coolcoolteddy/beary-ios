@@ -361,6 +361,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             ])
             aboveButtons = titleLabel
+        } else if hasMessage, !sheetTitle.isEmpty, let art = illustration?.install(in: scrollContentView) {
+            // Message-only reminders intentionally hide their title. The explicitly
+            // supplied drawing still belongs above the message in the scroll area.
+            art.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: topInset).isActive = true
+            aboveButtons = art
         }
         if hasMessage {
             NSLayoutConstraint.activate([

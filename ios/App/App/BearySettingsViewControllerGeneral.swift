@@ -638,8 +638,14 @@ extension BearySettingsViewController {
     }
 
     func presentSettingsPage(_ vc: UIViewController) {
-        guard !isPresentingSettingsPage, presentedViewController == nil else { return }
+        guard viewIfLoaded?.window != nil, !isBeingDismissed,
+              !isPresentingSettingsPage, presentedViewController == nil,
+              !BearyMotion.isPageTransitionActive(self) else { return }
         isPresentingSettingsPage = true
+        // 与编辑器设置一致：锁仅覆盖同步配置与 present 调用。
+        // UIKit 可能拒绝呈现而不调用 completion；否则所有共用入口会永久锁住。
+        // 呈现开始后由 presentedViewController/transition guard 阻止重复点击。
+        defer { isPresentingSettingsPage = false }
         // 全站返回手势补齐：设置子页（诊断、反馈、许愿墙、Plus 明细、
         // 设备、法律文字、设置页路编辑资料）此前全是 fadeRise、没有左边缘右滑；
         // 在此集中改走 EdgeDismiss，各开页处原先设的 fadeRise 在此被覆盖，
@@ -686,8 +692,7 @@ extension BearySettingsViewController {
             vc.view.setNeedsLayout()
             vc.view.layoutIfNeeded()
         }
-        present(vc, animated: BearyMotion.animated(true)) { [weak self, weak vc] in
-            self?.isPresentingSettingsPage = false
+        present(vc, animated: BearyMotion.animated(true)) { [weak vc] in
             guard useEdgeDismiss, let vc = vc, let window = vc.view.window else { return }
             let bounds = window.bounds
             if vc.view.frame != bounds || !vc.view.transform.isIdentity {

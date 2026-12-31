@@ -137,9 +137,9 @@ extension BearyDetailViewController {
         let estimatedPageWidth = imagesScrollView.bounds.width > 0
             ? imagesScrollView.bounds.width
             : (BearyDesktop.isWide(view.bounds.width) ? BearyDesktop.columnWidth : view.bounds.width)
-        let containerHeight = imageStripFitDisplay
-            ? BearyImageStrip.carouselHeight(pageWidth: estimatedPageWidth)
-            : BearyImageStrip.height
+        let page = min(keys.count - 1, max(0, pendingInitialImagePage ?? imageCarousel.currentPage))
+        let containerHeight = imageStripFullBleed ? BearyImageStrip.fullWidthHeight(forKey: keys[page], dims: entry.imgDims, pageWidth: estimatedPageWidth)
+            : imageStripFitDisplay ? BearyImageStrip.carouselHeight(pageWidth: estimatedPageWidth) : BearyImageStrip.height
         imageHeightConstraint?.constant = containerHeight
         for heightConstraint in imageSlotHeightConstraints {
             heightConstraint.constant = containerHeight
@@ -157,6 +157,9 @@ extension BearyDetailViewController {
         // （含九宫格／默认单图，圆角 12）；横列多图 aspectFill、底色
         // 回 line。实况覆盖层同口径。
         for (slotIndex, slot) in imageSlots.enumerated() {
+            for tap in (slot.gestureRecognizers ?? []).compactMap({ $0 as? UITapGestureRecognizer }) {
+                tap.numberOfTapsRequired = imageStripFullBleed ? 2 : 1
+            }
             slot.layer.cornerRadius = imageStripFullBleed ? 0 : BearyCorners.single
             slot.contentMode = imageStripFitDisplay ? .scaleAspectFit : .scaleAspectFill
             slot.backgroundColor = imageStripFitDisplay ? BearyColors.carouselBackdrop : BearyColors.line
@@ -184,6 +187,7 @@ extension BearyDetailViewController {
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                 slot.bearySetImage(url: nil)
                 slot.image = localImage
+                if imageStripFullBleed { BearyStripDimsCache.record(key: imageKey, size: localImage.size) }
                 imageSlotRetryButtons[imageIndex].isHidden = true
                 imageSlotRetryButtons[imageIndex].retryURL = nil
                 imageSlotWidthConstraints[imageIndex].constant = slotWidth
@@ -193,13 +197,22 @@ extension BearyDetailViewController {
                 continue
             }
             let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: imageKey)
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: thumbOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly, onSuccess: { image in
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: thumbOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly && !imageStripFullBleed, onSuccess: { [weak self, weak slot] image in
                 // 布局跳动批 12：异步到图只记实测尺寸供下次首帧定宽，
                 // 不再当场纠宽横移后续槽位（同步缓存命中仍首帧纠宽）。
                 BearyStripDimsCache.record(key: imageKey, size: image.size)
+                guard let self, let slot, self.imageStripFullBleed,
+                      self.imageKeys.indices.contains(imageIndex), self.imageKeys[imageIndex] == imageKey,
+                      self.imageSlots.indices.contains(imageIndex), self.imageSlots[imageIndex] === slot else { return }
+                if self.imageCarousel.isActive {
+                    self.imageCarousel.refreshCurrentPageGeometry()
+                } else {
+                    self.updateFullWidthMediaHeight(page: 0, width: self.imagesScrollView.bounds.width)
+                }
             })
             imageSlotWidthConstraints[imageIndex].constant = slotWidth
             if let shownImage = slot.image {
+                if imageStripFullBleed { BearyStripDimsCache.record(key: imageKey, size: shownImage.size) }
                 applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
             }
             slot.isHidden = false
@@ -226,14 +239,11 @@ extension BearyDetailViewController {
                     self.imageSlotWidthConstraints[index].constant = width
                 }
                 // 页宽变（旋转／宽窄切换）统一高同公式跟走，不跳档。
-                let height = BearyImageStrip.carouselHeight(pageWidth: width)
-                self.imageHeightConstraint?.constant = height
-                for heightConstraint in self.imageSlotHeightConstraints {
-                    heightConstraint.constant = height
-                }
+                self.updateFullWidthMediaHeight(page: self.imageCarousel.currentPage, width: width)
             }
         } else {
             imageCarousel.deactivate(scrollView: imagesScrollView)
+            if imageStripFullBleed { updateFullWidthMediaHeight(page: 0, width: estimatedPageWidth) }
             // 横列档：时间线横滚偏移定详情首显位置。内容尺寸未落位时
             // 不消费 pending（此刻定偏移会被系统钳回首图），留到
             // viewDidLayoutSubviews 内容尺寸落位后再钳制落位。
@@ -245,6 +255,15 @@ extension BearyDetailViewController {
                 imagesScrollView.setContentOffset(CGPoint(x: max(0, min(maxOffset, pendingOffset)), y: 0), animated: false)
             }
         }
+    }
+
+    func updateFullWidthMediaHeight(page: Int, width: CGFloat) {
+        guard imageStripFullBleed, width > 0, imageKeys.indices.contains(page) else { return }
+        let height = BearyImageStrip.fullWidthHeight(forKey: imageKeys[page], dims: entry.imgDims, pageWidth: width)
+        guard imageHeightConstraint?.constant != height else { return }
+        imageHeightConstraint?.constant = height
+        for constraint in imageSlotHeightConstraints { constraint.constant = height }
+        view.setNeedsLayout()
     }
 
     /// 当前图片位置（轮播页码＋横列偏移）：退场前兜底同步回时间线卡用。

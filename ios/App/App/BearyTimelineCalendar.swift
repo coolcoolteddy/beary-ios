@@ -5,10 +5,11 @@ import UIKit
     weak var flight: WeekInkFlight? { didSet { setNeedsDisplay() } }
     func fittedInkHeight(in rect: CGRect) -> CGFloat? {
         guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
-              let text, !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let text, text.contains(where: { $0.isASCII && $0.isNumber }),
+              text.allSatisfy({ $0 == "." || ($0.isASCII && $0.isNumber) }),
               rect.width > 0, rect.height > 0 else { return nil }
         let height = min(font.pointSize + 1, rect.height - 2,
-                         (rect.width - 1) * 42 / (28 * CGFloat(text.count)))
+                         (rect.width - 1) * 42 / BearyReviewInk.digitWidth(text))
         return height >= 12 ? height : nil
     }
     override func drawText(in rect: CGRect) {
