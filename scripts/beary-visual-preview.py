@@ -15,7 +15,6 @@ RULES = [
     ("PlusBenefits", "test29PlusBenefits", "29-plusbenefits"),
     ("SettingsSync", "test41SettingsSync", "41-settings-sync"),
     ("QuietMotion/", "testTodayLocalScenery", "Today"),
-    ("YearReview", "test25YearReview", "25-yearreview"),
     ("PeopleList", "test62PeopleList", "62-people-list"),
     ("TagPicker", "test35TagPicker", "35-tagpicker"),
     ("Timeline", "test01Timeline", "01-timeline"),
@@ -98,15 +97,92 @@ def select(paths):
     return cases
 
 
+
+# Labels and launch arguments are fixed here. Never pass PR paths to simctl.
+PAGES = {
+    "diary": ("timeline",), "today": ("timeline", "-BearyPileToday"),
+    "review": ("profile",), "settings": ("settings",), "detail": ("detail",),
+    "composer": ("composer",), "search": ("search",), "trash": ("trash",),
+    "drafts": ("draftbox",), "benefits": ("plusbenefits",), "tags": ("tagpicker",),
+    "people": ("people",), "editor": ("settingsEditor",), "sync": ("settingsSync",)
+}
+ROUTES = {
+    "test01Timeline": "diary", "test13Settings": "settings", "test05Detail": "detail",
+    "test16Composer": "composer", "test12Search": "search", "test15Trash": "trash",
+    "test17DraftBox": "drafts", "test29PlusBenefits": "benefits", "test35TagPicker": "tags",
+    "test62PeopleList": "people", "test61SettingsEditor": "editor", "test41SettingsSync": "sync"
+}
+
+def page_plan(paths):
+    pages = set()
+    for path in paths:
+        if not path.startswith("ios/App/App/"):
+            continue
+        cases = select([path])
+        pages.update(ROUTES[k] for k in cases if k in ROUTES)
+        if any(key in path for key in ("Chrome", "TabBar", "BearyColors", "BearyDynamicType")):
+            pages.update(("diary", "today", "review"))
+        if any(key in path for key in ("Today", "QuietLandscape", "QuietMotion/")):
+            pages.add("today")
+        if any(key in path for key in ("BatchSelect", "DiaryCard", "PaperDecorations", "ImageStrip")):
+            pages.update(("today", "diary"))
+        if any(key in path for key in ("ReviewWeek", "ReviewInk", "ReviewMoment", "ProfileViewController", "Heatmap")):
+            pages.add("review")
+    return sorted(pages)
+
+def static_frames(root):
+    import plistlib
+    import time
+    import uuid
+    # Must be the disposable simulator created in this job, never 'booted'.
+    device = str(uuid.UUID(os.environ["BEARY_VISUAL_UDID"])).upper()
+    name = "Beary-Visual-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
+    def sim(*args, timeout=12, check=True):
+        return subprocess.run(["xcrun", "simctl", *args], check=check, capture_output=True, timeout=timeout)
+    devices = json.loads(sim("list", "devices", "--json").stdout)["devices"]
+    if not any(d.get("udid") == device and d.get("name") == name and d.get("state") == "Booted"
+               for runtime, group in devices.items() if ".iOS-" in runtime for d in group):
+        raise RuntimeError("dedicated device required")
+    apps = root / "DerivedData/Build/Products/Debug-iphonesimulator"
+    bundle = "com.teddyhn.beary"
+    app, = [a for a in apps.glob("*.app") if (a / "Info.plist").is_file() and
+            plistlib.loads((a / "Info.plist").read_bytes()).get("CFBundleIdentifier") == bundle]
+    sim("install", device, str(app), timeout=45)
+    pages = (root / "pages").read_text().splitlines()
+    dest = root / "first"
+    dest.mkdir(exist_ok=True)
+    missing = []
+    for item in pages:
+        page, *flags = PAGES[item]
+        try:
+            sim("launch", "--terminate-running-process", device, bundle, "-BearyScreenshotPage", page,
+                "-BearyScreenshotSeed", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans", *flags)
+            time.sleep(3)
+            tmp = root / ("pending-" + item + ".png")
+            sim("io", device, "screenshot", "--type=png", str(tmp))
+            with tmp.open("rb") as data:
+                if data.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise ValueError("invalid screenshot")
+            # Unreviewed: even a valid screenshot may show a skeleton or an alert.
+            tmp.replace(dest / ("pending-" + item + ".png"))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            missing.append(item)
+        finally:
+            sim("terminate", device, bundle, check=False)
+    if missing:
+        raise RuntimeError("Missing native frames: " + ", ".join(missing))
+
 def plan(root):
     paths = subprocess.check_output(
         ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"]
     ).decode("utf-8", errors="replace").split("\0")
     cases = select(paths)
     root.mkdir(mode=0o700)
+    pages = page_plan(paths)
+    (root / "pages").write_text("\n".join(pages))
     (root / "cases").write_text("".join(f"{method}\n" for method in cases))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"count={len(cases)}", file=output)
+        print(f"count={len(cases) + len(pages)}", file=output)
     report = evidence_report(paths, cases)
     print(report)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -117,7 +193,7 @@ def plan(root):
 def export(root):
     src = root / "attachments"
     dst = root / "png"
-    dst.mkdir()
+    dst.mkdir(exist_ok=True)
     methods = (root / "cases").read_text().splitlines()
     wanted = {label for _, method, label in RULES if method in methods}
     captured = set()
@@ -158,5 +234,5 @@ if __name__ == "__main__":
         paths = sys.stdin.read().splitlines()
         print(evidence_report(paths, select(paths)))
     else:
-        {"plan": plan, "export": export}[sys.argv[1]](Path(os.environ["RUNNER_TEMP"]) / "beary-visual")
+        {"plan": plan, "static": static_frames, "export": export}[sys.argv[1]](Path(os.environ["RUNNER_TEMP"]) / "beary-visual")
 

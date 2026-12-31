@@ -7,7 +7,19 @@ on:
       - 'ios/App/App/**/*QuietLandscape*.swift'
       - 'ios/App/App/**/*PlusBenefits*.swift'
       - 'ios/App/App/QuietMotion/**'
-      - 'ios/App/App/**/*YearReview*.swift'
+      - 'ios/App/App/**/*BatchSelect*.swift'
+      - 'ios/App/App/**/*ReviewWeek*.swift'
+      - 'ios/App/App/**/*ReviewInk*.swift'
+      - 'ios/App/App/**/*ReviewMoment*.swift'
+      - 'ios/App/App/**/*Heatmap*.swift'
+      - 'ios/App/App/**/*ProfileViewController*.swift'
+      - 'ios/App/App/**/*Chrome*.swift'
+      - 'ios/App/App/**/*DiaryCard*.swift'
+      - 'ios/App/App/**/*PaperDecorations*.swift'
+      - 'ios/App/App/**/*ImageStrip*.swift'
+      - 'ios/App/App/**/*BearyColors*.swift'
+      - 'ios/App/App/**/*BearyDynamicType*.swift'
+      - 'ios/App/App/**/*TabBar*.swift'
       - 'ios/App/App/**/*PeopleList*.swift'
       - 'ios/App/App/**/*TagPicker*.swift'
       - 'ios/App/App/**/*Timeline*.swift'
@@ -50,17 +62,12 @@ jobs:
         if: steps.pages.outputs.count != '0'
         run: npm ci
 
-      - name: Capture only selected seeded screens
+      - name: Build once and capture independent seeded frames
         if: steps.pages.outputs.count != '0'
         shell: bash
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/beary-visual"
-          args=()
-          while read -r method; do
-            args+=("-only-testing:BearyScreenshotTests/BearyScreenshotTests/$method")
-          done < "$dir/cases"
-          (( ${#args[@]} > 0 ))
           bounded() { python3 scripts/run-bounded-ci-command.py "$@"; }
           read -r runtime model < <(
             bounded 30 xcrun simctl list devices available --json |
@@ -68,23 +75,71 @@ jobs:
           )
           uuid=$(bounded 45 xcrun simctl create "Beary-Visual-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$model" "$runtime")
           [[ "$uuid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
-          cleanup() {
-            bounded 20 xcrun simctl shutdown "$uuid" || true
-            bounded 20 xcrun simctl delete "$uuid"
-          }
-          trap cleanup EXIT
+          printf 'BEARY_VISUAL_UDID=%s\n' "$uuid" >> "$GITHUB_ENV"
           bounded 120 xcrun simctl bootstatus "$uuid" -b
-          bounded 960 xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests \
-            -configuration Debug -destination "platform=iOS Simulator,id=$uuid,arch=$(uname -m)" \
-            -derivedDataPath "$dir/DerivedData" -resultBundlePath "$dir/Shots.xcresult" \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO "${args[@]}" test
-          bounded 60 xcrun xcresulttool export attachments --path "$dir/Shots.xcresult" --output-path "$dir/attachments"
-          python3 scripts/beary-visual-preview.py export
+          base=(-project ios/App/App.xcodeproj -scheme BearyScreenshotTests
+            -configuration Debug -destination "platform=iOS Simulator,id=$uuid,arch=$(uname -m)"
+            -derivedDataPath "$dir/DerivedData" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO)
+          bounded 600 xcodebuild "${base[@]}" build-for-testing
+          git rev-parse HEAD > "$dir/commit.txt"
+          echo "BEARY_VISUAL_BUILT=yes" >> "$GITHUB_ENV"
+          if [[ -s "$dir/pages" ]]; then
+            export BEARY_VISUAL_UDID="$uuid"
+            bounded 140 python3 scripts/beary-visual-preview.py static
+          fi
 
-      - uses: actions/upload-artifact@v4
-        if: steps.pages.outputs.count != '0'
+      - name: Preserve first frames before UI automation starts
+        if: always() && env.BEARY_VISUAL_BUILT == 'yes'
+        uses: actions/upload-artifact@v4
         with:
-          name: beary-pr-visual-${{ github.run_id }}
-          path: ${{ runner.temp }}/beary-visual/png/*.png
+          name: beary-first-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/beary-visual/first/*.png
+            ${{ runner.temp }}/beary-visual/commit.txt
+          retention-days: 3
+          if-no-files-found: warn
+
+      - name: Exercise only selected UI tests
+        if: always() && !cancelled() && env.BEARY_VISUAL_BUILT == 'yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/beary-visual"
+          uuid="$BEARY_VISUAL_UDID"
+          bounded() { python3 scripts/run-bounded-ci-command.py "$@"; }
+          args=()
+          while read -r method; do
+            args+=("-only-testing:BearyScreenshotTests/BearyScreenshotTests/$method")
+          done < "$dir/cases"
+          base=(-project ios/App/App.xcodeproj -scheme BearyScreenshotTests
+            -configuration Debug -destination "platform=iOS Simulator,id=$uuid,arch=$(uname -m)"
+            -derivedDataPath "$dir/DerivedData" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO)
+          status=0
+          if (( ${#args[@]} > 0 )); then
+            bounded 360 xcodebuild "${base[@]}" -resultBundlePath "$dir/Shots.xcresult" "${args[@]}" test-without-building || status=1
+            if [[ -d "$dir/Shots.xcresult" ]]; then
+              bounded 60 xcrun xcresulttool export attachments --path "$dir/Shots.xcresult" --output-path "$dir/attachments" &&
+                python3 scripts/beary-visual-preview.py export || status=1
+            else
+              status=1
+            fi
+          fi
+          exit "$status"
+
+      - name: Clean only this job's simulator
+        if: always() && env.BEARY_VISUAL_UDID != ''
+        shell: bash
+        run: |
+          set -eu
+          [[ "$BEARY_VISUAL_UDID" =~ ^[0-9A-Fa-f-]{36}$ ]]
+          python3 scripts/run-bounded-ci-command.py 20 xcrun simctl shutdown "$BEARY_VISUAL_UDID" || true
+          python3 scripts/run-bounded-ci-command.py 20 xcrun simctl delete "$BEARY_VISUAL_UDID"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pages.outputs.count != '0'
+        with:
+          name: beary-pr-visual-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/beary-visual/png/*.png
+            ${{ runner.temp }}/beary-visual/commit.txt
           if-no-files-found: error
           retention-days: 3

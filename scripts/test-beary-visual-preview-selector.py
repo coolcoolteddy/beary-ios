@@ -54,6 +54,21 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("ink", selector.required_evidence(paths("BearyInkNumerals")))
         self.assertIn("ink", selector.required_evidence(paths("BearyAnnualPaper")))
 
+    def test_one_frame_per_host_ordered_and_deduped(self):
+        self.assertEqual(selector.page_plan(paths("BearyChromePages", "BearyToday", "BearyReviewWeek")),
+                         ["diary", "review", "today"])
+        self.assertEqual(selector.page_plan(paths("BearyBatchSelect", "BearyTimelineCell")),
+                         ["diary", "today"])
+        self.assertEqual(selector.page_plan(paths("BearyComposerQuote", "BearySettingsEditor")),
+                         ["composer", "editor"])
+        self.assertEqual(selector.page_plan(paths("BearySyncTransport", "BearyYearReview")), [])
+        self.assertEqual(selector.page_plan(["docs/BearyToday.swift", "ios/App/BearyCoreTests/BearyTimeline.swift"]), [])
+
+    def test_static_targets_are_enumerated(self):
+        for name in selector.ROUTES.values():
+            self.assertIn(name, selector.PAGES)
+        self.assertEqual(selector.PAGES["today"], ("timeline", "-BearyPileToday"))
+
     def test_report_entry_point(self):
         result = subprocess.run([sys.executable, "-B", str(SCRIPT), "report"],
             input="ios/App/App/BearyHeatmapView.swift\n", text=True, check=True, capture_output=True)
