@@ -77,6 +77,8 @@ class CrayonIllustations(unittest.TestCase):
                             for x, y, metric, light, dark in re.findall(
                                 r"AppearancePoint\(x: (\d+), y: (\d+), metric: \.(\w+),\s*"
                                 r"light: (\[\[.*?\]\]),\s*dark: (\[\[.*?\]\])", section)]
+        # Swift enum name differs from its asset raw value.
+        points["mcp_robot"] = points.pop("mcpRobot")
         self.assertEqual(set(points), {d.stem.removeprefix("beary_art_") for d in CATALOG.glob("*.imageset")})
         self.assertTrue(all(points.values()))
         for name, samples in points.items():
@@ -113,6 +115,8 @@ class CrayonIllustations(unittest.TestCase):
                                 return pair[1][2] > pair[0][2]
                             if metric == "rgbSum":
                                 return sum(pair[0]) - sum(pair[1]) > 20
+                            if metric == "invertedRGBSum":
+                                return sum(pair[1]) - sum(pair[0]) > 20
                             channel = {"red": 0, "green": 1, "blue": 2}[metric]
                             return pair[0][channel] - pair[1][channel] > 20
 

@@ -4,9 +4,11 @@ import UIKit
 enum BearyIllustration: String, CaseIterable {
     case search, leaf, clipnote, foldmap, seed
     case notice, upgrade, reminder, backup
+    case mcpRobot = "mcp_robot"
 
     var side: CGFloat {
         switch self {
+        case .mcpRobot: return 76
         case .leaf: return 52
         case .clipnote, .foldmap, .seed: return 48
         case .search, .notice, .upgrade, .reminder, .backup: return 72
@@ -19,6 +21,10 @@ enum BearyIllustration: String, CaseIterable {
 
     static func mapResult(complete: Bool, loading: Bool, hasEntries: Bool, hasGroups: Bool) -> Self? {
         complete && !loading && hasEntries && !hasGroups ? .foldmap : nil
+    }
+
+    static func mcpFirstConnection(confirmedEmpty: Bool, isCreating: Bool, hasFreshKey: Bool) -> Self? {
+        confirmedEmpty && !isCreating && !hasFreshKey ? .mcpRobot : nil
     }
 
     @MainActor

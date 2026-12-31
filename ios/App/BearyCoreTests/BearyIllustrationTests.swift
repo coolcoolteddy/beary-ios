@@ -5,7 +5,7 @@ import XCTest
 final class BearyIllustrationTests: XCTestCase {
     private let sizes: [BearyIllustration: CGFloat] = [
         .leaf: 52, .clipnote: 48, .foldmap: 48, .seed: 48, .search: 72,
-        .notice: 72, .upgrade: 72, .reminder: 72, .backup: 72,
+        .notice: 72, .upgrade: 72, .reminder: 72, .backup: 72, .mcpRobot: 76,
     ]
 
     @MainActor
@@ -35,14 +35,14 @@ final class BearyIllustrationTests: XCTestCase {
     }
 
     private enum AppearanceMetric: Equatable {
-        case red, green, blue, rgbSum, seedBlue
+        case red, green, blue, rgbSum, invertedRGBSum, seedBlue
 
         func score(_ rgb: [Int]) -> Int {
             switch self {
             case .red: return rgb[0]
             case .green: return rgb[1]
             case .blue, .seedBlue: return rgb[2]
-            case .rgbSum: return rgb.reduce(0, +)
+            case .rgbSum, .invertedRGBSum: return rgb.reduce(0, +)
             }
         }
     }
@@ -109,6 +109,12 @@ final class BearyIllustrationTests: XCTestCase {
                                 light: [[252, 249, 213], [251, 248, 212], [254, 250, 213]],
                                 dark: [[230, 221, 187], [229, 220, 187], [233, 222, 187]]),
             ]
+        case .mcpRobot:
+            return [
+                AppearancePoint(x: 39, y: 44, metric: .invertedRGBSum,
+                                light: [[46, 84, 145], [38, 77, 139], [30, 68, 132]],
+                                dark: [[54, 97, 155], [46, 90, 149], [38, 81, 142]]),
+            ]
         case .backup:
             return [
                 AppearancePoint(x: 21, y: 15, metric: .red,
@@ -152,6 +158,9 @@ final class BearyIllustrationTests: XCTestCase {
             let delta = point.metric.score(lightRGB) - point.metric.score(darkRGB)
             if point.metric == .seedBlue {
                 XCTAssertGreaterThan(-delta, 0, art.rawValue, file: file, line: line)
+            } else if point.metric == .invertedRGBSum {
+                // Robot's approved dark rendition is slightly brighter across RGB.
+                XCTAssertGreaterThan(-delta, 20, art.rawValue, file: file, line: line)
             } else {
                 XCTAssertGreaterThan(delta, 20, art.rawValue, file: file, line: line)
             }
@@ -263,6 +272,13 @@ final class BearyIllustrationTests: XCTestCase {
         slot.update(nil, in: wrap, bundle: bundle)
         XCTAssertFalse(slot.isInstalled)
         XCTAssertTrue(wrap.subviews.isEmpty)
+    }
+
+    func testMCPRobotOnlyForVerifiedFirstConnection() {
+        XCTAssertEqual(BearyIllustration.mcpFirstConnection(confirmedEmpty: true, isCreating: false, hasFreshKey: false), .mcpRobot)
+        XCTAssertNil(BearyIllustration.mcpFirstConnection(confirmedEmpty: false, isCreating: false, hasFreshKey: false))
+        XCTAssertNil(BearyIllustration.mcpFirstConnection(confirmedEmpty: true, isCreating: true, hasFreshKey: false))
+        XCTAssertNil(BearyIllustration.mcpFirstConnection(confirmedEmpty: true, isCreating: false, hasFreshKey: true))
     }
 
     func testOnlyNonBlankNoResultsQueriesOptIn() {
