@@ -105,6 +105,26 @@ assert "self.calendarAnchor = origin.anchor" in vc and "self.restoreSyncViewport
 assert "insertArrangedSubview(filterButton" in cal and "filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)" in cal
 assert "dayTraits.insert(.notEnabled)" in cal and "dayTraits.insert(.selected)" in cal
 
+# Jumping to a day outside the filtered result must not carry a prior selection.
+for entry in ("picker.onPick =", "func goToToday()"):
+    jump = load.split(entry, 1)[1].split("restoreChromeAfterTimelineAction()", 1)[0].replace("self.", "")
+    assert jump.index("calendarAnchor =") < jump.index("if selectedTagFilter != nil { tagDayKey = nil }") < jump.index("selectDay(key:")
+    assert "selectedDayKey =" not in jump and "tagReturn" not in jump
+    for target in ("2026-12-31", "2026-11-03") if entry.startswith("picker") else ("2026-12-31",):
+        for counts in (None, {}, {target: 2}):
+            previous = "2026-12-10"
+            anchor = target
+            selected = target if counts and counts.get(target) else None
+            focus = selected or anchor
+            month = focus[:7]
+            week = selected or (anchor if anchor[:7] == month else month + "-01")
+            assert week == target and week != previous
+            assert (focus != "2026-12-31") == (target != "2026-12-31")
+            assert (selected is not None) == bool(counts)
+assert "calendarAnchor?.year != displayed.year || calendarAnchor?.month != displayed.month" in load
+assert "if selectedTagFilter != nil, focusKey == nil, let anchor = calendarAnchor" in load
+assert "!containsToday || focusKey != todayKey" in load
+
 # Exercise the actual Swift value type in isolation when the Swift toolchain is available.
 import shutil, subprocess, tempfile
 if shutil.which("swift"):

@@ -509,7 +509,10 @@ extension BearyTimelineViewController {
                     targetAnchor = anchor
                 }
             } else if selectedTagFilter != nil, let displayed = calendarDisplayedMonth {
-                targetAnchor = (displayed.year, displayed.month, 1)
+                // 外部跳日可以只有浏览锚点，没有可选的标签记录。
+                if calendarAnchor?.year != displayed.year || calendarAnchor?.month != displayed.month {
+                    targetAnchor = (displayed.year, displayed.month, 1)
+                }
             } else if let displayed = calendarDisplayedMonth, let today = BearyBeijingDay.todayComponents(timeZone: .current), today.year == displayed.year && today.month == displayed.month {
                 targetAnchor = today
             }
@@ -778,6 +781,7 @@ extension BearyTimelineViewController {
             self.pendingStepFollow = false
             self.calendarAnchor = (year: year, month: month, day: day)
             self.calendarDisplayedMonth = (year: year, month: month)
+            if self.selectedTagFilter != nil { self.tagDayKey = nil }
             self.selectDay(key: BearyBeijingDay.dayKey(year: year, month: month, day: day))
             self.fetchCalendarMonthsForCurrentView()
             self.restoreChromeAfterTimelineAction()
@@ -811,7 +815,11 @@ extension BearyTimelineViewController {
                 containsToday = false
             }
         }
-        calendarCard.setTodayButtonVisible(!containsToday || calendarSelectionKey != todayKey)
+        var focusKey = calendarSelectionKey
+        if selectedTagFilter != nil, focusKey == nil, let anchor = calendarAnchor {
+            focusKey = BearyBeijingDay.dayKey(year: anchor.year, month: anchor.month, day: anchor.day)
+        }
+        calendarCard.setTodayButtonVisible(!containsToday || focusKey != todayKey)
     }
 
     /// C10 回到今天：先把锚点与显示月归到今天（月视图下 selectDay
@@ -829,6 +837,7 @@ extension BearyTimelineViewController {
         pendingStepFollow = false
         calendarAnchor = (year: today.year, month: today.month, day: today.day)
         calendarDisplayedMonth = (year: today.year, month: today.month)
+        if selectedTagFilter != nil { tagDayKey = nil }
         selectDay(key: BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day))
         fetchCalendarMonthsForCurrentView()
         restoreChromeAfterTimelineAction()
