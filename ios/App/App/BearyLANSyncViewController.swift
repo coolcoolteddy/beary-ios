@@ -1338,7 +1338,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
                         : "settings.lan_sync.pair_no_device", comment: ""))
                 return
             }
-            guard code.count == BearyLANPairingPolicy.codeLength else {
+            guard BearyLANPairingPolicy.isWellFormedCode(code) else {
                 BearyToast.show(in: view, message: NSLocalizedString("settings.lan_sync.enter_code_message", comment: ""))
                 codeField.becomeFirstResponder()
                 return
@@ -1442,23 +1442,23 @@ extension BearyLANPairingSheetViewController: UITextFieldDelegate {
         let current = textField.text ?? ""
         guard let swiftRange = Range(range, in: current) else { return false }
         let next = current.replacingCharacters(in: swiftRange, with: string)
-        let digits = String(next.filter { $0.isNumber }.prefix(BearyLANPairingPolicy.codeLength))
+        let digits = BearyLANPairingPolicy.inputDigits(next)
         textField.text = digits
         // 恢复插入点：直接赋值会把光标甩到末尾；按插入点之前
         // 保留下来的数字位数落位（过滤分隔符／截断 6 位后仍对齐）。
         let cursorUTF16 = range.location + (string as NSString).length
         let nextNSString = next as NSString
         let prefix = nextNSString.substring(to: min(cursorUTF16, nextNSString.length))
-        let cursorOffset = min(prefix.filter { $0.isNumber }.count, digits.count)
+        let cursorOffset = min(prefix.filter(BearyLANPairingPolicy.isASCIIDigit).count, digits.count)
         if let position = textField.position(from: textField.beginningOfDocument, offset: cursorOffset) {
             textField.selectedTextRange = textField.textRange(from: position, to: position)
         }
         codeFieldChanged()
         // 只在本次编辑带来新数字、且码随之变化时自动提交：已满
         // 6 位再敲（被截断／分隔符）不重复提交。
-        let currentDigits = String(current.filter { $0.isNumber }.prefix(BearyLANPairingPolicy.codeLength))
-        if digits.count == BearyLANPairingPolicy.codeLength,
-           string.contains(where: { $0.isNumber }), digits != currentDigits,
+        let currentDigits = BearyLANPairingPolicy.inputDigits(current)
+        if BearyLANPairingPolicy.isWellFormedCode(digits),
+           string.contains(where: BearyLANPairingPolicy.isASCIIDigit), digits != currentDigits,
            mode == .join, viewModel.selectedJoinEndpoint != nil {
             actionTapped()
         }

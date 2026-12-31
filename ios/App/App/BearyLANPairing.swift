@@ -407,7 +407,18 @@ enum BearyLANPairingPolicy {
     /// says nothing about whether it matches the displayed code).
     static func isWellFormedCode(_ text: String) -> Bool {
         guard text.count == codeLength else { return false }
-        return text.allSatisfy { $0.isNumber }
+        return text.allSatisfy(isASCIIDigit)
+    }
+
+    // The displayed code and handshake use ASCII bytes. Keep typing, pasting,
+    // QR decoding and the join preflight on the same format rule.
+    static func isASCIIDigit(_ character: Character) -> Bool {
+        guard let value = character.asciiValue else { return false }
+        return (48...57).contains(value)
+    }
+
+    static func inputDigits(_ text: String) -> String {
+        String(text.filter(isASCIIDigit).prefix(codeLength))
     }
 
     /// Checks a typed code. `nextAllowedAttemptAt` is the backoff gate from
