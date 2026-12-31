@@ -2809,6 +2809,40 @@ final class DAVDayPublicationTests:XCTestCase {
         XCTAssertFalse(BearyWebDAV.owns(nil, account: 0))
     }
 
+    func testManualDAVDatePreflightPreservesBothVersionsBeforePublication() throws {
+        var old = BearySyncTestHelpers.makeEntry(id:"date-fixture",createdAtMs:1700000000000)
+        old.tzName = "UTC"
+        var new = old;new.createdAt = 1700000001000
+        func inventory(_ entry:Entry) throws -> DAVGeneration.Inventory {
+            var rows = DAVGeneration.empty()
+            rows["entry"] = [try DAVGeneration.Row("date-fixture",entry)]
+            return rows
+        }
+        let prior = try inventory(old)
+        XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new)))
+        new.createdAt = 1700086400000
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new))) { error in
+            guard let fault = error as? DAVGeneration.Fault,case .unsupportedDateMove = fault else {
+                return XCTFail("Expected date conflict, not an install failure")
+            }
+        }
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:inventory(new),to:prior))
+        XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:DAVGeneration.empty(),to:inventory(new)))
+        new.createdAt = nil
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:inventory(new)))
+        var trash = DAVGeneration.empty()
+        var item = BearySyncTestHelpers.makeTrashItem(id:"date-fixture",deletedAtMs:1700000009000)
+        item.entrySnapshot = old
+        trash["trash"] = [try DAVGeneration.Row("date-fixture",item)]
+        new = old
+        XCTAssertNoThrow(try DAVGeneration.requireInstallableTransition(from:trash,to:inventory(new)))
+        new.createdAt = 1700000001000
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:trash,to:inventory(new)))
+        item.entrySnapshot = nil
+        trash["trash"] = [try DAVGeneration.Row("date-fixture",item)]
+        XCTAssertThrowsError(try DAVGeneration.requireInstallableTransition(from:prior,to:trash))
+    }
+
     #if DEBUG
     func testR24SharedDayPurgeAfterInterruptedEdit() throws {
         guard ProcessInfo.processInfo.environment["BEARY_DISPOSABLE_TEST_HOST"] == "1" else { throw XCTSkip("Requires empty isolated test host") }
@@ -2833,11 +2867,24 @@ final class DAVDayPublicationTests:XCTestCase {
                 guard !commit(writer,"keep24",second,edit),fired,let reopened = try? host.open(),
                       !BearyEntrySyncStore.recoverDAVDay(reopened,authorized:{false}),
                       BearyEntrySyncStore.recoverDAVDay(reopened,authorized:{true}) else { return false }
+                // A changed time in the same physical day must use the same
+                // durable CAS, and a cross-day change must not touch either row.
+                var sameDay = second;sameDay.createdAt = 1700000001001;sameDay.updatedAt = 1700000005001
+                var crossDay = second;crossDay.createdAt = 1700086400001
+                guard !commit(reopened,"keep24",second,crossDay),
+                      !commit(reopened,"keep24",second,sameDay,false),
+                      commit(reopened,"keep24",second,sameDay),
+                      commit(reopened,"keep24",second,sameDay),
+                      let both = BearyEntrySyncStore.strictSyncOwners(accountId:account),both.count == 2,
+                      both.first(where:{$0.id == first.id})?.createdAt == first.createdAt,
+                      both.first(where:{$0.id == second.id})?.createdAt == sameDay.createdAt,
+                      both.first(where:{$0.id == second.id})?.content == second.content else { return false }
                 let purge = BearyPurgeSyncRecord(entryId:"remove24",purgedAt:1700000006000,deviceId:"synthetic")
                 guard BearyTombstoneStore.verifyDAVBarrier(purge,account:account,retaining:[],authorized:{true}),
                       commit(reopened,"remove24",first,nil),
                       let rows = BearyEntrySyncStore.strictSyncOwners(accountId:account),rows.count == 1,
                       rows.first?.id == second.id,rows.first?.content == second.content,
+                      rows.first?.createdAt == sameDay.createdAt,
                       let names = try? FileManager.default.contentsOfDirectory(atPath:reopened.dir.path) else { return false }
                 return names.isEmpty && BearyTombstoneStore.hasDAVBarrier(purge,account:account)
             }

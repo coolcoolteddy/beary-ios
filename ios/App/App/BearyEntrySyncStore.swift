@@ -4712,10 +4712,10 @@ enum BearyEntrySyncStore {
         guard found.count <= 1 else { return false }
         if sameModels(found,next.map { [$0] } ?? []) { return authorized() }
         guard sameModels(found,prior.map { [$0] } ?? []),let row = next ?? prior,
-              row.id == id,let born = row.createdAt,let day = BearyBeijingDay.dayKey(ofMs:born,tzName:row.tzName),
+              row.id == id,let day = DAVGeneration.entryDay(row),
               [prior,next].compactMap({ $0 }).allSatisfy({ $0.id == id && BearyWebDAV.owns($0.authorId,account:account) &&
-                  (($0.isContentExposable && !$0.isDeviceOnly) || ($0.isDeviceOnly && $0.isArchived && prior?.isDeviceOnly == false && prior?.isContentExposable == true)) && $0.isLocked != true && $0.createdAt == born &&
-                  BearyBeijingDay.dayKey(ofMs:born,tzName:$0.tzName) == day }),
+                  (($0.isContentExposable && !$0.isDeviceOnly) || ($0.isDeviceOnly && $0.isArchived && prior?.isDeviceOnly == false && prior?.isContentExposable == true)) && $0.isLocked != true &&
+                  DAVGeneration.entryDay($0) == day }),
               let slot = captureMCPInboxDay(accountId:account,dayKey:day,entryId:id,removing:next == nil,restore:restore,authorized:authorized) else { return false }
         var rows = [Entry]()
         if let bytes = slot.bytes {

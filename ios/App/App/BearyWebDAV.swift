@@ -411,7 +411,8 @@ enum BearyWebDAV {
             do {
                 try transport.round(config, manualGrant: grant, approval: { grant.valid })
                 if grant.valid { verified = true; result = NSLocalizedString("settings.sync.dav_manual_verified", comment: "") }
-            } catch DAVGeneration.Fault.competing { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
+            } catch DAVGeneration.Fault.unsupportedDateMove { result = NSLocalizedString("settings.sync.dav_date_conflict", comment: "") }
+              catch DAVGeneration.Fault.competing { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
               catch DAVGeneration.Fault.incomplete { result = NSLocalizedString("settings.sync.dav_status4", comment: "") }
               catch DAVGeneration.Fault.forbidden { result = NSLocalizedString("settings.sync.dav_status7", comment: "") }
               catch BearyDAVWire.Failure.conflict { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
@@ -1098,7 +1099,7 @@ final class BearyDAVTransport: BearySyncTransport {
 
 // The remote graph has no account bucket or device-specific key in its AAD.
 struct DAVGeneration {
-    enum Fault: Error { case incomplete, competing, forbidden }
+    enum Fault: Error { case incomplete, competing, forbidden, unsupportedDateMove }
     struct Reply { let status:Int; let bytes:Data; let tag:String }
     typealias IO = (String,Data?,String?) throws -> Reply
     let library:String
@@ -1300,6 +1301,48 @@ extension DAVGeneration {
         if let live = e.liveVideos { set.formUnion(live.values) }
         set.formUnion([e.voiceKey,e.videoKey,e.videoPosterKey].compactMap { $0 })
         return set.sorted()
+    }
+    // The day writer has one physical day slot and cannot safely move a row
+    // between two archives. Reject that transition before preparing a round,
+    // staging bytes or creating the durable publication cut. Same-day time
+    // changes use the existing single-file CAS. Trash restoration still has
+    // an exact original creation-time receipt.
+    static func entryDay(_ entry:Entry) -> String? {
+        guard let created = entry.createdAt else { return nil }
+        return BearyBeijingDay.dayKey(ofMs:created,tzName:entry.tzName)
+    }
+    static func requireInstallableTransition(from before:Inventory,to after:Inventory) throws {
+        var oldEntries = [String:Entry](),oldTrash = [String:Entry]()
+        for row in before["entry",default:[]] {
+            let entry = try row.value(Entry.self)
+            guard oldEntries.updateValue(entry,forKey:row.id) == nil else { throw Fault.incomplete }
+        }
+        for row in before["trash",default:[]] {
+            let item = try row.value(TrashItem.self)
+            guard let snapshot = item.entrySnapshot,snapshot.id == row.id,
+                  oldTrash.updateValue(snapshot,forKey:row.id) == nil else { throw Fault.incomplete }
+        }
+        let ids = Set(["entry","trash","purge","withdrawal"].flatMap { after[$0,default:[]].map(\.id) })
+        guard ids.allSatisfy(BearyDiaryAttachmentStore.isValidSyncId) else { throw Fault.forbidden }
+        for row in after["entry",default:[]] {
+            let entry = try row.value(Entry.self)
+            guard let day = entryDay(entry) else { throw Fault.incomplete }
+            if let prior = oldEntries[row.id],entryDay(prior) != day { throw Fault.unsupportedDateMove }
+            if let prior = oldTrash[row.id],prior.createdAt != entry.createdAt { throw Fault.unsupportedDateMove }
+        }
+        for row in after["trash",default:[]] {
+            let item = try row.value(TrashItem.self)
+            guard let snapshot = item.entrySnapshot,snapshot.id == row.id,entryDay(snapshot) != nil else { throw Fault.incomplete }
+        }
+        for row in after["attachment",default:[]] {
+            guard try BearyDiaryAttachmentStore.isValidSyncRecord(row.value(BearyAttachmentSyncRecord.self)) else { throw Fault.incomplete }
+        }
+        // With prepared media descriptors, fail before staging an oversize
+        // book cover instead of blocking the archive at install().
+        let covers = Set(try books(after).books.compactMap(\.coverHash))
+        for row in after["media",default:[]] where covers.contains(row.id) {
+            guard try row.value(Media.self).size <= 8<<20 else { throw Fault.incomplete }
+        }
     }
     static func books(_ rows:Inventory) throws -> BearyBookSyncSet {
         BearyBookSyncSet(books:try rows["book",default:[]].map { try $0.value(BearyBookSyncRecord.self) },
@@ -1548,6 +1591,7 @@ extension BearyDAVTransport {
             guard current(),try C.read(account) == c else { throw G.Fault.forbidden }
             if try !publication.check(root,key:c.key) {
                 guard try G.stamps(capture(initial).rows) == plan.image else { throw G.Fault.competing }
+                try G.requireInstallableTransition(from:plan.before,to:rows)
             }
             try publication.begin(root,key:c.key)
             func admitted() -> Bool {
@@ -1670,6 +1714,10 @@ extension BearyDAVTransport {
         local = try capture(c)
         let inputs = try G.stamps(local.rows)
         guard current(),source.current() else { throw G.Fault.forbidden }
+        // Reject either peer's unsupported date transition before replaying a
+        // pending head or creating any new durable journal for this round.
+        try G.requireInstallableTransition(from:local.rows,to:remote.rows)
+        try G.requireInstallableTransition(from:remote.rows,to:local.rows)
         if let pinned = c.roundTip, pinned != remote.tip {
             var tip = remote.tip,rev = remote.revision
             for _ in 0..<256 {
@@ -1680,6 +1728,34 @@ extension BearyDAVTransport {
                 if tip != pinned { guard let prior = d.parentRevision else { throw G.Fault.competing };rev = prior }
             }
             guard tip == pinned else { throw G.Fault.competing }
+        }
+        // The destructive installation checks also have deterministic
+        // rejection cases. Check them while the library is still readable,
+        // then leave the existing writer's exact receipt checks in place.
+        func requireLocalPlan(_ desired:G.Inventory) throws {
+            try G.requireInstallableTransition(from:local.rows,to:desired)
+            let blocked = local.protected.intersection((desired["entry",default:[]]+desired["trash",default:[]]).map(\.id))
+            guard blocked.isEmpty,current(),source.current() else { throw G.Fault.forbidden }
+            let base = c.roundBase ?? [:]
+            for marker in desired["withdrawal",default:[]] where !local.protected.contains(marker.id) {
+                for kind in ["entry","trash"] {
+                    let key = kind+"/"+marker.id
+                    if let present = inputs[key],base[key] != present { throw G.Fault.competing }
+                }
+            }
+            let purgeIDs = Set(desired["purge",default:[]].map(\.id))
+            if !purgeIDs.isEmpty {
+                guard purgeIDs.isDisjoint(with:local.protected),
+                      let retained = BearyTombstonePropagation.nonRevocableReplicaIds(accountId:account,entryIds:purgeIDs),
+                      retained.isEmpty else { throw G.Fault.forbidden }
+                for id in purgeIDs {
+                    guard let documents = BearyDiaryAttachmentStore.completeExportAttachments(entryId:id,accountId:account) else { throw G.Fault.incomplete }
+                    if inputs["entry/"+id] != nil || inputs["trash/"+id] != nil || !documents.isEmpty {
+                        guard base["entry/"+id] != nil || base["trash/"+id] != nil else { throw G.Fault.competing }
+                    }
+                }
+            }
+            guard current(),source.current() else { throw G.Fault.forbidden }
         }
         func bindDeletes(_ desired:G.Inventory) throws -> [String:BearyTombstoneStore.DAVDelete] {
             var handles = [String:BearyTombstoneStore.DAVDelete]()
@@ -1714,6 +1790,8 @@ extension BearyDAVTransport {
             }
         } else {
             let merged = try G.merge(local.rows,remote.rows,base:c.roundBase ?? [:])
+            try requireLocalPlan(merged)
+            try G.requireInstallableTransition(from:remote.rows,to:merged)
             c.pendingDeletes = try bindDeletes(merged)
             if merged == remote.rows { confirmed = remote }
             else {
@@ -1727,8 +1805,9 @@ extension BearyDAVTransport {
             }
         }
         let rows = confirmed.rows
-        let blocked = local.protected.intersection((rows["entry",default:[]]+rows["trash",default:[]]).map(\.id))
-        guard blocked.isEmpty else { throw G.Fault.forbidden }
+        // Also cover authenticated journal replay; no local cut or stage may
+        // be created from an impossible single-day installation.
+        try requireLocalPlan(rows)
         let operation = c.staged?.operation ?? UUID()
         let temp = DAVClearPlan.stage(root,operation)
         let staged = C.Stage(operation:operation,binding:ownerBinding,hashes:rows["media",default:[]].map { $0.id }.sorted())
@@ -1791,6 +1870,7 @@ extension BearyDAVTransport {
         c.publication = publication;c.localTarget = rows
         try BearyPaths.restoreAdmission.withDAVPublication {
             guard current(),source.current(),try G.stamps(capture(initial).rows) == inputs else { throw G.Fault.competing }
+            try requireLocalPlan(rows)
             try c.save(add:false,owner:ticket,source:source)
             try publishLocal(rows,local,plan,publication)
         }
@@ -2790,7 +2870,7 @@ extension DAVStageOwner {
             guard final.0 == p.file,final.1 == p.limit else { throw Fault.competing }
         }
     }
-    mutating func receive(_ root:URL,key:Data,hash:String,size:Int64,valid:() -> Bool,
+    mutating func receive(_ root:URL,key:Data,hash:String,size:Int64,valid:@escaping () -> Bool,
                           checkpoint:@escaping (Point)throws -> Void = { _ in },stream:((Data)throws -> Void)throws -> Void) throws {
         guard day == nil,retirement == nil,valid(),stage.hashes.contains(hash),BearyCloudKitSync.isContentHash(hash),size > 0,size <= 16384 * 1048576,
               try Self.read(root,key:key) == self else { throw Fault.forbidden }
