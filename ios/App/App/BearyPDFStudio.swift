@@ -45,6 +45,7 @@ private enum Copy62 {
     static let page = NSLocalizedString("pdf.r62.page", comment: "PDF Studio")
     static let hint = NSLocalizedString("pdf.r62.hint", comment: "PDF Studio")
     static let zoom = NSLocalizedString("pdf.r62.zoom", comment: "PDF Studio")
+    static let save = NSLocalizedString("pdf.r62.save", comment: "PDF Studio")
     static let share = NSLocalizedString("pdf.r62.share", comment: "PDF Studio")
     static let deliveryFailure = NSLocalizedString("pdf.r62.deliveryFailure", comment: "PDF Studio")
     static let pages = NSLocalizedString("pdf.r62.pages", comment: "PDF Studio")
@@ -147,6 +148,7 @@ private final class PDFGate: @unchecked Sendable {
     private var retired = false
     @MainActor weak var window: UIWindow?
     @MainActor weak var active: PDFLease?
+    @MainActor weak var activeFile: PDFSaveLease?
     #if DEBUG && targetEnvironment(simulator)
     @MainActor var nativeTrace: @MainActor (String) -> Void = { _ in }
     private let nativeStageLock = NSLock()
@@ -328,6 +330,7 @@ private final class PDFGate: @unchecked Sendable {
     @MainActor func retire() {
         lock.withLock { retired = true }
         active?.finish()
+        activeFile?.finish()
         #if DEBUG && targetEnvironment(simulator)
         invalidateProbe()
         #endif
@@ -345,6 +348,51 @@ private final class PDFDelivery: @unchecked Sendable {
             defer { pending = nil }
             return pending
         }
+    }
+}
+
+// An explicit Save PDF tap authorizes handing this one document to the
+// system file exporter, not to an arbitrary share-sheet provider. The OS
+// owns its staging and final destination; Beary creates no temporary path.
+private final class PDFSaveLease: @unchecked Sendable {
+    let filename = "Beary-\(UUID().uuidString.prefix(8)).pdf"
+    private let lock = NSLock()
+    private var pending: Data?
+    private var retired = false
+    private let gate: PDFGate
+    private let sourceCurrent: () -> Bool
+    init(bytes: Data, gate: PDFGate, sourceCurrent: @escaping () -> Bool) {
+        pending = bytes
+        self.gate = gate
+        self.sourceCurrent = sourceCurrent
+    }
+    func finish() { lock.withLock { retired = true; pending = nil } }
+    private func active() -> Bool { lock.withLock { !retired } }
+    private func take() -> Data? {
+        lock.withLock {
+            guard !retired else { return nil }
+            defer { pending = nil }
+            return pending
+        }
+    }
+    func wrapper() throws -> FileWrapper {
+        guard active(), gate.check(), sourceCurrent(), let bytes = take(),
+              active(), gate.check(), sourceCurrent() else { throw CocoaError(.fileWriteNoPermission) }
+        let wrapper = FileWrapper(regularFileWithContents: bytes)
+        guard active(), gate.check(), sourceCurrent() else { throw CocoaError(.fileWriteNoPermission) }
+        return wrapper
+    }
+}
+
+private struct PDFSaveDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.pdf] }
+    static var writableContentTypes: [UTType] { [.pdf] }
+    let lease: PDFSaveLease
+    init(lease: PDFSaveLease) { self.lease = lease }
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnknown) }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        guard configuration.contentType == .pdf else { throw CocoaError(.fileWriteUnknown) }
+        return try lease.wrapper()
     }
 }
 
@@ -662,6 +710,8 @@ private struct Studio62: View {
     @State private var failure: String?
     @State private var retry = UUID()
     @State private var share: PDFLease?
+    @State private var fileDocument: PDFSaveDocument?
+    @State private var fileExportPresented = false
     @State private var expanded = false
     @State private var command = Viewer62.Command(index:0)
     @State private var index = 0
@@ -683,6 +733,9 @@ private struct Studio62: View {
     private func cancel() {
         gate.retire()
         share = nil
+        fileDocument?.lease.finish()
+        fileExportPresented = false
+        fileDocument = nil
         document = nil
         result = nil
         source = nil
@@ -916,9 +969,21 @@ private struct Studio62: View {
                         #endif
                     }.font(.subheadline)
                     settings
+                    HStack(spacing: BearySpace.sm) {
+                    Button(Copy62.save) {
+                        guard gate.valid(), gate.check(), let source, source.current(), let result,
+                              result.options == options, document != nil, share == nil,
+                              !fileExportPresented else { return }
+                        fileDocument?.lease.finish()
+                        deliveryFailed = false
+                        let lease = PDFSaveLease(bytes: result.bytes, gate: gate, sourceCurrent: source.current)
+                        gate.activeFile = lease
+                        fileDocument = PDFSaveDocument(lease: lease)
+                        fileExportPresented = true
+                    }.buttonStyle(.borderedProminent).disabled(document == nil || result?.options != options || fileExportPresented || share != nil)
                     Button(Copy62.share) {
                         guard gate.valid(), let source, source.current(), let result, result.options == options,
-                              document != nil else { cancel(); return }
+                              document != nil, !fileExportPresented else { cancel(); return }
                         let requested = result.options
                         #if DEBUG && targetEnvironment(simulator)
                         if BearyScreenshotSeed.isPDFNativeProbe {
@@ -929,8 +994,8 @@ private struct Studio62: View {
                         share = PDFLease(bytes:result.bytes,gate:gate) {
                             options == requested && document != nil && source.current()
                         }
-                    }.buttonStyle(.borderedProminent).disabled(document == nil || result?.options != options)
-                        .padding(.bottom,BearySpace.sm)
+                    }.buttonStyle(.bordered).disabled(document == nil || result?.options != options || fileExportPresented || share != nil)
+                    }.padding(.bottom,BearySpace.sm)
                 }.padding(.horizontal,BearySpace.lg).background(paper,in:UnevenRoundedRectangle(topLeadingRadius:28,topTrailingRadius:28))
             }
         }
@@ -951,12 +1016,27 @@ private struct Studio62: View {
             })
                 .onDisappear { lease.finish() }
         }
+        .fileExporter(isPresented: $fileExportPresented, document: fileDocument,
+                      contentType: .pdf, defaultFilename: fileDocument?.lease.filename ?? "Beary.pdf") { [lease = fileDocument?.lease] result in
+            guard let lease, gate.activeFile === lease, fileDocument?.lease === lease else { return }
+            lease.finish()
+            gate.activeFile = nil
+            fileDocument = nil
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled,
+               gate.check(), gate.valid() { deliveryFailed = true }
+        }
+        .onChange(of:fileExportPresented) { _, visible in
+            if !visible { fileDocument?.lease.finish() }
+        }
         .onChange(of:options) { _,_ in
             #if DEBUG && targetEnvironment(simulator)
             gate.invalidateProbe()
             #endif
             share?.finish()
             share = nil
+            fileDocument?.lease.finish()
+            fileExportPresented = false
+            fileDocument = nil
         }
         .onReceive(NotificationCenter.default.publisher(for:BearyAppLockManager.privateReadsRetired,
                                                          object:BearyAppLockManager.shared)) { _ in
@@ -966,7 +1046,7 @@ private struct Studio62: View {
             cancel()
         }
         .onDisappear {
-            if share == nil || !gate.valid() { gate.retire() }
+            if (share == nil && !fileExportPresented) || !gate.valid() { gate.retire() }
         }
         .alert(Copy62.deliveryFailure,isPresented:$deliveryFailed) {}
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in

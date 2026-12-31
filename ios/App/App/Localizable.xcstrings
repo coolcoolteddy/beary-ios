@@ -37,6 +37,7 @@
   "pdf.r62.page":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Page %1$d of %2$d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第 %1$d 页，共 %2$d 页"}}}},
   "pdf.r62.hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Tap to zoom or reset. Pinch to zoom. Swipe to change pages."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"单击放大或还原，双指缩放，横滑翻页"}}}},
   "pdf.r62.zoom":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Zoom in"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"放大"}}}},
+  "pdf.r62.save":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Save PDF"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"存储 PDF"}}}},
   "pdf.r62.share":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share PDF"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享 PDF"}}}},
   "pdf.r62.deliveryFailure":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not export PDF. Try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"未能导出 PDF，请重试。"}}}},
   "pdf.r62.pages":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Thumbnails"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"缩略图"}}}},

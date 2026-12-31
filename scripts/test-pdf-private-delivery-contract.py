@@ -196,6 +196,28 @@ class SourceContract(unittest.TestCase):
         self.assertIn('self.recordCallback(label + (returned ? "-returned" : "-denied"))', view)
         self.assertIn('recordCallback(completed && destination == .copyToPasteboard ? "copy-complete"', view)
 
+    def test_independent_native_file_export_uses_explicit_revocable_snapshot(self):
+        view = read("PDFStudio")
+        saver = view.split("private final class PDFSaveLease", 1)[1].split("// UIKit asks for placeholders", 1)[0]
+        for required in ("retired = true; pending = nil", "guard !retired else { return nil }",
+                         "defer { pending = nil }", "active(), gate.check(), sourceCurrent()",
+                         "FileWrapper(regularFileWithContents: bytes)", "configuration.contentType == .pdf",
+                         "throw CocoaError(.fileReadUnknown)"):
+            self.assertIn(required, saver)
+        self.assertEqual(saver.count("active(), gate.check(), sourceCurrent()"), 3)
+        for denied in ("UIPasteboard", "NSItemProvider", "temporaryDirectory", "Data(contentsOf:", ".write(to:"):
+            self.assertNotIn(denied, saver)
+        action = view.split("Button(Copy62.save)", 1)[1].split("Button(Copy62.share)", 1)[0]
+        for required in ("gate.valid(), gate.check()", "source.current()", "result.options == options",
+                         "document != nil", "share == nil", "!fileExportPresented", "PDFSaveLease(bytes: result.bytes",
+                         "fileDocument = PDFSaveDocument(lease: lease)", "fileExportPresented = true"):
+            self.assertIn(required, action)
+        self.assertIn(".fileExporter(isPresented: $fileExportPresented, document: fileDocument", view)
+        self.assertIn("gate.activeFile === lease, fileDocument?.lease === lease", view)
+        self.assertIn("activeFile?.finish()", view)
+        self.assertIn("if !visible { fileDocument?.lease.finish() }", view)
+        self.assertIn("fileDocument?.lease.finish()\n            fileExportPresented = false", view)
+
     def test_pdf_copy_completion_survives_dismantle(self):
         view = read("PDFStudio")
         activity = view.split("private struct Activity62", 1)[1].split("struct Viewer62", 1)[0]
