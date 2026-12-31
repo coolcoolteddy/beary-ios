@@ -132,7 +132,7 @@ enum BearyPendingProfileEdit {
     static func resumeIfNeeded() {
         guard !resuming, !BearyConnectivity.isOffline,
               let accountId = SessionManager.shared.currentUser?.id, accountId > 0,
-              let record = load(accountId: accountId), record.queued == true else { return }
+              let record = load(accountId: accountId), record.queued == true, record.signatureChanged else { return }
         resuming = true
         BearyAPI.shared.fetchUserProfile(userIdValue: accountId) { result in
             DispatchQueue.main.async {
@@ -144,16 +144,15 @@ enum BearyPendingProfileEdit {
                 }
                 switch result {
                 case .success(let profile):
-                    let serverName = profile.displayName ?? ""
+                    var signatureEdit = latest
+                    signatureEdit.nameChanged = false
                     let serverHandle = profile.handle ?? ""
                     let serverSignature = profile.signature ?? ""
                     BearyProfileSignatureBaseline.save(signature: profile.signature, accountId: accountId)
-                    guard baselineMatches(latest, displayName: serverName, handle: serverHandle, signature: serverSignature) else {
+                    guard baselineMatches(signatureEdit, displayName: signatureEdit.baseDisplayName, handle: serverHandle, signature: serverSignature) else {
                         // 基线已被别处改过：不覆盖新值，清记录、乐观快照
                         // 回滚到服务端现值；handle 冲突明示被占用。
                         clear(accountId: accountId)
-                        SessionManager.shared.applyEditedProfile(
-                            displayName: serverName, handle: serverHandle, avatarDataURL: nil)
                         showToast(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
                         resuming = false
                         return
@@ -179,9 +178,6 @@ enum BearyPendingProfileEdit {
 
     private static func submitProfile(_ record: Record, accountId: Int) {
         var body: [String: Any] = [:]
-        if record.nameChanged {
-            body["display_name"] = record.displayName
-        }
         if record.signatureChanged {
             body["signature"] = record.signature.isEmpty ? NSNull() : record.signature
         }
@@ -214,8 +210,6 @@ enum BearyPendingProfileEdit {
             BearyProfileSignatureBaseline.save(
                 signature: record.signature.nilIfEmpty, accountId: accountId)
         }
-        SessionManager.shared.applyEditedProfile(
-            displayName: record.displayName, handle: record.handle, avatarDataURL: nil)
         resuming = false
     }
 
@@ -242,13 +236,6 @@ enum BearyPendingProfileEdit {
             kept.queued = false
             BearyInflightPersistIO.save(kept, name: fileName, accountId: accountId)
         }
-        // 回滚乐观快照：handle 步已成功时UID已落库，只回滚名字；
-        // 否则名字／UID都回基线。签名无 currentUser 快照，基线缓存
-        // 仍是服务端旧值，进页按缓存显示。
-        SessionManager.shared.applyEditedProfile(
-            displayName: record.baseDisplayName,
-            handle: record.handleSubmitted == true ? record.handle : record.baseHandle,
-            avatarDataURL: nil)
         showToast(message: NSLocalizedString(messageKey, comment: ""))
     }
 

@@ -704,6 +704,9 @@ struct BearyProfileAssetsSet: Codable, Equatable {
     var avatar: BearyAvatarSyncRecord
     var comments: [BearyCommentSyncRecord]
 
+    // Zero version loses to every saved legacy avatar, including removals.
+    var diaryOnly: Self { Self(avatar: .empty, comments: comments) }
+
     var isAvatarOnly: Bool {
         guard comments.isEmpty, avatar.updatedAt > 0 else { return false }
         guard let hash = avatar.hash else { return true }
@@ -1260,7 +1263,7 @@ enum BearyProfileAssetsStore {
 
     /// 合并对端全集进本地（腿的收尾）：有变化才写盘＋广播。
     @discardableResult
-    static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int) -> Bool {
+    static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int, commentsOnly: Bool = false) -> Bool {
         // D24：入库前钳未来时间戳（合并算法不动）。
         let remote = BearyClockClamp.profileAssets(remote)
         guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
@@ -1271,7 +1274,8 @@ enum BearyProfileAssetsStore {
         // 接远端会丢本地独有评论与全部墓碑（已删评论复活），
         // 原值已隔离；下轮同步面对真空/恢复态再合并。
         guard let local = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return false }
-        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        var merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        if commentsOnly { merged.avatar = local.avatar }
         guard merged != local else { return false }
         guard save(merged, accountId: accountId, readTicket: readTicket) else { return false }
         postChanged()
@@ -1960,6 +1964,7 @@ enum BearyProfileAssetsStore {
         // 按 uuid 并集、空集不删远端，空头像记录 LWW 恒输，
         // 不会把损坏推成远端清空；原值已隔离并提示。
         guard var result = setStrict(accountId: accountId) else { return .empty }
+        result.avatar = .empty
         result.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
         guard !result.comments.isEmpty else { return result }
         guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId) else {

@@ -44,6 +44,20 @@ class DevicePreferences(unittest.TestCase):
         self.assertNotIn("peerServer", legacy)
         self.assertIn("guard op != Self.opSyncSettings", lan)
 
+    def test_personal_profile_stays_local(self):
+        for name in ("BearyLANSyncTransport", "BearyLANSyncIncoming"):
+            lan = source(name)
+            self.assertNotIn("avatarDataBase64", lan)
+            self.assertIn(".diaryOnly", lan)
+        for name in ("BearyEntrySyncProfileAssets", "BearyLANLocalStoreServer"):
+            self.assertIn("commentsOnly: true", source(name))
+        self.assertIn("if commentsOnly { merged.avatar = local.avatar }", source("BearyProfileAssetsSync"))
+        self.assertIn("name == BearyCloudKitRecord.avatarRecordName", source("BearyCloudKitSync"))
+        for name in ("BearyEditProfileViewControllerSave", "BearyNativePending"):
+            self.assertNotIn('"display_name"', source(name))
+        self.assertNotIn("record.displayName", source("BearyEditProfileViewControllerFetch"))
+        self.assertIn("Self.retainingLocalProfile($0, current: self.currentUser)", source("SessionManager"))
+
     def test_cloud_replay_and_sends(self):
         cloud = source("BearyCloudKitSync")
         for token in ("if Self.isDevicePreference(recordName) { continue }",

@@ -290,12 +290,11 @@ extension BearyLANSync {
             }
         case Self.opSyncProfileAssets:
             guard let setDict = payload["profileAssets"] as? [String: Any],
-                  let set = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
+                  let received = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            let avatarData = (payload["avatarDataBase64"] as? String)
-                .flatMap { Data(base64Encoded: $0) }
+            let set = received.diaryOnly
             if payload["phase"] as? String == "negotiate" {
                 // 协商阶段（评论图字节）：
                 // 只算合并预览、不落记录。wantHashes＝合并后
@@ -330,18 +329,15 @@ extension BearyLANSync {
                 ], errorCode: nil, on: connection)
                 return
             }
-            peerServer.serveSyncProfileAssets(set, avatarData: avatarData) { [weak self] result in
+            peerServer.serveSyncProfileAssets(set, avatarData: nil) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let merged):
-                    guard let dict = BearyLANJSON.dictionary(from: merged.set) else {
+                    guard let dict = BearyLANJSON.dictionary(from: merged.set.diaryOnly) else {
                         self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
                         return
                     }
-                    var replyPayload: [String: Any] = ["profileAssets": dict]
-                    if let data = merged.avatarData {
-                        replyPayload["avatarDataBase64"] = data.base64EncodedString()
-                    }
+                    let replyPayload: [String: Any] = ["profileAssets": dict]
                     self.reply(to: message, payload: replyPayload, errorCode: nil, on: connection)
                 case .failure(let error):
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)

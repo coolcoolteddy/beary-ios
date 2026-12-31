@@ -52,6 +52,14 @@ extension BearyLANSync {
             } ?? false
         }
 
+        func admitsProfileReply(on sync: BearyLANSync) -> Bool {
+            #if DEBUG
+            guard allows(sync) else { return false }
+            connection?.testBeforeProfileMutation?()
+            #endif
+            return allows(sync)
+        }
+
         func profileData(for hash: String, on sync: BearyLANSync) -> Data? {
             var data: Data?
             guard withProfileAsset(on: sync, {

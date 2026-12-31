@@ -94,16 +94,6 @@ class BearyEditProfileViewController: UIViewController {
         let signatureChanged: Bool
     }
     var savingSnapshot: SaveSnapshot?
-    /// 乐观保存（2026-11-28 ②）：点保存时先把新值写进 currentUser 快照并调
-    /// onSaved，个人页立刻变新；保存前的旧值留一份，失败写回。签名不在
-    /// currentUser 里（/me 不下发、初值走公开资料口），无本地快照可写——
-    /// 与名字/头像同款乐观：点按即调 onSaved、不等回包 echo，echo 核对仍在
-    /// finishSavingSuccess 里做，未确认走 verifySignatureAfterSave 复核。
-    struct OptimisticProfileBackup {
-        let displayName: String
-        let handle: String
-    }
-    var optimisticBackup: OptimisticProfileBackup?
     /// 乐观保存已调 onSaved（页已关）：失败走 toast，不再弹 alert（无处贴）。
     var optimisticDismissed = false
     /// 失败 toast 的落点：onSaved 关页后本页 view 已不在窗口，失败时 toast

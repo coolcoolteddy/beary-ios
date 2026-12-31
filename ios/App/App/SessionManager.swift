@@ -575,10 +575,22 @@ final class SessionManager {
     /// refreshMe 回包的主线程应用体（原回调本体原样挪入，只补
     /// setAuthAccountId 两处：成功立账号、authFailure 清账号；其余
     /// 分流、meSeq/userId/epoch 守卫一字不动）。
+    static func retainingLocalProfile(_ response: MeUser, current: MeUser?) -> MeUser {
+        var local = response
+        let prior = current.flatMap { $0.id != nil && $0.id == response.id ? $0 : nil }
+        local.displayName = prior?.displayName
+        local.avatar = prior?.avatar
+        return local
+    }
+
     private func applyRefreshMeResult(_ result: Result<MeUser?, APIError>, previousUserId: Int?,
                                       scope: BearyMeRequestScope, expiresAtMs: Double?,
                                       completion: ((Result<MeUser?, APIError>) -> Void)?) {
-        switch result {
+        // Read the local value at delivery, including edits during /me.
+        let localResult = result.map { response in
+            response.map { Self.retainingLocalProfile($0, current: self.currentUser) }
+        }
+        switch localResult {
         case .success(let user) where user == nil && previousUserId != nil:
             // /me 401 被映射为 success(nil)：此前有用户时这是会话
             // 过期，不是游客确认——保留本地用户态，只标云端过期。
