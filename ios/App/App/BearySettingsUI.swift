@@ -224,6 +224,13 @@ enum BearySettingsUI {
                 if coverButtons.count == 1, let button = coverButtons.first {
                     NSLayoutConstraint.deactivate(row.constraints.filter { ($0.firstItem as? UIButton) === button || ($0.secondItem as? UIButton) === button })
                     wrap.addSubview(button)
+                    if paperStyle {
+                        // After repinning, button and inner row are siblings. Keep the existing
+                        // noncancelling press observer on their common ancestor (target stays row).
+                        for press in row.gestureRecognizers ?? [] where press is BearyPressGestureRecognizer {
+                            wrap.addGestureRecognizer(press)
+                        }
+                    }
                     NSLayoutConstraint.activate([
                         button.topAnchor.constraint(equalTo: wrap.topAnchor),
                         button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),

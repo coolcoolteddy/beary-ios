@@ -240,15 +240,9 @@ extension BearySettingsViewController {
         buildVersionFooter()
 
         contentStack.addArrangedSubview(loadingView)
-        // 失败态覆盖层坐上三分之一：设置分组仍在下方可见，进内容栈
-        // 会把整页分组顶下去，故只改位置不挪层。
-        view.addSubview(failureStateView)
-        NSLayoutConstraint.activate([
-            failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            BearyStateView.upperThirdCenterYConstraint(for: failureStateView, in: view),
-            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
-        ])
+        // 身份加载失败仍保留重试入口，但不要把它盖在可独立使用的设置行上。
+        // 放入正常滚动布局：失败提示出现只让位，数据、声音、外观等行始终可点。
+        contentStack.addArrangedSubview(failureStateView)
         // Plus 入口在设置页最顶部（2026-12-11 Li 定）：一行「Plus」带皇冠。
         // 五组顺序（规范 §3，2026-12-15 Li 批准重组）：Plus 入口最顶部
         // （2026-12-11 Li 定）之下，数据与同步在最上、个性化前置、
