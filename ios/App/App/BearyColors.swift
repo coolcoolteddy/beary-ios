@@ -9,6 +9,17 @@ import ImageIO
 // 文件时找不到它，故抽成独立文件、双 target 注册。
 
 enum BearyColors {
+    // PaperFinal: the leaf is almost white, unlike the warm gray empty-state surfaces.
+    static var diaryPaper: UIColor { UIColor { traits in
+        if traits.accessibilityContrast == .high { return surface1Warm.resolvedColor(with: traits) }
+        return traits.userInterfaceStyle == .dark
+            ? UIColor(red: 41/255, green: 40/255, blue: 35/255, alpha: 1)
+            : UIColor(red: 1, green: 254/255, blue: 250/255, alpha: 1)
+    } }
+    static var identityPaper: UIColor { UIColor(red: 238/255, green: 223/255, blue: 197/255, alpha: 1) }
+    static var diaryGrain: UIColor { UIColor(red: 166/255, green: 146/255, blue: 117/255, alpha: 40/255) }
+    static var diaryShadow: UIColor { UIColor(red: 65/255, green: 41/255, blue: 16/255, alpha: 1) }
+
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.92, alpha: 1) : .black } }
     // 审查批2-30：Increase Contrast 开启时才加深／提亮：
     // 次级文字与图标浅色 0.40→0.25、深色 0.72→0.85。
@@ -279,6 +290,9 @@ enum BearyColors {
 /// 放本文件不放 BearyNativeCommon.swift：本文件双 target 共用（见文件头 #555 注释），
 /// BearyCoreTests target 内的双 target 文件用它，#790 修红（test 找不到 BearyCorners）。
 enum BearyCorners {
+    static let diaryLeaf: CGFloat = 4
+    static let blankNote: CGFloat = 6
+    static let paperControl: CGFloat = 23
     /// Approved annual keepsake photo print corner; fixed paper coordinate.
     static let annualPrint: CGFloat = 7
     /// 小圆角（2026-12-14 批1补档）：引用卡／小缩略图等 8 档，
@@ -296,6 +310,8 @@ enum BearyCorners {
 /// 同收本枚举，不另立 BearySpacing。原在 BearyNativeCommon.swift，
 /// R3-23 P3-01 移入本文件（双 target 共用，与 BearyCorners 同因）。
 enum BearySpace {
+    static let weekPrintGap: CGFloat = 18
+    static let todayDateGap: CGFloat = 5
     // Annual accessible-reader inset, distinct from the paper scene geometry.
     static let annualReaderHorizontalInset: CGFloat = 20
     static let xs: CGFloat = 4

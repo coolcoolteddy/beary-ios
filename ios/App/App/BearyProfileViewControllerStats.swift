@@ -44,21 +44,12 @@ extension BearyProfileViewController {
 
     // MARK: 批 D —— 写作统计
 
-    /// 在完整本地化数值上只放大数字，单位与读屏文案保持原样。
+    /// The paper footer gives both counts the same weight as the legend.
     func styleReviewMetrics() {
-        for (label, primary) in [(statsTotalValueLabel, true), (statsStreakValueLabel, false)] {
-            guard let text = label.text, !text.isEmpty else { continue }
-            let value = NSMutableAttributedString(string: text, attributes: [
-                .font: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? BearyDynamicType.reviewMetricFont(primary: primary)
-                    : BearyDynamicType.secondaryFont(),
-                .foregroundColor: BearyColors.ink,
-            ])
-            if let range = text.range(of: "[\\p{Nd}]+", options: .regularExpression) {
-                value.addAttribute(.font, value: BearyDynamicType.reviewMetricFont(primary: primary), range: NSRange(range, in: text))
-            }
+        for label in [statsTotalValueLabel, statsStreakValueLabel] {
+            label.font = BearyDynamicType.captionFont()
+            label.textColor = BearyColors.gray
             label.numberOfLines = 0
-            label.attributedText = value
         }
     }
 

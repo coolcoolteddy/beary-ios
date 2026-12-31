@@ -368,7 +368,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let titleLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.cardTitleFont()
+        lb.font = BearyDynamicType.detailReadingTitleFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.ink
         lb.numberOfLines = 0

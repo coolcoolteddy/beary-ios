@@ -163,13 +163,7 @@ extension BearyChromeViewController {
         return b
     }
 
-    /// 回前台／跨天刷新顶栏 logo 戴帽态（开发者开关切换、跨到
-    /// 12 月 22 日都不用重进 App）：图与按钮高一起换。
     @objc func refreshTopLogoChristmas() {
-        guard let logo = topLogoButton else { return }
-        logo.setImage(UIImage(named: BearyAssets.logoHorizontal), for: .normal)
-        let height: CGFloat = BearyChristmasHat.isChristmasPeriod ? 34.7 : 28
-        logo.constraints.first { $0.firstAttribute == .height }?.constant = height
         // 圣诞活动入口随跨天／回前台刷新显隐（活动开始与撤下
         // 都不用重进 App）。
         if let christmasActivityButton {
@@ -220,11 +214,10 @@ extension BearyChromeViewController {
             regular: top.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             split: top.trailingAnchor.constraint(
                 equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
-        // R9-A：logo 图-only、高仅 28（宽 79 已超 44，只扩竖向）：换 Hit44 后
-        // 热区竖向扩到 44（上下各 8pt），仍落在 60 高顶栏栈内、不被裁剪；
-        // 右侧为弹性 spacer，无邻钮重叠；视觉帧 79×28 不动。
+        // Today-Six-Wordmark: center relative to the active column, not the free space.
         let logo = BearyHit44Button(type: .custom)
-        logo.setImage(UIImage(named: BearyAssets.logoHorizontal), for: .normal)
+        logo.setImage(UIImage(named: "DiaryWordmark")?.withRenderingMode(.alwaysTemplate), for: .normal)
+        logo.tintColor = BearyColors.ink
         logo.imageView?.contentMode = .scaleAspectFit
         logo.addTarget(self, action: #selector(didTapLogo), for: .touchUpInside)
         logo.bearyAddPressFeedback()
@@ -233,14 +226,6 @@ extension BearyChromeViewController {
         topLogoButton = logo
         NotificationCenter.default.addObserver(self, selector: #selector(refreshTopLogoChristmas), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshTopLogoChristmas), name: UIApplication.significantTimeChangeNotification, object: nil)
-        // 圣诞戴帽版画布更高（620×272，熊字与普通版同比例、帽子
-        // 往上溢出留白）：按钮高按画布比例给足，aspectFit 才不会
-        // 把熊字整体缩小（2026-12-17 Li 定）。60 高顶栏栈居中，
-        // 34.7 仍在栏内。
-        NSLayoutConstraint.activate([
-            logo.widthAnchor.constraint(equalToConstant: 79),
-            logo.heightAnchor.constraint(equalToConstant: BearyChristmasHat.isChristmasPeriod ? 34.7 : 28),
-        ])
         // 时间线抽屉入口（2026-12-07 Li 定做空壳子）：顶栏 logo 左侧菜单钮，与左边缘
         // 右滑双入口。图标走新画的纯三横线 icon_menu（2026-12-08 Li 定，2pt）。
         // 三条杠与搜索 tint 走 gray（gray，浅 #666／深自适应，2026-12-08 Li 定）；
@@ -278,13 +263,20 @@ extension BearyChromeViewController {
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = BearySpace.sm
-        let topStack = UIStackView(arrangedSubviews: [drawerMenu, logo, spacer, actionsStack])
+        let topStack = UIStackView(arrangedSubviews: [drawerMenu, spacer, actionsStack])
         topStack.setCustomSpacing(BearySpace.sm, after: drawerMenu)
         topStack.axis = .horizontal
         topStack.alignment = .center
         topStack.spacing = 0
         topStack.translatesAutoresizingMaskIntoConstraints = false
         top.contentView.addSubview(topStack)
+        top.contentView.addSubview(logo)
+        NSLayoutConstraint.activate([
+            logo.centerXAnchor.constraint(equalTo: topStack.centerXAnchor),
+            logo.centerYAnchor.constraint(equalTo: topStack.centerYAnchor),
+            logo.widthAnchor.constraint(equalToConstant: 62),
+            logo.heightAnchor.constraint(equalToConstant: 29)
+        ])
         // logo 行锚安全区顶（不再锚玻璃底边）：玻璃加高后 logo 行仍贴安全区顶，
         // 切换行落在其下方；旧底边锚在 60 高玻璃下与此等价。
         // V7：横向锚 view 水平 safeArea（非玻璃 contentView 边），横屏刘海/圆角侧

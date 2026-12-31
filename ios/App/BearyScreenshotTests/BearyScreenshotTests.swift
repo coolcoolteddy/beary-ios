@@ -1354,7 +1354,10 @@ final class BearyScreenshotTests: XCTestCase {
         paperPoint(face, x: 20).tap()
         XCTAssertEqual(count.value as? String, "handler.ok")
         XCTAssertEqual(count.label.filter { $0.isNumber }, "2")
-        app.buttons["batch.tag"].tap()
+        app.buttons["batch.more"].tap()
+        let tagAction = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "batch.menu.tag", "标签")).firstMatch
+        waitForHittable(app, tagAction, name: "batch-tag-action")
+        tagAction.tap()
         XCTAssertTrue(app.buttons["确定"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["标签"].exists)
         // No confirmation or write. The disposable simulator is terminated with the picker open.
@@ -2825,5 +2828,84 @@ extension BearyScreenshotTests {
         waitForHittable(app, saved, name: "paper-clean-return", timeout: 30)
         tap(app.buttons["返回"], "paper-close-detail")
         waitFor(app, textContaining(app, "71625"), name: "paper-list", timeout: 30)
+    }
+
+    /// Manual visual evidence only. Capture real navigation, not deep-linked page mocks.
+    func testParity161Navigation() throws {
+        #if targetEnvironment(simulator)
+        let env = ProcessInfo.processInfo.environment
+        guard let device = env["BEARY_PARITY_DEVICE"] else { throw XCTSkip("Manual capture only") }
+        guard UUID(uuidString: device) != nil, device.uppercased() == env["SIMULATOR_UDID"]?.uppercased() else {
+            return XCTFail("Capture requires its own fresh simulator")
+        }
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearyPile3"])
+        let row = textContaining(app, "Paper fixture")
+        let tabs = app.buttons
+        let timeline = tabs["时间线"], today = tabs["今天"], review = tabs["回顾"]
+        let profile = app.buttons["设置"].firstMatch
+        let week = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "近七天", "近七日")
+        ).firstMatch
+        func tap(_ item: XCUIElement, _ name: String) {
+            waitForHittable(app, item, name: name, timeout: 10)
+            item.tap()
+        }
+        func shot(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "parity161-" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        func tab(_ target: XCUIElement, _ content: XCUIElement, _ name: String) {
+            tap(target, name)
+            XCTAssertTrue(content.waitForExistence(timeout: 12), "Missing \(name) content")
+            Thread.sleep(forTimeInterval: 0.8)
+            XCTAssertTrue(target.isSelected && content.exists && content.frame.intersects(app.frame))
+            shot(name)
+        }
+        waitForHittable(app, row, name: "diary", timeout: 60)
+        XCTAssertTrue(timeline.isSelected)
+        shot("diary")
+        let tmp = FileManager.default.temporaryDirectory
+        try Data().write(to: tmp.appendingPathComponent("parity161-start"))
+        let ready = tmp.appendingPathComponent("parity161-ready").path
+        let deadline = Date().addingTimeInterval(15)
+        while !FileManager.default.fileExists(atPath: ready) && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ready), "No recorder")
+        tab(today, profile, "today")
+        tab(review, week, "review")
+        tab(timeline, row, "diary-return")
+        tab(review, week, "review-return")
+        tab(today, profile, "today-return")
+        tab(timeline, row, "diary-final")
+        tap(row, "open-card")
+        waitForHittable(app, app.buttons["更多操作"], name: "detail")
+        XCTAssertTrue(app.buttons["返回"].isHittable)
+        shot("detail")
+        tap(app.buttons["返回"], "close-detail")
+        waitForHittable(app, row, name: "restored")
+        row.press(forDuration: 0.65)
+        let count = app.buttons["batch.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 8))
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
+        tap(app.buttons["batch.all"], "all")
+        XCTAssertEqual(count.label.filter { $0.isNumber }, "3")
+        shot("batch")
+        tap(app.buttons["batch.done"], "cancel")
+        tab(today, profile, "today-settings")
+        tap(profile, "settings")
+        let identity = app.buttons["settings.identity"]
+        waitForHittable(app, identity, name: "identity")
+        shot("settings")
+        tap(identity, "edit-avatar")
+        waitForHittable(app, app.buttons["settings.avatar.0"], name: "avatar")
+        XCTAssertTrue(app.buttons["settings.identity.back"].exists)
+        shot("avatar")
+        try Data().write(to: tmp.appendingPathComponent("parity161-stop"))
+        #else
+        throw XCTSkip("Simulator only")
+        #endif
     }
 }

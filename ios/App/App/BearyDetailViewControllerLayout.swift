@@ -131,8 +131,8 @@ extension BearyDetailViewController {
         // viewDidLayoutSubviews 里另算；scrollView 已先 addSubview 到 view，
         // contentColumnView 已先挂进 scrollView，激活时已有共同祖先 view，
         // 不触 #106 式无共同祖先激活崩溃。宽屏 600 居中分支与关闭钮（已用安全区）不动。
-        columnNarrowLeading = contentColumnView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
-        columnNarrowTrailing = contentColumnView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+        columnNarrowLeading = contentColumnView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 22)
+        columnNarrowTrailing = contentColumnView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -22)
         columnWideWidth = contentColumnView.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         columnWideCenterX = contentColumnView.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
         columnWideWidth?.isActive = false
@@ -146,7 +146,7 @@ extension BearyDetailViewController {
         // @ 行显隐的 1pt 差值保留）。头行左右与内容列齐平：
         // ⋯ 已挪到顶栏（与返回钮平行），头行不再给 ⋯ 留位；
         // 正文栈左右与内容列齐平、右缩进恒 0。
-        let headerTop = headerStack.topAnchor.constraint(equalTo: contentColumnView.topAnchor, constant: 16)
+        let headerTop = headerStack.topAnchor.constraint(equalTo: contentColumnView.topAnchor, constant: 14)
         let headerLeading = headerStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor)
         let headerTrailing = headerStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor, constant: 0)
         headerStackTopConstraint = headerTop
@@ -209,7 +209,7 @@ extension BearyDetailViewController {
         headerStack.addArrangedSubview(recipientRow)
 
         headerStack.addArrangedSubview(readingMeta)
-        headerStack.setCustomSpacing(BearySpace.tightGap, after: readingMeta)
+        headerStack.setCustomSpacing(12, after: readingMeta)
         headerStack.addArrangedSubview(titleLabel)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
         // polish-p2-4：天气图标盒随次要字号缩放——盒高不小于天气名/气温

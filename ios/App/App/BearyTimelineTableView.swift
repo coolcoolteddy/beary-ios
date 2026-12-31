@@ -199,8 +199,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat,
                                      position: BearyTimelineCell.DatePosition = .timeOnly, paper: Bool = true) -> CGFloat {
         typealias Geometry = BearyTimelineCell.Geometry
-        let margin = paper ? Geometry.margin(position, traits: traitCollection) : 0
-        let width = max(1, tableWidth - 2 * Geometry.inset - margin)
+        let margin = paper ? Geometry.margin(position, traits: traitCollection, width: tableWidth) : 0
+        let width = max(1, tableWidth - Geometry.inset - Geometry.trailing(margin: margin) - margin)
         let sealed = BearyDiaryLock.isLockedUnrevealed(entry: entry)
         let secondary = BearyDynamicType.secondaryFont()
         let showsDay: Bool
@@ -213,7 +213,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let dayHeight = ceil(max(secondary.lineHeight, BearyDynamicType.secondarySemiboldFont().lineHeight))
         let clock = BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular))
         let stamp = entry.createdAt == nil ? CGSize.zero : ("00:00" as NSString).size(withAttributes: [.font: clock])
-        let insets = position.topInset + BearySpace.sm + BearySpace.tightGap + Geometry.bottom
+        let insets = 1 + (sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset) + Geometry.paperBottom + Geometry.bottom
         let day = CGSize(width: width, height: showsDay && margin == 0 ? dayHeight : 0)
         let time = CGSize(width: stamp.width, height: ceil(stamp.height))
         if sealed {
@@ -236,7 +236,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             weatherSize: CGSize(width: weather.width, height: ceil(weather.height)),
             locked: entry.isFaceLocked, marked: false)
         var height = insets + date.height
-        height += PaperMarks.inset - BearySpace.sm
 
         func textHeight(_ text: String, font: UIFont, spacing: CGFloat, lines: Int? = nil) -> CGFloat {
             guard !text.isEmpty else { return 0 }

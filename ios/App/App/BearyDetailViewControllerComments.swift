@@ -829,7 +829,7 @@ extension BearyDetailViewController {
     private var commentDisplayItems: [BearyCommentDisplayItem] {
         guard hasCurrentCommentProjection else { return [] }
         return commentDisplayItems(placement: commentPlacement,
-                                   baseText: detailBodyAttributedText(entry.content ?? "", fontSize: 17).string)
+                                   baseText: detailBodyAttributedText(entry.content ?? "").string)
     }
 
     private func commentDisplayItems(placement commentPlacement: BearyCommentPlacement,
@@ -2254,7 +2254,7 @@ extension BearyDetailViewController {
         // Never extend the shortcut across a lock reveal or hidden presentation.
         guard let base = signature.baseIfNeeded(
             applied: applied, locked: entry.isFaceLocked, visible: !bodyStack.isHidden && !hidden,
-            build: { detailBodyAttributedText(entry.content ?? "", fontSize: 17) }
+            build: { detailBodyAttributedText(entry.content ?? "") }
         ) else { return }
         // The slow path used to validate after constructing the attributed
         // body. Keep that boundary even when an owner retires during a build.

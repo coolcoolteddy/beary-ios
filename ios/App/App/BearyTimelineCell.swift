@@ -70,14 +70,17 @@ final class BearyTimelineCell: UITableViewCell {
     // Transient inputs shared by rendering and cold sizing. Never put them in the height cache.
     @MainActor struct Geometry {
         static let inset: CGFloat = 16
-        static func margin(_ position: DatePosition, traits: UITraitCollection) -> CGFloat {
+        static func margin(_ position: DatePosition, traits: UITraitCollection, width: CGFloat) -> CGFloat {
             guard traits.preferredContentSizeCategory < .extraExtraLarge else { return 0 }
             switch position {
-            case .day, .timeOnly: return 42
+            case .day, .timeOnly: return width <= 360 ? 55 : 71
             case .pinned, .panelFirst: return 0
             }
         }
+        static func trailing(margin: CGFloat) -> CGFloat { margin > 55 ? 24 : inset }
         static let bottom: CGFloat = 4
+        static let paperTop: CGFloat = 7
+        static let paperBottom: CGFloat = 11
         static let textGap: CGFloat = 14
         static let pinGap: CGFloat = 10
         static let tagMinimum: CGFloat = 28
@@ -300,21 +303,25 @@ final class BearyTimelineCell: UITableViewCell {
     func prepareDiarySheet() { _ = installPaper() }
     private func installPaper() -> UIView {
         if let paperFace { return paperFace }
-        let page = UIView()
+        let page = BearyDiaryLeaf()
         page.translatesAutoresizingMaskIntoConstraints = false
         page.isUserInteractionEnabled = false
         page.backgroundColor = BearyColors.surface1Warm
         page.layer.cornerCurve = .continuous
         cardView.insertSubview(page, at: 0)
+        let left = page.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 6)
+        let right = page.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -6)
+        leafLeft = left
+        leafRight = right
+        stackBottom?.constant = -Geometry.paperBottom
         NSLayoutConstraint.activate([
-            page.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 6),
-            page.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -6),
-            page.topAnchor.constraint(equalTo: cardView.topAnchor),
+            left, right,
+            page.topAnchor.constraint(equalTo: cardView.topAnchor, constant: Geometry.paperTop),
             page.bottomAnchor.constraint(equalTo: cardView.bottomAnchor)
         ])
         paperFace = page
         paperMarks = PaperMarks(page: page)
-        pressFeedback = PaperFeedback(host: cardView, page: page)
+        pressFeedback = PaperFeedback(host: cardView, page: page, stack: cardStackReference, strip: thumbsScrollView)
         return page
     }
 
@@ -399,6 +406,22 @@ final class BearyTimelineCell: UITableViewCell {
     private var paperFloor: NSLayoutConstraint?
     private var paperLeading: NSLayoutConstraint?
     private var paperMargin: CGFloat = 0
+    private var leafLeft: NSLayoutConstraint?
+    private var leafRight: NSLayoutConstraint?
+    private var stackRight: NSLayoutConstraint?
+    private var stackBottom: NSLayoutConstraint?
+
+    // The date rail is outside the paper. Today and the selected stack have no rail.
+    private func updatePaperWidth(_ width: CGFloat) {
+        let margin = timelinePaper && sheet == nil
+            ? Geometry.margin(datePosition, traits: traitCollection, width: width) : 0
+        let trailing = Geometry.trailing(margin: margin)
+        paperMargin = margin
+        paperLeading?.constant = Geometry.inset + margin
+        stackRight?.constant = -trailing
+        leafLeft?.constant = margin == 0 ? 6 : (margin > 55 ? 74 : 61)
+        leafRight?.constant = margin == 0 ? -6 : (margin > 55 ? -11 : -7)
+    }
     private let paperWeekday = UILabel()
     private let paperDay = TimelineInkNumber()
     private let timeLabel = BearyActivateLabel()
@@ -858,6 +881,10 @@ final class BearyTimelineCell: UITableViewCell {
         cardStackTopConstraint?.isActive = true
         let paperStart = cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Geometry.inset)
         paperLeading = paperStart
+        let right = cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -Geometry.inset)
+        let bottom = cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap)
+        stackRight = right
+        stackBottom = bottom
         for label in [paperWeekday, paperDay] {
             label.translatesAutoresizingMaskIntoConstraints = false
             label.isAccessibilityElement = false
@@ -866,8 +893,8 @@ final class BearyTimelineCell: UITableViewCell {
             label.adjustsFontSizeToFitWidth = true
             cardView.addSubview(label)
             NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 10),
-                label.widthAnchor.constraint(equalToConstant: 38)
+                label.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 13),
+                label.widthAnchor.constraint(equalToConstant: 42)
             ])
         }
         paperFloor = paperDay.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor)
@@ -877,7 +904,7 @@ final class BearyTimelineCell: UITableViewCell {
         paperDay.font = BearyDynamicType.largeTitleFont()
         paperDay.textColor = BearyColors.ink
         NSLayoutConstraint.activate([
-            paperWeekday.topAnchor.constraint(equalTo: cardStack.topAnchor),
+            paperWeekday.topAnchor.constraint(equalTo: cardView.topAnchor, constant: Geometry.paperTop + 3),
             paperDay.topAnchor.constraint(equalTo: paperWeekday.bottomAnchor, constant: 2)
         ])
         NSLayoutConstraint.activate([
@@ -895,8 +922,7 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             paperStart,
-            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -Geometry.inset),
-            cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
+            right, bottom,
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
         NSLayoutConstraint.activate([
@@ -939,7 +965,10 @@ final class BearyTimelineCell: UITableViewCell {
     override func systemLayoutSizeFitting(_ targetSize: CGSize,
                                           withHorizontalFittingPriority horizontal: UILayoutPriority,
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
-        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 2 * Geometry.inset - paperMargin) }
+        if horizontal == .required {
+            updatePaperWidth(targetSize.width)
+            dateRow.prepareForWidth(targetSize.width + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin)
+        }
         let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                                  verticalFittingPriority: vertical)
         if horizontal == .required, vertical == .fittingSizeLevel, onMeasuredHeight != nil, !isLockFoamActive {
@@ -1154,8 +1183,8 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func renderDateRow(_ entry: Entry, sealed: Bool) {
         // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
-        cardTopConstraint?.constant = datePosition.topInset
-        cardStackTopConstraint?.constant = paperFace == nil || sealed ? BearySpace.sm : PaperMarks.inset
+        cardTopConstraint?.constant = paperFace == nil ? datePosition.topInset : 1
+        cardStackTopConstraint?.constant = paperFace == nil ? BearySpace.sm : (sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset)
         var day: String?
         var weekday: String?
         var time = ""
@@ -1187,8 +1216,7 @@ final class BearyTimelineCell: UITableViewCell {
             day = head
             weekday = panelWeekday
         }
-        paperMargin = timelinePaper ? Geometry.margin(datePosition, traits: traitCollection) : 0
-        paperLeading?.constant = Geometry.inset + paperMargin
+        updatePaperWidth(bounds.width)
         dividerView.isHidden = timelinePaper
         dateRow.dayInMargin = paperMargin > 0 && day != nil && entry.createdAt != nil
         paperFloor?.isActive = dateRow.dayInMargin
@@ -1198,8 +1226,6 @@ final class BearyTimelineCell: UITableViewCell {
         paperDay.text = nil
         if dateRow.dayInMargin, let ms = entry.createdAt {
             let date = Date(millisecondsSince1970: ms)
-            let month = BearyLocalizedDate.formatter(template: "MMM", zhFormat: "M月", timeZone: entry.diaryTimeZone)
-            paperWeekday.text = [month.string(from: date), weekday].compactMap { $0 }.joined(separator: " ")
             paperDay.text = String(entry.diaryCalendar.component(.day, from: date))
         }
         dateRow.configure(date: day, weekday: weekday, time: time, locked: entry.isFaceLocked,
@@ -2619,12 +2645,19 @@ extension BearyTimelineCell: UIScrollViewDelegate {
 }
 
 @MainActor private final class PaperFeedback: NSObject, UIGestureRecognizerDelegate {
-    private weak var page: UIView?
-    init(host: UIView, page: UIView) {
+    private weak var page: BearyDiaryLeaf?
+    private weak var stack: UIView?
+    private weak var strip: UIView?
+    private var raised = false
+    init(host: UIView, page: BearyDiaryLeaf, stack: UIView?, strip: UIView) {
         super.init()
         self.page = page
+        self.stack = stack
+        self.strip = strip
         let press = UILongPressGestureRecognizer(target: self, action: #selector(change(_:)))
         press.minimumPressDuration = 0.19
+        press.allowableMovement = 7
+        press.maximumNumberOfTouches = 1
         press.cancelsTouchesInView = false
         press.delegate = self
         host.addGestureRecognizer(press)
@@ -2634,6 +2667,7 @@ extension BearyTimelineCell: UIScrollViewDelegate {
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let page, page.bounds.contains(touch.location(in: page)) else { return false }
         var node = touch.view
         while let view = node, view !== gestureRecognizer.view {
             if view is UIControl || view is UIScrollView { return false }
@@ -2642,33 +2676,48 @@ extension BearyTimelineCell: UIScrollViewDelegate {
         return true
     }
     @objc private func change(_ press: UILongPressGestureRecognizer) {
-        guard let page else { return }
-        guard press.state == .began else {
-            if press.state == .ended && !UIAccessibility.isReduceMotionEnabled {
-                UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                    page.transform.ty = 0
-                    page.layer.shadowOpacity = 0
-                }
-            } else { reset() }
-            return
-        }
-        if UIAccessibility.isReduceMotionEnabled {
-            page.backgroundColor = BearyColors.bg
-            return
-        }
-        page.layer.shadowOffset = CGSize(width: 0, height: 3)
-        page.layer.shadowRadius = 5
-        UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-            page.layer.shadowOpacity = 0.11
-            page.transform.ty = -3
+        switch press.state {
+        case .began:
+            raised = true
+            if UIAccessibility.isReduceMotionEnabled {
+                page?.backgroundColor = BearyColors.surface1Warm
+                return
+            }
+            animate(raised: true)
+        case .changed:
+            // Tiny finger movements must not put the sheet back down.
+            break
+        case .ended, .cancelled, .failed:
+            guard raised else { return }
+            raised = false
+            if UIAccessibility.isReduceMotionEnabled { reset() } else { animate(raised: false) }
+        default: break
         }
     }
+
+    private func animate(raised: Bool) {
+        UIView.animate(withDuration: BearyMotion.fast, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            self.position(raised: raised)
+        }
+    }
+
+    private func position(raised: Bool) {
+        let y: CGFloat = raised ? -3 : 0
+        page?.transform.ty = y
+        stack?.transform.ty = y
+        strip?.transform.ty = y
+        page?.setLifted(raised)
+    }
+
     @objc func reset() {
-        guard let page else { return }
-        page.layer.removeAnimation(forKey: "transform")
-        page.layer.removeAnimation(forKey: "shadowOpacity")
-        page.transform.ty = 0
-        page.layer.shadowOpacity = 0
-        page.backgroundColor = BearyColors.surface1Warm
+        raised = false
+        for view in [page as UIView?, stack, strip] {
+            view?.layer.removeAnimation(forKey: "transform")
+        }
+        for key in ["shadowOpacity", "shadowRadius", "shadowOffset"] {
+            page?.layer.removeAnimation(forKey: key)
+        }
+        position(raised: false)
+        page?.backgroundColor = BearyColors.diaryPaper
     }
 }

@@ -103,6 +103,7 @@ extension BearyProfileViewController {
             modulesStack.trailingAnchor.constraint(equalTo: modulesContainer.trailingAnchor),
             modulesStack.bottomAnchor.constraint(equalTo: modulesContainer.bottomAnchor),
         ])
+        modulesStack.spacing = 48 // beary-lint: allow — Review journal section rhythm
         buildPersonalModuleCards()
     }
 
@@ -174,7 +175,7 @@ extension BearyProfileViewController {
             reviewTitleHeightConstraint!,
         ])
         reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: textWidth, height: titleHeight)
-        totalHeight += BearySpace.sm + titleHeight + BearySpace.xxxl
+        totalHeight += BearySpace.sm + titleHeight + BearySpace.xxl
         if !modulesEmptyStateView.isTargetHidden, !withdrawalOnly || modulesEmptyStateView.superview === moduleContentView {
             // 整页空态：标题下预留区只放空态（坐上三分之一），照片墙与地图行不进页。
             let emptyHeight: CGFloat = 320
@@ -209,7 +210,7 @@ extension BearyProfileViewController {
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
             reviewMoment.frame = CGRect(x: (footerWidth - weekWidth) / 2, y: totalHeight,
                                         width: weekWidth, height: ceil(measured.height))
-            totalHeight += ceil(measured.height) + BearySpace.xxxl
+            totalHeight += ceil(measured.height) + 32 // beary-lint: allow — .module.rhythm
         }
         if !modulesContainer.isHidden, !withdrawalOnly || modulesContainer.superview === moduleContentView {
             let modulesWidth = columnWidth
@@ -234,7 +235,7 @@ extension BearyProfileViewController {
             totalHeight += modulesHeight
         }
         if let photosView = photosView {
-            let photosY = totalHeight > 0 ? totalHeight + BearySpace.xxxl : 0
+            let photosY = totalHeight > 0 ? totalHeight + modulesStack.spacing : 0
             photosView.frame = CGRect(x: 0, y: photosY, width: footerWidth, height: photosView.frame.height)
             retain(photosView)
             totalHeight = photosY + photosView.frame.height
@@ -266,7 +267,7 @@ extension BearyProfileViewController {
                 cachedPeopleModuleSignature = peopleSignature
             }
             if let peopleView, !peopleView.isHidden, peopleView.frame.height > 0 {
-                peopleView.frame.origin = CGPoint(x: max(0, columnX - BearySpace.lg), y: totalHeight + BearySpace.xxxl)
+                peopleView.frame.origin = CGPoint(x: max(0, columnX - BearySpace.lg), y: totalHeight + modulesStack.spacing)
                 retain(peopleView)
                 totalHeight = peopleView.frame.maxY
             }
@@ -278,9 +279,9 @@ extension BearyProfileViewController {
            !withdrawalOnly || mapEntryRow.superview === moduleContentView {
             let headerHeight = mapEntryLabel.sizeThatFits(CGSize(width: max(columnWidth - 24 - 16 - 2 * BearySpace.sm, 0), height: .greatestFiniteMagnitude)).height
             let mapHeight = max(headerHeight, 24) + BearySpace.md + 126 // beary-lint: allow — V2 已批准的地图缩略高度
-            mapEntryRow.frame = CGRect(x: columnX, y: totalHeight + BearySpace.xxxl, width: columnWidth, height: mapHeight)
+            mapEntryRow.frame = CGRect(x: columnX, y: totalHeight + modulesStack.spacing, width: columnWidth, height: mapHeight)
             retain(mapEntryRow)
-            totalHeight += BearySpace.xxxl + mapHeight
+            totalHeight += modulesStack.spacing + mapHeight
         }
         moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
         moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)

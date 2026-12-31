@@ -84,6 +84,10 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private weak var host: BearySettingsViewController?
     private let portrait = UIImageView()
     private let name = UITextField()
+    private let underline = UIView()
+    private lazy var portraitSize = portrait.widthAnchor.constraint(equalToConstant: 86)
+    private lazy var portraitTop = portrait.topAnchor.constraint(equalTo: topAnchor, constant: 32)
+    private lazy var nameGap = name.topAnchor.constraint(equalTo: portrait.bottomAnchor, constant: 3)
     private let edit = UIButton(type: .custom)
     private let back = UIButton(type: .system)
     private let done = UIButton(type: .system)
@@ -149,7 +153,11 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         host = controller
         translatesAutoresizingMaskIntoConstraints = false
         portrait.contentMode = .scaleAspectFit
-        name.font = .preferredFont(forTextStyle: .title2)
+        portrait.clipsToBounds = true
+        portrait.backgroundColor = BearyColors.identityPaper
+        name.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .boldSystemFont(ofSize: 23))
+        underline.isUserInteractionEnabled = false
+        underline.backgroundColor = .separator
         name.adjustsFontForContentSizeCategory = true
         name.textColor = BearyColors.ink
         name.textAlignment = .center
@@ -163,7 +171,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         name.accessibilityIdentifier = "profile.localName"
         back.accessibilityIdentifier = "settings.identity.back"
         edit.accessibilityLabel = NSLocalizedString("editprofile.title", comment: "")
-        edit.addTarget(self, action: #selector(beginEditingProfile), for: .touchUpInside)
+        edit.addTarget(self, action: #selector(editIdentity(_:event:)), for: .touchUpInside)
         back.setImage(BearyIconImages.image(named: "icon_back", pointSize: 22), for: .normal)
         back.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         back.addTarget(self, action: #selector(requestBack), for: .touchUpInside)
@@ -171,21 +179,25 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         done.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         done.titleLabel?.adjustsFontForContentSizeCategory = true
         done.addTarget(self, action: #selector(finish), for: .touchUpInside)
-        for item in [portrait, name, edit, back, done] {
+        for item in [portrait, name, underline, edit, back, done] {
             item.translatesAutoresizingMaskIntoConstraints = false
-            item.tintColor = BearyColors.ink
+            item.tintColor = item === name ? .systemBlue : BearyColors.ink
             addSubview(item)
         }
-        let size = portrait.widthAnchor.constraint(equalToConstant: 84)
+        let size = portraitSize
         size.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            portrait.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xxl),
+            portraitTop,
+            underline.centerXAnchor.constraint(equalTo: name.centerXAnchor),
+            underline.bottomAnchor.constraint(equalTo: name.bottomAnchor),
+            underline.widthAnchor.constraint(equalTo: name.widthAnchor),
+            underline.heightAnchor.constraint(equalToConstant: 1),
             portrait.centerXAnchor.constraint(equalTo: centerXAnchor),
             size, portrait.heightAnchor.constraint(equalTo: portrait.widthAnchor),
             portrait.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            name.topAnchor.constraint(equalTo: portrait.bottomAnchor, constant: BearySpace.sm),
-            name.leadingAnchor.constraint(equalTo: leadingAnchor),
-            name.trailingAnchor.constraint(equalTo: trailingAnchor),
+            nameGap,
+            name.centerXAnchor.constraint(equalTo: centerXAnchor),
+            name.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.8),
             name.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             name.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
             edit.topAnchor.constraint(equalTo: portrait.topAnchor),
@@ -202,6 +214,9 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
                 button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
                 button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
             ])
+        }
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (header: BearySettingsIdentityHeader, _: UITraitCollection) in
+            header.updateIdentityMetrics()
         }
         setMode(false)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshIdentity),
@@ -234,6 +249,35 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         } else if let id = user?.id, let url = BearyAvatarLocal.ownAvatarURL(serverPath: user?.avatar, accountId: id) {
             portrait.bearySetImage(url: url)
         }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        portrait.layer.cornerRadius = portrait.bounds.height / 2
+    }
+
+    @objc private func editIdentity(_ sender: UIButton, event: UIEvent) {
+        let focusName = event.allTouches?.contains { name.frame.contains($0.location(in: self)) } == true
+        beginEditingProfile()
+        if focusName && editing { name.becomeFirstResponder() }
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        underline.backgroundColor = .systemBlue
+        updateIdentityMetrics()
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        underline.backgroundColor = .separator
+        updateIdentityMetrics()
+    }
+
+    private func updateIdentityMetrics() {
+        let typing = editing && name.isEditing
+        let compact = traitCollection.verticalSizeClass == .compact
+        portraitSize.constant = typing ? 62 : (compact ? 76 : (editing ? 94 : 86))
+        portraitTop.constant = typing || compact ? 24 : (editing ? 44 : 32)
+        nameGap.constant = typing ? 1 : (editing ? 7 : 3)
     }
 
     @objc func beginEditingProfile() {
@@ -317,6 +361,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
                 image.contentMode = .scaleAspectFit
                 image.translatesAutoresizingMaskIntoConstraints = false
                 button.addSubview(image)
+                button.installSelection()
                 row.addArrangedSubview(button)
                 let square = button.heightAnchor.constraint(equalTo: button.widthAnchor)
                 square.priority = UILayoutPriority(999)
@@ -342,7 +387,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         portrait.image = image
         if BearyCrayonPortraits.names.contains(asset) {
             let token = revision
-            BearyCrayonPortraits.load(asset, points: 84, scale: traitCollection.displayScale) { [weak self] full in
+            BearyCrayonPortraits.load(asset, points: 94, scale: traitCollection.displayScale) { [weak self] full in
                 guard let self, let full, self.revision == token, self.valid?() == true,
                       self.selectedAsset == asset else { return }
                 self.portrait.image = full
@@ -356,7 +401,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         for button in choices where assets.indices.contains(button.tag) {
             let selected = selectedAsset == assets[button.tag]
             button.accessibilityTraits = selected ? [.button, .selected] : .button
-            button.layer.borderWidth = selected ? 1 : 0
+            button.check.isHidden = !selected
+            button.ring.isHidden = !selected
         }
     }
 
@@ -416,12 +462,21 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         }
         host.isModalInPresentation = active
         done.accessibilityIdentifier = active ? "profile.localSave" : "settings.identity.done"
+        picker.isHidden = !active
+        host.scrollView.isHidden = active
+        if window != nil && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: BearyMotion.screen, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut]) {
+                self.updateIdentityMetrics()
+                host.view.layoutIfNeeded()
+            }
+        } else {
+            updateIdentityMetrics()
+        }
+        underline.isHidden = !active
         edit.isHidden = active
         name.isUserInteractionEnabled = active
         name.isAccessibilityElement = active
         back.isHidden = !active
-        picker.isHidden = !active
-        host.scrollView.isHidden = active
         updateDone()
         host.failureStateView.accessibilityElementsHidden = active
         host.failureStateView.isUserInteractionEnabled = !active
@@ -435,7 +490,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             let incoming = active ? picker : host.scrollView
             incoming.alpha = 0
             UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.micro,
-                           delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                           delay: UIAccessibility.isReduceMotionEnabled ? 0 : 0.105, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
                 incoming.alpha = 1
             }
             UIAccessibility.post(notification: .layoutChanged, argument: active ? name : edit)
@@ -496,9 +551,36 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
 private final class BearySettingsAvatarChoice: UIButton {
     let thumbnail = UIImageView()
 
+    let ring = UIView()
+    let check = UILabel()
+
+    func installSelection() {
+        thumbnail.clipsToBounds = true
+        thumbnail.backgroundColor = .tertiarySystemFill
+        ring.layer.borderWidth = 1.5
+        check.text = "✓"
+        check.font = BearyDynamicType.smallBoldFont()
+        check.adjustsFontSizeToFitWidth = true
+        check.minimumScaleFactor = 0.4
+        check.textAlignment = .center
+        check.backgroundColor = BearyColors.ink
+        check.textColor = .systemBackground
+        check.clipsToBounds = true
+        for item in [ring, check] {
+            item.isHidden = true
+            item.isUserInteractionEnabled = false
+            item.isAccessibilityElement = false
+            addSubview(item)
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
-        layer.borderColor = BearyColors.ink.resolvedColor(with: traitCollection).cgColor
+        thumbnail.layer.cornerRadius = thumbnail.bounds.height / 2
+        ring.frame = thumbnail.frame.insetBy(dx: -3, dy: -3)
+        ring.layer.cornerRadius = ring.bounds.height / 2
+        ring.layer.borderColor = BearyColors.ink.resolvedColor(with: traitCollection).cgColor
+        check.frame = CGRect(x: ring.frame.maxX - 17, y: ring.frame.maxY - 17, width: 17, height: 17)
+        check.layer.cornerRadius = check.bounds.height / 2
     }
 }

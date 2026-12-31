@@ -430,10 +430,15 @@ final class BearyCalendarDayButton: UIButton {
     private(set) var dayValue: BearyCalendarDay?
     // 主网格用独立描边；横滑预览仍由各格自己画圈。
     var drawsOwnSelectionRing = true
+    var usesWeekInk = false
 
     fileprivate var sharedDigit: TimelineInkNumber? { showsFestivalCentered ? nil : numberLabel }
+    fileprivate var selectedInkAnchor: TimelineInkNumber { numberLabel }
+    fileprivate var selectedEmote: UIView? { showsFestivalCentered ? festivalBadgeView : nil }
     func selectionFrame(in view: UIView) -> CGRect {
-        numberLabel.convert(numberLabel.bounds, to: view)
+        let rect = numberLabel.convert(numberLabel.bounds, to: view)
+        let inset = usesWeekInk ? min(0, (rect.width - 32) / 2) : 0
+        return rect.insetBy(dx: inset, dy: inset)
     }
 
     override init(frame: CGRect) {
@@ -543,11 +548,13 @@ final class BearyCalendarDayButton: UIButton {
     }
 
     func configure(day: BearyCalendarDay) {
-        numberLabel.flight?.finish()
+        if dayValue?.key != day.key || dayValue?.isSelected != day.isSelected {
+            numberLabel.flight?.releaseInk()
+        }
         dayValue = day
         accessibilityIdentifier = "calendar.day." + day.key
         // 日期本身立即更新语义；主网格的单一选中圈由卡片统一移动。
-        numberLabel.alpha = 1
+        numberLabel.alpha = numberLabel.flight == nil ? 1 : 0
         numberLabel.text = String(day.day)
         // 节日标记：本月节日正日一律标（未来日／空日也标，Li 2026-12-20
         // 真机：12/25 圣诞在未来被旧条件挡掉），只跨月占位格不标。
@@ -616,11 +623,13 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
         } else if day.isSelected {
-            // 时间线改版 v14：选中日改橙色描边圆圈（墨底白字废止）。
-            numberLabel.textColor = BearyColors.deepOrangeText
-            numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15)) // beary-lint: allow（日历选中日 15 bold 定档走 scaledFont 缩放）
+            let filled = usesWeekInk && !showsFestivalCentered
+            numberLabel.textColor = filled ? BearyColors.onBrand : BearyColors.deepOrangeText
+            numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15)) // 日历选中日使用动态字阶
             numberLabel.backgroundColor = .clear
-            if drawsOwnSelectionRing {
+            if drawsOwnSelectionRing && filled {
+                numberLabel.backgroundColor = BearyColors.orange
+            } else if drawsOwnSelectionRing {
                 numberLabel.layer.borderWidth = 1.5
                 // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
                 numberLabel.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
@@ -767,9 +776,20 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     var sharedWeekDay: (BearyCalendarDay, TimelineInkNumber)? {
         guard lastRenderedMode == .week, let key = selectedRingKey,
               let button = buttonByKey[key], let day = button.dayValue,
-              day.isSelected, !day.isOffMonth, !day.isFuture, day.dataLoaded,
-              !day.dataFailed, day.published > 0, let label = button.sharedDigit else { return nil }
-        return (day, label)
+              day.isSelected, !day.isOffMonth, !day.isFuture else { return nil }
+        return (day, button.selectedInkAnchor)
+    }
+    // Calendar chrome is public even while counts are loading. Never project
+    // a missing date, an off-month placeholder or an emote as a shared digit.
+    var sharedWeekRing: UIView { selectionRing }
+    var selectedWeekEmote: UIView? {
+        guard let key = selectedRingKey else { return nil }
+        return buttonByKey[key]?.selectedEmote
+    }
+    func sharedWeekNumber(_ key: String) -> TimelineInkNumber? {
+        guard lastRenderedMode == .week, let button = buttonByKey[key],
+              button.dayValue?.isOffMonth == false else { return nil }
+        return button.sharedDigit
     }
     private var returnTodayPending = false
     private weak var returnTodaySnapshot: UIView?
@@ -1224,6 +1244,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             selectionRing.isHidden = true
             return
         }
+        let filled = lastRenderedMode == .week && button.sharedDigit != nil
+        selectionRing.backgroundColor = filled ? BearyColors.orange : .clear
+        selectionRing.layer.borderWidth = filled ? 0 : 1.5 // 月视图及节日保留原描边
+        gridStack.sendSubviewToBack(selectionRing)
         let wasHidden = selectionRing.isHidden
         selectionRing.isHidden = false
         guard wasHidden || selectionRing.frame != target else { return }
@@ -1292,6 +1316,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         selectedRingKey = days.first { $0.isSelected && !$0.isOffMonth }?.key
         // 换周/月、切模式或另选日期均使预览失效；同网格篇数回包不打断跟手。
         if !sameGrid || oldSelection != selectedRingKey {
+            dayButtons.compactMap { $0.selectedInkAnchor.flight }.first?.releaseInk()
             invalidateHorizontalDrag()
         }
         lastRenderedDaysSignature = daysSignature
@@ -1335,7 +1360,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             button.layer.removeAllAnimations()
         }
         buildGridRows(days: days, mode: mode, weekKeys: weekKeys, into: gridStack, reuseButtons: true, staggerEntrance: staggerEntrance)
-        gridStack.bringSubviewToFront(selectionRing)
+        gridStack.sendSubviewToBack(selectionRing)
         setNeedsLayout()
         if let snapshot {
             snapshot.frame = gridViewport.bounds
@@ -1390,6 +1415,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     } else {
                         button = BearyCalendarDayButton(frame: .zero)
                     }
+                    button.usesWeekInk = mode == .week
                     button.drawsOwnSelectionRing = !reuseButtons
                     button.configure(day: day)
                     button.emphasize(filterDays)
