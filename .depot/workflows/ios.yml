@@ -79,21 +79,39 @@ jobs:
       # the existing ScreenshotTests target and the already-built simulator app.
       - name: Run targeted PDF native acceptance
         if: github.event_name == 'pull_request'
+        timeout-minutes: 18
         run: |
           git rev-parse --verify HEAD^1 >/dev/null
           CHANGED_PATHS=$(git diff --name-only HEAD^1 HEAD)
-          if ! grep -Eq '(^ios/App/App/BearyPDF(Engine|Source|Studio)\.swift$|^ios/App/App/BearyScreenshotSeed\.swift$|^ios/App/BearyScreenshotTests/BearyScreenshotTests\.swift$|^scripts/test-pdf-private-delivery-contract\.py$|^\.depot/workflows/ios\.yml$)' <<< "$CHANGED_PATHS"; then
+          if ! grep -Eq '(^ios/App/App/BearyPDF(Engine|Source|Studio)\.swift$|^ios/App/App/BearyScreenshotSeed\.swift$|^ios/App/BearyScreenshotTests/BearyScreenshotTests\.swift$|^scripts/(test-pdf-private-delivery-contract|run-bounded-ci-command)\.py$|^\.depot/workflows/ios\.yml$)' <<< "$CHANGED_PATHS"; then
             echo "No PDF acceptance changes in this pull request"
             exit 0
           fi
           # Never reuse any simulator that has general screenshot fixtures or user data.
           # Create an independently identified, empty device; clean up only that new ID.
-          read -r RUNTIME DEVICE_TYPE < <(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(r+" "+v["deviceTypeIdentifier"] for r,vs in d.items() if ".iOS-" in r for v in vs if v.get("isAvailable") and v.get("name","").startswith("iPhone") and v.get("deviceTypeIdentifier")))')
+          bounded() { python3 scripts/run-bounded-ci-command.py "$@"; }
+          read -r RUNTIME DEVICE_TYPE < <(bounded 30 xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(r+" "+v["deviceTypeIdentifier"] for r,vs in d.items() if ".iOS-" in r for v in vs if v.get("isAvailable") and v.get("name","").startswith("iPhone") and v.get("deviceTypeIdentifier")))')
           test -n "$RUNTIME" && test -n "$DEVICE_TYPE"
-          PDF_DEVICE=$(xcrun simctl create "Beary-PDF-Acceptance-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$DEVICE_TYPE" "$RUNTIME")
-          [[ "$PDF_DEVICE" =~ ^[0-9A-Fa-f-]{36}$ ]]
-          trap 'xcrun simctl shutdown "$PDF_DEVICE" || true; xcrun simctl delete "$PDF_DEVICE"' EXIT
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,id=$PDF_DEVICE" CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO build-for-testing -derivedDataPath build-pdf-native
+          PDF_DEVICE=$(bounded 45 xcrun simctl create "Beary-PDF-Acceptance-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$DEVICE_TYPE" "$RUNTIME")
+          [[ "$PDF_DEVICE" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]
+          cleanup_pdf() {
+            status=$?
+            trap - EXIT
+            if (( status != 0 )); then
+              bounded 20 xcrun simctl list devices available || true
+            fi
+            bounded 20 xcrun simctl shutdown "$PDF_DEVICE" || true
+            bounded 20 xcrun simctl delete "$PDF_DEVICE" || exit 1
+            exit "$status"
+          }
+          trap cleanup_pdf EXIT
+          set -o pipefail
+          # Preboot explicitly; Xcode's internal launch negotiation has no
+          # reliable deadline before an XCTest method actually starts.
+          echo "Booting dedicated PDF simulator: $PDF_DEVICE"
+          bounded 120 xcrun simctl bootstatus "$PDF_DEVICE" -b
+          DESTINATION="platform=iOS Simulator,id=$PDF_DEVICE,arch=$(uname -m)"
+          bounded 420 xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "$DESTINATION" CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO build-for-testing -derivedDataPath build-pdf-native
           XCTESTRUN=$(find build-pdf-native/Build/Products -name '*.xctestrun' -print -quit)
           test -f "$XCTESTRUN"
           python3 - "$XCTESTRUN" "$PDF_DEVICE" <<'PY'
@@ -112,6 +130,7 @@ jobs:
           with open(path, "wb") as f:
               plistlib.dump(root, f)
           PY
-          xcodebuild -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$PDF_DEVICE" -only-testing:BearyScreenshotTests/BearyScreenshotTests/testPDFNativeOrdinaryRenderAndShareRetirement -parallel-testing-enabled NO -resultBundlePath build-pdf-native/PDFNative.xcresult test-without-building
+          echo "Starting single native PDF acceptance"
+          bounded 360 xcodebuild -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 -xctestrun "$XCTESTRUN" -destination "$DESTINATION" -only-testing:BearyScreenshotTests/BearyScreenshotTests/testPDFNativeOrdinaryRenderAndShareRetirement -parallel-testing-enabled NO -resultBundlePath build-pdf-native/PDFNative.xcresult test-without-building
           # A missing opt-in must not turn the dedicated acceptance into a green skip.
-          xcrun xcresulttool get test-results summary --path build-pdf-native/PDFNative.xcresult | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passedTests"] == 1 and d["failedTests"] == 0 and d["skippedTests"] == 0, d'
+          bounded 30 xcrun xcresulttool get test-results summary --path build-pdf-native/PDFNative.xcresult | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passedTests"] == 1 and d["failedTests"] == 0 and d["skippedTests"] == 0, d'

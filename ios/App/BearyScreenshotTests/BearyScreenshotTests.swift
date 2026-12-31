@@ -396,14 +396,13 @@ final class BearyScreenshotTests: XCTestCase {
         // No menu operation until the actual post-root physical seed receipt.
         let primary = app.descendants(matching: .any).matching(identifier: "pdf62.native.seed.ready").firstMatch
         waitFor(app, primary, name: "pdf-native-primary-receipt", timeout: 60)
-        // The dedicated fixture leaves the real timeline visible. Navigate
-        // the production drawer instead of waiting for a DEBUG cache-driven
-        // automatic route (the current physical bucket is "local").
-        let menu = app.buttons["Menu"]
-        waitForHittable(app, menu, name: "pdf-native-timeline-menu", timeout: 60)
-        menu.tap()
+        // #4714 removed the drawer Settings row. Enter the actual Settings
+        // sheet from the Today tab's avatar, after the physical seed receipt.
+        let today = app.tabBars.buttons["Today"]
+        waitForHittable(app, today, name: "pdf-native-today-tab", timeout: 60)
+        today.tap()
         let settings = app.buttons["Settings"]
-        waitForHittable(app, settings, name: "pdf-native-drawer-settings")
+        waitForHittable(app, settings, name: "pdf-native-today-settings")
         settings.tap()
         // Match the actual button accessibility labels, not the visually
         // drawn title alone. BearySheetCardView.makeActionRow combines a
@@ -419,6 +418,9 @@ final class BearyScreenshotTests: XCTestCase {
         }
         // The fresh simulator opens Settings at its top. The real Settings
         // AX hierarchy from the previous run shows this row in the viewport.
+        let transferRow = app.buttons["Import & Export"]
+        // The shorter fresh device may leave this group below the fold.
+        for _ in 0..<4 where !transferRow.isHittable { app.swipeUp() }
         let transfer = exactButton("Import & Export", name: "pdf-native-transfer")
         transfer.tap()
         let importChoice = exactButton("Import", subtitle: "Import diaries, or restore a backup",

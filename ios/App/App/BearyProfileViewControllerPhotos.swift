@@ -1,7 +1,7 @@
 import UIKit
 
 // O-2 拆分：照片墙脚部／灯箱／地图／登录（自 BearyProfileViewController.swift 纯搬移，零行为变化）
-// 2026-12-10：齿轮已撤（设置只从抽屉进），本文件不再有齿轮动作。
+// 2026-12-10：齿轮已撤，本文件不再有齿轮动作。
 
 final class ProfilePhotoButton: UIButton {
     var photoID: BearyProfilePhotoID?

@@ -10,11 +10,8 @@ import UIKit
 // 内容（2026-12-13 Li 定 v8）：日记本最顶部横向排列（封面＋名称＋篇数，
 // 新建同排，点本进本内日记）；标签竖向全部列出单选（全部＋每标签一行，
 // 点选关抽屉回时间线筛选）；暗格／收藏／回收站竖向列表分组卡
-// （有冲突副本时多一行「冲突副本」，本地优先 P0-4）；设置沉底。
+// （有冲突副本时多一行「冲突副本」，本地优先 P0-4）。
 // 合集／日常笺中间层与草稿箱入口已去掉（草稿功能与数据保留）。
-// 底部贴底一行「设置」（2026-12-10 Li 定：设置入口挪到抽屉；图标走
-// 官方手绘包设置图标，点按走 presentSettings；2026-12-15 Li 定去掉
-// 设置上方分割线）。
 // 选中态（2026-12-15 Li 定预览 v3）：日记本／标签选中只在文字下加
 // 品牌橙手绘波浪线（粗线、2–3 个缓波、长度跟文本宽），图标与文字
 // 回普通色，标签行不再画右侧勾。
@@ -137,9 +134,6 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenFavorites: (() -> Void)?
 
-    /// 设置行点按（2026-12-10 Li 定：设置入口挪到抽屉；宿主接线 presentSettings，
-    /// 与 onOpenTrash 同口径，本文件只定义回调，不做页面跳转）。
-    var onOpenSettings: (() -> Void)?
 
     /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%；
     /// 两栏宽下跟随左栏宽 splitListWidth，2026-12-20 分栏收口，
@@ -391,8 +385,8 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         headerView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(headerView)
         // 头行高只给下限时约束欠定：下方 body/scroll 是弹性区，
-        // solver 会把头行撑到半屏、滚动区挤成零高（148 真机整理页
-        // 只剩标题与设置）。等高 999 钉住常态 60，大字号时 required
+        // solver 会把头行撑到半屏、滚动区挤成零高。
+        // 等高 999 钉住常态 60，大字号时 required
         // 的上下不等式仍能把它撑高。
         let headerPreferredHeight = headerView.heightAnchor.constraint(
             equalToConstant: BearyTimelineDrawerMetrics.headerHeight)
@@ -428,7 +422,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     }
 
     private func buildBody() {
-        // 内容区可滚动（标签多时整区滚，设置行沉底不动）：日记本横排 →
+        // 内容区可滚动（标签多时整区滚）：日记本横排 →
         // 标签竖列 → 暗格／收藏／回收站分组卡（2026-12-13 Li 定 v8）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(bodyView)
@@ -438,11 +432,6 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             bodyView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             bodyView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
-        // 设置行沉底（2026-12-15 Li 定：上方不加分割线；2026-12-16
-        // Li 定左下角太靠边：底边离安全区留 lg，与内容列左 16 同档，
-        // 不贴死屏幕角）。
-        let settingsRow = makeRow(iconName: "icon_settings", titleKey: "drawer.settings", action: #selector(didTapSettingsRow))
-        bodyView.addSubview(settingsRow)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.showsVerticalScrollIndicator = false
         bodyView.addSubview(scrollView)
@@ -451,13 +440,10 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(contentStack)
         NSLayoutConstraint.activate([
-            settingsRow.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
-            settingsRow.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
-            settingsRow.bottomAnchor.constraint(equalTo: bodyView.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
             scrollView.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: bodyView.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: settingsRow.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bodyView.safeAreaLayoutGuide.bottomAnchor),
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.sm),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
@@ -1198,15 +1184,6 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         return button
     }
 
-    /// 内容行：图标＋标题左对齐，整行可点；左 16 与标题对齐。
-    private func makeRow(iconName: String, titleKey: String, action: Selector) -> UIButton {
-        let button = BearyNavRow.makeIconTitleRow(iconName: iconName,
-                                                  title: NSLocalizedString(titleKey, comment: ""),
-                                                  height: BearyTimelineDrawerMetrics.rowHeight)
-        button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
-        button.addTarget(self, action: action, for: .touchUpInside)
-        return button
-    }
 
     /// 读屏关闭动作（标题与内容行共用）：抽屉 modal 锁焦点、无可见
     /// 关闭钮，读屏用户靠它（或 escape 手势）关抽屉。
@@ -1237,10 +1214,6 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     @objc private func didTapFavoritesRow() {
         onOpenFavorites?()
-    }
-
-    @objc private func didTapSettingsRow() {
-        onOpenSettings?()
     }
 
     // MARK: - 开／关

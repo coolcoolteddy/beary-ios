@@ -131,7 +131,8 @@ class EmptyVoiceRecoveryContract(unittest.TestCase):
     def test_unknown_session_can_capture_but_cannot_claim(self):
         chrome = (APP / "BearyChromeEntry.swift").read_text(encoding="utf8")
         pending = chrome.split("func resumePendingComposerAfterMe()", 1)[1].split("SessionManager.shared.authUnknown", 1)[1]
-        self.assertIn("presentComposer(captureAction: captureAction)", pending[:400])
+        self.assertIn("presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)",
+                      pending[:400].split("} else", 1)[0])
         self.assertIn("identityResolved: session.identityResolved, authUnknown: session.authUnknown", SOURCE)
         self.assertIn("expired: session.cloudSessionExpired", SOURCE)
         self.assertIn("guard identityResolved, !authUnknown, !expired", WORKER)

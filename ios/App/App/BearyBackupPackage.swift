@@ -103,6 +103,68 @@ enum BearyBackupPackage {
         var updatedAtMs: Int64? = nil
     }
 
+    static func restoreTemplates(_ incoming: [BearyDiaryTemplate], accountId: Int,
+                                 shouldContinue: () -> Bool) -> (saved: Int, failed: Int) {
+        guard !incoming.isEmpty else { return (0, 0) }
+        return BearyDiaryTemplateStore.withSyncStateTransaction {
+            guard shouldContinue(), var state = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) else { return (0, 1) }
+            var rows = [String: BearyDiaryTemplate]()
+            for row in state.templates { rows[row.id] = row }
+            var seen = Set<String>()
+            var repeated = Set<String>()
+            for row in incoming where !seen.insert(row.id).inserted { repeated.insert(row.id) }
+            let deleted = Dictionary(grouping: state.tombstones, by: { $0.id })
+            var changed = Set<String>()
+            var rejected = Set<String>()
+            for var row in incoming where !row.id.hasPrefix("preset-") {
+                guard let name = row.name.nonBlank, let body = row.body.nonBlank else { continue }
+                row.name = name
+                row.body = body
+                // The restore clock is never evidence of a newer version.
+                let versioned = row.createdAt > 0 && BearyTemplateSync.updatedAtMs(of: row) != nil
+                if let markers = deleted[row.id] {
+                    let records = markers.compactMap { BearyTemplateSync.record(forTombstone: $0) }
+                    guard versioned, records.count == markers.count, records.allSatisfy({ $0.updatedAt > 0 }),
+                          let candidate = BearyTemplateSync.record(for: row) else {
+                        rejected.insert(row.id)
+                        continue
+                    }
+                    // Same millisecond ordering and deletion tie-break as LAN and CloudKit.
+                    let winner = BearyTemplateSync.mergedSet(local: records, remote: [candidate])
+                    guard winner.count == 1, winner.first?.deleted == 0 else { continue }
+                }
+                if !versioned && (rows[row.id] != nil || repeated.contains(row.id)) {
+                    rejected.insert(row.id)
+                    continue
+                }
+                if let local = rows[row.id] {
+                    guard local.createdAt > 0,
+                          BearyTemplateSync.updatedAtMs(of: local) != nil else {
+                        rejected.insert(row.id)
+                        continue
+                    }
+                    guard max(row.updatedAt, row.createdAt) > max(local.updatedAt, local.createdAt) else { continue }
+                } else {
+                    if !row.createdAt.isFinite || row.createdAt <= 0 { row.createdAt = Date().timeIntervalSince1970 }
+                    if !row.updatedAt.isFinite || row.updatedAt < 0 { row.updatedAt = 0 }
+                    guard BearyTemplateSync.updatedAtMs(of: row) != nil else {
+                        rejected.insert(row.id)
+                        continue
+                    }
+                }
+                rows[row.id] = row
+                changed.insert(row.id)
+            }
+            guard !changed.isEmpty else { return (0, rejected.count) }
+            state.templates = rows.values.sorted { $0.createdAt < $1.createdAt }
+            guard shouldContinue(), BearyDiaryTemplateStore.saveState(
+                accountId: accountId, state: state, shouldContinue: shouldContinue) else {
+                return (0, rejected.count + 1)
+            }
+            return (changed.count, rejected.count)
+        }
+    }
+
     static func validDraftVersion(_ seconds: TimeInterval) -> Bool {
         seconds.isFinite && seconds > 0 && seconds <= 4_102_444_800
     }

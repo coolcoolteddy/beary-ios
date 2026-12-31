@@ -69,7 +69,7 @@ extension BearyChromeViewController {
             self?.showPage(.timeline)
             self?.timelineVC?.openDay(key: dayKey)
         }
-        // 2026-12-10：回顾页齿轮已撤，设置只从抽屉进；本处不再给回顾页接设置回调。
+        // 2026-12-10：回顾页齿轮已撤；本处不再给回顾页接设置回调。
     }
 
     /// P11：编辑资料页（modal 全屏；保存/取消只关本页，保存后刷新我页与首页）。
@@ -160,7 +160,7 @@ extension BearyChromeViewController {
         }
         // 在途标记兜底清：present 若被系统丢弃（顶层正转场等）完成
         // 回调可能不跑，标记卡住会把设置入口永久堵死；正常路径完成
-        // 回调先清，兜底晚清时设置页已盖住抽屉行、无害。
+        // 回调先清，兜底晚清时设置页已盖住抽屉、无害。
         DispatchQueue.main.asyncAfter(deadline: .now() + BearyMotion.screen) { [weak self] in
             self?.settingsPresentInFlight = false
         }

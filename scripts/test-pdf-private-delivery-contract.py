@@ -82,12 +82,25 @@ class SourceContract(unittest.TestCase):
         self.assertNotIn("seedToken", activation + primary)
         ui = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
         test = ui.split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[1]
-        self.assertLess(test.index("pdf62.native.seed.ready"), test.index('menu.tap()'))
+        self.assertLess(test.index("pdf62.native.seed.ready"), test.index('today.tap()'))
+        self.assertLess(test.index("pdf62.native.seed.ready"), test.index('settings.tap()'))
+        self.assertIn('app.tabBars.buttons["Today"]', test)
         # Production signed-in handoff remains token-bound, never the fixture flag.
         handoff = session.split("func handoffLocalOwner()", 1)[1].split("private func expireCloudSession", 1)[0]
         self.assertIn("restoredLocalProfileBinding?.token == token", handoff)
         self.assertNotIn("usesScreenshotSeed", handoff)
         self.assertNotIn("isPDFNativeProbe", handoff)
+
+    def test_workflow_bounds_prelaunch_and_keeps_native_gate(self):
+        workflow = (app.parents[2] / ".depot/workflows/ios.yml").read_text(encoding="utf8")
+        target = workflow.split("name: Run targeted PDF native acceptance", 1)[1]
+        self.assertIn("timeout-minutes: 18", target)
+        self.assertIn('bounded 120 xcrun simctl bootstatus "$PDF_DEVICE" -b', target)
+        self.assertIn('arch=$(uname -m)', target)
+        self.assertIn("bounded 420 xcodebuild", target)
+        self.assertIn("bounded 360 xcodebuild -test-timeouts-enabled YES", target)
+        self.assertIn("testPDFNativeOrdinaryRenderAndShareRetirement", target)
+        self.assertIn('d["passedTests"] == 1 and d["failedTests"] == 0 and d["skippedTests"] == 0', target)
 
     def test_isolated_system_copy_control_cannot_satisfy_real_delivery(self):
         seed = read("ScreenshotSeed")
