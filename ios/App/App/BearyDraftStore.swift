@@ -269,6 +269,11 @@ enum BearyDraftStore {
         guard BearyLocalClearDurableState.explicitClearDrained,
               let base = BearyPaths.appSupport,
               let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return 1 }
+        // Persist retirement before removing the current primary. A failed
+        // fence must not expose an older source on the next cold read.
+        do {
+            try retirementBytes.writeAtomically(to: base.appendingPathComponent(retirementName))
+        } catch { return 1 }
         var failures = 0
         for name in names where prefixes.contains(where: { name.hasPrefix($0) }) {
             do {
@@ -453,6 +458,18 @@ enum BearyDraftStore {
         // 仍归后台迁移任务）；窗口外旧文件已搬走，本分支永不命中。v3 比 v2/v1
         // 新，本分支在旧源迁移之前。旧文件损坏时与目标文件同口径：备份后返
         // 回失败，不以空数组冒充无草稿。
+        guard BearyLocalClearDurableState.captureLocalMutation() != nil,
+              let retired = legacyRetired(), let v2 = legacyV2FileURL() else {
+            clearCachedDrafts()
+            let error = LoadError.legacyCorrupt(backupURL: nil)
+            lastLoadError = error
+            return .failure(error)
+        }
+        if retired {
+            storeCachedRawDrafts([], forAccount: accountId, readVersion: readVersion)
+            lastLoadError = nil
+            return .success([])
+        }
         if let legacyURL = legacyGlobalFileURL(), FileManager.default.fileExists(atPath: legacyURL.path) {
             if let data = try? Data(contentsOf: legacyURL),
                let drafts = BearyStoreSchema.decodeArrayStrict(
@@ -468,31 +485,26 @@ enum BearyDraftStore {
             lastLoadError = err
             return .failure(err)
         }
-        let migrated = migrateLegacyDrafts()
-        if migrated.foundLegacy {
-            if migrated.drafts.isEmpty {
-                removeLegacySources()
-            } else if saveAll(migrated.drafts, forAccount: accountId) {
-                removeLegacySources()
+        let migrated = migrateLegacyDrafts(from: v2)
+        if migrated.failed > 0 {
+            // Installing a partial primary would hide the unreadable source
+            // permanently. Preserve both originals and use the recovery preview.
+            clearCachedDrafts()
+            let backup = migrated.failedFile.flatMap { backupCorruptFile(at: $0) }
+            let good = sortedNormalized(migrated.drafts, forAccount: accountId)
+            let error: LoadError = good.isEmpty ? .legacyCorrupt(backupURL: backup)
+                : .partialSaveFailed(drafts: good, kept: good.count, skipped: migrated.failed, backupURL: backup)
+            lastLoadError = error
+            return .failure(error)
+        }
+        if migrated.v2 != nil || migrated.v1 != nil {
+            if saveAll(migrated.drafts, forAccount: accountId) {
+                migrated.consume()
             }
-            // 写盘失败：保留旧源，下次启动重试迁移，不丢数据。
+            // As before, a failed install leaves all sources for a retry.
             storeCachedRawDrafts(migrated.drafts, forAccount: accountId, readVersion: readVersion)
             lastLoadError = nil
             return .success(sortedNormalized(migrated.drafts, forAccount: accountId))
-        }
-        if let v2url = legacyV2FileURL(), FileManager.default.fileExists(atPath: v2url.path) {
-            let backup = backupCorruptFile(at: v2url)
-            BearyLog.debug(tag: "BearyDraft", message: "corrupt legacy v2 store, original kept")
-            let err = LoadError.legacyCorrupt(backupURL: backup)
-            clearCachedDrafts()
-            lastLoadError = err
-            return .failure(err)
-        }
-        if UserDefaults.standard.data(forKey: v1Key) != nil {
-            let err = LoadError.legacyCorrupt(backupURL: nil)
-            clearCachedDrafts()
-            lastLoadError = err
-            return .failure(err)
         }
         storeCachedRawDrafts([], forAccount: accountId, readVersion: readVersion)
         lastLoadError = nil
@@ -507,6 +519,7 @@ enum BearyDraftStore {
         defer { writeLock.unlock() }
         guard let current = fileURL(for: accountId, createDirectory: false),
               let legacy = legacyGlobalFileURL(), let v2 = legacyV2FileURL(),
+              let retired = legacyRetired(),
               UserDefaults.standard.object(forKey: v1Key) == nil else { return nil }
 
         // v1/v2 sources must finish ordinary migration even when a current v3
@@ -523,6 +536,12 @@ enum BearyDraftStore {
         var found: [BearyDraft]?
         for url in [current, legacy] {
             do {
+                // Keep physical ambiguity blocking export and deletion even
+                // after retirement, without decoding a retired global row.
+                if retired && url == legacy {
+                    _ = try FileManager.default.attributesOfItem(atPath: url.path)
+                    return nil
+                }
                 let data = try Data(contentsOf: url)
                 if requireOwnedFile && url != current { return nil }
                 // Two v3 sources are ambiguous; the ordinary merge preserves
