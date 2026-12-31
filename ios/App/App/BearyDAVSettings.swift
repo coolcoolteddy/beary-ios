@@ -31,6 +31,10 @@ extension BearySyncSettingsViewController {
             SessionManager.shared.confirmsCleanupOwner(account, revision: revision, scope: .transport)
         }
         let alert = UIAlertController(title: NSLocalizedString("settings.sync.dav_action0", comment: ""), message: NSLocalizedString("settings.sync.dav_trial_note", comment: ""), preferredStyle: .alert)
+        let cloudEnabled = BearyCloudKitSync.isEnabled
+        if cloudEnabled {
+            alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_action2", comment: "")
+        }
         if let last = BearyWebDAV.lastStatus(account), let text = alert.message {
             alert.message = text + "\n\n" + last
         }
@@ -58,7 +62,10 @@ extension BearySyncSettingsViewController {
                 if let saved = try BearyWebDAV.Config.read(account) {
                     if saved.publication == nil && (saved.storage == nil || (try? saved.readIdentity()) != saved.storage) {
                         alert.message = NSLocalizedString("settings.sync.dav_unbound", comment: "")
-                        alert.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_preserve", comment: ""),style:.default) { [weak self] _ in
+                        if cloudEnabled {
+                            alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_action2", comment: "")
+                        }
+                        let preserveAction = UIAlertAction(title:NSLocalizedString("settings.sync.dav_preserve", comment: ""),style:.default) { [weak self] _ in
                             guard let self,valid(),!BearyCloudKitSync.isEnabled else { return }
                             DispatchQueue.global(qos:.userInitiated).async {
                                 let result:String
@@ -66,13 +73,19 @@ extension BearySyncSettingsViewController {
                                 catch { result = NSLocalizedString("settings.sync.dav_reset_failed", comment: "") }
                                 DispatchQueue.main.async { if valid() { self.davMessage(result) } }
                             }
-                        })
+                        }
+                        preserveAction.isEnabled = !cloudEnabled
+                        alert.addAction(preserveAction)
                     }
-                    if saved.automatic != true && saved.installTip == nil && saved.roundJournal == nil {
-                        alert.addAction(UIAlertAction(title:saved.includeStandaloneBooks == true ? NSLocalizedString("settings.sync.dav_stop_books", comment: "") : NSLocalizedString("settings.sync.dav_include_books", comment: ""),style:.default) { [weak self] _ in
+                    if saved.automatic == true {
+                        alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_pause", comment: "")
+                    }
+                    if !saved.canDisconnect || (!saved.canEditStandaloneBookEnrollment && saved.automatic != true) {
+                        alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_resume_note", comment: "")
+                    }
+                    let booksAction = UIAlertAction(title:saved.includeStandaloneBooks == true ? NSLocalizedString("settings.sync.dav_stop_books", comment: "") : NSLocalizedString("settings.sync.dav_include_books", comment: ""),style:.default) { [weak self] _ in
                             guard let self,valid(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
-                                  saved.roundJournal == nil,saved.davInstall == nil,saved.installTip == nil,
-                                  saved.publication == nil,saved.staged == nil,
+                                  saved.canEditStandaloneBookEnrollment,
                                   let pin = BearyEntrySyncStore.RowSnapshot.capture() else { return }
                             let enable = saved.includeStandaloneBooks != true
                             let confirm = UIAlertController(title:enable ? NSLocalizedString("settings.sync.dav_confirm_books", comment: "") : NSLocalizedString("settings.sync.dav_confirm_stop_books", comment: ""),message:NSLocalizedString("settings.sync.dav_books_note", comment: ""),preferredStyle:.alert)
@@ -86,11 +99,12 @@ extension BearySyncSettingsViewController {
                                 catch { self.davMessage(NSLocalizedString("settings.sync.dav_save_failed", comment: "")) }
                             })
                             self.present(confirm,animated:true)
-                        })
                     }
-                    alert.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_include_existing", comment: ""),style:.default) { [weak self] _ in
+                    booksAction.isEnabled = !cloudEnabled && saved.canEditStandaloneBookEnrollment
+                    alert.addAction(booksAction)
+                    let existingAction = UIAlertAction(title:NSLocalizedString("settings.sync.dav_include_existing", comment: ""),style:.default) { [weak self] _ in
                         guard let self,valid(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
-                              saved.automatic != true,saved.roundJournal == nil,saved.installTip == nil,
+                              saved.canIncludeExistingEntries,
                               let pin = BearyEntrySyncStore.RowSnapshot.capture(),
                               let rows = BearyEntrySyncStore.strictSyncOwners(accountId:account),
                               let proof = BearyEntrySync.diaryAdmission(accountId:account) else { return }
@@ -111,13 +125,17 @@ extension BearySyncSettingsViewController {
                             catch { self.davMessage(NSLocalizedString("settings.sync.dav_save_failed", comment: "")) }
                         })
                         self.present(confirm,animated:true)
-                    })
-                    alert.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action5", comment: ""), style: .default) { [weak self] _ in
+                    }
+                    existingAction.isEnabled = !cloudEnabled && saved.canIncludeExistingEntries
+                    alert.addAction(existingAction)
+                    let syncAction = UIAlertAction(title: NSLocalizedString("settings.sync.dav_action5", comment: ""), style: .default) { [weak self] _ in
                         guard valid(), !BearyCloudKitSync.isEnabled else { return }
                         BearyWebDAV.syncManually(saved) { message in if valid() { self?.davMessage(message) } }
-                    })
-                    alert.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_disconnect", comment: ""), style: .destructive) { _ in
-                        guard valid(), !BearyWebDAV.running else { return }
+                    }
+                    syncAction.isEnabled = !cloudEnabled
+                    alert.addAction(syncAction)
+                    let disconnectAction = UIAlertAction(title: NSLocalizedString("settings.sync.dav_disconnect", comment: ""), style: .destructive) { _ in
+                        guard valid(), !BearyWebDAV.running, saved.canDisconnect else { return }
                         let confirm = UIAlertController(title: NSLocalizedString("settings.sync.dav_action0", comment: ""), message: NSLocalizedString("settings.sync.dav_forget", comment: ""), preferredStyle: .alert)
                         confirm.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action19", comment: ""), style: .cancel))
                         confirm.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_disconnect", comment: ""), style: .destructive) { _ in
@@ -127,7 +145,9 @@ extension BearySyncSettingsViewController {
                             catch { self.davMessage(NSLocalizedString("settings.sync.dav_action8", comment: "")) }
                         })
                         self.present(confirm,animated: true)
-                    })
+                    }
+                    disconnectAction.isEnabled = saved.canDisconnect
+                    alert.addAction(disconnectAction)
                     alert.addTextField { $0.placeholder = NSLocalizedString("settings.sync.dav_action6", comment: ""); $0.isSecureTextEntry = true }
                     alert.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action7", comment: ""), style: .default) { [weak alert] _ in
                         guard let password = alert?.textFields?.first?.text, !password.isEmpty, valid(),
@@ -158,7 +178,7 @@ extension BearySyncSettingsViewController {
                         }
                     }
                     for create in [true,false] {
-                        alert.addAction(UIAlertAction(title: create ? NSLocalizedString("settings.sync.dav_action12", comment: "") : NSLocalizedString("settings.sync.dav_action13", comment: ""), style: .default) { [weak alert] _ in
+                        let connectAction = UIAlertAction(title: create ? NSLocalizedString("settings.sync.dav_action12", comment: "") : NSLocalizedString("settings.sync.dav_action13", comment: ""), style: .default) { [weak alert] _ in
                             guard valid(), let values = alert?.textFields?.map({ $0.text ?? "" }),
                                   values.count == 4, (try? BearyDAVWire.directory(values[0])) != nil,
                                   !values[1].contains(":"), !values[1].isEmpty, !values[2].isEmpty,
@@ -171,7 +191,9 @@ extension BearySyncSettingsViewController {
                             prompt.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action18", comment: ""), style: .default) { _ in start(config,true) })
                             prompt.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action19", comment: ""), style: .cancel))
                             self.present(prompt, animated: true)
-                        })
+                        }
+                        connectAction.isEnabled = !cloudEnabled
+                        alert.addAction(connectAction)
                     }
                 }
             } catch { davMessage(NSLocalizedString("settings.sync.dav_action20", comment: "")); return }
