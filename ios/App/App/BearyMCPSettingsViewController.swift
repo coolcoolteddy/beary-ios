@@ -3,7 +3,15 @@ import UIKit
 /// 设置页「MCP」：管理给豆包等 MCP 客户端用的密钥（2026-12-09 Li 定，服务端已上线）。
 /// 接入地址＋密钥列表＋新建／删除；完整密钥只在建好那一刻当页显示一次，
 /// 离开本页即不再显示，不写盘、不记日志。
-final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
+final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSizing {
+    private let scrollStack = UIStackView()
+    private let contentStack = UIStackView()
+    private let heightCache = BearySystemSheet.HeightCache()
+    private var lastCategory: UIContentSizeCategory?
+    // A cache can be stale. Only a successful list response can opt into the
+    // first-connection decoration; loading, failure and an existing key cannot.
+    private var confirmedKeyList = false
+
     /// key 列表（nil = 还没拉到；空数组 = 已确认没有）。
     private var keys: [MCPKeyItem]?
     private var keysFailed = false
@@ -22,12 +30,34 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     private var sendFlashSuccess: Bool?
     private var sendFlashToken = 0
 
-    init() { super.init(title: NSLocalizedString("settings.security.mcp_title", comment: "")) }
+    init() { super.init(nibName: nil, bundle: nil) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        let scroll = BearyCancellableScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.delaysContentTouches = false
+        view.addSubview(scroll)
+        scrollStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollStack.axis = .vertical
+        scrollStack.spacing = BearySpace.lg
+        scrollStack.isLayoutMarginsRelativeArrangement = true
+        scrollStack.insetsLayoutMarginsFromSafeArea = false
+        scroll.addSubview(scrollStack)
+        let titleLabel = UILabel()
+        BearySheetChrome.configureConsequenceTitle(titleLabel)
+        titleLabel.text = NSLocalizedString("settings.security.mcp_title", comment: "")
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        scrollStack.addArrangedSubview(titleLabel)
+        contentStack.axis = .vertical
+        contentStack.spacing = BearySpace.lg
+        scrollStack.addArrangedSubview(contentStack)
+        SheetScrollPin.pin(scrollView: scroll, contentView: scrollStack, in: view,
+                           bottom: scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor))
         // 本地化批4支21：先画本账号上次的 key 元数据缓存，后台刷新
         // 回填（viewWillAppear 的 refreshKeys）；完整 key 不在缓存里。
         if keys == nil {
@@ -40,6 +70,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         super.viewWillAppear(animated)
         // 离开本页再回来：刚建好的 key 不再显示（只出现一次）。
         freshKey = nil
+        confirmedKeyList = false
         refreshKeys()
         refreshCalls()
         render()
@@ -57,6 +88,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 switch result {
                 case .success(let resp):
                     self.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
+                    self.confirmedKeyList = resp.keys != nil
                     self.keysFailed = false
                     // 本机刚确认 key 态：统一 kick——有未吊销 key
                     // 补拉收件箱／恢复轮询（其他设备新建 key 时
@@ -67,6 +99,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                         BearyMCPInboxSync.shared.kick(userId: uid)
                     }
                 case .failure:
+                    self.confirmedKeyList = false
                     // 本地刚确认无 key（吊销最后一把）时不被刷新
                     // 失败盖掉，未连接明示保留。
                     if self.keys?.isEmpty != true {
@@ -97,16 +130,73 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         }
     }
 
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let safe = view.safeAreaInsets
+        let margins = UIEdgeInsets(top: max(safe.top, BearySheetChrome.titleTopInset),
+                                   left: safe.left + BearySpace.lg,
+                                   bottom: BearySystemSheet.contentBottomPadding,
+                                   right: safe.right + BearySpace.lg)
+        if scrollStack.layoutMargins != margins {
+            scrollStack.layoutMargins = margins
+            heightCache.invalidate()
+        }
+        if lastCategory != traitCollection.preferredContentSizeCategory {
+            lastCategory = traitCollection.preferredContentSizeCategory
+            heightCache.invalidate()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache, contentKey: 0,
+            segments: [.init(scrollStack)], extraBottomInset: extraBottomInset
+        )
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        guard presentingViewController != nil, presentedViewController == nil,
+              !BearyMotion.isPageTransitionActive(self) else { return false }
+        dismiss(animated: BearyMotion.animated(true))
+        return true
+    }
+
+    private func makeGroupCard(title: String?, rows: [UIView]) -> UIView {
+        let card = BearySettingsUI.makeGroupCard(title: title, rows: rows).card
+        card.backgroundColor = BearyColors.sheetCard
+        return card
+    }
+
+    private func makeLabel(font: UIFont, color: UIColor, lines: Int = 1,
+                           lineBreakMode: NSLineBreakMode = .byCharWrapping) -> UILabel {
+        BearySettingsUI.makeLabel(font: font, color: color, lines: lines, lineBreakMode: lineBreakMode)
+    }
+
     private func render() {
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        // 接入地址行（带标签＋复制按钮，不再裸 URL）。
-        let endpointRow = BearySettingsUI.makeCopyRow(text: NSLocalizedString("settings.security.mcp_endpoint", comment: ""), target: self, action: #selector(endpointCopyTapped(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(
-            title: NSLocalizedString("settings.security.mcp_endpoint_title", comment: ""),
-            rows: [endpointRow]))
+        defer {
+            heightCache.invalidate()
+            view.setNeedsLayout()
+        }
+        let firstConnection = BearyIllustration.mcpFirstConnection(
+            confirmedEmpty: confirmedKeyList && keys?.isEmpty == true,
+            isCreating: isCreatingKey, hasFreshKey: freshKey != nil)
+        if let illustration = firstConnection {
+            let artSlot = UIView()
+            if let art = illustration.install(in: artSlot) {
+                art.topAnchor.constraint(equalTo: artSlot.topAnchor).isActive = true
+                art.bottomAnchor.constraint(equalTo: artSlot.bottomAnchor).isActive = true
+                contentStack.addArrangedSubview(artSlot)
+            }
+        }
 
         // 刚建好的完整 key（只显示一次，附复制按钮）。
         if let freshKey = freshKey {
@@ -130,8 +220,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         } else {
             createDetail = nil
         }
-        let createButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_create", comment: ""), target: self, action: #selector(createTapped))
-        keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_create", comment: ""), detail: createDetail), button: createButton))
+        let createTitle = NSLocalizedString(firstConnection != nil
+            ? "settings.security.mcp_connect_assistant" : "settings.security.mcp_create", comment: "")
+        let createButton = BearySettingsUI.makeCoverButton(accessibilityLabel: createTitle, target: self, action: #selector(createTapped))
+        createButton.isEnabled = !isCreatingKey
+        keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: createTitle,
+            detail: firstConnection != nil ? nil : createDetail), button: createButton))
         if let keys = keys {
             for item in keys where item.revokedAt == nil {
                 let nameLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
@@ -176,12 +270,29 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 keyRows.append(row)
             }
         }
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_keys_title", comment: ""), rows: keyRows))
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: firstConnection == nil ? NSLocalizedString("settings.security.mcp_keys_title", comment: "") : nil, rows: keyRows))
+        if firstConnection != nil {
+            let note = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+            note.text = NSLocalizedString("settings.security.mcp_connect_note", comment: "")
+            if let keyCard = contentStack.arrangedSubviews.last {
+                contentStack.setCustomSpacing(BearySpace.sm, after: keyCard)
+            }
+            contentStack.addArrangedSubview(note)
+        }
+
+        // 接入地址及本地复制行为保留。
+        let endpointRow = BearySettingsUI.makeCopyRow(text: NSLocalizedString("settings.security.mcp_endpoint", comment: ""), target: self, action: #selector(endpointCopyTapped(_:)))
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.security.mcp_endpoint_title", comment: ""),
+            rows: [endpointRow]))
 
         // 发给 Agent（2026-12-15 Li 定预览 v3）：一句话＋指南链接＋密钥，
         // 复制后发给 agent 照指南接入。刚新建时复制带完整密钥（只在内存），
         // 平时密钥另行发；一把可用密钥都没有时 pill 先引导新建，不复制占位。
-        contentStack.addArrangedSubview(makeSendToAgentSection())
+        if firstConnection == nil {
+            contentStack.addArrangedSubview(makeSendToAgentSection())
+        }
 
         // 调用记录：最近在前，只显时间／工具／状态（元数据）。
         var callRows: [UIView] = []
@@ -194,7 +305,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             callRows.append(label)
             callRows.append(retryButton)
         } else if let calls = calls {
-            if calls.isEmpty {
+            if calls.isEmpty, firstConnection == nil {
                 let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 label.text = NSLocalizedString("settings.security.mcp_calls_empty", comment: "")
                 callRows.append(label)
@@ -403,6 +514,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         // 名称只占位不预填；留空按默认名建（与占位一致）。
         let name = (name?.nonBlank) ?? NSLocalizedString("settings.security.mcp_default_name", comment: "")
         isCreatingKey = true
+        render()
         BearyAPI.shared.mcpKeyCreate(name: name, scope: scope) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -420,6 +532,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     return
                 }
                 self.isCreatingKey = false
+                defer { self.render() }
                 switch result {
                 case .success(let resp):
                     if resp.ok == true, let key = resp.key, !key.isEmpty {
@@ -434,7 +547,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                                                  revokedAt: nil, scope: resp.scope))
                         BearyMCPKeyMetadataCache.save(items: cached, accountId: BearyAPI.shared.authAccountId)
                         self.freshKey = key
-                        self.render()
+                        self.confirmedKeyList = false
                         if let uid = SessionManager.shared.currentUser?.id {
                             BearyMCPInboxSync.shared.kick(userId: uid)
                         }
