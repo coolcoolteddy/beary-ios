@@ -1965,12 +1965,47 @@ enum BearyEntrySyncStore {
             })
     }
 
+    // Explicitly configured DAV may initialize a proven empty local archive.
+    // Reuse the existing physical create-only revision/completion publication.
+    static func initializeDAVEmptyArchive(accountId: Int, source: RowSnapshot,
+                                          authorized: () -> Bool) -> Bool {
+        guard !Thread.isMainThread, source.current(), authorized() else { return false }
+        if strictSyncOwners(accountId: accountId) != nil { return authorized() }
+        guard accountId == localBucketAccountId,
+              let directory = accountDir(accountId: accountId), let backup = backupDir(accountId: accountId),
+              let marker = completionMarkerURL(accountId:accountId), SampleNode.read(marker) == .absent,
+              SampleNode.read(backup) == .absent,
+              let records = BearyTombstoneStore.strictBackupVoiceTombstones(accountId:accountId), records.isEmpty,
+              let trash = BearyTrashSyncStore.completeExportItems(accountId:accountId), trash.isEmpty,
+              let staging = stagingDir(accountId:accountId),SampleNode.read(staging) == .absent,
+              let node = SampleNode.read(directory) else { return false }
+        if node == .absent {
+            guard BearyDiaryBookStore.completeExportEntries(accountId:accountId)?.isEmpty == true else { return false }
+        } else {
+            guard let pinned = SampleDirectory(directory,matching:node), pinned.current,
+                  let names = try? FileManager.default.contentsOfDirectory(atPath:directory.path),
+                  Set(names).isSubset(of:[revisionMarkerName]) else { return false }
+            if names.isEmpty {
+                guard BearyDiaryBookStore.completeExportEntries(accountId:accountId)?.isEmpty == true else { return false }
+            } else {
+                let revisionURL = directory.appendingPathComponent(revisionMarkerName)
+                guard let bytes = primaryDayBytes(at:revisionURL), !BearyStoreSchema.isNewerThanSupported(bytes),
+                      let record = decodePlain(ArchiveRevision.self,from:bytes),
+                      record.revision >= 0,record.revision < Int.max,pinned.current,source.current(),authorized() else { return false }
+            }
+        }
+        return installSamples(in:directory,backup:backup,samples:[],force:false,blocked:[],records:records,
+            trash:trash,source:source,fence:.shared,authorized:{ authorized() && source.current(at:$0) },
+            didInstall:{},notify:{ BearyBroadcast.post(name:.bearyLocalEntriesDidChange,object:nil,userInfo:["accountId":accountId]) },
+            emptyOnly:true) != nil && strictSyncOwners(accountId:accountId)?.isEmpty == true && authorized()
+    }
+
     private static func installSamples(in directory: URL, backup: URL, samples: [Entry], force: Bool,
                                        blocked: Set<String>, records: [String: BearyTombstoneStore.Kind], trash: [TrashItem],
                                        source: RowSnapshot, fence: BearyPeoplePublicationFence,
                                        authorized: (Int) -> Bool, didInstall: () -> Void, notify: () -> Void,
-                                       beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}) -> Int? {
-        let ids = Entry.sampleEntryIds
+                                       beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}, emptyOnly: Bool = false) -> Int? {
+        let ids: Set<String> = emptyOnly ? [] : Entry.sampleEntryIds
         let base = directory.deletingLastPathComponent()
         let originalParent = SampleNode.read(base)
         var publication = source.publication
@@ -1984,6 +2019,7 @@ enum BearyEntrySyncStore {
         guard initial == .absent || pinned != nil,
               var live = sampleInventory(in: directory, force: force),
               live.exists == (initial != .absent),
+              (!emptyOnly || (live.ids.isEmpty && live.days.isEmpty && previousBackup == .absent && records.isEmpty && trash.isEmpty)),
               live.ids.isDisjoint(with: blocked),
               records.allSatisfy({ $0.value != .restore || live.ids.contains($0.key) }) else { return nil }
 
@@ -2167,7 +2203,7 @@ enum BearyEntrySyncStore {
                             blocked: Set<String>, records: [String: BearyTombstoneStore.Kind] = [:], trash: [TrashItem] = [],
                             source: RowSnapshot, fence: BearyPeoplePublicationFence,
                             authorized: (Int) -> Bool, didInstall: () -> Void, notify: () -> Void = {},
-                            beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}) -> Int? {
+                            beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}, emptyOnly: Bool = false) -> Int? {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
         guard [directory, backup].allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(root + "/") }),
               fence !== BearyPeoplePublicationFence.shared else { return nil }
@@ -2175,7 +2211,7 @@ enum BearyEntrySyncStore {
                               blocked: blocked.union(trash.map { $0.id }).union(BearyTombstoneStore.strictPeopleBlockedIds(in: records)),
                               records: records, trash: trash, source: source, fence: fence,
                               authorized: authorized, didInstall: didInstall, notify: notify,
-                              beforeCreate: beforeCreate, beforeRevision: beforeRevision)
+                              beforeCreate: beforeCreate, beforeRevision: beforeRevision,emptyOnly:emptyOnly)
     }
     #endif
 
@@ -4461,7 +4497,7 @@ enum BearyEntrySyncStore {
         let id = proof.marker.id,account = proof.marker.account
         guard let journal = proof.journal,journal.binding.marker == proof.marker,
               journal.matches(proof.expected,entry),
-              proof.matches(account:account,id:id),entry.id == id,entry.authorId == account,
+              proof.matches(account:account,id:id),entry.id == id,BearyWebDAV.owns(entry.authorId,account:account),
               entry.isContentExposable,!entry.isDeviceOnly,entry.isLocked != true,
               proof.source.current(),authorized(),
               let born = entry.createdAt,let day = BearyBeijingDay.dayKey(ofMs:born,tzName:entry.tzName),
@@ -4505,9 +4541,10 @@ enum BearyEntrySyncStore {
         var journal:DAVRestoreJournal? = nil
         let admit:(_ publication:() -> Bool) -> Bool
         func matches(account:Int,id:String) -> Bool {
-            marker.account == account && marker.id == id && expected.id == id && expected.isContentExposable && expected.isSyncable &&
-            expected.entrySnapshot?.id == id && expected.entrySnapshot?.authorId == account &&
-            expected.entrySnapshot?.isContentExposable == true && expected.entrySnapshot?.isSyncable == true
+            guard let snapshot = expected.entrySnapshot else { return false }
+            return marker.account == account && marker.id == id && expected.id == id && expected.isContentExposable && expected.isSyncable &&
+                snapshot.id == id && BearyWebDAV.owns(snapshot.authorId,account:account) &&
+                snapshot.isContentExposable && snapshot.isSyncable
         }
     }
     struct MCPInboxDay {
@@ -4652,7 +4689,7 @@ enum BearyEntrySyncStore {
         if sameModels(found,next.map { [$0] } ?? []) { return authorized() }
         guard sameModels(found,prior.map { [$0] } ?? []),let row = next ?? prior,
               row.id == id,let born = row.createdAt,let day = BearyBeijingDay.dayKey(ofMs:born,tzName:row.tzName),
-              [prior,next].compactMap({ $0 }).allSatisfy({ $0.id == id && $0.authorId == account &&
+              [prior,next].compactMap({ $0 }).allSatisfy({ $0.id == id && BearyWebDAV.owns($0.authorId,account:account) &&
                   (($0.isContentExposable && !$0.isDeviceOnly) || ($0.isDeviceOnly && $0.isArchived && prior?.isDeviceOnly == false && prior?.isContentExposable == true)) && $0.isLocked != true && $0.createdAt == born &&
                   BearyBeijingDay.dayKey(ofMs:born,tzName:$0.tzName) == day }),
               let slot = captureMCPInboxDay(accountId:account,dayKey:day,entryId:id,removing:next == nil,restore:restore,authorized:authorized) else { return false }

@@ -88,7 +88,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     @objc private func davReleased(_ notification:Notification) {
         guard !BearyPaths.restoreAdmission.blocked,let id = notification.userInfo?["accountId"] as? Int,
-              SessionManager.shared.currentUser?.id == id else { return }
+              BearyWebDAV.confirmedAccount() == id,BearyWebDAV.dataAvailable else { return }
         BearySharedEntryLoader.shared.invalidateAll()
         startLocalProjections()
         BearyBroadcast.post(name:.bearyLocalEntriesDidChange,object:nil,userInfo:["accountId":id])

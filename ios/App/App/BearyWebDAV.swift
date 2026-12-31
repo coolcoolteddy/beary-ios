@@ -374,13 +374,25 @@ enum BearyWebDAV {
         queue.async {
             var result = NSLocalizedString("settings.sync.dav_status1", comment: "")
             let transport = BearyDAVTransport(config)
+            var verified = false
             do {
                 try transport.round(config, manualGrant: grant, approval: { grant.valid })
-                if grant.valid { result = NSLocalizedString("settings.sync.dav_manual_verified", comment: "") }
-            } catch { }
+                if grant.valid { verified = true; result = NSLocalizedString("settings.sync.dav_manual_verified", comment: "") }
+            } catch DAVGeneration.Fault.competing { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
+              catch DAVGeneration.Fault.incomplete { result = NSLocalizedString("settings.sync.dav_status4", comment: "") }
+              catch DAVGeneration.Fault.forbidden { result = NSLocalizedString("settings.sync.dav_status7", comment: "") }
+              catch BearyDAVWire.Failure.conflict { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
+              catch { }
             let message = grant.valid ? result : NSLocalizedString("settings.sync.dav_status8", comment: "")
             mutex.withLock { last = (grant,message); active = nil }
-            DispatchQueue.main.async { BearyBroadcast.post(name: changed, object: nil); completion(message) }
+            DispatchQueue.main.async {
+                BearyBroadcast.post(name: changed, object: nil)
+                if verified,grant.valid,!BearyPaths.restoreAdmission.blocked,
+                   BearyWebDAV.confirmedAccount() == config.account {
+                    BearyBroadcast.post(name:DAVLocalDispatch.released,object:nil,userInfo:["accountId":config.account])
+                }
+                completion(message)
+            }
         }
     }
     static func run(_ config: Config, add: Bool, scheduledRun: Bool = false, completion: @escaping (String) -> Void) {
@@ -408,6 +420,15 @@ enum BearyWebDAV {
                 }
                 if !add {
                     guard let identity = config.storage,try config.readIdentity() == identity,!config.needsRecoveryChoice else { throw F.stale }
+                }
+                if add,config.account == SessionManager.localAccountId,
+                   BearyEntrySyncStore.strictSyncOwners(accountId:config.account) == nil {
+                    guard BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:config.account,{
+                        guard owner.current(),let pin = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                        return BearyLocalClearDurableState.withLocalMutation(owner.original.mutation,{
+                            BearyEntrySyncStore.initializeDAVEmptyArchive(accountId:config.account,source:pin,authorized:{owner.current()})
+                        }) == true
+                    }) else { throw F.partial }
                 }
                 guard config.transaction == nil, config.receipt == nil,
                       let source = BearyEntrySyncStore.RowSnapshot.capture(),
@@ -1828,9 +1849,10 @@ extension BearyDAVTransport {
         }
         // Finish a torn marker pair before invoking any generic strict-table reader.
         let interrupted = Set(restores.compactMap { $0.value.phase == nil ? nil : $0.key })
-        for entry in entries {
+        for var entry in entries {
             guard let id = entry.id,interrupted.contains(id) else { continue }
             guard let old = try plannedTrash(id),let journal = restores[id] else { throw G.Fault.incomplete }
+            if account == SessionManager.localAccountId, let snapshot = old.entrySnapshot { entry.authorId = snapshot.authorId }
             try restore(entry,old,journal)
         }
         // R23 left no authenticated mapping for historical day scratch.
@@ -1905,8 +1927,12 @@ extension BearyDAVTransport {
                     priorDeletes:plan.attachmentDeletes,records:records,files:files,authorized:{ compatible(id) })
             }
         }
-        for item in trash {
+        for var item in trash {
             let id = item.id,prior = try plannedEntry(item.id),old = try plannedTrash(item.id)
+            if account == SessionManager.localAccountId {
+                if let snapshot = old?.entrySnapshot { item.entrySnapshot?.authorId = snapshot.authorId }
+                else if let prior { item.entrySnapshot?.authorId = prior.authorId }
+            }
             try write {
                 guard compatible(id),let source = BearyEntrySyncStore.RowSnapshot.capture(),
                       let table = BearyTombstoneStore.strictBackupVoiceTombstones(accountId:account),
@@ -1923,9 +1949,13 @@ extension BearyDAVTransport {
                 })
             }
         }
-        for entry in entries {
+        for var entry in entries {
             guard let id = entry.id else { throw G.Fault.incomplete }
             let prior = try plannedEntry(id),old = try plannedTrash(id)
+            if account == SessionManager.localAccountId {
+                if let prior { entry.authorId = prior.authorId }
+                else if let snapshot = old?.entrySnapshot { entry.authorId = snapshot.authorId }
+            }
             if let old {
                 guard let journal = restores[id] else { throw G.Fault.forbidden }
                 if !interrupted.contains(id) { try restore(entry,old,journal) }
