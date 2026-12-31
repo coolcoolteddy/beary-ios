@@ -243,9 +243,22 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         }
     }
 
+    @MainActor private var pendingExit: BearyRevenueExit?
+
+    func explicitExit(_ exit: BearyRevenueExit) {
+        Self.onMain {
+            guard exit.destination == .current, exit.destination.accountId == nil else { return }
+            self.pendingExit = exit
+            // A generic nil-owner sync may already be queued. It carries no exit permission.
+            self.lane.invalidate()
+            self.prepareIdentity(exit: exit)
+        }
+    }
+
     @MainActor @discardableResult
-    private func prepareIdentity() -> Ticket? {
+    private func prepareIdentity(exit: BearyRevenueExit? = nil) -> Ticket? {
         let owner = BearyRevenueOwner.current
+        if pendingExit?.destination != owner { pendingExit = nil }
         guard isConfigured else { return nil }
         guard owner.isCurrent else {
             lane.invalidate()
@@ -263,17 +276,28 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     if let id = owner.accountId {
                         info = try await Purchases.shared.logIn(String(id)).customerInfo
                     } else {
-                        // A missing Beary session is not consent to detach an SDK identity.
-                        guard Purchases.shared.isAnonymous else {
-                            _ = lane.finish(ticket, current: nil, success: nil)
-                            return
+                        if !Purchases.shared.isAnonymous {
+                            guard let exit, pendingExit == exit,
+                                  exit.permits(current: .current, sdk: sdkIdentity,
+                                      local: SessionManager.shared.isConfirmedLocalGuest && !SessionManager.shared.authUnknown)
+                            else {
+                                _ = lane.finish(ticket, current: nil, success: nil)
+                                return
+                            }
+                            _ = try await Purchases.shared.logOut()
+                            guard lane.requested == ticket, owner.isCurrent, pendingExit == exit,
+                                  SessionManager.shared.isConfirmedLocalGuest, Purchases.shared.isAnonymous else {
+                                _ = lane.finish(ticket, current: nil, success: nil)
+                                return
+                            }
                         }
+                        pendingExit = nil
                         info = nil
                     }
                     guard lane.finish(ticket, current: owner.isCurrent ? owner : nil,
                                       success: sdkIdentity) else { return }
                     if let info { applyCustomerInfo(info, for: ticket) }
-                    else { resumeMembership(ticket) }
+                    else if exit == nil { resumeMembership(ticket) }
                 } catch {
                     // An offline login can leave the SDK on its previous ID.
                     // Release only this request. The next explicit read can retry.
@@ -709,6 +733,7 @@ extension BearyRevenueCat {
         let expiry: Date
         let transaction: UInt64?
         let appleExpiry: Date?
+        let verifiedIDs: [BearyLocalProofID]
         let sdk: BearyRevenueIdentity
         let deadline: ContinuousClock.Instant
     }
@@ -738,6 +763,11 @@ extension BearyRevenueCat {
 
     var localPlan: BearyPlusProduct? { currentLocalReceipt?.plan }
     var localSubscriptionExpiry: Date? { currentLocalReceipt?.appleExpiry }
+    var localLifetimeHasSubscription: Bool {
+        guard let receipt = currentLocalReceipt, receipt.plan == .lifetime,
+              receipt.verifiedIDs.count == 2, let expiry = receipt.verifiedIDs.last?.expiry else { return false }
+        return expiry > Date()
+    }
 
     @MainActor private func retireLocalReceipt() {
         guard localReceipt != nil else { return }
@@ -760,11 +790,12 @@ extension BearyRevenueCat {
                     continue
                 }
                 guard Self.productIDs.contains(transaction.productID) else { continue }
-                if let receipt, transaction.id == receipt.transaction, transaction.revocationDate == nil,
-                   !transaction.isUpgraded, transaction.expirationDate == receipt.appleExpiry { continue }
+                if receipt?.verifiedIDs.contains(Self.proofID(transaction)) == true,
+                   transaction.revocationDate == nil, !transaction.isUpgraded { continue }
                 self.retireLocalReceipt()
-                guard transaction.id != receipt?.transaction, transaction.revocationDate == nil,
-                      !transaction.isUpgraded else { continue }
+                // A revoked subscription must not strand a separately verified lifetime.
+                if (transaction.revocationDate != nil || transaction.isUpgraded),
+                   receipt?.verifiedIDs.count != 2 { continue }
                 self.lane.enqueue { [weak self] in self?.resumeMembership(ticket) }
             }
         }
@@ -790,13 +821,17 @@ extension BearyRevenueCat {
         Task { @MainActor in
             let proofs = await self.currentProofs()
             guard self.localReceipt?.transaction == id, self.localReceipt?.ticket == receipt.ticket else { return }
-            if !self.localBound(receipt.ticket) || proofs?.contains(where: { $0.0.id == id }) != true {
+            if !self.localBound(receipt.ticket) || proofs?.map({ Self.proofID($0.0) }) != receipt.verifiedIDs {
                 self.retireLocalReceipt()
-                if proofs?.count == 1 {
+                if proofs?.isEmpty == false {
                     self.lane.enqueue { [weak self] in self?.resumeMembership(receipt.ticket) }
                 }
             }
         }
+    }
+
+    private static func proofID(_ transaction: StoreKit.Transaction) -> BearyLocalProofID {
+        BearyLocalProofID(id: transaction.id, product: transaction.productID, expiry: transaction.expirationDate)
     }
 
     @MainActor private func currentProofs() async -> [(StoreKit.Transaction, String)]? {
@@ -810,6 +845,9 @@ extension BearyRevenueCat {
             else { return nil }
             results.append((tx, result.jwsRepresentation))
         }
+        guard let ordered = BearyLocalProofID.ordered(results.map { Self.proofID($0.0) },
+                lifetime: BearyPlusProduct.lifetime.productID) else { return nil }
+        if ordered.first?.id != results.first?.0.id { results.reverse() }
         return results
     }
 
@@ -838,6 +876,14 @@ extension BearyRevenueCat {
     @MainActor func localCommerce(owner: BearyRevenueOwner, purchase: BearyPlusProduct?,
                                   visible: @escaping @MainActor () -> Bool,
                                   completion: @escaping @MainActor (LocalResult) -> Void) {
+        if purchase == nil, let exit = pendingExit, exit.destination == owner,
+           owner.isCurrent, visible(), let retry = prepareIdentity(exit: exit) {
+            lane.enqueue { [self] in
+                guard localBound(retry), visible() else { completion(.failed); return }
+                runMembership(owner: owner, purchase: nil, renewal: nil, visible: visible, completion: completion)
+            }
+            return
+        }
         runMembership(owner: owner, purchase: purchase, renewal: nil, visible: visible, completion: completion)
     }
 
@@ -888,7 +934,8 @@ extension BearyRevenueCat {
                 }
                 outcome = .unconfirmed
                 guard localBound(ticket), visible(), let proofs = await currentProofs(),
-                      localBound(ticket), visible(), proofs.count <= 1 else { return }
+                      localBound(ticket), visible(), purchase == nil || proofs.count == 1 else { return }
+                let ids = proofs.map { Self.proofID($0.0) }
                 let proof: String
                 let plan: BearyPlusProduct
                 let source = UserDefaults.standard.string(forKey: BearyMembershipUID.linkedKey + ".source")
@@ -928,7 +975,15 @@ extension BearyRevenueCat {
                               plus.isActive, plus.productIdentifier == tx.productID else { return }
                         end = min(end, plus.expirationDate ?? .distantFuture)
                     }
-                    guard let fresh = await currentProofs(), fresh.count == 1,
+                    if proofs.count == 2 {
+                        guard plan == .lifetime, purchase == nil, localBound(ticket), visible() else { return }
+                        let other = try await MembershipTransport().resolve(proofs[1].1, store: true)
+                        guard localBound(ticket), visible(),
+                              BearyLocalProofID.agrees(uid: reply.uid, linked: defaults.string(forKey: key),
+                                                       secondary: other.uid) else { return }
+                        end = min(end, Date(timeIntervalSince1970: Double(other.expiresAt) / 1000))
+                    }
+                    guard let fresh = await currentProofs(), fresh.map({ Self.proofID($0.0) }) == ids,
                           fresh.first?.0.id == tx.id else { return }
                     end = min(end, tx.expirationDate ?? .distantFuture)
                 }
@@ -940,7 +995,7 @@ extension BearyRevenueCat {
                 guard defaults.string(forKey: key) == reply.uid else { return }
                 receiptExpiry?.cancel()
                 localReceipt = LocalReceipt(ticket: ticket, plan: plan, expiry: end, transaction: tx?.id,
-                    appleExpiry: tx?.expirationDate, sdk: sdkIdentity,
+                    appleExpiry: tx?.expirationDate, verifiedIDs: tx == nil ? [] : ids, sdk: sdkIdentity,
                     deadline: ContinuousClock.now.advanced(by: .seconds(min(600, end.timeIntervalSinceNow))))
                 if let receipt = localReceipt { scheduleRenewal(receipt) }
                 outcome = .success

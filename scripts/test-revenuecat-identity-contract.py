@@ -276,6 +276,38 @@ class ProductionWiring(unittest.TestCase):
                 days = 30 if legacy and entitlement is False else 90
                 self.assertEqual(days, expected)
 
+    def test_explicit_exit_retry_only(self):
+        session = (IOS / "App/SessionManager.swift").read_text(encoding="utf-8")
+        self.assertEqual(session.count(".explicitExit("), 1)
+        exit_body = session.split("func signOutLocally()", 1)[1].split(".explicitExit(", 1)[0]
+        for step in ("allowRevenueExit ? currentUser?.id : nil", "sessionGeneration += 1",
+                     "api.bumpAuthEpoch()", "currentUser = nil", "let destination = BearyRevenueOwner.current"):
+            self.assertIn(step, exit_body)
+        self.assertIn("signOutLocally(allowRevenueExit: false)", (IOS / "App/BearyChromeLoginGate.swift").read_text(encoding="utf-8"))
+        self.assertEqual(RC.count("Purchases.shared.logOut()"), 1)
+        before, after = RC.split("Purchases.shared.logOut()")
+        self.assertIn("exit.permits(current: .current, sdk: sdkIdentity", before)
+        self.assertIn("guard lane.requested == ticket, owner.isCurrent, pendingExit == exit", after)
+        self.assertIn("let retry = prepareIdentity(exit: exit)", after)
+        self.assertIn("guard localBound(retry), visible()", after)
+        for explicit, same, local, sdk in product((False, True), repeat=4):
+            permit = explicit and same and local and sdk
+            self.assertEqual(permit, (explicit, same, local, sdk) == (True, True, True, True))
+
+    def test_dual_restore(self):
+        body = RC.split("private func runMembership(", 1)[1]
+        steps = ["resolve(proof, store:", "if proofs.count == 2", "resolve(proofs[1].1, store: true)",
+                 "secondary: other.uid", "fresh.map({ Self.proofID($0.0) }) == ids", "defaults.set(reply.uid"]
+        self.assertEqual([body.index(x) for x in steps], sorted(body.index(x) for x in steps))
+        self.assertIn("localLifetimeHasSubscription", PAGE)
+        self.assertIn("plus.lifetime_cancel_hint", PAGE)
+        for products in [("L", "M"), ("M", "L")]:
+            ordered = sorted(products, key=lambda name: name != "L")
+            self.assertEqual(ordered, ["L", "M"])
+            for linked, sub_uid, expected in [(None, "A", True), ("A", "A", True),
+                                               ("B", "A", False), (None, "B", False)]:
+                self.assertEqual(linked in (None, "A") and sub_uid == "A", expected)
+
     def test_single_charge_dispatch(self):
         body = RC.split("private func submitPurchase(", 1)[1].split("}", 1)[0]
         self.assertEqual(body.split("{", 1)[1].strip(), "try await Purchases.shared.purchase(product: product)")

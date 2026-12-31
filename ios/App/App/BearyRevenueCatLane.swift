@@ -26,6 +26,36 @@ final class BearyIntroEligibility<Plan: Hashable> {
     }
 }
 
+/// Only signOutLocally creates this short-lived authorization. A nil owner alone never does.
+struct BearyRevenueExit: Equatable {
+    let previousID: Int
+    let destination: BearyRevenueOwner
+
+    func permits(current: BearyRevenueOwner, sdk: BearyRevenueIdentity, local: Bool) -> Bool {
+        local && destination == current && destination.accountId == nil && previousID > 0
+            && !sdk.anonymous && sdk.appUserID == String(previousID)
+    }
+}
+
+struct BearyLocalProofID: Equatable {
+    let id: UInt64
+    let product: String
+    let expiry: Date?
+
+    static func ordered(_ ids: [Self], lifetime: String) -> [Self]? {
+        guard ids.count <= 2 else { return nil }
+        if ids.count == 2 {
+            guard ids[0].id != ids[1].id, ids.filter({ $0.product == lifetime }).count == 1 else { return nil }
+            if ids[1].product == lifetime { return [ids[1], ids[0]] }
+        }
+        return ids
+    }
+
+    static func agrees(uid: String, linked: String?, secondary: String?) -> Bool {
+        (linked == nil || linked == uid) && (secondary == nil || secondary == uid)
+    }
+}
+
 struct BearyRevenueIdentity: Equatable {
     let appUserID: String
     let anonymous: Bool

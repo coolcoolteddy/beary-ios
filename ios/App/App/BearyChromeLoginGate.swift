@@ -153,7 +153,7 @@ extension BearyChromeViewController {
                 SessionManager.shared.clearLocalDataForDeletedAccount(accountId: accountId)
             }
             SessionManager.shared.clearLocalCookies()
-            SessionManager.shared.signOutLocally()
+            SessionManager.shared.signOutLocally(allowRevenueExit: false)
             vc?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.showPage(.timeline)
             }

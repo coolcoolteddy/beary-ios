@@ -9,6 +9,41 @@ final class BearyRevenueCatLaneTests: XCTestCase {
     private let sdkA = BearyRevenueIdentity(appUserID: "11", anonymous: false)
     private let sdkB = BearyRevenueIdentity(appUserID: "22", anonymous: false)
 
+    @MainActor func testExplicitExitIsScopedAndCanRetryOnlyInSameGeneration() throws {
+        let local = BearyRevenueOwner(accountId: nil, session: 2, epoch: 3)
+        let exit = BearyRevenueExit(previousID: 11, destination: local)
+        XCTAssertTrue(exit.permits(current: local, sdk: sdkA, local: true))
+        XCTAssertFalse(exit.permits(current: local, sdk: sdkB, local: true))
+        XCTAssertFalse(exit.permits(current: local, sdk: sdkA, local: false))
+        XCTAssertFalse(exit.permits(current: b, sdk: sdkA, local: true))
+        XCTAssertFalse(exit.permits(current: .init(accountId: nil, session: 2, epoch: 4), sdk: sdkA, local: true))
+        let lane = BearyRevenueCatLane()
+        let first = try XCTUnwrap(lane.request(local, sdk: sdkA))
+        XCTAssertFalse(lane.finish(first, current: local, success: nil))
+        let retry = try XCTUnwrap(lane.request(local, sdk: sdkA))
+        let anonymous = BearyRevenueIdentity(appUserID: "synthetic", anonymous: true)
+        XCTAssertTrue(lane.finish(retry, current: local, success: anonymous))
+        XCTAssertTrue(lane.isBound(retry, current: local, sdk: anonymous))
+        XCTAssertFalse(lane.accepts(retry, current: local, sdk: anonymous))
+        let next = try XCTUnwrap(lane.request(b, sdk: sdkB))
+        XCTAssertFalse(lane.finish(retry, current: b, success: anonymous))
+        XCTAssertTrue(lane.finish(next, current: b, success: sdkB))
+    }
+
+    func testOverlappingLifetimeAndSubscriptionProofs() {
+        let lifetime = BearyLocalProofID(id: 10, product: "L", expiry: nil)
+        let sub = BearyLocalProofID(id: 20, product: "M", expiry: Date(timeIntervalSince1970: 1000))
+        let year = BearyLocalProofID(id: 30, product: "Y", expiry: Date(timeIntervalSince1970: 2000))
+        for input in [[sub, lifetime], [lifetime, sub]] {
+            XCTAssertEqual(BearyLocalProofID.ordered(input, lifetime: "L"), [lifetime, sub])
+        }
+        XCTAssertNil(BearyLocalProofID.ordered([sub, year], lifetime: "L"))
+        XCTAssertNotEqual(BearyLocalProofID.ordered([lifetime, year], lifetime: "L"), [lifetime, sub])
+        XCTAssertTrue(BearyLocalProofID.agrees(uid: "A", linked: "A", secondary: "A"))
+        XCTAssertFalse(BearyLocalProofID.agrees(uid: "A", linked: "B", secondary: "A"))
+        XCTAssertFalse(BearyLocalProofID.agrees(uid: "A", linked: nil, secondary: "B"))
+    }
+
     func testIntroEligibilityRejectsOwnerChangesAndOutOfOrderRefreshes() {
         let first = BearyIntroEligibility<String>(owner: a)
         var active = first

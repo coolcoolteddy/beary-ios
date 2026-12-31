@@ -18,9 +18,10 @@ final class BearyPlusPageViewController: UIViewController {
     /// 当前在期的商店订阅档（包月／包年，含试用期；异步核回）。
     /// 取消自动续费提示只认它：服务端授予没有商店订阅可取消。
     private var ownedSubscriptionPlan: BearyPlusProduct?
-    /// 快照切到永久后已无原订阅档。仅原升级操作可以保留旧订阅管理提醒。
+    /// 原升级操作或同一 UID 双验通过的活跃订阅保留取消提醒。
     private var confirmedUpgrade: BearyUpgradeReminder?
     private var keepCancelHintAfterLifetime: Bool {
+        if pageOwner == .current, BearyRevenueCat.shared.localLifetimeHasSubscription { return true }
         guard let reminder = confirmingPurchase?.upgrade ?? confirmedUpgrade,
               reminder.origin.owner == pageOwner, pageOwner == .current else { return false }
         return BearyRevenueCat.shared.accepts(reminder.origin)
