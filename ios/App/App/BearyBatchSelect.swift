@@ -23,6 +23,13 @@ struct BearyBatchAction {
     var isDestructive: Bool = false
 }
 
+private final class BearyBatchCountPillHost: UIView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = min(bounds.width, bounds.height) / 2
+    }
+}
+
 final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, BearyBatchRowInvalidationOwner {
 
     struct Config {
@@ -87,7 +94,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     private let countPill = UILabel()
     /// 计数胶囊影宿主：label 本体不接影子层（文字在 layer contents、
     /// 影子层在其上会压字），影挂透明容器、label 钉满容器。
-    private let countPillHost = UIView()
+    private let countPillHost = BearyBatchCountPillHost()
     private let selectAllButton = UIButton(type: .system)
     private let selectAllIcon = UIView()
     private let selectAllLines = UIImageView()
@@ -461,16 +468,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         // 胶囊本体色落宿主（2026-12-14 真机：只剩一团灰影、计数不可见，
         // label 本体底色没落出来）；宿主实色圆角裁剪，不再挂 L1 影子层。
         countPillHost.backgroundColor = BearyColors.ink
-        countPillHost.layer.cornerRadius = countPillHeight / 2
         countPillHost.layer.masksToBounds = true
         topBar.addSubview(countPillHost)
-        countPillHost.addSubview(countPill)
-        NSLayoutConstraint.activate([
-            countPill.leadingAnchor.constraint(equalTo: countPillHost.leadingAnchor),
-            countPill.trailingAnchor.constraint(equalTo: countPillHost.trailingAnchor),
-            countPill.topAnchor.constraint(equalTo: countPillHost.topAnchor),
-            countPill.bottomAnchor.constraint(equalTo: countPillHost.bottomAnchor),
-        ])
+        if countPill.superview == nil {
+            countPillHost.addSubview(countPill)
+            // Let the bar grow vertically before clipping text, but yield width to Done.
+            countPill.setContentCompressionResistancePriority(.required, for: .vertical)
+            countPill.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            NSLayoutConstraint.activate([
+                countPill.leadingAnchor.constraint(equalTo: countPillHost.leadingAnchor, constant: BearySpace.md),
+                countPill.trailingAnchor.constraint(equalTo: countPillHost.trailingAnchor, constant: -BearySpace.md),
+                countPill.topAnchor.constraint(equalTo: countPillHost.topAnchor, constant: BearySpace.xs),
+                countPill.bottomAnchor.constraint(equalTo: countPillHost.bottomAnchor, constant: -BearySpace.xs),
+            ])
+        }
 
         // 全选图标两态（2026-12-13 Li 定，显示当前状态）：未全选=三行线+淡灰空框，
         // 已全选=三行线+每行橙勾。分层资产叠放，切换时橙勾依次缩放淡入/收起。
