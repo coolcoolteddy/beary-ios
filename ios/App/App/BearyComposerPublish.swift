@@ -1175,7 +1175,9 @@ extension BearyComposerViewController {
         dismissKeyboardThenClose { [weak self] in
             guard let self else { return }
             if let presenter = self.presentingViewController {
-                presenter.dismiss(animated: BearyMotion.animated(true))
+                presenter.dismiss(animated: BearyMotion.animated(true)) {
+                    SceneDelegate.composerClosedForLanguageRefresh()
+                }
             } else {
                 // 已走过先收键盘 helper，终局直落 performDismiss，
                 // 不再重入 dismiss 重写二次排队。

@@ -44,7 +44,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // scene still checks its current root and all surviving editors.
     static func composerClosedForLanguageRefresh() {
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: SceneDelegate.composerClosedNotification, object: nil)
+            BearyBroadcast.post(name: SceneDelegate.composerClosedNotification)
         }
     }
 

@@ -110,4 +110,19 @@ for path in ("modal", "split", "parked", "covered"):
         assert not apply()
 print("B001 deferred language refresh source/model: 16 sequences passed")
 
+# A presenter-owned dismissal bypasses the editor's override. Only the
+# UIKit dismissal completion guarantees the presented chain has detached.
+publish = (app / "BearyComposerPublish.swift").read_text(encoding="utf-8")
+direct = publish.split("if let presenter = self.presentingViewController {", 1)[1].split("} else {", 1)[0]
+assert re.search(r"presenter\.dismiss\(animated: BearyMotion\.animated\(true\)\)\s*\{\s*SceneDelegate\.composerClosedForLanguageRefresh\(\)", direct)
+for next_editor in (False, True):
+    pending, active, presented, replacements = True, True, True, 0
+    def retry():
+        return int(pending and active and not presented)
+    assert retry() == 0       # early viewDidDisappear may not have detached
+    presented = next_editor   # actual dismissal completion, or newer editor
+    replacements += retry()
+    assert replacements == (0 if next_editor else 1)
+print("B001 presenter completion source/model: 2 sequences passed")
+
 print("language resolution contract passed")
