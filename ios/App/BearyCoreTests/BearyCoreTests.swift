@@ -3646,7 +3646,7 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertTrue(rowProof.contains("funccurrent(atinstalled:Int?=nil,journal:BearyRestoreJournal?=nil)->Bool{BearyTrashSyncStore.currentWriteSequence()==trash&&BearyTombstoneStore.currentPeopleExposureRevision()==tombstones&&BearyPeoplePublicationFence.shared.restorePublication(journal)==(installed??publication)}"))
         XCTAssertTrue(rows.contains("funcrestorePublication(_journal:BearyRestoreJournal?)->Int?{lock.withLock{guardBearyPaths.restoreAdmission.permitsPublication(journal?.publicationToken),writers==0else{returnnil}returngeneration}}"))
         let colors = try compact("BearyColors")
-        XCTAssertTrue(colors.contains("funcpermitsPublication(_token:UUID?)->Bool{lock.withLock{!pending&&active==token}}"))
+        XCTAssertTrue(colors.contains("funcpermitsPublication(_token:UUID?)->Bool{lock.withLock{!pending&&active==token&&!deniesDAV()}}"))
         XCTAssertTrue(profileSource.contains("funchandleLocalDataDidClear(){clearStatsForSourceChange()modulesGeneration+=1modulesCorpus=[]"))
         let snapshot = try compact("BearyProfileViewControllerSnapshot")
         XCTAssertTrue(snapshot.contains("funchandleProfileUserChanged(){guardisViewLoadedelse{return}clearStatsForSourceChange()"))

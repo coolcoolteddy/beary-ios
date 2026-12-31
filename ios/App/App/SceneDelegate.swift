@@ -37,6 +37,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     private var sceneNotificationTokens: [NSObjectProtocol] = []
     private var quickWriteDarwinToken: UUID?
     private var captureDarwinToken: UUID?
+    private var languageRefreshPending = false
+    private static let composerClosedNotification = Notification.Name("bearyComposerClosedForLanguageRefresh")
+
+    // Deliver after UIKit has completed the dismissal/child removal. The
+    // scene still checks its current root and all surviving editors.
+    static func composerClosedForLanguageRefresh() {
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: SceneDelegate.composerClosedNotification)
+        }
+    }
 
     private func isCurrentSceneObservation(_ generation: UInt64) -> Bool {
         guard let connection = sceneConnection else { return false }
@@ -63,6 +73,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     private func removeSceneObservers() {
         if let connection = sceneConnection { Self.releaseSceneConnection(connection) }
         sceneConnection = nil
+        languageRefreshPending = false
         sceneObservationGeneration &+= 1
         observedScene = nil
         sceneNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
@@ -92,6 +103,31 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             handler(self)
         }
         sceneNotificationTokens.append(token)
+    }
+
+    private func applyPendingLanguageRefresh() {
+        guard languageRefreshPending, isCurrentSceneObservation(sceneObservationGeneration),
+              observedScene?.activationState == .foregroundActive,
+              let window, let chrome = window.rootViewController as? BearyChromeViewController,
+              chrome.splitComposerVC == nil, chrome.presentedComposer() == nil else { return }
+        // Never dismiss an editor to apply language. Finishing a normal
+        // save/publish/discard retains the existing exit and failure policy.
+        languageRefreshPending = false
+        // 已排通知正文与「写一笔」动作标题在排程／注册时写死语言：
+        // 切语言后重注册类别＋强制重算，避免旧语言最长挂一个月。
+        BearyLocalNotifications.registerCategories()
+        BearyLocalNotifications.shared.refreshAll(force: true)
+        window.rootViewController = BearyChromeViewController()
+        window.makeKeyAndVisible()
+        BearyAppLockManager.shared.restoreCover(on: window)
+        // 硬蹦补：语言切换整页替换，新根整级淡入一次（只 opacity，
+        // 不走系统转场防快照残影；减动效直达终值）。
+        if BearyMotion.animated(true), let rootView = window.rootViewController?.view {
+            rootView.alpha = 0
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                           options: [.curveEaseOut, .allowUserInteraction],
+                           animations: { rootView.alpha = 1 })
+        }
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
@@ -290,29 +326,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 文案走 Localizable.xcstrings＋Bundle 覆盖，重建根界面刷新。
         BearyAppLanguage.installBundleOverrideIfNeeded()
         observeSceneNotification(BearyAppLanguage.didChangeNotification, generation: observationGeneration) { owner in
-            guard let window = owner.window else { return }
-            // Y6：换根会同步释放正在编辑的编辑器——先冲刷待保存草稿（400ms
-            // 防抖窗口内的输入否则会丢），再换根。写盘已入队
-            // BearyDraftStore.ioQueue，调完即可换根，不必等回调。
-            if let chrome = window.rootViewController as? BearyChromeViewController,
-               let composer = chrome.presentedComposer() {
-                composer.flushDraftBeforeLanguageChange()
-            }
-            // 已排通知正文与「写一笔」动作标题在排程／注册时写死语言：
-            // 切语言后重注册类别＋强制重算，避免旧语言最长挂一个月。
-            BearyLocalNotifications.registerCategories()
-            BearyLocalNotifications.shared.refreshAll(force: true)
-            window.rootViewController = BearyChromeViewController()
-            window.makeKeyAndVisible()
-            BearyAppLockManager.shared.restoreCover(on: window)
-            // 硬蹦补：语言切换整页替换，新根整级淡入一次（只 opacity，
-            // 不走系统转场防快照残影；减动效直达终值）。
-            if BearyMotion.animated(true), let rootView = window.rootViewController?.view {
-                rootView.alpha = 0
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.curveEaseOut, .allowUserInteraction],
-                               animations: { rootView.alpha = 1 })
-            }
+            owner.languageRefreshPending = true
+            owner.applyPendingLanguageRefresh()
+        }
+        observeSceneNotification(Self.composerClosedNotification, generation: observationGeneration) { owner in
+            owner.applyPendingLanguageRefresh()
         }
         // 审计 4 冷启动：建窗后立即补读 connectionOptions，走与 openURLContexts /
         // continue userActivity 同一条 handleDeepLink 链路（SceneDelegate 下方两方法），
@@ -467,6 +485,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     func sceneDidBecomeActive(_ scene: UIScene) {
         BearyBackup.resumeInterruptedRestore()
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
+        applyPendingLanguageRefresh()
         if let window {
             BearyAppLockManager.shared.activate(on: window) { [generation = sceneObservationGeneration] in
                 self.drainReviewBeforeUncover(on: window, scene: scene, generation: generation)

@@ -139,10 +139,11 @@ extension BearyEntrySync {
     @discardableResult
     func runDiaryDiskWriteSync(accountId: Int, _ work: () -> Bool) -> Bool {
         let generation = purgeGeneration(forAccountId: accountId)
+        let permit = BearyPaths.restoreAdmission.davPermit
         return queue.sync {
             guard generation == purgeGeneration(forAccountId: accountId) else { return false }
             diaryWriteSequence += 1
-            return work()
+            return BearyPaths.restoreAdmission.carryingDAV(permit,work)
         }
     }
 
@@ -165,6 +166,7 @@ extension BearyEntrySync {
         switch kind {
         case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
         case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
+        case .webDAV: return "WebDAV"
         case .cloud: return NSLocalizedString("vault.device_only.road_server", comment: "")
         case .local: return NSLocalizedString("settings.sync_prefs.log_local", comment: "")
         }

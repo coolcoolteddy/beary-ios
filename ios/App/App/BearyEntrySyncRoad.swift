@@ -25,17 +25,17 @@ extension BearyEntrySync {
         #if DEBUG
         if let roads = testRoads {
             roads.resolved()
-            return chooseRoad(cloud: roads.cloud, lan: roads.lan, peer: roads.peer,
+            return chooseRoad(accountId:accountId, cloud: roads.cloud, lan: roads.lan, peer: roads.peer,
                               pairing: roads.pairing, preferLAN: preferLAN)
         }
         #endif
         let iCloudTransport = BearySyncRouter.iCloudTransport(for: accountId)
         let lanTransport = BearySyncRouter.lanTransport(for: accountId)
-        return chooseRoad(cloud: iCloudTransport, lan: lanTransport, peer: lanTransport?.connectedPeerDeviceId,
+        return chooseRoad(accountId:accountId, cloud: iCloudTransport, lan: lanTransport, peer: lanTransport?.connectedPeerDeviceId,
                           pairing: .shared, preferLAN: preferLAN)
     }
 
-    private func chooseRoad(cloud iCloudTransport: BearySyncTransport?, lan lanTransport: BearySyncTransport?,
+    private func chooseRoad(accountId:Int, cloud iCloudTransport: BearySyncTransport?, lan lanTransport: BearySyncTransport?,
                             peer: @autoclosure () -> String?, pairing: @autoclosure () -> BearyLANPairingManager, preferLAN: Bool)
         -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
         let iCloudAvailable = iCloudTransport?.isAvailable ?? false
@@ -47,6 +47,7 @@ extension BearyEntrySync {
                   let peerId = peer() else { return false }
             return pairing().isFirstSyncConfirmed(peerDeviceId: peerId)
         }()
+        // DAV remains an explicitly initiated settings operation until native/NAS validation.
         let kind = BearySyncRouter.selectTransportKind(
             iCloudAvailable: iCloudAvailable,
             lanAvailable: lanReady,

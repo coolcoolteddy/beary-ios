@@ -75,6 +75,19 @@ jobs:
           echo "Using simulator device: $DEVICE"
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
 
+      # These four physical DAV tests must never run against the ordinary
+      # suite's shared -1 archive. Export an explicit plan in fresh DerivedData.
+      - name: Run targeted DAV isolated native acceptance
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 36
+        run: |
+          # One authorized acceptance on the reviewed integration, never on unrelated PRs.
+          if [[ "$GITHUB_REF" != "refs/pull/4725/merge" ]]; then exit 0; fi
+          test "$GITHUB_RUN_ATTEMPT" = "1"
+          test "$(git rev-parse HEAD^1)" = "2caedbfef8d09da5604980c685203ffab9edf73a"
+          test "$(git hash-object scripts/run-dav-native-acceptance.py)" = "8ab448415ed4e3433324ae10034bbca6880e8997"
+          python3 scripts/run-dav-native-acceptance.py
+
       # Only PDF changes need the real app-hosted synthetic acceptance, using
       # the existing ScreenshotTests target and the already-built simulator app.
       - name: Run targeted PDF native acceptance
