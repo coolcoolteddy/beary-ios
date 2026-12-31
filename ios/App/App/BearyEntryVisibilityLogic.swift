@@ -148,7 +148,9 @@ struct BearyImportProtection: Equatable {
         // rejected by resolve instead of guessing a local protection mode.
         let stem = key.hasPrefix("is") ? String(key.dropFirst(2)) : key
         switch stem {
-        case "visibility", "private", "hidden", "lock", "locked", "localonly",
+        // Legacy dark/isDark has no trusted mapping in foreign schemas.
+        // Reject the exact marker without treating darkMode as protection.
+        case "visibility", "private", "hidden", "dark", "lock", "locked", "localonly",
              "secret", "security", "syncenabled", "syncdisabled", "synconly",
              "\u{9501}\u{5b9a}", "\u{5df2}\u{9501}\u{5b9a}", "\u{662f}\u{5426}\u{4e0a}\u{9501}",
              "\u{662f}\u{5426}\u{9501}\u{5b9a}", "\u{662f}\u{5426}\u{6697}\u{683c}",

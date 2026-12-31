@@ -269,6 +269,29 @@ extension BearyEntryVisibilityLogicTests {
         XCTAssertEqual(BearyImportProtection.rejectedJSONLineCount(ordinary), 0)
     }
 
+    func testLegacyDarkMarkersCannotBecomeOrdinaryJSONRows() throws {
+        let plain: [String: Any] = ["date": "2026-01-01", "content": "dark", "darkMode": true]
+        XCTAssertEqual(BearyImportProtection.json(plain), BearyImportProtection())
+        let values: [Any] = [true, false, 0, 1, 2, "true", "unknown", NSNull(), [true], ["flag": false]]
+        for key in ["dark", "isDark", "IS_dark"] {
+            for value in values {
+                var row = plain
+                row[key] = value
+                let data = try JSONSerialization.data(withJSONObject: row)
+                let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertNil(BearyImportProtection.json(decoded), key)
+                XCTAssertFalse(BearyImportProtection.allowsCloudAnalysis(items: [plain, decoded]))
+            }
+        }
+        XCTAssertNil(BearyImportProtection.json(["archived": false, "dark": true, "isDark": false]))
+        XCTAssertNil(BearyImportProtection.json(["vaulted": true, "isArchived": true, "dark": false]))
+        XCTAssertNil(BearyImportProtection.json(["metadata": ["isDark": true]]))
+        XCTAssertFalse(BearyImportProtection.wrapperAllowsRows(["entries": [plain], "dark": true]))
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback(#"{"content":"fixture","dark":1}"#))
+        XCTAssertEqual(BearyImportProtection.json(["archived": false]), BearyImportProtection())
+        XCTAssertEqual(BearyImportProtection.json(["vaulted": true])?.archived, true)
+    }
+
     func testUnknownProtectionFamiliesAreNotOrdinaryRows() {
         let ambiguous = ["lock", "isEncrypted", "isPasswordProtected", "isVaultLocked",
                          "isDeviceOnlyMode", "lockMode", "privateMode", "syncPolicy",
