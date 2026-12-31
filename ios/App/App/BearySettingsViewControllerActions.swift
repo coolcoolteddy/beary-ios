@@ -215,7 +215,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             return
         }
         let session = SessionManager.shared
-        let user = session.currentUser
+        let user = session.localPresentationUser
         let local = session.isConfirmedLocalGuest
         edit.isEnabled = local || user?.id != nil
         let accountName = user.flatMap { user -> String? in

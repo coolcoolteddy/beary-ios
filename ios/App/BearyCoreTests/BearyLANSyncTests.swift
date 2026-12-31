@@ -1565,6 +1565,33 @@ final class BearyLANSyncTests: XCTestCase {
     #if DEBUG
     private enum ProfileBoundary { case valid, validComment, delayed, commit, legacy, fetch, promotion }
 
+    func testLocalNicknameSurvivesCredentialRemovalOnlyForBoundOwner() throws {
+        let suite = "local-name-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let late = try JSONDecoder().decode(MeUser.self, from: Data(#"{"id":17,"displayName":"remote"}"#.utf8))
+        let fresh = SessionManager.retainingLocalProfile(late, current: nil)
+        XCTAssertFalse(BearyLocalDisplayName.saveAccountName("bad", owner: 17, ticket: nil, defaults: defaults))
+        XCTAssertTrue(BearyLocalDisplayName.saveAccountName("mine", owner: 17, ticket: ticket, defaults: defaults))
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        func name(_ owner: Int?) -> String? {
+            BearyLocalDisplayName.presenting(fresh, owner: owner, defaults: reopened)?.displayName
+        }
+        XCTAssertNil(name(nil))
+        XCTAssertNil(name(18))
+        XCTAssertEqual(name(17), "mine")
+        XCTAssertNil(fresh.displayName)
+        BearyLocalDisplayName.removeAccountName(18, defaults: reopened)
+        XCTAssertEqual(name(17), "mine")
+        BearyLocalDisplayName.removeAccountName(17, defaults: reopened)
+        XCTAssertNil(name(17))
+        XCTAssertTrue(BearyLocalDisplayName.saveAccountName("", owner: 17, ticket: ticket, defaults: reopened))
+        XCTAssertEqual(name(17), "")
+        XCTAssertTrue(BearyLocalDisplayName.clearAccountNames(defaults: reopened))
+        XCTAssertNil(name(17))
+    }
+
     func testMixedLegacyRecordPreservesRemoteAvatarAndLocalIdentity() throws {
         let avatar = BearyAvatarSyncRecord(hash: String(repeating: "a", count: 64), updatedAt: 12, deviceId: "remote")
         let old = BearyProfileAssetsSet(avatar: avatar, comments: [])

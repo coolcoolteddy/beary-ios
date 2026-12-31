@@ -86,10 +86,8 @@ enum BearyPendingProfileEdit {
         // 基线是意图不是服务端旧值；保留原基线、按原基线重算改动标记，
         // 否则联网基线比对会把自己的排队改动误判成别处冲突。
         if let existing = load(accountId: record.accountId), existing.queued == true {
-            merged.baseDisplayName = existing.baseDisplayName
             merged.baseHandle = existing.baseHandle
             merged.baseSignature = existing.baseSignature
-            merged.nameChanged = merged.displayName != merged.baseDisplayName
             merged.handleChanged = merged.handle != merged.baseHandle
             merged.signatureChanged = merged.signature != merged.baseSignature
             if existing.handleSubmitted == true, merged.handle == existing.handle {

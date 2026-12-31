@@ -64,6 +64,20 @@ class DevicePreferences(unittest.TestCase):
         self.assertNotIn("record.displayName", source("BearyEditProfileViewControllerFetch"))
         self.assertIn("Self.retainingLocalProfile($0, current: self.currentUser)", source("SessionManager"))
 
+    def test_legacy_nickname_is_a_local_presentation_only(self):
+        session = source("SessionManager")
+        self.assertIn("presenting(currentUser, owner: handoffLocalOwner())", session)
+        self.assertIn("BearyLocalDisplayName.removeAccountName(accountId)", session)
+        self.assertIn("BearyLocalDisplayName.clearAccountNames()", source("BearySettingsViewControllerDelete"))
+        for ui in ("BearyChromeLoginGate", "BearySettingsViewControllerActions", "BearySettingsViewControllerAccount"):
+            self.assertIn(".localPresentationUser", source(ui))
+        editor = source("BearyEditProfileViewControllerSave")
+        self.assertIn("session.handoffLocalOwner() == owner", editor)
+        self.assertIn("saveAccountName(nameValue, owner: owner, ticket: localProfileTicket)", editor)
+        pending = editor.split("BearyPendingProfileEdit.record(BearyPendingProfileEdit.Record(", 1)[1].split("))", 1)[0]
+        self.assertNotIn("nameValue", pending)
+        self.assertNotIn("committedDisplayName", pending)
+
     def test_cloud_replay_and_sends(self):
         cloud = source("BearyCloudKitSync")
         for token in ("if Self.isDevicePreference(recordName) { continue }",

@@ -126,6 +126,14 @@ extension BearyEditProfileViewController {
                 return
             }
         }
+        if snapshot.nameChanged {
+            guard session.handoffLocalOwner() == owner,
+                  (session.localPresentationUser?.displayName ?? "") == (committedDisplayName ?? ""),
+                  BearyLocalDisplayName.saveAccountName(nameValue, owner: owner, ticket: localProfileTicket) else {
+                presentSimpleAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+                return
+            }
+        }
         savingSnapshot = snapshot
         // 已有 queued 记录且本次文字与排队意图一致（进页填回后直接点
         // 保存）：pending 原样保留等联网提交，不走空 body 成功路径把
@@ -133,7 +141,6 @@ extension BearyEditProfileViewController {
         if !needsServer, let bucketId = bucketId,
            let queuedRecord = BearyPendingProfileEdit.load(accountId: bucketId),
            queuedRecord.queued == true,
-           queuedRecord.displayName == nameValue,
            queuedRecord.handle == handleValue,
            !queuedRecord.signatureChanged || queuedRecord.signature == signatureValue {
             applyOptimisticProfile(snapshot: snapshot)
@@ -155,13 +162,13 @@ extension BearyEditProfileViewController {
         if snapshot.handleChanged || snapshot.signatureChanged,
            let bucketId = bucketId {
             BearyPendingProfileEdit.record(BearyPendingProfileEdit.Record(
-                displayName: nameValue,
+                displayName: "",
                 handle: handleValue,
                 signature: signatureValue,
-                nameChanged: snapshot.nameChanged,
+                nameChanged: false,
                 handleChanged: snapshot.handleChanged,
                 signatureChanged: snapshot.signatureChanged,
-                baseDisplayName: committedDisplayName ?? "",
+                baseDisplayName: "",
                 baseHandle: effectiveHandle,
                 baseSignature: initialSignature ?? "",
                 accountId: bucketId,
@@ -199,7 +206,7 @@ extension BearyEditProfileViewController {
         // 头像已落本地记录，currentUser.avatar 不再写 dataURL；
         // 显示侧读本地哈希（BearyAvatarLocal）。
         SessionManager.shared.applyEditedProfile(
-            displayName: snapshot.displayName,
+            localNameChanged: snapshot.nameChanged,
             handle: snapshot.handle,
             avatarDataURL: nil)
         optimisticDismissed = onSaved != nil
