@@ -270,6 +270,7 @@ final class BearyToday: UITableViewController {
     private func receive(_ name: Notification.Name) {
         guard selected else { return }
         if name == BearyAppLockManager.privateReadsRetired {
+            paper.dismissPostcard()
             firstPaperPending = false
             stopArrival()
             retirePortrait()
@@ -400,7 +401,16 @@ final class BearyToday: UITableViewController {
             batchSelect?.leavePapers()
             anchor = nil
             offset = nil
-            tableView.contentOffset.y = -tableView.adjustedContentInset.top
+            if paper.isReadingPostcard && lastOwner == owner {
+                paper.onPostcardDayChange = { [weak self] in
+                    guard let self, self.selected, self.foreground else { return }
+                    self.fit()
+                    self.tableView.contentOffset.y = -self.tableView.adjustedContentInset.top
+                }
+            } else {
+                paper.dismissPostcard()
+                tableView.contentOffset.y = -tableView.adjustedContentInset.top
+            }
         }
         responsePicker = responsePicker.bound(to: owner)
         lockMenu = lockMenu.bound(to: owner)

@@ -39,6 +39,12 @@ private struct QuietArt {
 final class QuietLandscape: UIView {
     private var art: QuietArt?
     private var requested = ""
+    private var fading = false
+    var displayedScene: String? { !fading && art?.id == requested ? art?.id : nil }
+    var onSceneChanged: (() -> Void)?
+    var postcardProgress: CGFloat = 0 {
+        didSet { if oldValue != postcardProgress { setNeedsDisplay() } }
+    }
     private var generation = 0
     private let motion = CMMotionManager()
     private var baseline: CGPoint?
@@ -72,7 +78,9 @@ final class QuietLandscape: UIView {
             if art?.id == id { report() }
             return
         }
+        fading = false
         requested = id
+        onSceneChanged?()
         generation += 1
         if art?.id == id { report(); return }
         let stamp = generation
@@ -83,12 +91,14 @@ final class QuietLandscape: UIView {
                 guard let result else {
                     self.requested = ""
                     self.art = nil
+                    self.onSceneChanged?()
                     self.isAccessibilityElement = false
                     self.refresh()
                     return
                 }
                 let change = {
                     self.art = result
+                    self.onSceneChanged?()
                     self.accessibilityLabel = BearyProfileViewController.FestivalTheme(rawValue: id)?.title
                         ?? BearyFestival(rawValue: id).map { NSLocalizedString($0.titleKey, comment: "") }
                         ?? ["lisbon": "PT", "iceland": "IS", "morocco": "MA"][id].flatMap {
@@ -99,7 +109,13 @@ final class QuietLandscape: UIView {
                     self.layer.displayIfNeeded()
                 }
                 if self.visible && self.art != nil && BearyMotion.allowsPersistentAnimation && !UIAccessibility.isReduceMotionEnabled {
-                    BearyMotion.crossfade(self, duration: BearyMotion.screen, changes: change)
+                    self.fading = true
+                    UIView.transition(with: self, duration: 0.5, options: [.transitionCrossDissolve, .beginFromCurrentState],
+                                      animations: change) { [weak self] _ in
+                        guard let self, self.generation == stamp else { return }
+                        self.fading = false
+                        self.onSceneChanged?()
+                    }
                 } else { change() }
                 self.report()
             }
@@ -201,7 +217,9 @@ final class QuietLandscape: UIView {
         for (part, cg) in art.pieces {
             g.saveGState()
             defer { g.restoreGState() }
-            g.translateBy(x: part.dx * offset.x, y: part.dy * offset.y)
+            let pull = UIAccessibility.isReduceMotionEnabled ? 0 : postcardProgress * 0.18
+            let x = min(1, max(-1, offset.x + pull))
+            g.translateBy(x: part.dx * x, y: part.dy * offset.y)
             let image = UIImage(cgImage: cg)
             switch part.file {
             case "15_15-veranda.png" where pulse < 1.6:

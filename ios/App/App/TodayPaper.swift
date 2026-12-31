@@ -11,6 +11,9 @@ final class TodayPaper: UIView {
 
     // Keep header geometry stable while the selection controls replace its title and portrait.
     func setPickingPapers(_ active: Bool) {
+        picking = active
+        if active { postcard?.withdraw() }
+        updatePostcardEntry()
         title.alpha = active ? 0 : 1
         profile.alpha = active ? 0 : 1
         profile.isUserInteractionEnabled = !active
@@ -41,6 +44,7 @@ final class TodayPaper: UIView {
     }
 
     private func updateGreeting() {
+        guard postcard == nil else { return }
         let empty = !write.isHidden
         switch greetingHour {
         case 5..<12:
@@ -55,7 +59,14 @@ final class TodayPaper: UIView {
     private let month = TimelineInkNumber()
     private let weekday = UILabel()
     private let picture = QuietLandscape()
-    private let boundary = UIView()
+    private let boundary = UIControl()
+    private weak var postcard: TodayPostcard?
+    private var pendingUpdate: (Date, TimeZone)?
+    var isReadingPostcard: Bool { postcard != nil }
+    var onPostcardDayChange: (() -> Void)?
+    func dismissPostcard() { postcard?.withdraw() }
+    private var stampDate = ""
+    private var picking = false
     private let dates = UIStackView()
 
     private var displayedPortrait: String?
@@ -64,6 +75,7 @@ final class TodayPaper: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { postcard?.withdraw() }
         onWindowChange?()
     }
 
@@ -134,6 +146,12 @@ final class TodayPaper: UIView {
         dates.semanticContentAttribute = .forceLeftToRight
         boundary.addSubview(picture)
         picture.isUserInteractionEnabled = false
+        picture.onSceneChanged = { [weak self] in self?.updatePostcardEntry() }
+        boundary.accessibilityIdentifier = "today.landscape"
+        boundary.accessibilityTraits = .button
+        boundary.accessibilityHint = TodayPostcard.text("postcard.open")
+        boundary.addTarget(self, action: #selector(openPostcard), for: .touchUpInside)
+        updatePostcardEntry()
 
         let note = TodayBlankNote()
         note.isUserInteractionEnabled = false
@@ -210,7 +228,14 @@ final class TodayPaper: UIView {
     required init?(coder: NSCoder) { nil }
 
     func update(_ now: Date, timeZone: TimeZone = BearyBeijingDay.deviceCalendar.timeZone) {
-        picture.show(Self.scenery(on: now, timeZone: timeZone))
+        if postcard != nil {
+            pendingUpdate = (now, timeZone)
+            return
+        }
+        let scene = Self.scenery(on: now, timeZone: timeZone)
+        let day = BearyBeijingDay.calendar(timeZone: timeZone).dateComponents([.month, .day], from: now)
+        if let month = day.month, let day = day.day { stampDate = String(month) + "." + String(day) }
+        picture.show(scene)
         title.font = BearyDynamicType.pageTitleFont()
         hello.font = BearyDynamicType.largeTitleFont()
         salutation.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .medium), textStyle: .body)
@@ -266,7 +291,48 @@ final class TodayPaper: UIView {
 
     func place() { picture.recenter() }
 
-    func setSceneVisible(_ visible: Bool) { picture.visible = visible }
+    func setSceneVisible(_ visible: Bool) {
+        picture.visible = visible
+        if !visible { postcard?.withdraw() }
+        updatePostcardEntry()
+    }
+
+    private func updatePostcardEntry() {
+        let scene = picture.displayedScene
+        boundary.isEnabled = picture.visible && !picking && scene != nil && postcard == nil
+        boundary.isAccessibilityElement = boundary.isEnabled
+        boundary.accessibilityElementsHidden = !boundary.isEnabled
+        boundary.accessibilityLabel = scene.map { TodayPostcard.text("postcard." + $0 + ".title") }
+    }
+
+    @objc private func openPostcard() {
+        guard boundary.isEnabled, postcard == nil, !picking, picture.visible,
+              !BearyAppLockManager.shared.isLocked, let scene = picture.displayedScene,
+              let window, window.isKeyWindow, window.windowScene?.activationState == .foregroundActive else { return }
+        var ancestor = superview
+        while let view = ancestor, !(view is UITableView) { ancestor = view.superview }
+        guard let table = ancestor as? UITableView, !table.isDragging, !table.isDecelerating,
+              let host = table.superview, host.window === window else { return }
+        let card = TodayPostcard(source: boundary, scene: scene, date: stampDate, host: host)
+        card.onClose = { [weak self] in
+            guard let self else { return }
+            self.postcard = nil
+            self.picture.postcardProgress = 0
+            if let (next, zone) = self.pendingUpdate {
+                self.pendingUpdate = nil
+                self.update(next, timeZone: zone)
+            } else { self.updateGreeting() }
+            let after = self.onPostcardDayChange
+            self.onPostcardDayChange = nil
+            after?()
+            self.updatePostcardEntry()
+        }
+        card.onProgress = { [weak self] in self?.picture.postcardProgress = $0 }
+        postcard = card
+        updatePostcardEntry()
+        host.addSubview(card)
+        card.reveal()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
