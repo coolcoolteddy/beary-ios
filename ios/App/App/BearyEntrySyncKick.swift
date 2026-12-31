@@ -20,6 +20,7 @@ extension BearyEntrySync {
     }
 
     func kickForCurrentUser(preferLAN: Bool = false, force: Bool = false, reason: KickReason = .other) {
+        if DAVLocalDispatch.intercept(reason == .launch ? .launch : .kick) { return }
         // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
         // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
@@ -37,7 +38,7 @@ extension BearyEntrySync {
     /// MCP 收编不是同步腿（服务器中转队列），触发仍在 SceneDelegate。
     func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false,
                  fallback: ManualFallback? = nil) {
-        guard !BearyPaths.restoreAdmission.blocked else {
+        guard !DAVLocalDispatch.intercept(.kick,account:userId),!BearyPaths.restoreAdmission.blocked else {
             if let fallback { DispatchQueue.main.async { fallback.finish() } }
             return
         }
@@ -62,6 +63,7 @@ extension BearyEntrySync {
         #if DEBUG
         if testRoads != nil { return } // No unrelated singleton sync legs in hostless tests.
         #endif
+        if road.kind == .webDAV { return }
         if userId != BearyGuestLANIdentity.accountId {
             BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
             BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
@@ -88,7 +90,7 @@ extension BearyEntrySync {
     /// a keep-alive, never the trigger.
     /// Must be called on the main thread (currentUser read + background task).
     func syncNow(preferLAN: Bool = true) {
-        guard !BearyPaths.restoreAdmission.blocked else { return }
+        guard !DAVLocalDispatch.intercept(.manual),!BearyPaths.restoreAdmission.blocked else { return }
         // 游客手动同步也走哨兵 -1；没连上对端时 kickIfNeeded 内直接拦掉，不走云。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         // Manual sync bypasses the first-sync gate: check availability on
@@ -309,7 +311,7 @@ extension BearyEntrySync {
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false,
                       road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
                       fallback: ManualFallback? = nil) {
-        guard !BearyPaths.restoreAdmission.blocked else {
+        guard !DAVLocalDispatch.intercept(.kick,account:userId),!BearyPaths.restoreAdmission.blocked else {
             if let fallback { DispatchQueue.main.async { fallback.finish() } }
             return
         }
@@ -355,6 +357,11 @@ extension BearyEntrySync {
             self.roadKindLock.lock()
             self.roadKindByAccount[userId] = road.kind
             self.roadKindLock.unlock()
+            if let dav = road.transport as? BearyDAVTransport {
+                // Never allow an incomplete DAV inventory to trigger absence cleanup or ID-only ACKs.
+                dav.synchronize(force:force)
+                return
+            }
             // 手动轮次同步条照常显；自动 iCloud 轮次先清活动
             // 标记，无变化轻探不显正在同步（在途轮次不清，
             // 免得把真同步的展示抑制掉）。

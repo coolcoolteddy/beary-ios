@@ -388,6 +388,45 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertEqual(outcome.assignmentChanges, [BearyBookAssignmentChange(entryId: "e1", bookId: nil, updatedAt: 2_000_000)])
     }
 
+    func testDAVRetainsAdmittedUnboundTombstoneAcrossReload() throws {
+        let remote = makeAssignmentRecord(entryId: "fresh", bookId: nil, updatedAt: 200, deleted: 1)
+        let hidden = makeAssignmentRecord(entryId: "hidden", bookId: nil, updatedAt: 500, deleted: 1)
+        let tombstones = [remote, hidden]
+        let scope: Set<String> = ["fresh"]
+        let initial = try XCTUnwrap(BearyDiaryBookStore.completeExportState(accountId: testAccountId))
+        let outcome = BearyBookSync.merge(books: [], assignments: tombstones,
+                                          localState: initial, retainDAVUnassignments: scope)
+        XCTAssertEqual(outcome.assignmentChanges, [BearyBookAssignmentChange(entryId: "fresh", bookId: nil, updatedAt: 200)])
+        XCTAssertTrue(outcome.bookUpserts.isEmpty)
+        XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: [], deletedBookIds: [],
+                                                           assignmentChanges: outcome.assignmentChanges,
+                                                           forAccount: testAccountId))
+        let reloaded = try XCTUnwrap(BearyDiaryBookStore.completeExportState(accountId: testAccountId))
+        XCTAssertNil(reloaded.assignments["fresh"])
+        XCTAssertEqual(reloaded.assignmentUpdatedAt["fresh"], 200)
+        XCTAssertNil(reloaded.assignmentUpdatedAt["hidden"])
+        let replay = BearyBookSync.merge(books: [], assignments: tombstones,
+                                         localState: reloaded, retainDAVUnassignments: scope)
+        XCTAssertTrue(replay.assignmentChanges.isEmpty)
+        let old = makeAssignmentRecord(entryId: "fresh", bookId: nil, updatedAt: 100, deleted: 1)
+        let stale = BearyBookSync.merge(books: [], assignments: [old],
+                                         localState: reloaded, retainDAVUnassignments: scope)
+        XCTAssertTrue(stale.assignmentChanges.isEmpty)
+        XCTAssertEqual(stale.forcePushAssignmentIds, ["fresh"])
+        let updated = makeAssignmentRecord(entryId: "fresh", bookId: nil, updatedAt: 300, deleted: 1)
+        let newer = BearyBookSync.merge(books: [], assignments: [updated],
+                                         localState: reloaded, retainDAVUnassignments: scope)
+        XCTAssertEqual(newer.assignmentChanges, [BearyBookAssignmentChange(entryId: "fresh", bookId: nil, updatedAt: 300)])
+        let live = BearyDiaryBookStore.State(books: [makeBook(id:"book",name:"Book",createdAt:1,updatedAt:1)],
+                                              assignments:["fresh":"book"],assignmentUpdatedAt:["fresh":400])
+        let keepLive = BearyBookSync.merge(books: [], assignments: [updated],
+                                            localState: live, retainDAVUnassignments: scope)
+        XCTAssertTrue(keepLive.assignmentChanges.isEmpty)
+        XCTAssertEqual(keepLive.forcePushAssignmentIds, ["fresh"])
+        let ordinary = BearyBookSync.merge(books: [], assignments: [remote], localState: initial)
+        XCTAssertTrue(ordinary.assignmentChanges.isEmpty)
+    }
+
     func testMergeAssignmentToUnknownBookIsSkipped() {
         let local = BearyDiaryBookStore.State()
         let outcome = BearyBookSync.merge(

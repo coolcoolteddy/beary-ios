@@ -396,6 +396,32 @@ final class BearyRestoreAdmission {
         var info = stat()
         return Darwin.lstat(url.path, &info) != 0 && errno == ENOENT
     }
+    // The shared admission gate survives a process restart via the cut file.
+    // A synchronous worker explicitly carries the capability across queue hops.
+    private let davContext = UUID().uuidString
+    private var davWorker:UUID?
+    private var davURL:URL? { url?.deletingLastPathComponent().appendingPathComponent(".dav-publication-v2") }
+    var davPermit:UUID? { Thread.current.threadDictionary[davContext] as? UUID }
+    private func deniesDAV() -> Bool {
+        if let davWorker { return davPermit != davWorker }
+        return davURL.map { !Self.absent($0) } ?? false
+    }
+    func carryingDAV<T>(_ permit:UUID?,_ body:() throws -> T) rethrows -> T {
+        guard let permit else { return try body() }
+        let dict = Thread.current.threadDictionary,prior = dict[davContext]
+        dict[davContext] = permit
+        defer { if let prior { dict[davContext] = prior } else { dict.removeObject(forKey:davContext) } }
+        return try body()
+    }
+    func withDAVPublication<T>(_ body:() throws -> T) throws -> T {
+        let token = UUID()
+        guard lock.withLock({ () -> Bool in
+            guard !pending,active == nil,davWorker == nil,attachmentReaders == 0,Self.absent(url) else { return false }
+            davWorker = token;attachmentRevision = UUID();return true
+        }) else { throw CocoaError(.fileWriteNoPermission) }
+        defer { lock.withLock { davWorker = nil;attachmentRevision = UUID() } }
+        return try carryingDAV(token,body)
+    }
     private var active: UUID?
 
     // Reserve before resolving paths. Never wait for a reader under a writer
@@ -412,7 +438,7 @@ final class BearyRestoreAdmission {
 
     func beginAttachmentRead(matching expected: UUID? = nil) -> UUID? {
         lock.withLock {
-            guard !pending, active == nil,
+            guard !pending, active == nil,!deniesDAV(),
                   expected == nil || expected == attachmentRevision else { return nil }
             attachmentReaders += 1
             return attachmentRevision
@@ -422,15 +448,15 @@ final class BearyRestoreAdmission {
     func endAttachmentRead() {
         lock.withLock { attachmentReaders -= 1 }
     }
-    var blocked: Bool { lock.withLock { pending || active != nil } }
+    var blocked: Bool { lock.withLock { pending || active != nil || deniesDAV() } }
     // Only the journal's own final CAS can see its original publication.
     // A token never opens a path or admits a queued ordinary writer.
     func permitsPublication(_ token: UUID?) -> Bool {
-        lock.withLock { !pending && active == token }
+        lock.withLock { !pending && active == token && !deniesDAV() }
     }
     func enter(_ token: UUID) -> Bool {
         lock.withLock {
-            guard !pending, active == nil, attachmentReaders == 0 else { return false }
+            guard !pending, active == nil, davWorker == nil,!deniesDAV(),attachmentReaders == 0 else { return false }
             guard Self.absent(url) else { pending = true; return false }
             attachmentRevision = UUID()
             active = token

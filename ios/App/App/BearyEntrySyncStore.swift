@@ -729,7 +729,7 @@ final class BearyPeoplePublicationFence {
 
     fileprivate func installRow(staged: URL, primary: URL, publication: Int, checked: UInt64,
                                 createOnly: Bool = false, target: SampleDestination? = nil,
-                                restore: BearyEditorPreparedFile? = nil, journal: BearyRestoreJournal? = nil) -> Int? {
+                                restore: BearyEditorPreparedFile? = nil, journal: BearyRestoreJournal? = nil, dav: (DAVDayWriter,DAVDayWriter.Intent,SampleNode)? = nil) -> Int? {
         lock.withLock {
             guard BearyPaths.restoreAdmission.permitsPublication(journal?.publicationToken) && writers == 0, generation == publication, retirement == checked else { return nil }
             let status: Int32
@@ -746,9 +746,14 @@ final class BearyPeoplePublicationFence {
                     generation &+= 1
                     return generation
                 }
-                status = createOnly
-                    ? Darwin.linkat(AT_FDCWD, staged.path, dir.fd, primary.lastPathComponent, 0)
-                    : Darwin.renameat(AT_FDCWD, staged.path, dir.fd, primary.lastPathComponent)
+                if let (writer,intent,verified) = dav {
+                    guard SampleNode.read(staged) == verified else { return nil }
+                    status = writer.rename(intent,to:dir.fd,name:primary.lastPathComponent,create:createOnly)
+                } else {
+                    status = createOnly
+                        ? Darwin.linkat(AT_FDCWD, staged.path, dir.fd, primary.lastPathComponent, 0)
+                        : Darwin.renameat(AT_FDCWD, staged.path, dir.fd, primary.lastPathComponent)
+                }
             } else {
                 guard restore == nil else { return nil }
                 status = createOnly ? Darwin.link(staged.path, primary.path) : Darwin.rename(staged.path, primary.path)
@@ -1984,12 +1989,47 @@ enum BearyEntrySyncStore {
             })
     }
 
+    // Explicitly configured DAV may initialize a proven empty local archive.
+    // Reuse the existing physical create-only revision/completion publication.
+    static func initializeDAVEmptyArchive(accountId: Int, source: RowSnapshot,
+                                          authorized: () -> Bool) -> Bool {
+        guard !Thread.isMainThread, source.current(), authorized() else { return false }
+        if strictSyncOwners(accountId: accountId) != nil { return authorized() }
+        guard accountId == localBucketAccountId,
+              let directory = accountDir(accountId: accountId), let backup = backupDir(accountId: accountId),
+              let marker = completionMarkerURL(accountId:accountId), SampleNode.read(marker) == .absent,
+              SampleNode.read(backup) == .absent,
+              let records = BearyTombstoneStore.strictBackupVoiceTombstones(accountId:accountId), records.isEmpty,
+              let trash = BearyTrashSyncStore.completeExportItems(accountId:accountId), trash.isEmpty,
+              let staging = stagingDir(accountId:accountId),SampleNode.read(staging) == .absent,
+              let node = SampleNode.read(directory) else { return false }
+        if node == .absent {
+            guard BearyDiaryBookStore.completeExportEntries(accountId:accountId)?.isEmpty == true else { return false }
+        } else {
+            guard let pinned = SampleDirectory(directory,matching:node), pinned.current,
+                  let names = try? FileManager.default.contentsOfDirectory(atPath:directory.path),
+                  Set(names).isSubset(of:[revisionMarkerName]) else { return false }
+            if names.isEmpty {
+                guard BearyDiaryBookStore.completeExportEntries(accountId:accountId)?.isEmpty == true else { return false }
+            } else {
+                let revisionURL = directory.appendingPathComponent(revisionMarkerName)
+                guard let bytes = primaryDayBytes(at:revisionURL), !BearyStoreSchema.isNewerThanSupported(bytes),
+                      let record = decodePlain(ArchiveRevision.self,from:bytes),
+                      record.revision >= 0,record.revision < Int.max,pinned.current,source.current(),authorized() else { return false }
+            }
+        }
+        return installSamples(in:directory,backup:backup,samples:[],force:false,blocked:[],records:records,
+            trash:trash,source:source,fence:.shared,authorized:{ authorized() && source.current(at:$0) },
+            didInstall:{},notify:{ BearyBroadcast.post(name:.bearyLocalEntriesDidChange,object:nil,userInfo:["accountId":accountId]) },
+            emptyOnly:true) != nil && strictSyncOwners(accountId:accountId)?.isEmpty == true && authorized()
+    }
+
     private static func installSamples(in directory: URL, backup: URL, samples: [Entry], force: Bool,
                                        blocked: Set<String>, records: [String: BearyTombstoneStore.Kind], trash: [TrashItem],
                                        source: RowSnapshot, fence: BearyPeoplePublicationFence,
                                        authorized: (Int) -> Bool, didInstall: () -> Void, notify: () -> Void,
-                                       beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}) -> Int? {
-        let ids = Entry.sampleEntryIds
+                                       beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}, emptyOnly: Bool = false) -> Int? {
+        let ids: Set<String> = emptyOnly ? [] : Entry.sampleEntryIds
         let base = directory.deletingLastPathComponent()
         let originalParent = SampleNode.read(base)
         var publication = source.publication
@@ -2003,6 +2043,7 @@ enum BearyEntrySyncStore {
         guard initial == .absent || pinned != nil,
               var live = sampleInventory(in: directory, force: force),
               live.exists == (initial != .absent),
+              (!emptyOnly || (live.ids.isEmpty && live.days.isEmpty && previousBackup == .absent && records.isEmpty && trash.isEmpty)),
               live.ids.isDisjoint(with: blocked),
               records.allSatisfy({ $0.value != .restore || live.ids.contains($0.key) }) else { return nil }
 
@@ -2186,7 +2227,7 @@ enum BearyEntrySyncStore {
                             blocked: Set<String>, records: [String: BearyTombstoneStore.Kind] = [:], trash: [TrashItem] = [],
                             source: RowSnapshot, fence: BearyPeoplePublicationFence,
                             authorized: (Int) -> Bool, didInstall: () -> Void, notify: () -> Void = {},
-                            beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}) -> Int? {
+                            beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}, emptyOnly: Bool = false) -> Int? {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
         guard [directory, backup].allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(root + "/") }),
               fence !== BearyPeoplePublicationFence.shared else { return nil }
@@ -2194,7 +2235,7 @@ enum BearyEntrySyncStore {
                               blocked: blocked.union(trash.map { $0.id }).union(BearyTombstoneStore.strictPeopleBlockedIds(in: records)),
                               records: records, trash: trash, source: source, fence: fence,
                               authorized: authorized, didInstall: didInstall, notify: notify,
-                              beforeCreate: beforeCreate, beforeRevision: beforeRevision)
+                              beforeCreate: beforeCreate, beforeRevision: beforeRevision,emptyOnly:emptyOnly)
     }
     #endif
 
@@ -4442,6 +4483,94 @@ enum BearyEntrySyncStore {
 
     // One strict MCP day read/installation using the existing publication
     // fence and its pinned physical destination. No display recovery is proof.
+    // Only the single missing completion-count increment belonging to a
+    // verified day rename is recoverable. No display or last-good projection.
+    static func recoverDAVCount(_ journal:DAVRestoreJournal,entry:Entry,authorized:() -> Bool) -> Bool {
+        let account = journal.binding.marker.account
+        guard journal.phase == .prepared,let n = journal.beforeCount,n < Int.max,
+              let marker = loadStrictLocalCompletionMarker(accountId:account),marker.entryCount == n,
+              let dir = accountDir(accountId:account),let source = RowSnapshot.capture(),
+              let all = strictReceiptEntries(in:dir,matching:nil,allowMissing:false),all.count == n+1,
+              Set(all.compactMap(\.id)).count == all.count,
+              sameModels(all.filter { $0.id == entry.id },[entry]),source.current(),authorized(),
+              writeCompletion(accountId:account,entryCount:all.count) else { return false }
+        return strictSyncOwners(accountId:account)?.count == all.count && authorized()
+    }
+
+    static func recoverDAVDay(_ days:DAVDayWriter,authorized:() -> Bool) -> Bool {
+        do {
+            guard let intent = try days.state().day else { return authorized() }
+            let day = String(intent.primary.dropLast(5))
+            guard isDayKey(day),day+".json" == intent.primary,let url = dayFileURL(accountId:days.account,dayKey:day),
+                  let dir = accountDir(accountId:days.account),authorized() else { return false }
+            try days.recover(primary:url) { old,new in
+                guard authorized(),let marker = loadStrictLocalCompletionMarker(accountId:days.account),
+                      marker.entryCount == old || marker.entryCount == new,
+                      let actual = strictReceiptEntries(in:dir,matching:nil,allowMissing:false),actual.count == new,
+                      Set(actual.compactMap(\.id)).count == new else { return false }
+                if marker.entryCount != new {
+                    guard authorized(),writeCompletion(accountId:days.account,entryCount:new) else { return false }
+                }
+                guard let markerURL = completionMarkerURL(accountId:days.account),DAVRestoreJournal.syncFile(markerURL) else { return false }
+                return authorized() && strictSyncOwners(accountId:days.account)?.count == new
+            }
+            return authorized()
+        } catch { return false }
+    }
+    static func restoreDAV(_ entry:Entry,days:DAVDayWriter,proof:DAVRestore,authorized:@escaping () -> Bool) -> Bool {
+        let id = proof.marker.id,account = proof.marker.account
+        guard let journal = proof.journal,journal.binding.marker == proof.marker,
+              journal.matches(proof.expected,entry),
+              proof.matches(account:account,id:id),entry.id == id,BearyWebDAV.owns(entry.authorId,account:account),
+              entry.isContentExposable,!entry.isDeviceOnly,entry.isLocked != true,
+              proof.source.current(),authorized(),
+              let born = entry.createdAt,let day = BearyBeijingDay.dayKey(ofMs:born,tzName:entry.tzName),
+              let url = dayFileURL(accountId:account,dayKey:day) else { return false }
+        var live = strictSyncOwners(accountId:account)
+        if live == nil {
+            guard BearyTrashSyncStore.withDAVRestore(proof,finish:false,authorized:authorized,action:{
+                recoverDAVCount(journal,entry:entry,authorized:authorized)
+            }) else { return false }
+            live = strictSyncOwners(accountId:account)
+        }
+        guard let rows = live else { return false }
+        let found = rows.filter { $0.id == id }
+        if journal.phase == nil {
+            guard found.isEmpty,proof.source.current(),journal.advance(.prepared,count:rows.count,authorized:authorized) else { return false }
+        }
+        func verify() -> Bool {
+            guard authorized(),let matches = strictReceiptEntries(accountId:account,matching:[id]) else { return false }
+            return sameModels(matches,[entry]) && readCommittedEntry(accountId:account,candidate:entry)?.id == id
+        }
+        if found.isEmpty {
+            guard let trash = BearyTrashSyncStore.completeExportItems(accountId:account) else { return false }
+            if !trash.contains(where:{ $0.id == id }) || journal.phase != .prepared {
+                _ = BearyTrashSyncStore.compensateDAVTrash(proof,entry:entry,authorized:authorized)
+                return false // fresh row snapshot and remote proof required on the next attempt
+            }
+            guard journal.phase == .prepared,compareDAVDay(days:days,account:account,id:id,prior:nil,next:entry,restore:proof,authorized:authorized) else { return false }
+        }
+        guard verify(),DAVRestoreJournal.syncFile(url),let completion = completionMarkerURL(accountId:account),
+              DAVRestoreJournal.syncFile(completion) else { return false }
+        #if DEBUG
+        if journal.stop?(.completionWrite) == true { return false }
+        #endif
+        guard journal.advance(.day,authorized:authorized) else { return false }
+        return BearyTrashSyncStore.withDAVRestore(proof,finish:true,authorized:authorized,action:verify)
+    }
+    struct DAVRestore {
+        let marker:BearyTombstoneStore.DAVDelete
+        let expected:TrashItem
+        let source:RowSnapshot
+        var journal:DAVRestoreJournal? = nil
+        let admit:(_ publication:() -> Bool) -> Bool
+        func matches(account:Int,id:String) -> Bool {
+            guard let snapshot = expected.entrySnapshot else { return false }
+            return marker.account == account && marker.id == id && expected.id == id && expected.isContentExposable && expected.isSyncable &&
+                snapshot.id == id && BearyWebDAV.owns(snapshot.authorId,account:account) &&
+                snapshot.isContentExposable && snapshot.isSyncable
+        }
+    }
     struct MCPInboxDay {
         fileprivate let url: URL
         fileprivate let bytes: Data?
@@ -4449,21 +4578,39 @@ enum BearyEntrySyncStore {
         fileprivate let source: RowSnapshot
         fileprivate let displayedRows: [Entry]
         fileprivate let authorized: () -> Bool
+        fileprivate let restore:DAVRestore?
 
         final class Installation {
             var published = false
+            var davID:String?
+            var dav:DAVDayWriter?
+            var count = 0
             var journal: BearyRestoreJournal?
             var restoring = false
         }
         let installation = Installation()
 
         fileprivate func install(_ rows: [Entry]) -> Bool {
-            let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: staged) }
-            guard BearyEntrySyncStore.writeVerifiedDayFile(entries: rows, to: staged) != nil,
-                  let intended = BearyEntrySyncStore.primaryDayBytes(at: staged),
-                  source.current(), authorized(),
-                  BearyEntrySyncStore.primaryDayBytes(at: url) == bytes,
+            let staged:URL
+            var dav:(DAVDayWriter,DAVDayWriter.Intent,SampleNode)?
+            if let writer = installation.dav {
+                var persisted = rows
+                for i in persisted.indices { persisted[i].placeholder = nil }
+                guard authorized(),target.directory.current,
+                      let id = installation.davID,let data = BearyEntrySyncStore.davDayBytes(bytes,rows:persisted,id:id),
+                      let intent = try? writer.prepare(primary:url,previous:bytes,bytes:data,count:installation.count,
+                            nextCount:installation.count-displayedRows.count+rows.count) else { return false }
+                staged = writer.dir.appendingPathComponent(intent.name)
+                guard let node = SampleNode.read(staged),case .file = node else { return false }
+                dav = (writer,intent,node)
+            } else {
+                staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            }
+            defer { if dav == nil { try? FileManager.default.removeItem(at:staged) } }
+            guard dav != nil || BearyEntrySyncStore.writeVerifiedDayFile(entries:rows,to:staged) != nil,
+                  let intended = BearyEntrySyncStore.primaryDayBytes(at:staged),
+                  dav.map({ BearyWebDAV.hash(intended) == $0.1.digest && SampleNode.read(staged) == $0.2 }) ?? true,
+                  source.current(),authorized(),BearyEntrySyncStore.primaryDayBytes(at:url) == bytes,
                   SampleNode.read(url) == target.previous else { return false }
             var restore: BearyEditorPreparedFile?
             if installation.restoring {
@@ -4480,9 +4627,22 @@ enum BearyEntrySyncStore {
             let journal = installation.journal
             guard source.current(journal: journal), authorized() else { return false }
             var generation: Int?
-            _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+            func publish() -> Bool {
                 generation = fence.installRow(staged: staged, primary: url, publication: source.publication,
-                                              checked: checked, createOnly: bytes == nil, target: target, restore: restore, journal: journal)
+                                              checked: checked, createOnly: bytes == nil, target: target, restore: restore, journal: journal,dav:dav)
+                #if DEBUG
+                if generation != nil,dav?.0.pass(.renamed) == false { generation = nil }
+                if generation != nil,self.restore?.journal?.stop?(.dayRename) == true { generation = nil }
+                #endif
+                return generation != nil
+            }
+            if let restore = self.restore {
+                guard BearyTrashSyncStore.withDAVRestore(restore,finish:false,authorized:authorized,action:{
+                    guard source.current(),authorized() else { return false }
+                    return restore.admit(publish)
+                }) else { return false }
+            } else {
+                _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) { _ = publish() }
             }
             guard let generation else { return false }
             installation.published = true
@@ -4542,18 +4702,53 @@ enum BearyEntrySyncStore {
         return captured
     }
 
+    // The caller is serialized by runDiaryDiskWriteSync. The slot rechecks the
+    // physical day node, revision, publication and tombstone generation on install.
+    static func compareDAVDay(days:DAVDayWriter,account:Int,id:String,prior:Entry?,next:Entry?,
+                              restore:DAVRestore? = nil,authorized:@escaping () -> Bool) -> Bool {
+        guard restore == nil || (next != nil && prior == nil && restore?.matches(account:account,id:id) == true && restore?.source.current() == true) else { return false }
+        guard authorized(),let all = strictSyncOwners(accountId:account) else { return false }
+        let found = all.filter { $0.id == id }
+        guard found.count <= 1 else { return false }
+        if sameModels(found,next.map { [$0] } ?? []) { return authorized() }
+        guard sameModels(found,prior.map { [$0] } ?? []),let row = next ?? prior,
+              row.id == id,let day = DAVGeneration.entryDay(row),
+              [prior,next].compactMap({ $0 }).allSatisfy({ $0.id == id && BearyWebDAV.owns($0.authorId,account:account) &&
+                  (($0.isContentExposable && !$0.isDeviceOnly) || ($0.isDeviceOnly && $0.isArchived && prior?.isDeviceOnly == false && prior?.isContentExposable == true)) && $0.isLocked != true &&
+                  DAVGeneration.entryDay($0) == day }),
+              let slot = captureMCPInboxDay(accountId:account,dayKey:day,entryId:id,removing:next == nil,restore:restore,authorized:authorized) else { return false }
+        var rows = [Entry]()
+        if let bytes = slot.bytes {
+            guard let decoded = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self,from:bytes,decoder:BearyJSON.decoder) else { return false }
+            rows = decoded
+        }
+        guard sameModels(rows.filter { $0.id == id },found) else { return false }
+        if let index = rows.firstIndex(where:{ $0.id == id }) {
+            if let next { rows[index] = next } else { rows.remove(at:index) }
+        } else if let next { rows.append(next) } else { return false }
+        guard days.account == account,let authority = try? days.state(),authority.day == nil else { return false }
+        slot.installation.davID = id;slot.installation.dav = days;slot.installation.count = all.count
+        guard authorized(),saveDay(accountId:account,dayKey:day,entries:rows,inboxDay:slot),recoverDAVDay(days,authorized:authorized) else { return false }
+        guard let actual = strictSyncOwners(accountId:account),sameModels(actual.filter { $0.id == id },next.map { [$0] } ?? []) else { return false }
+        return authorized()
+    }
+
     private static func captureMCPInboxDay(accountId: Int, dayKey: String, entryId: String,
-                                          authorized: @escaping () -> Bool) -> MCPInboxDay? {
-        guard !Thread.isMainThread, isDayKey(dayKey), authorized(), var source = RowSnapshot.capture(),
+                                          removing:Bool = false,restore:DAVRestore? = nil, authorized: @escaping () -> Bool) -> MCPInboxDay? {
+        guard !Thread.isMainThread, isDayKey(dayKey), authorized(), var source = restore?.source ?? RowSnapshot.capture(),
               let dir = accountDir(accountId: accountId), let backup = backupDir(accountId: accountId),
               let staging = stagingDir(accountId: accountId),
               let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
-              !blocked.contains(entryId),
+              (removing || (restore == nil ? !blocked.contains(entryId) : blocked.contains(entryId))),
               let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
                   expectedSequence: source.trash, expectedPublication: source.publication),
-              !trash.contains(entryId), source.current(),
+              (removing || (restore == nil ? !trash.contains(entryId) : trash.contains(entryId))),source.current(),
               let backupNode = SampleNode.read(backup), SampleNode.read(staging) == .absent,
               var directoryNode = SampleNode.read(dir) else { return nil }
+        if let restore {
+            guard restore.matches(account:accountId,id:entryId),
+                  BearyTrashSyncStore.withDAVRestore(restore,finish:false,authorized:authorized,action:{ source.current() }) else { return nil }
+        }
         let fence = BearyPeoplePublicationFence.shared
         // Clean first-use only. A missing live archive alongside recovery
         // evidence is not a blank diary. Existing fenced mkdir is reused.
@@ -4637,7 +4832,7 @@ enum BearyEntrySyncStore {
         return MCPInboxDay(url: url, bytes: bytes,
             target: SampleDestination(directory: directory, previous: previous, backup: backup,
                                       prior: backupNode, revision: revision, revisionNode: revisionNode, staging: staging),
-            source: source, displayedRows: displayed, authorized: authorized)
+            source: source, displayedRows: displayed, authorized: authorized,restore:restore)
     }
 
     @discardableResult
@@ -7709,6 +7904,108 @@ enum BearyTrashSyncStore {
     /// An authenticated peer may purge an existing syncable item or an
     /// authoritatively absent ID. Absence must not be inferred from damaged
     /// data, and an old device-local tombstone may not be promoted.
+    // Lock order matches verified purge. Never authorize the first live write
+    // from a missing trash row, even when resuming an interrupted install.
+    static func confirmDAVDelete(_ item:TrashItem,account:Int,revision:Int,authorized:() -> Bool) -> Bool {
+        guard authorized(),trashFileLock.try() else { return false };defer { trashFileLock.unlock() }
+        guard let found = completeExportItems(accountId:account)?.filter({ $0.id == item.id }),found.count == 1 else { return false }
+        do { guard try DAVGeneration.encode(found[0]) == DAVGeneration.encode(item) else { return false } } catch { return false }
+        return BearyTombstoneStore.establishDAVDelete(account:account,id:item.id,revision:revision,authorized:authorized)
+    }
+    // Compensation is restricted to the exact retained trash preimage.
+    // No live write and no marker change are permitted here.
+    static func compensateDAVTrash(_ proof:BearyEntrySyncStore.DAVRestore,entry:Entry,
+                                   authorized:() -> Bool) -> Bool {
+        let account = proof.marker.account,id = proof.marker.id
+        guard let journal = proof.journal,journal.matches(proof.expected,entry),
+              journal.phase == .prepared || journal.phase == .day || journal.phase == .trash,
+              proof.matches(account:account,id:id),authorized(),trashFileLock.try() else { return false }
+        defer { trashFileLock.unlock() }
+        guard proof.source.current(),var items = completeExportItems(accountId:account),
+              let url = fileURL(accountId:account) else { return false }
+        return BearyTombstoneStore.withDAVDelete(proof.marker,revision:proof.source.tombstones,
+            finish:false,authorized:authorized) {
+            guard authorized(),proof.source.current(),let actual = BearyEntrySyncStore.strictSyncOwners(accountId:account),
+                  actual.count == journal.beforeCount,actual.allSatisfy({ $0.id != id }) else { return false }
+            let found = items.filter { $0.id == id }
+            if found.isEmpty {
+                items.append(proof.expected)
+                noteTrashWrite()
+                guard authorized(),publishTrashFileAtomically(accountId:account,items:items,authorized:authorized) else { return false }
+            }
+            guard DAVRestoreJournal.syncFile(url),let read = completeExportItems(accountId:account),
+                  read.filter({ $0.id == id }).count == 1,let saved = read.first(where:{ $0.id == id }),
+                  journal.matches(saved,entry),authorized() else { return false }
+            return journal.resetAfterCompensation(authorized:authorized)
+        }
+    }
+    static func withDAVRestore(_ proof:BearyEntrySyncStore.DAVRestore,finish:Bool,
+                               authorized:() -> Bool,action:() -> Bool) -> Bool {
+        let account = proof.marker.account,id = proof.marker.id
+        guard proof.matches(account:account,id:id),authorized(),trashFileLock.try() else { return false }
+        defer { trashFileLock.unlock() }
+        guard currentWriteSequence() == proof.source.trash,
+              let items = completeExportItems(accountId:account) else { return false }
+        let matches = items.filter { $0.id == id }
+        guard matches.count <= 1,finish || matches.count == 1 else { return false }
+        if let item = matches.first {
+            do { guard try DAVGeneration.encode(item) == DAVGeneration.encode(proof.expected) else { return false } }
+            catch { return false }
+        }
+        return BearyTombstoneStore.withDAVDelete(proof.marker,revision:proof.source.tombstones,
+            finish:finish,allowCompleted:matches.isEmpty,journal:proof.journal,authorized:authorized) {
+            guard currentWriteSequence() == proof.source.trash,authorized(),action() else { return false }
+            guard finish else { return true }
+            if matches.isEmpty {
+                guard proof.journal != nil else { return true }
+                guard let url = fileURL(accountId:account) else { return false }
+                return DAVRestoreJournal.syncFile(url)
+            }
+            let kept = items.filter { $0.id != id }
+            guard authorized() else { return false }
+            noteTrashWrite()
+            guard publishTrashFileAtomically(accountId:account,items:kept,authorized:authorized) else { return false }
+            #if DEBUG
+            if proof.journal?.stop?(.trashRename) == true { return false }
+            #endif
+            guard let url = fileURL(accountId:account),DAVRestoreJournal.syncFile(url),
+                  let read = completeExportItems(accountId:account) else { return false }
+            do { return try DAVGeneration.encode(read) == DAVGeneration.encode(kept) && authorized() }
+            catch { return false }
+        }
+    }
+    static func compareDAVTrash(account:Int,id:String,prior:TrashItem?,next:TrashItem?,
+                                authorized:() -> Bool) -> Bool {
+        let baseline = currentWriteSequence()
+        guard authorized() else { return false }
+        trashFileLock.lock();defer { trashFileLock.unlock() }
+        guard currentWriteSequence() == baseline,var rows = completeExportItems(accountId:account),
+              rows.filter({ $0.id == id }).count <= 1 else { return false }
+        do {
+            let actual = try DAVGeneration.encode(rows.first { $0.id == id })
+            if try actual == DAVGeneration.encode(next) { return authorized() }
+            guard try actual == DAVGeneration.encode(prior) else { return false }
+            func ordinary(_ t:TrashItem) -> Bool {
+                t.id == id && t.isContentExposable && t.isSyncable && t.entrySnapshot?.isDeviceOnly != true &&
+                    t.entrySnapshot?.isArchived != true && t.entrySnapshot?.isFaceLocked != true
+            }
+            guard prior.map(ordinary) ?? true else { return false }
+            if let next,!ordinary(next) {
+                guard var hidden = prior else { return false }
+                hidden.isDeviceOnly = true;hidden.isVaulted = true
+                hidden.entrySnapshot?.deviceOnly = true;hidden.entrySnapshot?.archived = 1
+                guard try DAVGeneration.encode(hidden) == DAVGeneration.encode(next) else { return false }
+            }
+            rows.removeAll { $0.id == id }
+            if let next { rows.append(next) }
+            guard authorized(),baseline == currentWriteSequence() else { return false }
+            noteTrashWrite()
+            guard publishTrashFileAtomically(accountId:account,items:rows,authorized:authorized),
+                  let read = completeExportItems(accountId:account),try DAVGeneration.encode(read) == DAVGeneration.encode(rows) else { return false }
+            return authorized()
+        } catch { return false }
+    }
+
     static func purgePeerItem(accountId: Int, entryId: String, authorized: () -> Bool) -> PeerTrashPurgeOutcome {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
@@ -7852,5 +8149,65 @@ enum BearyTrashSyncStore {
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)
+    }
+}
+
+
+extension BearyEntrySyncStore {
+    // DAV uses the same single-day CAS as the inbox writer. No day lock is held over network I/O.
+    // Keep the original JSON object of every unaffected row. Re-encoding
+    // the whole day from Entry alone could strip unrecognized peer fields.
+    static func davDayBytes(_ previous:Data?,rows:[Entry],id:String) -> Data? {
+        guard let normalized = BearyStoreSchema.encodeArray(rows,encoder:BearyJSON.encoder) else { return nil }
+        guard let previous else { return normalized }
+        func items(_ value:Any) -> [[String:Any]]? {
+            (value as? [[String:Any]]) ?? (value as? [String:Any])?["items"] as? [[String:Any]]
+        }
+        guard let raw = try? JSONSerialization.jsonObject(with:previous),let before = items(raw),
+              let prior = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self,from:previous,decoder:BearyJSON.decoder),
+              let encoded = try? JSONSerialization.jsonObject(with:normalized),let next = items(encoded),
+              before.count == prior.count,next.count == rows.count,
+              sameModels(prior.filter { $0.id != id },rows.filter { $0.id != id }) else { return nil }
+        var kept = [String:[String:Any]]()
+        for (i,e) in prior.enumerated() where e.id != id {
+            guard let key = e.id,kept.updateValue(before[i],forKey:key) == nil else { return nil }
+        }
+        var result = next
+        for (i,e) in rows.enumerated() where e.id != id {
+            guard let key = e.id,let original = kept.removeValue(forKey:key) else { return nil }
+            result[i] = original
+        }
+        guard kept.isEmpty else { return nil }
+        let output:Any
+        if var envelope = raw as? [String:Any] { envelope["items"] = result;output = envelope }
+        else { output = result }
+        guard let data = try? JSONSerialization.data(withJSONObject:output,options:[.sortedKeys]),
+              let read = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self,from:data,decoder:BearyJSON.decoder),
+              sameModels(read,rows) else { return nil }
+        return data
+    }
+    static func davPatch(_ bytes: Data?, row: Entry, adding: Bool) -> Data? {
+        guard let id = row.id, let data = bytes ?? BearyStoreSchema.encodeArray([Entry](),encoder:BearyJSON.encoder),
+              let original = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self,from:data,decoder:BearyJSON.decoder),
+              let raw = try? JSONSerialization.jsonObject(with:data),
+              var items = (raw as? [[String:Any]]) ?? (raw as? [String:Any])?["items"] as? [[String:Any]],
+              items.count == original.count, let encoded = try? BearyJSON.encoder.encode(row),
+              let fields = try? JSONSerialization.jsonObject(with:encoded) as? [String:Any] else { return nil }
+        let matches = original.indices.filter { original[$0].id == id }
+        if adding {
+            guard matches.isEmpty else { return nil }
+            items.append(fields)
+        } else {
+            guard matches.count == 1, let i = matches.first else { return nil }
+            for key in ["content","title","updated_at"] { items[i][key] = fields[key] }
+        }
+        let value: Any
+        if var envelope = raw as? [String:Any] { envelope["items"] = items; value = envelope }
+        else { value = items }
+        guard let patched = try? JSONSerialization.data(withJSONObject:value),
+              let decoded = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self,from:patched,decoder:BearyJSON.decoder),
+              let saved = decoded.first(where: { $0.id == id }), saved.content == row.content,
+              saved.title == row.title, saved.updatedAt == row.updatedAt else { return nil }
+        return patched
     }
 }

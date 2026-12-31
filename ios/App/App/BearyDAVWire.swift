@@ -1,0 +1,219 @@
+import Foundation
+import CryptoKit
+
+// One request per ephemeral session. No URL cache, cookie jar, redirect, automatic
+// credential lookup, decompression or unbounded dataTask completion buffer.
+final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    enum Failure: Error { case invalid, denied, stale, conflict, retry, partial, limit, missing }
+    struct Reply {
+        let status: Int
+        let data: Data
+        let etag: String?
+        func strong() throws -> String {
+            guard let etag, etag.utf8.count >= 2,
+                  etag.first == "\"", etag.last == "\"",
+                  etag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) })
+            else { throw Failure.invalid }
+            return etag
+        }
+    }
+    static let maxBytes = 12 << 20
+    static func directory(_ input: String) throws -> URL {
+        guard let parts = URLComponents(string: input), parts.scheme == "https",
+              let host = parts.host, !host.isEmpty, host == host.lowercased(),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              (1...65535).contains(parts.port ?? 443),
+              !host.hasSuffix("."), !input.lowercased().contains("%2f"), !input.lowercased().contains("%5c"), !input.lowercased().contains("%25"), !input.contains("\\"),
+              input.utf8.allSatisfy({ (33...126).contains($0) }),
+              !parts.path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              parts.path.hasSuffix("/"), parts.path.count > 1, !parts.path.contains("//"),
+              parts.path.split(separator: "/").allSatisfy({ $0 != "." && $0 != ".." }),
+              let url = parts.url, url.absoluteString == input else { throw Failure.invalid }
+        return url
+    }
+
+    private let done = DispatchSemaphore(value: 0)
+    private let limit: Int
+    private var bytes = Data()
+    private var reply: Reply?
+    private var failed = false
+    private init(limit: Int) { self.limit = limit }
+
+    static func request(_ config: BearyWebDAV.Config, _ owner: BearyWebDAV.Owner,
+                        _ method: String, _ name: String, body: Data? = nil,
+                        condition: String? = nil, limit: Int = maxBytes, pin: BearyEntrySyncStore.RowSnapshot? = nil) throws -> Reply {
+        guard !Thread.isMainThread, owner.current(),
+              !config.user.isEmpty, !config.user.contains(":"), !config.password.isEmpty,
+              !config.user.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              !config.password.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              owner.grant.target == config.target, name.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) || $0 == 45 }),
+              limit > 0,limit <= maxBytes else { throw Failure.stale }
+        var r = try makeRequest(base:directory(config.endpoint),method:method,name:name,body:body,condition:condition)
+        r.setValue("Basic " + Data((config.user + ":" + config.password).utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        return try perform(r, limit: limit, protocolClass: nil, launch: { task in
+            guard owner.current(), let source = pin else { return false }
+            return owner.commit(source, install: {
+                return owner.grant.launchAdmitted(task)
+            })
+        }, finish: owner.grant.finish, current: { owner.current() })
+    }
+
+    private static func makeRequest(base:URL,method:String,name:String,body:Data?,condition:String?) throws -> URLRequest {
+        guard method == "PROPFIND" ? name.isEmpty : !name.isEmpty,
+              method != "GET" || (body == nil && condition == nil),
+              method != "PROPFIND" || condition == nil,
+              ["GET","PUT","DELETE","PROPFIND"].contains(method),
+              method != "DELETE" || (condition != nil && condition != "*" && body == nil),
+              method != "PUT" || (condition != nil && body != nil),
+              (body?.count ?? 0) <= maxBytes else { throw Failure.stale }
+        if let condition,condition != "*" { _ = try Reply(status:200,data:Data(),etag:condition).strong() }
+        let url = name.isEmpty ? base : base.appendingPathComponent(name)
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20) // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+        r.httpMethod = method
+        r.httpBody = body
+        r.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        r.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+        if let condition { r.setValue(condition, forHTTPHeaderField: condition == "*" ? "If-None-Match" : "If-Match") }
+        if method == "PROPFIND" {
+            r.setValue("0", forHTTPHeaderField: "Depth")
+            r.setValue("application/xml", forHTTPHeaderField: "Content-Type")
+        } else if body != nil { r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type") }
+        return r
+    }
+#if DEBUG
+    static func fixture(_ cls:URLProtocol.Type,method:String,body:Data?,condition:String?) throws -> Reply {
+        let base = try directory("https://fixture.invalid/dav/") // local-first: allow offline URLProtocol test only
+        let r = try makeRequest(base:base,method:method,name:method == "PROPFIND" ? "" : "beary14-head",body:body,condition:condition)
+        return try perform(r,limit:65536,protocolClass:cls,launch:{ $0.resume();return true },finish:{ _ in },current:{ true })
+    }
+#endif
+#if DEBUG
+    static func fixtureGET(_ protocolClass: URLProtocol.Type, limit: Int) throws -> Reply {
+        let url = try directory("https://fixture.invalid/dav/") // local-first: allow DEBUG URLProtocol fixture
+        return try perform(URLRequest(url: url),limit: limit,protocolClass: protocolClass, // local-first: allow DEBUG URLProtocol fixture
+                           launch: { $0.resume(); return true },finish: { _ in },current: { true })
+    }
+#endif
+
+    private static func perform(_ r: URLRequest, limit: Int, protocolClass: URLProtocol.Type?,
+                                launch: (URLSessionTask) -> Bool, finish: (URLSessionTask) -> Void,
+                                current: () -> Bool) throws -> Reply {
+        let delegate = BearyDAVWire(limit: limit)
+        let settings = URLSessionConfiguration.ephemeral
+        settings.urlCache = nil
+        settings.urlCredentialStorage = nil
+        settings.httpCookieStorage = nil
+        settings.timeoutIntervalForResource = 35
+        if let protocolClass { settings.protocolClasses = [protocolClass] }
+        let session = URLSession(configuration: settings, delegate: delegate, delegateQueue: nil) // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: r) // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+        defer { finish(task) }
+        guard launch(task) else { throw Failure.stale }
+        guard delegate.done.wait(timeout: .now() + 38) == .success,
+              let result = delegate.reply, current() else { throw Failure.retry }
+        switch result.status {
+        case 401, 403: throw Failure.denied
+        case 429, 500...599: throw Failure.retry
+        case 300...399: throw Failure.invalid
+        default: return result
+        }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        failed = true
+        completionHandler(nil)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge, // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) { // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            completionHandler(.performDefaultHandling, nil)
+        } else { completionHandler(.rejectProtectionSpace, nil) }
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+        guard !failed, data.count <= limit - bytes.count else {
+            failed = true
+            dataTask.cancel()
+            return
+        }
+        bytes.append(data)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
+        defer { done.signal() }
+        guard !failed, error == nil, let response = task.response as? HTTPURLResponse,
+              response.url == task.originalRequest?.url,
+              response.value(forHTTPHeaderField: "Content-Range") == nil,
+              (response.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity"
+        else { return }
+        reply = Reply(status: response.statusCode, data: bytes, etag: response.value(forHTTPHeaderField: "ETag"))
+    }
+}
+
+// Index traversal uses authenticated immutable parent links. No server listing
+// establishes absence. Only a positive DAV collection response is accepted.
+final class BearyDAVCollection: NSObject, XMLParserDelegate {
+    private var path = [String]()
+    private var value = ""
+    private var href: String?
+    private var valid = true
+    private var responses = 0
+    private var groups = 0
+    private var typeSeen = false
+    private var collection = false
+    private var status:Int?
+    private var accepted = false
+    private var prop = false
+    private var ignoredDepth:Int?
+    static func verify(_ data:Data,base:URL) -> Bool {
+        guard data.count <= 65536,!data.contains(0),let text = String(data:data,encoding:.utf8),
+              !text.contains("<!"),!text.contains("&") else { return false }
+        let parser = XMLParser(data:data),d = BearyDAVCollection()
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = d
+        guard parser.parse(),d.valid,d.responses == 1,d.accepted,d.path.isEmpty,
+              let href = d.href,let parts = URLComponents(url:base,resolvingAgainstBaseURL:false) else { return false }
+        return href == base.absoluteString || href == parts.percentEncodedPath
+    }
+    func parser(_ parser:XMLParser,didStartElement name:String,namespaceURI:String?,qualifiedName:String?,attributes:[String:String] = [:]) {
+        path.append(name);value = ""
+        guard path.count <= 12 else { valid = false;parser.abortParsing();return }
+        if ignoredDepth != nil { return }
+        let loc = path.joined(separator:"/")
+        if path.count == 5 && path[3] == "prop" && (name != "resourcetype" || namespaceURI != "DAV:") {
+            ignoredDepth = path.count;return
+        }
+        guard namespaceURI == "DAV:" else { valid = false;return }
+        switch loc {
+        case "multistatus":break
+        case "multistatus/response":responses += 1
+        case "multistatus/response/href":if href != nil { valid = false }
+        case "multistatus/response/propstat":
+            groups += 1;status = nil;typeSeen = false;collection = false;prop = false
+            if groups > 32 { valid = false }
+        case "multistatus/response/propstat/prop":if prop { valid = false };prop = true
+        case "multistatus/response/propstat/prop/resourcetype":if typeSeen || accepted { valid = false };typeSeen = true
+        case "multistatus/response/propstat/prop/resourcetype/collection":if collection { valid = false };collection = true
+        case "multistatus/response/propstat/status":if status != nil { valid = false }
+        default:valid = false
+        }
+    }
+    func parser(_ parser:XMLParser,foundCharacters string:String) { if ignoredDepth == nil { value += string } }
+    func parser(_ parser:XMLParser,didEndElement name:String,namespaceURI:String?,qualifiedName:String?) {
+        defer { if !path.isEmpty { path.removeLast() };value = "" }
+        if let depth = ignoredDepth { if depth == path.count { ignoredDepth = nil };return }
+        let text = value.trimmingCharacters(in:.whitespacesAndNewlines)
+        switch name {
+        case "href":href = text
+        case "status":
+            let fields = text.split(whereSeparator:{ $0 == " " || $0 == "\t" })
+            guard fields.count >= 2,["HTTP/1.1","HTTP/1.0","HTTP/2"].contains(String(fields[0])),fields[1].count == 3,
+                  let code = Int(fields[1]),(100...599).contains(code) else { valid = false;return }
+            status = code
+        case "propstat":
+            guard prop,let status else { valid = false;return }
+            if typeSeen { if collection && status == 200 { accepted = true } else { valid = false } }
+        default:if !text.isEmpty { valid = false }
+        }
+    }
+}

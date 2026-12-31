@@ -37,10 +37,16 @@ extension BearyDraftStore {
         // 单桶（2026-12-15）：草稿不认账号，恒本地桶；入参只作触发旧迁移。
         currentAccountId = SessionManager.localAccountId
         let id = SessionManager.localAccountId
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         ioQueue.async {
-            let migrated = Self.migrateLegacyFiles(for: id)
+            let migrated = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                Self.migrateLegacyFiles(for: id)
+            } == true
             if migrated {
-                DispatchQueue.main.async { onLegacyMigrated?(true) }
+                DispatchQueue.main.async {
+                    guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
+                    onLegacyMigrated?(true)
+                }
             }
         }
     }
@@ -57,6 +63,7 @@ extension BearyDraftStore {
         BearyDraftImageStore.sweepClearExcludedFromBackupIfNeeded()
         writeLock.lock()
         defer { writeLock.unlock() }
+        guard legacyRetired() == false else { return false }
         // 2026-10-29 修：图片目录合并从 JSON 迁移条件里拆出来——每次切号都跑，旧目录存在就重试，
         // 不再因 JSON 已迁走而跳过（此前失败留下的旧图再无重试机会）。
         mergeLegacyImageDir(for: accountId)
@@ -282,13 +289,68 @@ extension BearyDraftStore {
         }
     }
 
-    /// 旧数据迁移（不写盘、不删旧源，写盘与删源由 loadAll 根据 saveAll 成败决定）：
-    /// v2 单槽文件优先；无 v2 但有 v1 时迁 v1（key 项转无本地文件的 key 项，
-    /// clientReq 新生成，照常走远程图显示）。有实质内容才成篇，空白旧槽不成篇。
-    /// 返回 foundLegacy = 是否找到任一旧源（v2 文件或 v1 键）。
-    static func migrateLegacyDrafts() -> (drafts: [BearyDraft], foundLegacy: Bool) {
-        if let url = legacyV2FileURL(), let data = try? Data(contentsOf: url),
-           let legacy = try? JSONDecoder().decode(BearyDraftV2Data.self, from: data) {
+    // Only an explicit drained clear retires the old global formats. Absence
+    // is distinct from a protected, unreadable or malformed marker.
+    private static let retirementComponents = ["beary", "retired", "global", "drafts", "v1"]
+    static let retirementName = retirementComponents.joined(separator: "_") + ".marker"
+    static let previousRetirementName = retirementComponents.joined(separator: "-")
+    static let retirementNames = [retirementName, previousRetirementName]
+    static let retirementBytes = Data("retired-v1".utf8)
+
+    static func legacyRetired(in root: URL? = BearyPaths.restoredStoreRoot) -> Bool? {
+        guard let root else { return nil }
+        // Neither filename may mask unreadable or damaged evidence in the other.
+        var retired = false
+        for name in retirementNames {
+            do {
+                let bytes = try Data(contentsOf: root.appendingPathComponent(name)) // local-first: allow App Support legacy draft file only
+                guard bytes == retirementBytes else { return nil }
+                retired = true
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+                [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                continue
+            } catch { return nil }
+        }
+        return retired
+    }
+
+    // v1 contains remote keys only. Validate it without creating a live draft.
+    static func retiredV1IsReadable() -> Bool {
+        guard let raw = UserDefaults.standard.object(forKey: v1Key) else { return true }
+        guard let data = raw as? Data, !BearyStoreSchema.isNewerThanSupported(data),
+              (try? JSONDecoder().decode(BearyDraftV1Data.self, from: data)) != nil else { return false }
+        return true
+    }
+
+    static func retiredV2References(_ data: Data) -> (String, [BearyDraftImageItem])? {
+        guard !BearyStoreSchema.isNewerThanSupported(data),
+              let slot = try? JSONDecoder().decode(BearyDraftV2Data.self, from: data) else { return nil }
+        return (slot.clientReq, slot.images)
+    }
+
+    struct LegacyImport {
+        var drafts: [BearyDraft] = []
+        var failed = 0
+        var failedFile: URL?
+        var v2: (url: URL, bytes: Data)?
+        var v1: Data?
+
+        // Under writeLock, only consume the exact snapshots committed to v3.
+        func consume() {
+            if let v2, (try? Data(contentsOf: v2.url)) == v2.bytes { // local-first: allow App Support legacy draft file only
+                try? FileManager.default.removeItem(at: v2.url)
+            }
+            if let v1, UserDefaults.standard.data(forKey: BearyDraftStore.v1Key) == v1 {
+                UserDefaults.standard.removeObject(forKey: BearyDraftStore.v1Key)
+            }
+        }
+    }
+
+    static func migrateLegacyDrafts(from url: URL) -> LegacyImport {
+        var result = LegacyImport()
+        do {
+            let data = try Data(contentsOf: url) // local-first: allow App Support legacy draft file only
+            let legacy = try JSONDecoder().decode(BearyDraftV2Data.self, from: data)
             let draft = BearyDraft(
                 draftId: newDraftId(),
                 content: legacy.content,
@@ -307,13 +369,21 @@ extension BearyDraftStore {
                 quoteImages: [],
                 quoteIsPublic: nil,
                 quoteDeleted: false)
-            if draft.hasContent {
-                return (drafts: [draft], foundLegacy: true)
-            }
-            return (drafts: [], foundLegacy: true)
+            if draft.hasContent { result.drafts.append(draft) }
+            result.v2 = (url, data)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // No v2 source.
+        } catch {
+            result.failed += 1
+            result.failedFile = url
         }
-        if let data = UserDefaults.standard.data(forKey: v1Key),
-           let v1 = try? JSONDecoder().decode(BearyDraftV1Data.self, from: data) {
+        if let raw = UserDefaults.standard.object(forKey: v1Key) {
+            guard let data = raw as? Data,
+                  let v1 = try? JSONDecoder().decode(BearyDraftV1Data.self, from: data) else {
+                result.failed += 1
+                return result
+            }
             let draft = BearyDraft(
                 draftId: newDraftId(),
                 content: v1.content,
@@ -332,20 +402,9 @@ extension BearyDraftStore {
                 quoteImages: [],
                 quoteIsPublic: nil,
                 quoteDeleted: false)
-            if draft.hasContent {
-                return (drafts: [draft], foundLegacy: true)
-            }
-            return (drafts: [], foundLegacy: true)
+            if draft.hasContent { result.drafts.append(draft) }
+            result.v1 = data
         }
-        return (drafts: [], foundLegacy: false)
+        return result
     }
-
-    /// 删旧源：v2 文件 + v1 键（只在 v3 写盘成功后，或旧槽空白无物可迁时调用）。
-    static func removeLegacySources() {
-        if let url = legacyV2FileURL() {
-            try? FileManager.default.removeItem(at: url)
-        }
-        UserDefaults.standard.removeObject(forKey: v1Key)
-    }
-
 }

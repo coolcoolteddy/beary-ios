@@ -172,6 +172,7 @@ enum BearySyncRouter {
     /// .cloud keeps the auth epoch (dormant road); .local has no rounds.
     static func epoch(for kind: BearySyncTransportKind) -> Int {
         switch kind {
+        case .webDAV: return BearyDAVTransport.epoch
         case .lan: return lanEpoch
         case .iCloud: return iCloudEpoch
         default: return BearyAPI.shared.authEpoch
