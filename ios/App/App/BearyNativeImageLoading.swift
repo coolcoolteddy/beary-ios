@@ -1189,6 +1189,29 @@ final class BearyImageLoader {
         return deliver(img, expiresAt: disk.expiresAt)
     }
 
+    /// Strict report media: an exact canonical raw diary hash is the only
+    /// acceptable proof of bytes. No URL alias, thumbnail suffix, shared
+    /// mutable cache, registry, disk eviction, or network access.
+    func privateLocalImage(_ read: BearyProfilePhotoSource.PrivateMediaRead,
+                           downsampleToWidth: CGFloat, admitStage: () -> Bool = { true }) -> UIImage? {
+        let hash = read.photo.imageKey
+        guard !Thread.isMainThread, (1...1600).contains(downsampleToWidth),
+              BearyCloudKitSync.isCanonicalPrivateMediaHash(hash), admitStage(), read.mayStartStage else { return nil }
+        let account = read.accountId
+        let capturedGeneration = generation(for: account)
+        func admit() -> Bool {
+            admitStage() && read.mayStartStage && currentAccountId == account && self.generation(for: account) == capturedGeneration
+                && read.mayStartStage && admitStage()
+        }
+        return read.withRead {
+            guard admit(), let bytes = BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: admit),
+                  admit(), BearyCrypto.sha256Hex(bytes) == hash, admit(),
+                  let image = Self.decodedImage(data: bytes, downsampleToWidth: downsampleToWidth), admit() else { return nil }
+            return image
+        }
+    }
+
+
     /// 媒体迁移片6：这张图是不是「内容哈希引用、但本机还没同步到」。
     /// 本地媒体缓存与图片磁盘缓存任一有字节即不算未同步；历史
     /// 服务端 key、头像封面等非内容哈希 URL 恒为 false。

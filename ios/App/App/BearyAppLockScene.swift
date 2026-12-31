@@ -11,6 +11,7 @@ final class BearyAppLockScene {
     private(set) var attemptOwner: BearyAppLockOwner?
     private weak var attemptOverlay: UIView?
     private var active = false
+    var isActive: Bool { active }
     private var needsPrompt = false
     private var context: LAContext?
     private var deferred: (() -> Void)?
@@ -176,6 +177,47 @@ struct BearyAppLockOwner: Equatable {
     let generation: Int
 }
 
+/// Read start admission mirrored only by the owning AppLock manager. The lock
+/// never surrounds I/O, decoding, UIKit access or an arbitrary callback.
+/// Revocation denies later stages, not a syscall already admitted to start.
+final class BearyAppLockReadAuthority: @unchecked Sendable {
+    struct Stamp: Equatable {
+        let connection: UUID
+        let owner: BearyAppLockOwner
+        let epoch: UInt64
+    }
+    struct Permit {
+        fileprivate let authority: BearyAppLockReadAuthority
+        fileprivate let stamp: Stamp
+        var isCurrent: Bool { authority.current(stamp) }
+    }
+    private let lock = NSLock()
+    private var epoch: UInt64 = 0
+    private var stamp: Stamp?
+
+    fileprivate func revoke() -> Bool {
+        lock.withLock { let had = stamp != nil; epoch &+= 1; stamp = nil; return had }
+    }
+    fileprivate func publish(connection: UUID, owner: BearyAppLockOwner) -> Bool {
+        lock.withLock {
+            guard owner.id != nil else { epoch &+= 1; stamp = nil; return false }
+            if stamp?.connection == connection, stamp?.owner == owner { return false }
+            epoch &+= 1
+            stamp = Stamp(connection: connection, owner: owner, epoch: epoch)
+            return true
+        }
+    }
+    fileprivate func capture(connection: UUID, owner: BearyAppLockOwner) -> Permit? {
+        lock.withLock {
+            guard let stamp, stamp.connection == connection, stamp.owner == owner else { return nil }
+            return Permit(authority: self, stamp: stamp)
+        }
+    }
+    private func current(_ expected: Stamp) -> Bool {
+        lock.withLock { stamp == expected }
+    }
+}
+
 /// The hostless tests supply only synthetic inputs and effects. All lifecycle,
 /// timing, ownership and authentication decisions live in the real manager.
 protocol BearyAppLockEffects {
@@ -198,6 +240,7 @@ final class BearyAppLockManager {
     private var backgroundedAt: ContinuousClock.Instant?
     private var backgroundedAtDate: Date?
     private var lockOverlay: UIView?
+    private let privateReads = BearyAppLockReadAuthority()
     var isLocked: Bool { lockOverlay != nil }
     var onUnlocked: (() -> Void)?
     var onEveryUnlock: (() -> Void)?
@@ -221,6 +264,38 @@ final class BearyAppLockManager {
         self.now = now
     }
 
+    // Consumers clear their private projections synchronously on retirement.
+    // A published event is merely a wakeup to sample the original source;
+    // it carries no permission and is never sent by beforeUncover.
+    static let privateReadsRetired = Notification.Name("bearyAppLockPrivateReadsRetired")
+    static let privateReadsActivated = Notification.Name("bearyAppLockPrivateReadsActivated")
+
+    @MainActor private func revokePrivateReadState() {
+        if privateReads.revoke() { BearyBroadcast.post(name: Self.privateReadsRetired, object: self) }
+    }
+
+    // Never grant a read from a background or replacement scene. Only real
+    // lifecycle activation/unlock publishes a current permit.
+    @MainActor private func publishPrivateReadState() {
+        let owner = effects.owner
+        guard owner.id != nil, !isLocked, scene.isActive, let connection = scene.connection,
+              let window = scene.window, ownsConnection?() == true,
+              effects.isActive(window), !effects.enabled || canContinue else {
+            revokePrivateReadState(); return
+        }
+        if privateReads.publish(connection: connection, owner: owner) {
+            BearyBroadcast.post(name: Self.privateReadsActivated, object: self)
+        }
+    }
+
+    @MainActor func capturePrivateRead(on window: UIWindow, owner: BearyAppLockOwner) -> BearyAppLockReadAuthority.Permit? {
+        guard !isLocked, scene.isActive, scene.window === window,
+              let connection = scene.connection, ownsConnection?() == true,
+              effects.isActive(window), effects.owner == owner,
+              !effects.enabled || canContinue else { return nil }
+        return privateReads.capture(connection: connection, owner: owner)
+    }
+
     @MainActor
     func connect(_ id: UUID, to window: UIWindow, isCurrent: @escaping () -> Bool) {
         guard isCurrent() else { return }
@@ -229,6 +304,7 @@ final class BearyAppLockManager {
             restoreCover(on: window)
             return
         }
+        revokePrivateReadState()
         let cold = !hasConnected
         hasConnected = true
         scene.connect(id, to: window)
@@ -260,6 +336,7 @@ final class BearyAppLockManager {
     @MainActor
     func disconnect(_ id: UUID) {
         guard scene.connection == id else { return }
+        revokePrivateReadState()
         scene.disconnect(id)
         ownsConnection = nil
         onUnlocked = nil
@@ -269,6 +346,7 @@ final class BearyAppLockManager {
     @MainActor
     func resign(on window: UIWindow) {
         guard scene.window === window else { return }
+        revokePrivateReadState()
         scene.resign()
     }
 
@@ -280,11 +358,13 @@ final class BearyAppLockManager {
         checkingReconnect = false
         scene.activate()
         evaluateForUnlock(automatic: true)
+        publishPrivateReadState()
     }
 
     @MainActor
     func noteEnteredBackground(on window: UIWindow) {
         guard scene.window === window else { return }
+        revokePrivateReadState()
         scene.background()
         guard effects.enabled, !isLocked, backgroundedAt == nil else { return }
         backgroundedAt = now()
@@ -323,6 +403,7 @@ final class BearyAppLockManager {
     private func installLockIfNeeded(on window: UIWindow, isColdStart: Bool) {
         let existing = lockOverlay
         guard existing != nil || effects.enabled else { return }
+        revokePrivateReadState()
         if existing == nil { isColdLocked = isColdStart }
         let overlay = scene.cover(existing, on: window) { effects.makeOverlay(for: window) }
         guard overlay !== existing else { return }
@@ -339,8 +420,9 @@ final class BearyAppLockManager {
 
     @MainActor
     func retireStaleAuthentication() {
-        guard isLocked else { return }
-        scene.retireStaleAuthentication()
+        revokePrivateReadState()
+        if isLocked { scene.retireStaleAuthentication() }
+        else { publishPrivateReadState() }
     }
 
     @MainActor
@@ -381,6 +463,7 @@ final class BearyAppLockManager {
                   let window = self.scene.window else { return false }
             return self.effects.isActive(window)
         }
+        publishPrivateReadState()
         callback?()
         everyUnlock?()
     }

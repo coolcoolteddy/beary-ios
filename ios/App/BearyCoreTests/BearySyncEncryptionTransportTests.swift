@@ -52,6 +52,74 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: bad), encrypted)
     }
 
+    func testPrivateCanonicalHashRejectsLegacySharedNamesAndURLAliasesWithoutResolvingPaths() throws {
+        let synthetic = Data("canonical-private-media-fixture".utf8)
+        let rawHash = BearyCrypto.sha256Hex(synthetic)
+        XCTAssertTrue(BearyCloudKitSync.isCanonicalPrivateMediaHash(rawHash))
+        // Same mutable name in two hypothetical owners is never byte proof.
+        for legacyName in ["same.jpg", "same.jpg", "beary/alias/" + rawHash,
+                           rawHash + "_t", "https://fixture.invalid/" + rawHash,
+                           rawHash.uppercased(), String(repeating: "ａ", count: 64)] {
+            XCTAssertFalse(BearyCloudKitSync.isCanonicalPrivateMediaHash(legacyName))
+            XCTAssertNil(BearyCloudKitSync.readCanonicalPrivateMedia(rawHash: legacyName, candidates: {
+                XCTFail("invalid raw key must not resolve registry, cache or payload paths"); return []
+            }, admit: { true }))
+        }
+    }
+
+    func testPrivateCanonicalReadDoesNotCreateMissingDirsAndVerifiesExactBytes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let support = root.appendingPathComponent("missing-support")
+        let caches = root.appendingPathComponent("missing-caches")
+        let data = Data("synthetic-only-exact-bytes".utf8)
+        let hash = BearyCrypto.sha256Hex(data)
+        func paths() -> [URL] { BearyCloudKitSync.readOnlyMediaCandidates(forKey: hash, support: support, caches: caches) }
+        XCTAssertEqual(paths().count, 5)
+        XCTAssertNil(BearyCloudKitSync.readCanonicalPrivateMedia(rawHash: hash, candidates: paths, admit: { true }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.path))
+        let first = try XCTUnwrap(paths().first)
+        try FileManager.default.createDirectory(at: first.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("unrelated-bytes".utf8).write(to: first)
+        XCTAssertNil(BearyCloudKitSync.readCanonicalPrivateMedia(rawHash: hash, candidates: paths, admit: { true }))
+        try data.write(to: first)
+        XCTAssertEqual(BearyCloudKitSync.readCanonicalPrivateMedia(rawHash: hash, candidates: paths, admit: { true }), data)
+        XCTAssertNil(BearyCloudKitSync.readCanonicalPrivateMedia(rawHash: hash, candidates: {
+            XCTFail("revoked permit cannot even resolve paths"); return paths()
+        }, admit: { false }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.path))
+    }
+
+    func testVerifiedLocalMediaStopsBeforeReadAndBeforeNextCandidate() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let good = tmp.appendingPathComponent("good")
+        let bad = tmp.appendingPathComponent("bad")
+        let payload = Data("synthetic-private-media".utf8)
+        try payload.write(to: good)
+        try Data("different".utf8).write(to: bad)
+        let digest = BearyCrypto.sha256Hex(payload)
+        var calls = 0
+        XCTAssertNil(BearyCloudKitSync.firstVerifiedMediaData(candidates: [good], expectedHash: digest, admit: {
+            calls += 1; return false
+        }))
+        XCTAssertEqual(calls, 1)
+        calls = 0
+        XCTAssertNil(BearyCloudKitSync.firstVerifiedMediaData(candidates: [bad, good], expectedHash: digest, admit: {
+            calls += 1; return calls == 1
+        }))
+        XCTAssertEqual(calls, 3) // before bad, after bytes, then deny good
+        calls = 0
+        XCTAssertNil(BearyCloudKitSync.firstVerifiedMediaData(candidates: [good], expectedHash: digest, admit: {
+            calls += 1; return calls < 3
+        }))
+        XCTAssertEqual(calls, 3) // valid bytes/hash cannot escape retired permit
+        XCTAssertEqual(BearyCloudKitSync.firstVerifiedMediaData(candidates: [good], expectedHash: digest), payload)
+    }
+
     func testEncryptedPhotoRecoveryUsesExactRecordPathAndPreservesFailedSource() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

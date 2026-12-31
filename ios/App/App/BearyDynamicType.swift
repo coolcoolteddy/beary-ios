@@ -19,6 +19,20 @@ import UIKit
 ///   默认字号下与原字号完全一致（17 -> 17），只在超大字号档截断。
 /// 全工程其余硬编码 systemFont 本批不动，见 PR 描述后续清单。
 enum BearyDynamicType {
+    // Annual R5.1 is authored on a fixed 360×720 paper coordinate system.
+    // These unscaled fonts preserve its hand-set glyph anchors; the separate
+    // accessibility reader uses preferredFont and dynamic layouts.
+    static func annualQuotationFont(bold: Bool = false) -> UIFont {
+        UIFont.systemFont(ofSize: 19, weight: bold ? .bold : .regular)
+    }
+    static func annualInlineUnitFont() -> UIFont { UIFont.boldSystemFont(ofSize: 21) }
+    static func annualInlineNumberFont() -> UIFont { UIFont.systemFont(ofSize: 48, weight: .semibold) }
+    static func annualReadLinkFont() -> UIFont { UIFont.boldSystemFont(ofSize: 15) }
+    static func annualClockTransitionFont(progress: CGFloat) -> UIFont {
+        UIFont.systemFont(ofSize: 47 + 5 * progress, weight: .semibold)
+    }
+    static func annualKeywordFont() -> UIFont { UIFont.boldSystemFont(ofSize: 33) }
+
     /// 富文本重建判定（共享入口）：字号档或粗体字（legibilityWeight）
     /// 变化时，attributed 内的字号/字重不随 adjustsFont 自动重解，
     /// 各富文本面凭此判定重建。previous 为 nil 是首现、不是变化，不触发。

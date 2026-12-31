@@ -320,6 +320,101 @@ final class BearyAppLockManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testPrivateReadRequiresRealActivationAndRetiresAcrossSameOwnerLockAndReconnect() throws {
+        let fx = SyntheticLockEffects()
+        let manager = BearyAppLockManager(effects: fx, now: { fx.now })
+        let a = UIWindow(frame: .zero), b = UIWindow(frame: .zero)
+        let connection = UUID()
+        manager.connect(connection, to: a) { true }
+        XCTAssertNil(manager.capturePrivateRead(on: a, owner: fx.owner))
+        manager.activate(on: a)
+        XCTAssertNil(manager.capturePrivateRead(on: a, owner: fx.owner))
+        try XCTUnwrap(fx.prompts.last).reply(true)
+        let first = try XCTUnwrap(manager.capturePrivateRead(on: a, owner: fx.owner))
+        XCTAssertTrue(first.isCurrent)
+        manager.resign(on: a)
+        XCTAssertFalse(first.isCurrent)
+        XCTAssertNil(manager.capturePrivateRead(on: a, owner: fx.owner))
+        manager.noteEnteredBackground(on: a)
+        fx.now = fx.now.advanced(by: .seconds(901))
+        manager.activate(on: a)
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertNil(manager.capturePrivateRead(on: a, owner: fx.owner))
+        try XCTUnwrap(fx.prompts.last).reply(true)
+        let second = try XCTUnwrap(manager.capturePrivateRead(on: a, owner: fx.owner))
+        XCTAssertTrue(second.isCurrent)
+        XCTAssertFalse(first.isCurrent)
+        manager.connect(UUID(), to: b) { true }
+        XCTAssertFalse(second.isCurrent)
+        XCTAssertNil(manager.capturePrivateRead(on: a, owner: fx.owner))
+        XCTAssertNil(manager.capturePrivateRead(on: b, owner: fx.owner))
+        manager.activate(on: b)
+        XCTAssertTrue(try XCTUnwrap(manager.capturePrivateRead(on: b, owner: fx.owner)).isCurrent)
+    }
+
+    @MainActor
+    func testAnnualPrivateReadRetirementAndActivationWakeupsFollowRealScenePermit() throws {
+        let fx = SyntheticLockEffects(); fx.enabled = false
+        let manager = BearyAppLockManager(effects: fx)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        manager.connect(UUID(), to: window) { true }
+        final class Counts: @unchecked Sendable {
+            private let lock = NSLock()
+            private var opened = 0, closed = 0
+            func add(open: Bool) { lock.withLock { if open { opened += 1 } else { closed += 1 } } }
+            var activated: Int { lock.withLock { opened } }
+            var retired: Int { lock.withLock { closed } }
+        }
+        let counts = Counts()
+        let center = NotificationCenter.default
+        let opened = center.addObserver(forName: BearyAppLockManager.privateReadsActivated, object: manager, queue: .main) { _ in counts.add(open: true) }
+        let closed = center.addObserver(forName: BearyAppLockManager.privateReadsRetired, object: manager, queue: .main) { _ in counts.add(open: false) }
+        defer { center.removeObserver(opened); center.removeObserver(closed) }
+        XCTAssertEqual(counts.activated, 0)
+        manager.activate(on: window)
+        let first = try XCTUnwrap(manager.capturePrivateRead(on: window, owner: fx.owner))
+        XCTAssertEqual(counts.activated, 1)
+        manager.resign(on: window)
+        XCTAssertFalse(first.isCurrent)
+        XCTAssertEqual(counts.retired, 1)
+        BearyAppLockScene.shield(on: window)
+        manager.noteEnteredBackground(on: window)
+        manager.enterForeground(on: window) {
+            XCTAssertNil(manager.capturePrivateRead(on: window, owner: fx.owner))
+            XCTAssertEqual(counts.activated, 1)
+        }
+        XCTAssertNil(manager.capturePrivateRead(on: window, owner: fx.owner))
+        manager.activate(on: window)
+        XCTAssertEqual(counts.activated, 2)
+        XCTAssertFalse(first.isCurrent)
+        XCTAssertTrue(try XCTUnwrap(manager.capturePrivateRead(on: window, owner: fx.owner)).isCurrent)
+    }
+
+    @MainActor
+    func testPrivateReadOwnerABACannotRefreshOldPermit() throws {
+        let fx = SyntheticLockEffects()
+        fx.enabled = false
+        let manager = BearyAppLockManager(effects: fx)
+        let window = UIWindow(frame: .zero)
+        let connection = UUID()
+        manager.connect(connection, to: window) { true }
+        manager.activate(on: window)
+        let a = try XCTUnwrap(manager.capturePrivateRead(on: window, owner: fx.owner))
+        fx.id = 8; fx.generation += 1
+        manager.retireStaleAuthentication()
+        let b = try XCTUnwrap(manager.capturePrivateRead(on: window, owner: fx.owner))
+        XCTAssertFalse(a.isCurrent)
+        fx.id = 7; fx.generation += 1
+        manager.retireStaleAuthentication()
+        XCTAssertFalse(a.isCurrent)
+        XCTAssertFalse(b.isCurrent)
+        let fresh = try XCTUnwrap(manager.capturePrivateRead(on: window, owner: fx.owner))
+        XCTAssertTrue(fresh.isCurrent)
+        manager.disconnect(connection)
+        XCTAssertFalse(fresh.isCurrent)
+    }
+
+    @MainActor
     func testManagerCoversForegroundAndActiveOnlyWithoutDoubleUncover() {
         let fx = SyntheticLockEffects()
         fx.enabled = false

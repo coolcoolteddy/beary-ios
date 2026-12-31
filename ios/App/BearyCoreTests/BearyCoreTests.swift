@@ -168,6 +168,34 @@ final class BearyProfilePhotoIdentityTests: XCTestCase {
         return BearyProfilePhotoProof.read(accountId: account, rows: rows)
     }
 
+    func testAnnualPrivateReadUsesRawIndexAndNeverBorrowsLockedOrUnknownEntry() throws {
+        let account = photoStore()
+        let day = "2024-03-01"
+        let ordinary = try row("a", march, keys: ["same", "", "other", "same"])
+        var locked = try row("locked", march, keys: ["same"])
+        locked.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: account, grouped: [day: [ordinary, locked]]))
+        let source = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let proof = try XCTUnwrap(BearyProfilePhotoProof.read(accountId: account, rows: source, annual: true))
+        func permits(_ id: String, _ key: String, _ index: Int) -> Bool {
+            proof.permitsAnnualPhoto(.init(entryId: id, imageKey: key, imageIndex: index))
+        }
+        XCTAssertTrue(permits("a", "same", 0))
+        XCTAssertTrue(permits("a", "same", 3))
+        XCTAssertFalse(permits("a", "same", 1))
+        XCTAssertFalse(permits("a", "same", 2))
+        XCTAssertFalse(permits("a", "same", 4))
+        XCTAssertFalse(permits("locked", "same", 0))
+        XCTAssertFalse(permits("unknown", "same", 0))
+        var newlyLocked = ordinary
+        newlyLocked.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: day, entries: [newlyLocked, locked]))
+        XCTAssertFalse(source.current())
+        let changedSource = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let changed = try XCTUnwrap(BearyProfilePhotoProof.read(accountId: account, rows: changedSource, annual: true))
+        XCTAssertFalse(changed.permitsAnnualPhoto(.init(entryId: "a", imageKey: "same", imageIndex: 0)))
+    }
+
     func testUnreadablePrimaryAndReadableBackupCannotAuthorizePhotos() throws {
         let account = photoStore()
         let day = "2024-03-01"

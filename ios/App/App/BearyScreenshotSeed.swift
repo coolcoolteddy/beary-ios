@@ -158,6 +158,9 @@ enum BearyScreenshotSeed {
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
     static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
+        #if targetEnvironment(simulator)
+        if annualInstant != nil { BearyImportOnboarding.markSeen() }
+        #endif
         if isReviewForegroundProbe {
             BearyImportOnboarding.markSeen()
             if ProcessInfo.processInfo.arguments.contains("-BearyReviewMaskOff") {
@@ -485,7 +488,47 @@ enum BearyScreenshotSeed {
         return !BearyDetailEditPaper.commentsIdle(detail)
     }
 
+    #if targetEnvironment(simulator)
+    // Only the explicitly requested, offline annual UI test has a fixed reference date.
+    static var annualInstant: Date? {
+        let args = ProcessInfo.processInfo.arguments
+        guard isSeedEnabled, requestedPage == .timeline, args.contains("-BearyAnnualEnglish2026") else { return nil }
+        if args.contains("-AnnualFebruary") { return ISO8601DateFormatter().date(from:"2027-02-15T12:00:00Z") }
+        let stamp = args.contains("-AnnualJanuary") ? "2026-12-31T16:01:00Z" : "2026-12-31T15:59:00Z"
+        return ISO8601DateFormatter().date(from: stamp)
+    }
+    static var annualTextFailure: Bool {
+        annualInstant != nil && ProcessInfo.processInfo.arguments.contains("-AnnualImageFailure")
+    }
+    private static func annualRows() -> [Entry] {
+        let dates = [(1,2,14),(1,3,2),(2,5,8),(3,4,8),(4,11,8),(5,12,8),
+                     (6,12,8),(7,14,8),(8,16,8),(9,17,8),(10,20,8),(11,22,8),
+                     (12,24,8),(12,25,8),(12,26,8),(12,27,8)]
+        let calendar = BearyBeijingDay.calendar(timeZone:TimeZone(identifier:"Asia/Shanghai")!)
+        let result: [Entry] = dates.enumerated().map { index, parts in
+            let date = calendar.date(from:DateComponents(year:2026,month:parts.0,day:parts.1,hour:parts.2,minute:20))!
+            var entry = Entry()
+            entry.id = "seed-annual-\(index)"
+            entry.faceLocked = ProcessInfo.processInfo.arguments.contains("-AnnualLockedOnly") ? 1 : 0
+            entry.authorId = seedUserId
+            entry.authorName = "Fixture"
+            entry.isMine = true
+            entry.createdAt = Int(date.timeIntervalSince1970*1000)
+            entry.tzName = calendar.timeZone.identifier
+            entry.title = "Harbor notebook \(index+1)"
+            let mood = ["happy","thinking","sleepy","thanks"][index%4]
+            entry.content = "A peppermint by the harbor. Notebook \(index+1). [mood:\(mood)]"
+            if index>=10 { entry.images = ["annual-fixture/\(index).jpg"] }
+            if index>=13 { entry.locationCity = ["Dover","Bristol","York"][index-13] }
+            return entry
+        }
+        return Array(result.reversed())
+    }
+    #endif
     static func makeEntries() -> [Entry] {
+        #if targetEnvironment(simulator)
+        if annualInstant != nil { return annualRows() }
+        #endif
         let now = nowMs()
         let hour = 3_600_000
         var e1 = Entry()
@@ -650,6 +693,27 @@ enum BearyScreenshotSeed {
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
                                 counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
+        #if targetEnvironment(simulator)
+        if annualInstant != nil {
+            // Never replace a live archive. Only a disposable simulator containing this
+            // exact fixture (or an empty store) can supply the report for this test.
+            guard let snapshot = BearyEntrySyncStore.RowSnapshot.capture(),
+                  let old = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId:seedUserId,expectedPublication:snapshot.publication),
+                  old.allSatisfy({ $0.authorId == seedUserId && $0.id?.hasPrefix("seed-annual-")==true }),
+                  snapshot.current() else { return }
+            var groups = [String:[Entry]]()
+            for entry in entries {
+                guard let ms=entry.createdAt, let day=BearyBeijingDay.dayKey(ofMs:ms,tzName:entry.tzName) else { return }
+                groups[day,default:[]].append(entry)
+            }
+            for (day,group) in groups {
+                guard BearyEntrySyncStore.saveDay(accountId:seedUserId,dayKey:day,entries:group) else { return }
+            }
+            guard BearyEntrySyncStore.writeCompletion(accountId:seedUserId,entryCount:entries.count),
+                  BearyEntrySyncStore.loadAllEntries(accountId:seedUserId,requireComplete:true)?.count==entries.count else { return }
+            return
+        }
+        #endif
         if isHeatmapTraceProbe, SessionManager.shared.currentUser?.id == seedUserId,
            entries.allSatisfy({ $0.id?.hasPrefix("seed-heatmap-") == true }) {
             let rows = Dictionary(grouping: entries) { entry in
