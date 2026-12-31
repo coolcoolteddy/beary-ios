@@ -1051,12 +1051,12 @@ final class BearyChromeViewController: UIViewController {
     ///（时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与
     /// 填色版 IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
     let tabOutlineIcons: [(String, String)] = [
-        ("TabDawn", "TabDawn"),
         ("TabPages", "TabPages"),
+        ("TabDawn", "TabDawn"),
         ("TabMemories", "TabMemories"),
     ]
     let tabFilledIcons: [String] = [
-        "TabDawnFilled", "TabPagesFilled", "TabMemoriesFilled",
+        "TabPagesFilled", "TabDawnFilled", "TabMemoriesFilled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
@@ -1120,7 +1120,7 @@ final class BearyChromeViewController: UIViewController {
     var launchVeilPlayTimeout: DispatchWorkItem?
     /// 107 修复：最后一道兜底（install 里建，仅 viewDidAppear 始终没来时清 veil）。
     var launchVeilLastResort: DispatchWorkItem?
-    // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
+    // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.today) 显示今天）。
     enum ContainerPage {
         case today, timeline, memory, me, search, user
     }
@@ -1301,7 +1301,7 @@ final class BearyChromeViewController: UIViewController {
         // 幂等；失败源保留下次启动重试，不挡进主界面。
         _ = BearyEntrySyncStore.migrateLegacyBucketsToSingleBucket()
         BearyVoiceRecovery.resumeForLocalOwner()
-        showPage(.timeline)
+        showPage(.today)
         updateStatusBarFromTrait()
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
         SessionManager.shared.onUserChanged = { [weak self] user in
