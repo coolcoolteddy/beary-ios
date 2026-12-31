@@ -230,6 +230,18 @@ struct BearyCalendarDay: Equatable {
     var unpublished: Int
     var dataLoaded: Bool
     var dataFailed: Bool
+    var mutedMark = false
+
+    func filtered(counts: [String: Int]?, selected: String?) -> Self {
+        var result = self
+        result.published = counts?[key] ?? 0
+        result.unpublished = 0
+        result.dataLoaded = counts != nil
+        result.dataFailed = false
+        result.mutedMark = counts != nil && result.published == 0 && isEnabled
+        result.isSelected = result.isEnabled && selected == key
+        return result
+    }
 
     var key: String {
         return BearyBeijingDay.dayKey(year: year, month: month, day: day)
@@ -525,6 +537,11 @@ final class BearyCalendarDayButton: UIButton {
         if !badgeView.isPlayingNow { badgeView.play() }
     }
 
+    func emphasize(_ keys: Set<String>?) {
+        guard let day = dayValue else { return }
+        markView.alpha = keys?.contains(day.key) == false ? 0.25 : 1
+    }
+
     func configure(day: BearyCalendarDay) {
         numberLabel.flight?.finish()
         dayValue = day
@@ -578,7 +595,7 @@ final class BearyCalendarDayButton: UIButton {
         accessibilityTraits = dayTraits
         if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.today_suffix", comment: "") }
         if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.selected_suffix", comment: "") }
-        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished)
+        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.mutedMark ? 1 : day.published, unpublished: day.unpublished)
         // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
         markView.backgroundColor = .clear
         isEnabled = day.isEnabled
@@ -679,6 +696,15 @@ private final class BearyCalendarTitleStackView: BearyActivateStackView {
 // MARK: - 日历卡（网页 .cal-card：边框 1 line、圆角 14、padding 16、底色 bg（与页面背景同色））
 
 final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
+    private let weekdayRow = UIStackView()
+
+    func refreshWeekdayOrder() {
+        invalidateHorizontalDrag()
+        for (view, name) in zip(weekdayRow.arrangedSubviews, BearyLocalizedDate.orderedVeryShortWeekdaySymbols) {
+            (view as? UILabel)?.text = name
+        }
+    }
+
     enum ViewMode {
         case week
         case month
@@ -702,7 +728,38 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let titleRow = UIStackView()
     /// 本月篇数与年月同组；今天入口占固定右侧槽位（Li 2026-12-23 定）。
     let paperOrder = BearyHit44Button(type: .system)
-    let statsLabel = UILabel()
+    let filterButton = BearyHit44Button(type: .custom)
+    private var filterDays: Set<String>?
+    private let narrowFilterRow = UIStackView()
+    private lazy var toggleWidth = toggleButton.widthAnchor.constraint(equalToConstant: 28)
+
+    func fitFilter(width: CGFloat) {
+        let separate = !filterButton.isHidden && (width < 375 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+        guard separate != (filterButton.superview === narrowFilterRow) else { return }
+        filterButton.removeFromSuperview()
+        narrowFilterRow.isHidden = !separate
+        if separate {
+            narrowFilterRow.insertArrangedSubview(filterButton, at: 0)
+        } else {
+            titleRow.insertArrangedSubview(filterButton, at: 3)
+        }
+    }
+
+    func setFilter(tag: String?, count: Int?, keys: Set<String>?) {
+        if filterDays != keys || filterButton.isHidden != (tag == nil) { invalidateHorizontalDrag() }
+        toggleWidth.constant = tag == nil ? 28 : 44
+        filterDays = keys
+        for day in dayButtons { day.emphasize(keys) }
+        filterButton.isHidden = tag == nil
+        let label = tag.map { name in
+            let suffix = count.map {
+                NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total_compact", comment: "") as NSString, $0) as String
+            }
+            return [name.hasPrefix("#") ? name : "#" + name, suffix].compactMap { $0 }.joined(separator: " ")
+        }
+        filterButton.accessibilityLabel = label
+        filterButton.setTitle(label.map { "  \($0)  \u{00D7}  " }, for: .normal)
+    }
     private let todayButton = BearyHit44Button(type: .system)
     private var todayVisible = false
     private let selectionRing = UIView()
@@ -872,7 +929,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         toggleButton.imageView?.contentMode = .scaleAspectFit
         toggleButton.accessibilityLabel = NSLocalizedString("timeline.hint.expand_week", comment: "")
         toggleButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        toggleButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        toggleWidth.isActive = true
         toggleButton.addTarget(self, action: #selector(didTapToggle), for: .touchUpInside)
         toggleButton.bearyAddPressFeedback()
 
@@ -898,38 +955,46 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         paperOrder.showsMenuAsPrimaryAction = true
         paperOrder.widthAnchor.constraint(equalToConstant: 44).isActive = true
         paperOrder.accessibilityIdentifier = "calendar.paperOrder"
-        statsLabel.translatesAutoresizingMaskIntoConstraints = false
-        statsLabel.font = BearyDynamicType.captionFont()
-        statsLabel.adjustsFontForContentSizeCategory = true
-        statsLabel.textColor = BearyColors.gray
-        statsLabel.setContentHuggingPriority(.required, for: .horizontal)
-        statsLabel.lineBreakMode = .byTruncatingTail
-        statsLabel.setContentCompressionResistancePriority(.init(500), for: .horizontal)
-        // 宽度不足时让步顺序：spacer 先归零、篇数（500）再截断、年月组最后。
+        filterButton.isHidden = true
+        filterButton.accessibilityIdentifier = "calendar.tagFilter"
+        filterButton.accessibilityHint = NSLocalizedString("common.clear", comment: "")
+        filterButton.titleLabel?.font = BearyDynamicType.captionFont()
+        filterButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        filterButton.titleLabel?.lineBreakMode = .byTruncatingMiddle
+        filterButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        filterButton.backgroundColor = BearyColors.orange.withAlphaComponent(0.18)
+        filterButton.layer.cornerRadius = BearyCorners.single
+        filterButton.setContentCompressionResistancePriority(.init(500), for: .horizontal)
+        let minimumWidth = filterButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimumWidth.priority = UILayoutPriority(999)
+        minimumWidth.isActive = true
+        filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        narrowFilterRow.isHidden = true
+        let trailingSpace = UIView()
+        trailingSpace.setContentHuggingPriority(.init(1), for: .horizontal)
+        narrowFilterRow.addArrangedSubview(trailingSpace)
+        filterButton.bearyAddPressFeedback()
         todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        statsLabel.accessibilityIdentifier = "calendar.monthStats"
+        titleRow.addArrangedSubview(filterButton)
         titleRow.setCustomSpacing(BearySpace.xs, after: toggleButton)
         titleRow.addArrangedSubview(titleSpacer)
         // 日期按钮保留完整文字；窄屏篇数先让步，年月组也可适度压缩。
         titleTextStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         titleRow.addArrangedSubview(todayButton)
         titleRow.setCustomSpacing(BearySpace.sm, after: todayButton)
-        titleRow.addArrangedSubview(statsLabel)
         titleRow.addArrangedSubview(paperOrder)
 
         // 星期头行走 App 语言统一入口（符号语言跟 App 语言档、首日跟系统地区，
         // 与月历格对齐同源；入口已含首日旋转）。
-        let weekdayRow = UIStackView()
+
         // 星期头行只是视觉参照：日期格已有完整日期文案，单字逐个朗读
         // 是噪音，整行排除无障碍元素。
         weekdayRow.accessibilityElementsHidden = true
         weekdayRow.translatesAutoresizingMaskIntoConstraints = false
         weekdayRow.axis = .horizontal
         weekdayRow.distribution = .fillEqually
-        let weekdayNames = BearyLocalizedDate.orderedVeryShortWeekdaySymbols
-        for offset in 0..<7 {
+        for _ in 0..<7 {
             let label = UILabel()
-            label.text = offset < weekdayNames.count ? weekdayNames[offset] : ""
             // N2/M5：星期单字改走语义入口、跟随系统字号（8-3 例外已废止）。
             label.font = BearyDynamicType.captionFont()
             label.adjustsFontForContentSizeCategory = true
@@ -938,6 +1003,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             label.isAccessibilityElement = false
             weekdayRow.addArrangedSubview(label)
         }
+        refreshWeekdayOrder()
 
         gridStack.translatesAutoresizingMaskIntoConstraints = false
         gridStack.axis = .vertical
@@ -971,7 +1037,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             incomingGridStack.bottomAnchor.constraint(equalTo: gridViewport.bottomAnchor),
         ])
 
-        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridViewport])
+        let outer = UIStackView(arrangedSubviews: [titleRow, narrowFilterRow, weekdayRow, gridViewport])
         outer.translatesAutoresizingMaskIntoConstraints = false
         outer.axis = .vertical
         outer.spacing = 0
@@ -1216,7 +1282,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         updateToggleChevron()
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
-        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
+        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)|\($0.mutedMark)" }.joined(separator: ";")
         if daysSignature == lastRenderedDaysSignature { return }
         // 首渲染或周/月模式切换才错峰入场（见 lastRenderedMode）；
         // 同模式切月/切周、数据增量重渲一律直显。
@@ -1235,6 +1301,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             // 日期、同步篇数回包都复用原有行；只配置确实变化的格子。
             for (button, day) in zip(dayButtons, days) where button.dayValue != day {
                 button.configure(day: day)
+                button.emphasize(filterDays)
             }
             gridStack.layoutIfNeeded()
             updateSelectionRing(animated: oldSelection != selectedRingKey)
@@ -1325,6 +1392,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     }
                     button.drawsOwnSelectionRing = !reuseButtons
                     button.configure(day: day)
+                    button.emphasize(filterDays)
                     button.removeFromSuperview()
                     row.addArrangedSubview(button)
                     if reuseButtons {
@@ -1544,6 +1612,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         let location = pan.location(in: self)
         let titleFrame = titleRow.convert(titleRow.bounds, to: self)
         if titleFrame.contains(location) { return false }
+        if !narrowFilterRow.isHidden, narrowFilterRow.convert(narrowFilterRow.bounds, to: self).contains(location) { return false }
         let velocity = pan.velocity(in: self)
         return abs(velocity.x) > abs(velocity.y)
     }

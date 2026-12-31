@@ -1662,7 +1662,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     }
 
-    /// 日历返回今天：同一个可见月份中，显隐按钮不能挤动统计。
+    /// 日历返回今天：同一个可见月份中，显隐按钮不能挤动排序按钮。
     /// 离线种子只有今天与邻近旧日；碰上周/月边界没有同月可点旧日时跳过。
     func test66CalendarTodayStableHeader() throws {
         let app = launch(page: "timeline", seeded: true, dark: true)
@@ -1671,8 +1671,9 @@ final class BearyScreenshotTests: XCTestCase {
         if today.exists && today.isHittable {
             today.tap()
         }
-        let stats = app.staticTexts["calendar.monthStats"]
-        waitFor(app, stats, name: "66-calendar-stats", timeout: 30)
+        XCTAssertFalse(app.staticTexts["calendar.monthStats"].exists)
+        let order = app.buttons["calendar.paperOrder"]
+        waitFor(app, order, name: "66-calendar-order", timeout: 30)
         let days = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day."))
         guard let selected = days.allElementsBoundByIndex.first(where: { $0.isSelected }) else {
             throw XCTSkip("种子未建立今天选中态")
@@ -1683,16 +1684,16 @@ final class BearyScreenshotTests: XCTestCase {
         }) else {
             throw XCTSkip("同周同月内没有可点的旧日种子")
         }
-        let originalX = stats.frame.minX
+        let originalX = order.frame.minX
         past.tap()
         waitForHittable(app, today, name: "66-calendar-return-button", timeout: 10)
-        XCTAssertEqual(stats.frame.minX, originalX, accuracy: 1, "显示今天按钮不能移动月统计")
+        XCTAssertEqual(order.frame.minX, originalX, accuracy: 1, "显示今天按钮不能移动排序按钮")
         XCTAssertTrue(past.isSelected)
         capture(app, name: "66-calendar-away")
         today.tap()
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: today)
         XCTAssertEqual(XCTWaiter().wait(for: [hidden], timeout: 10), .completed)
-        XCTAssertEqual(stats.frame.minX, originalX, accuracy: 1, "隐藏今天按钮不能移动月统计")
+        XCTAssertEqual(order.frame.minX, originalX, accuracy: 1, "隐藏今天按钮不能移动排序按钮")
         XCTAssertTrue(selected.isSelected)
         capture(app, name: "66-calendar-today")
     }

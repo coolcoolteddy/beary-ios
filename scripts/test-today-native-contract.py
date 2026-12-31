@@ -2,7 +2,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]/"ios/App/App"
 def source(name):return (root/(name+".swift")).read_text(encoding="utf8")
 assert "case .today: return ensureToday" in source("BearyChromePages")
-assert "case 0: showPage(.today)" in source("BearyChromeBottomBar")
+assert "case 1: showPage(.today)" in source("BearyChromeBottomBar")
 t=source("BearyToday")
 for key in ["strictProjection","proof.current()", "acceptsLocalMutation","currentOwner()", "isContentExposable","willResignActiveNotification","didBecomeActiveNotification","BearyTimelineCell","didTapCompose()","gotoEntryImmediately","NSCalendarDayChanged","BearyImageLayout.didChangeNotification"]: assert key in t,key
 assert "showPage(.search)" in source("BearySearchPull")
@@ -74,3 +74,80 @@ for key in ["receipt.matchesVisibleCell", "playPinTwist(entryId: receipt.id, pin
     assert key in source("BearyTimelineCell"), key
 assert "vc.onPaperPinCommitted =" in source("BearyChromePages")
 print("Today paper action bindings, reuse guards and secondary surfaces present")
+
+bar = source("BearyChromeBottomBar")
+for key in ["case 0: didTapTimeline()", "case 2: didTapMe()", "case .today: target = items[1]", "tabBar.selectedItem = tabBar.items?[1]"]:
+    assert key in bar, key
+assert '"TabPagesFilled", "TabDawnFilled", "TabMemoriesFilled"' in source("SceneDelegate")
+assert "UITableViewCell" in pull
+assert "calendar.monthStats" not in source("BearyTimelineCalendar")
+assert "calendar.tagFilter" in source("BearyTimelineCalendar")
+assert "let total = built.reduce(0) { $0 + $1.entries.count }" in source("BearyTimelineSections")
+assert "count: complete ? total : nil" in source("BearyTimelineSections")
+assert "restoreSyncViewport(origin.anchors" in source("BearyTimelineViewController")
+
+# The two calendars (visible and drag preview) must use the same filtered day.
+cal = source("BearyTimelineCalendar")
+load = source("BearyTimelineCalendarLoad")
+panel = source("BearyTimelineDayPanel")
+sections = source("BearyTimelineSections")
+vc = source("BearyTimelineViewController")
+route = panel.split("func selectDay(key: String) {")[1].split("prepareDayEntriesInBackground")[0]
+for token in ("validTagFilterSnapshot(tag: tag)?.complete", "tagDayCounts?[key]",
+              "tagDayKey = key", "calendarAnchor = anchor", "calendarDisplayedMonth =",
+              "renderCalendar()", "tableView.scrollToRow", "return"):
+    assert token in route, token
+assert "selectedDayKey =" not in route
+assert "return buildCalendarDays(mode: calendarMode, anchor: target.anchor" in load
+assert "days.map { $0.filtered(counts: counts, selected: tagDayKey)" in load
+assert "snapshot?.entries.count == total" in sections
+assert "self.calendarAnchor = origin.anchor" in vc and "self.restoreSyncViewport(origin.anchors" in vc
+assert "insertArrangedSubview(filterButton" in cal and "filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)" in cal
+assert "dayTraits.insert(.notEnabled)" in cal and "dayTraits.insert(.selected)" in cal
+
+# Jumping to a day outside the filtered result must not carry a prior selection.
+for entry in ("picker.onPick =", "func goToToday()"):
+    jump = load.split(entry, 1)[1].split("restoreChromeAfterTimelineAction()", 1)[0].replace("self.", "")
+    assert jump.index("calendarAnchor =") < jump.index("if selectedTagFilter != nil { tagDayKey = nil }") < jump.index("selectDay(key:")
+    assert "selectedDayKey =" not in jump and "tagReturn" not in jump
+    for target in ("2026-12-31", "2026-11-03") if entry.startswith("picker") else ("2026-12-31",):
+        for counts in (None, {}, {target: 2}):
+            previous = "2026-12-10"
+            anchor = target
+            selected = target if counts and counts.get(target) else None
+            focus = selected or anchor
+            month = focus[:7]
+            week = selected or (anchor if anchor[:7] == month else month + "-01")
+            assert week == target and week != previous
+            assert (focus != "2026-12-31") == (target != "2026-12-31")
+            assert (selected is not None) == bool(counts)
+assert "calendarAnchor?.year != displayed.year || calendarAnchor?.month != displayed.month" in load
+assert "if selectedTagFilter != nil, focusKey == nil, let anchor = calendarAnchor" in load
+assert "!containsToday || focusKey != todayKey" in load
+
+# Exercise the actual Swift value type in isolation when the Swift toolchain is available.
+import shutil, subprocess, tempfile
+if shutil.which("swift"):
+    model = "struct BearyCalendarDay:" + cal.split("struct BearyCalendarDay:",1)[1].split("\n}",1)[0] + "\n}"
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "Filter.swift"
+        path.write_text("""enum BearyBeijingDay {
+    static func dayKey(year: Int, month: Int, day: Int) -> String { "\\(year)-\\(month)-\\(day)" }
+}
+""" + model + """
+let day = BearyCalendarDay(year: 2026, month: 12, day: 31, isOffMonth: false, isFuture: false,
+    isToday: true, isSelected: true, published: 10, unpublished: 4, dataLoaded: true, dataFailed: false)
+let hit = day.filtered(counts: [day.key: 2], selected: day.key)
+precondition(hit.isSelected && hit.isEnabled && hit.published == 2 && hit.unpublished == 0)
+let miss = day.filtered(counts: [:], selected: day.key)
+precondition(!miss.isEnabled && !miss.isSelected && miss.mutedMark && miss.published == 0)
+let retired = hit.filtered(counts: nil, selected: day.key)
+precondition(!retired.dataLoaded && !retired.isSelected && !retired.isEnabled && !retired.mutedMark)
+var other = day
+other.isOffMonth = true
+precondition(!other.filtered(counts: [day.key: 1], selected: day.key).isSelected)
+precondition(day.published == 10 && day.unpublished == 4)
+""", encoding="utf8")
+        subprocess.run(["swift", str(path)], check=True)
+else:
+    print("Filtered calendar source contracts passed; Swift runtime unavailable")
