@@ -107,7 +107,7 @@ final class TodayPaper: UIView {
             write.widthAnchor.constraint(equalTo: content.widthAnchor),
             write.heightAnchor.constraint(greaterThanOrEqualToConstant: 118),
             boundary.widthAnchor.constraint(equalTo: content.widthAnchor),
-            boundary.heightAnchor.constraint(equalTo: boundary.widthAnchor, multiplier: 385.0 / 1230.0)
+            boundary.heightAnchor.constraint(equalTo: boundary.widthAnchor, multiplier: 243.0 / 776.0)
         ])
         update(Date())
     }
@@ -144,27 +144,33 @@ final class TodayPaper: UIView {
         date.layer.cornerRadius = max(40, date.font.lineHeight) / 2
     }
 
+    // New Delhi Lakshmi Puja, local MMDD. Extend only after checking each year at
+    // drikpanchang.com/festivals/lakshmipuja/festivals-lakshmipuja-timings.html?geoname-id=1261481
+    private static let diwali: [Int: Int] = [
+        2025: 1020, 2026: 1108, 2027: 1029, 2028: 1017, 2029: 1105,
+        2030: 1026, 2031: 1114, 2032: 1102, 2033: 1022, 2034: 1110,
+        2035: 1030, 2036: 1018, 2037: 1107
+    ]
+
     // Same local civil day for everyone. No account, locale or location input.
     static func scenery(on date: Date, timeZone: TimeZone) -> String {
         let calendar = BearyBeijingDay.calendar(timeZone: timeZone)
-        switch BearyFestival.festival(on: date, calendar: calendar) {
-        case .eve, .spring: return "spring"
-        case .dayofthedead: return "muertos"
-        case .halloween: return "halloween"
-        case .lantern: return "lantern"
-        case .qixi: return "qixi"
-        case .midautumn: return "midautumn"
-        case .newyear: return "newyear"
-        case .christmas: return "christmas"
-        case .easter: return "easter"
-        default:
-            let countries = ["china", "usa", "japan", "germany", "canada", "korea"]
-            // Count civil days rather than elapsed 24-hour periods across DST.
-            guard let origin = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5)),
-                  let offset = calendar.dateComponents([.day], from: origin,
-                      to: calendar.startOfDay(for: date)).day else { return "canada" }
-            return countries[(offset % countries.count + countries.count) % countries.count]
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        if let year = parts.year, let month = parts.month, let day = parts.day {
+            if diwali[year] == month * 100 + day { return "diwali" }
+            if month == 7 && day == 7 { return "tanabata" }
         }
+        let festivals = BearyFestival.eligiblePickerFestivals(on: date, calendar: calendar)
+        if festivals.contains(.dongzhi) { return "dongzhi" }
+        if let festival = festivals.first {
+            return festival == .dayofthedead ? "muertos" : festival.rawValue
+        }
+        let countries = ["china", "usa", "japan", "germany", "canada", "korea", "lisbon", "iceland", "morocco"]
+        // Count civil days rather than elapsed 24-hour periods across DST.
+        guard let origin = calendar.date(from: DateComponents(year: 2026, month: 1, day: 5)),
+              let offset = calendar.dateComponents([.day], from: origin,
+                  to: calendar.startOfDay(for: date)).day else { return "canada" }
+        return countries[(offset % countries.count + countries.count) % countries.count]
     }
 
     func place() { picture.recenter() }
@@ -204,19 +210,23 @@ extension TodayPaper {
             advance.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
             advance.bottomAnchor.constraint(equalTo: guide.bottomAnchor)
         ])
-        let samples = ["01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07",
-                       "02-17", "03-03", "04-05", "08-19", "09-25", "10-31", "11-02", "12-25",
-                       "10-31", "10-31", "10-31"]
+        let samples = [
+            "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06",
+            "2026-01-07", "2026-02-17", "2026-03-03", "2026-04-05", "2026-08-19", "2026-09-25",
+            "2026-10-31", "2026-11-02", "2026-12-25", "2026-10-31", "2026-10-31", "2026-10-31",
+            "2026-01-08", "2026-01-09", "2026-01-10", "2026-02-16", "2026-06-19", "2026-06-01",
+            "2026-12-22", "2026-12-23", "2026-02-14", "2026-11-08", "2026-10-18", "2026-07-07",
+            "2027-04-05", "2032-11-01", "2032-11-02", "2027-02-05", "2027-02-06"
+        ]
         var index = 0
         let iso = ISO8601DateFormatter()
         func show(_ paper: TodayPaper, _ advance: UIButton) {
             let day = samples[index]
-            let instant = iso.date(from: "2026-\(day)T04:00:00Z")!
+            let instant = iso.date(from: "\(day)T04:00:00Z")!
             let zone = TimeZone(secondsFromGMT: (index == 16 ? -7 : 8) * 3600)!
             let step = index
             paper.picture.loaded = { [weak advance] name, layers in
-                let ready = !layers.isEmpty && (name != "easter" || layers == ["sky", "grass", "rabbit", "pink"])
-                advance?.accessibilityValue = [String(step), ready ? name : "missing"].joined(separator: " ")
+                advance?.accessibilityValue = [String(step), name, layers.joined(separator: ",")].joined(separator: " ")
             }
             paper.update(instant, timeZone: zone)
             paper.update(instant, timeZone: zone)

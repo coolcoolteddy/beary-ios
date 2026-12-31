@@ -940,13 +940,50 @@ final class BearyScreenshotTests: XCTestCase {
     func testTodayLocalScenery() throws {
         let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearySceneryProbe"])
         let button = app.buttons["scenery.next"]
-        let expected = ["newyear", "germany", "canada", "korea", "china", "usa", "japan",
-                        "spring", "lantern", "easter", "qixi", "midautumn", "halloween", "muertos",
-                        "christmas", "halloween", "canada", "halloween"]
+        let expected = [
+            "newyear", "lisbon", "iceland", "morocco", "china", "usa",
+            "japan", "spring", "lantern", "easter", "qixi", "midautumn",
+            "halloween", "muertos", "christmas", "halloween", "usa", "halloween",
+            "germany", "canada", "korea", "eve", "duanwu", "children",
+            "dongzhi", "christmas", "valentine", "diwali", "chongyang", "tanabata",
+            "qingming", "muertos", "diwali", "eve", "spring"
+        ]
+        let files = [
+            "eve": "1_1-snow.png,1_1-cottage.png,1_1-drift.png",
+            "lisbon": "2_2-bay.png,2_2-town.png,2_2-terrace.png",
+            "qingming": "3_3-rain.png,3_3-bridge.png,3_3-willow.png",
+            "iceland": "4_4-sky.png,4_4-beach.png,4_4-basalt.png",
+            "duanwu": "5_2-hills.png,5_2-river.png,5_2-bamboo.png,5_2-wood.png,5_2-mugwort.png,5_2-plate.png",
+            "morocco": "6_6-wall.png,6_6-patio.png,6_6-arch.png",
+            "children": "7_7-trees.png,7_7-field.png,7_7-plane.png",
+            "dongzhi": "8_8-snow.png,8_8-pine.png,8_8-bowl.png",
+            "valentine": "9_9-wall.png,9_9-flowers.png,9_9-vine.png",
+            "diwali": "10_10-sky.png,10_10-lake.png,10_10-lamps.png",
+            "chongyang": "11_11-sky.png,11_11-climb.png,11_11-mums.png",
+            "tanabata": "12_12-sky.png,12_12-lake.png,12_12-bamboo.png",
+            "usa": "13_13-sky.png,13_13-skyline-road.png,13_13-station.png",
+            "china": "14_14-hills.png,14_14-canal.png,14_14-boat.png",
+            "japan": "15_15-sky.png,15_15-sea.png,15_15-veranda.png",
+            "germany": "16_16-alps.png,16_16-gondola.png,16_16-quay.png",
+            "canada": "17_0-mountains.png,17_0-lake.png,17_0-pines.png,17_0-floatplane.png,17_0-branch.png",
+            "korea": "18_18-sunset.png,18_18-ridge.png,18_18-pavilion.png",
+            "qixi": "19_19-sky.png,19_19-thread.png,19_19-magpies.png",
+            "christmas": "20_20-village.png,20_20-trees.png,20_20-room.png",
+            "newyear": "21_21-sky.png,21_21-fireworks.png,21_21-roofs.png",
+            "easter": "22_1-hills.png,22_1-hedge.png,22_1-meadow.png,22_1-rabbit.png,22_1-flowers-eggs.png",
+            "lantern": "23_23-sky.png,23_23-bridge.png,23_23-temple.png",
+            "midautumn": "24_24-sky.png,24_moon.png,24_sea.png,24_24-osmanthus.png",
+            "muertos": "25_25-sky.png,25_25-village.png,25_25-altar.png",
+            "halloween": "26_26-sky.png,26_26-hills.png,26_26-pumpkin.png",
+            "spring": "27_27-sky.png,27_27-village.png,27_27-lantern.png"
+        ]
+        XCTAssertEqual(Set(expected), Set(files.keys))
         XCTAssertTrue(button.waitForExistence(timeout: 5))
         for (index, name) in expected.enumerated() {
             if index > 0 { button.tap() }
-            let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "\(index) \(name)"), object: button)
+            let layers = try XCTUnwrap(files[name])
+            let predicate = NSPredicate(format: "value == %@", "\(index) \(name) \(layers)")
+            let match = XCTNSPredicateExpectation(predicate: predicate, object: button)
             XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 5), .completed)
             let frame = XCTAttachment(screenshot: app.screenshot())
             frame.name = "Today-\(index)-\(name)"
