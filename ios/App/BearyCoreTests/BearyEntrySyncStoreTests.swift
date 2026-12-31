@@ -4780,6 +4780,53 @@ final class BearyHistoricalMediaRowTests: XCTestCase {
         XCTAssertTrue(undo.entry.isPinned)
     }
 
+    func testConflictMediaCopyNeverClobbersAnExistingDestination() throws {
+        let source = root.appendingPathComponent("source.pdf")
+        let target = root.appendingPathComponent("copy.pdf")
+        let bytes = Data("private test bytes".utf8)
+        try bytes.write(to: source)
+        let prepared = try XCTUnwrap(BearyEditorPreparedFile.prepare(source: source, target: target,
+            allowReplacement: false, isCurrent: { true }))
+        XCTAssertTrue(prepared.installConflictCopy())
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertEqual(try Data(contentsOf: target), bytes)
+        let retry = try XCTUnwrap(BearyEditorPreparedFile.prepare(source: source, target: target,
+            allowReplacement: false, isCurrent: { true }))
+        XCTAssertNil(retry.temporary)
+        XCTAssertTrue(retry.installConflictCopy())
+        let competing = Data("other version".utf8)
+        try competing.writeAtomically(to: target)
+        XCTAssertNil(BearyEditorPreparedFile.prepare(source: source, target: target,
+            allowReplacement: false, isCurrent: { true }))
+        XCTAssertEqual(try Data(contentsOf: target), competing)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testConflictCopyRetainsMaximumPrivacyWithoutReplacingSource() throws {
+        typealias Store = BearyEntrySyncStore
+        var old = original
+        old.faceLocked = 1
+        old.pinned = 1
+        var current = old
+        current.faceLocked = 0
+        current.archived = 1
+        current.content = "newer"
+        var proposal = old
+        proposal.content = "editor version"
+        let copy = try XCTUnwrap(Store.conflictCopyEntry(proposed: proposal, original: old, current: current, id: "copy-id"))
+        XCTAssertEqual(copy.id, "copy-id")
+        XCTAssertEqual(copy.content, proposal.content)
+        XCTAssertEqual(copy.images, proposal.images)
+        XCTAssertTrue(copy.isDeviceOnly)
+        XCTAssertTrue(copy.isFaceLocked)
+        XCTAssertTrue(copy.isArchived)
+        XCTAssertFalse(copy.isPinned)
+        XCTAssertEqual(current.content, "newer")
+        XCTAssertNil(Store.conflictCopyEntry(proposed: proposal, original: old, current: current, id: old.id!))
+        current.authorId = 99
+        XCTAssertNil(Store.conflictCopyEntry(proposed: proposal, original: old, current: current, id: "copy-id"))
+    }
+
     func testEditThreeWayMergePreservesNewBodyAndRejectsConflictingBody() throws {
         typealias Store = BearyEntrySyncStore
         var old = original

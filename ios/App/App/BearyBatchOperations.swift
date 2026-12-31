@@ -136,8 +136,7 @@ enum BearyBatchOperations {
         /// A successful toast can be undone after its own selection exits,
         /// but not while a new selection owns this page.
         var permitsUndoPresentation: Bool {
-            presentation?.generation == generation &&
-                owner == BearyBookmarkStore.currentOwner()
+            presentation?.generation == generation && allowsMutation()
         }
 
         func begin() {
@@ -314,7 +313,7 @@ enum BearyBatchOperations {
                     source: source, field: field, authorized: { exit.allowsMutation() })?.entry
             } ?? nil
         }, completion: { result in
-            DispatchQueue.main.async { completion(result ?? nil) }
+            DispatchQueue.main.async { completion(exit.allowsMutation() ? (result ?? nil) : nil) }
         })
     }
 

@@ -3066,6 +3066,30 @@ enum BearyEntrySyncStore {
         return current
     }
 
+    static func conflictCopyEntry(proposed: Entry, original: Entry, current: Entry, id: String) -> Entry? {
+        guard let originalID = original.id, !originalID.isEmpty,
+              proposed.id == originalID, current.id == originalID, !id.isEmpty, id != originalID,
+              original.authorId == current.authorId, !current.isSample, !current.isPlaceholder else { return nil }
+        var copy = proposed
+        copy.id = id
+        copy.isMine = true
+        copy.placeholder = nil
+        copy.isPublic = false
+        copy.visibility = "private"
+        copy.isLocked = original.isLocked == true || current.isLocked == true
+        copy.deviceOnly = true
+        copy.localOrigin = true
+        copy.serverBaselineFingerprint = nil
+        copy.archived = original.isArchived || current.isArchived ? 1 : 0
+        copy.archivedAt = copy.isArchived ? (current.archivedAt ?? original.archivedAt ?? Date.nowMs) : nil
+        copy.faceLocked = original.isFaceLocked || current.isFaceLocked ? 1 : 0
+        copy.faceLockedAt = copy.isFaceLocked ? (current.faceLockedAt ?? original.faceLockedAt ?? Date.nowMs) : nil
+        copy.pinned = nil
+        copy.pinnedAt = nil
+        copy.updatedAt = Date.nowMs
+        return copy
+    }
+
     static func editSourceStamp(_ original: Entry) -> String? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

@@ -222,7 +222,7 @@ class OriginalTicket(unittest.TestCase):
         writer=src("BearyEntrySyncStore.swift")
         plan=src("BearyVoiceDiary.swift").split("struct BearyEditorVoiceReplacementPlan",1)[1].split("enum BearyVoiceStore",1)[0]
         self.assertIn("let sameDayEdit = selectedDiaryDate == nil",publish)
-        self.assertIn("replacementRequired = sameDayEdit",publish)
+        self.assertIn("replacementRequired = !copyRequested && sameDayEdit",publish)
         self.assertIn("voiceReplacement?.isUnchanged() != false",publish)
         self.assertIn("editorVoiceReplacement: writerVoiceReplacement",publish)
         self.assertIn("if let voiceReplacement { return voiceReplacement.commit() }",publish)

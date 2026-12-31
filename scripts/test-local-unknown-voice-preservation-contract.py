@@ -41,7 +41,7 @@ class Contract(unittest.TestCase):
         self.assertIn("let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved", PUB)
         self.assertIn("if preserveUnknownVoice {", PUB)
         self.assertIn("commitLocalVoicePreservation(", PUB)
-        self.assertIn("} else if editVoiceRemoved || selectedDiaryDate != nil {\n            updated.voiceKey = nil", PUB)
+        self.assertIn("} else if editVoiceRemoved || (selectedDiaryDate != nil && !copyRequested) {\n            updated.voiceKey = nil", PUB)
         self.assertIn("guard removeVoice else { return true }\n                        BearyVoiceStore.deleteVoice", PUB)
 
     def test_unknown_keeps_current_primary_without_legacy_deletion(self):

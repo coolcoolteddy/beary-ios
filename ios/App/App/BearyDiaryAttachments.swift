@@ -328,6 +328,17 @@ final class BearyEditorPreparedFile {
         installRestore { isCurrent() && Self.stamp(meta) == prior }
     }
 
+    // A conflict copy owns a new destination only. The final link cannot
+    // replace a file created concurrently; retries can reuse exact bytes.
+    func installConflictCopy() -> Bool {
+        guard isUnchanged() else { return false }
+        guard let temporary else { return true }
+        guard targetStamp == .absent else { return false }
+        do { try FileManager.ensureDirectory(at: target.deletingLastPathComponent()) }
+        catch { return false }
+        return Darwin.link(temporary.path, target.path) == 0
+    }
+
     /// Strict final install: no hash, copy, or network under the clear claim.
     func install() -> Bool {
         guard isUnchanged() else { return false }
@@ -761,6 +772,57 @@ enum BearyDiaryAttachmentStore {
     }
 
     /// Full backup needs original metadata, not silently rebuilt display metadata.
+    // Copy the editor's exact attachment list to a separate entry. Never
+    // move, delete, or modify its original or draft files. A retry adopts only
+    // matching destination bytes; no manifest is written for a partial list.
+    static func copyConflictAttachments(_ items: [BearyDiaryAttachment], from sourceID: String,
+                                        to copyID: String, accountId: Int, readOnly: Bool,
+                                        authorized: () -> Bool) -> Bool {
+        if items.isEmpty { return completeExportAttachments(entryId: copyID, accountId: accountId)?.isEmpty == true }
+        metaLock.lock(); defer { metaLock.unlock() }
+        guard authorized(), sourceID != copyID,
+              Set(items.map(\.id)).count == items.count,
+              Set(items.map(\.storedName)).count == items.count,
+              let dir = entryDirectory(entryId: copyID, accountId: accountId),
+              let meta = entryMetaURL(entryId: copyID, accountId: accountId),
+              BearyStoreSchema.mayWrite(to: meta),
+              let metaStamp = BearyEditorPreparedFile.stamp(meta) else { return false }
+        var expected: [BearyDiaryAttachment] = []
+        var plans: [BearyEditorPreparedFile] = []
+        for var item in items {
+            guard authorized(), let destination = entryFileURL(for: item, entryId: copyID, accountId: accountId) else { return false }
+            let candidates = [entryFileURL(for: item, entryId: sourceID, accountId: accountId),
+                              draftFileURL(for: item, accountId: accountId)].compactMap { $0 }
+            let existing = candidates.filter { BearyEditorPreparedFile.stamp($0) != .absent }
+            guard let source = existing.first,
+                  item.contentHash != nil,
+                  let plan = BearyEditorPreparedFile.prepare(source: source, target: destination,
+                    allowReplacement: false, isCurrent: authorized), plan.bytes == Int64(item.size),
+                  item.contentHash?.lowercased() == nil || item.contentHash?.lowercased() == plan.hash,
+                  existing.dropFirst().allSatisfy({ BearyEditorPreparedFile.hashFile($0, isCurrent: authorized) == plan.hash }) else { return false }
+            item.contentHash = plan.hash
+            expected.append(item)
+            plans.append(plan)
+        }
+        if metaStamp != .absent {
+            guard completeExportAttachments(entryId: copyID, accountId: accountId) == expected,
+                  plans.allSatisfy({ $0.temporary == nil && $0.isUnchanged() }) else { return false }
+            return authorized()
+        }
+        guard !readOnly else { return false }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        guard Set(names).isSubset(of: Set(expected.map(\.storedName))),
+              plans.allSatisfy({ $0.isUnchanged() }), authorized() else { return false }
+        for plan in plans {
+            guard authorized(), plan.installConflictCopy(),
+                  BearyEditorPreparedFile.hashFile(plan.target, isCurrent: authorized) == plan.hash else { return false }
+        }
+        guard authorized(), BearyEditorPreparedFile.stamp(meta) == .absent,
+              writeMeta(expected, entryId: copyID, accountId: accountId),
+              completeExportAttachments(entryId: copyID, accountId: accountId) == expected else { return false }
+        return authorized()
+    }
+
     static func completeExportAttachments(entryId: String, accountId: Int?) -> [BearyDiaryAttachment]? {
         guard let dir = entryDirectory(entryId: entryId, accountId: accountId, createRootDirectory: false) else { return nil }
         let url = dir.appendingPathComponent("meta.json")
