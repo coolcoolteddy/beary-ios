@@ -75,6 +75,22 @@ jobs:
           echo "Using simulator device: $DEVICE"
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
 
+      # These four physical DAV tests must never run against the ordinary
+      # suite's shared -1 archive. Reuse its already-built CoreTests product.
+      - name: Run targeted DAV isolated native acceptance
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 36
+        run: |
+          git rev-parse --verify HEAD^1 >/dev/null
+          CHANGED_PATHS=$(git diff --name-only HEAD^1 HEAD)
+          DAV_SHARED_DIFF=$(git diff --unified=0 HEAD^1 HEAD -- ios/App/App/BearyEntrySyncStore.swift ios/App/App/BearyEntrySyncRefetch.swift ios/App/App/BearyDiaryAttachments.swift ios/App/App/BearyCloudKitSync.swift ios/App/App/BearySyncTransport.swift ios/App/App/BearySyncRouting.swift ios/App/BearyCoreTests/BearyCloudKitSyncTests.swift .depot/workflows/ios.yml)
+          if ! grep -Eq '(^ios/App/App/Beary(DAV[^/]*|WebDAV[^/]*)\.swift$|^scripts/run-dav-native-acceptance\.py$)' <<< "$CHANGED_PATHS" &&
+             ! grep -Eq '^(@@|[+-]).*(DAV|WebDAV|run-dav-native-acceptance|testSharedWriterRejectsStaleRowAndTrash|testSharedQueueRestoreInterruptionAndPermanentDelete|testR18EveryPhysicalCutOnSharedWriter|testR24SharedDayPurgeAfterInterruptedEdit)' <<< "$DAV_SHARED_DIFF"; then
+            echo "No DAV acceptance changes in this pull request"
+            exit 0
+          fi
+          python3 scripts/run-dav-native-acceptance.py
+
       # Only PDF changes need the real app-hosted synthetic acceptance, using
       # the existing ScreenshotTests target and the already-built simulator app.
       - name: Run targeted PDF native acceptance

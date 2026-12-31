@@ -2088,16 +2088,14 @@ final class DAVTerminalReceiptTests: XCTestCase {
 
     // Only the disposable test-host container may run the single-bucket writer.
     func testSharedWriterRejectsStaleRowAndTrash() throws {
-        guard ProcessInfo.processInfo.environment["BEARY_DISPOSABLE_TEST_HOST"] == "1" else {
-            throw XCTSkip("Requires an empty disposable test host")
-        }
+        try DAVDisposableFixture.prepare(account:510016,test:self)
         let account = 510016
         let dayHost = try DAVDayTestHost(account)
         let days = try dayHost.open()
         defer { withExtendedLifetime(dayHost) {} }
         guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
               BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
-            throw XCTSkip("Requires a verified empty archive and trash")
+            throw DAVDisposableFixture.Failure.initialization
         }
         let done = expectation(description:"serialized writer")
         DispatchQueue.global().async {
@@ -2175,16 +2173,14 @@ final class DAVRestoreAuthorityTests: XCTestCase {
         XCTAssertFalse(Store.withDAVDelete(resumed,revision:rev(),finish:false,defaults:defaults,authorized:{true},apply:{true}))
     }
     func testSharedQueueRestoreInterruptionAndPermanentDelete() throws {
-        guard ProcessInfo.processInfo.environment["BEARY_DISPOSABLE_TEST_HOST"] == "1" else {
-            throw XCTSkip("Disposable empty app test container required")
-        }
+        try DAVDisposableFixture.prepare(account:510017,test:self)
         let account = 510017
         let dayHost = try DAVDayTestHost(account)
         let days = try dayHost.open()
         defer { withExtendedLifetime(dayHost) {} }
         guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
               BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
-            throw XCTSkip("Requires isolated verified empty stores")
+            throw DAVDisposableFixture.Failure.initialization
         }
         let done = expectation(description:"restore on the actual diary writer")
         DispatchQueue.global().async {
@@ -2230,13 +2226,13 @@ final class DAVRestoreAuthorityTests: XCTestCase {
     }
     #if DEBUG
     func testR18EveryPhysicalCutOnSharedWriter() throws {
-        guard ProcessInfo.processInfo.environment["BEARY_DISPOSABLE_TEST_HOST"] == "1" else { throw XCTSkip("Disposable empty host only") }
+        try DAVDisposableFixture.prepare(account:510018,test:self)
         let account = 510018
         let dayHost = try DAVDayTestHost(account)
         let days = try dayHost.open()
         defer { withExtendedLifetime(dayHost) {} }
         guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
-              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else { throw XCTSkip("Requires empty initialized stores") }
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else { throw DAVDisposableFixture.Failure.initialization }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
         let done = expectation(description:"shared writer redo")
@@ -2748,6 +2744,68 @@ final class DAVRestoreAuthorityTests: XCTestCase {
         XCTAssertThrowsError(try BearyDAVWire.directory("http://storage.invalid/dav/"))
     }
 }
+// These four tests exercise the single physical -1 bucket. Only a freshly
+// created simulator identified by the dedicated CI runner may run them.
+// Never clear, replace or reuse an existing archive to satisfy the fixture.
+private enum DAVDisposableFixture {
+    enum Failure:Error { case wrongHost,existingStore,initialization }
+    static func prepare(account:Int,test:XCTestCase) throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["BEARY_DISPOSABLE_TEST_HOST"] == "1" else {
+            throw XCTSkip("Requires a dedicated empty test-host simulator")
+        }
+        #if targetEnvironment(simulator) && BEARY_HOSTLESS_RECEIPTS
+        guard let expected = env["BEARY_DAV_DISPOSABLE_SIMULATOR"],
+              let id = UUID(uuidString:expected),
+              env["SIMULATOR_UDID"]?.uppercased() == id.uuidString,
+              let root = BearyPaths.appSupport,
+              let library = BearyPaths.library,
+              root.deletingLastPathComponent().standardizedFileURL.path == library.standardizedFileURL.path,
+              library.deletingLastPathComponent().standardizedFileURL.path == URL(fileURLWithPath:NSHomeDirectory()).standardizedFileURL.path else {
+            throw Failure.wrongHost
+        }
+        let local = SessionManager.localAccountId
+        func absent(_ url:URL?) -> Bool {
+            guard let url else { return false }
+            var info = stat()
+            return Darwin.lstat(url.path,&info) != 0 && errno == ENOENT
+        }
+        // Check the actual shared physical paths, not a synthetic account ID
+        // or a count-only marker. Absence must be conclusive on the new host.
+        guard absent(BearyEntrySyncStore.accountDir(accountId:local)),
+              absent(BearyEntrySyncStore.backupDir(accountId:local)),
+              absent(BearyEntrySyncStore.stagingDir(accountId:local)),
+              absent(BearyEntrySyncStore.stateFileURL(accountId:local)),
+              absent(BearyTrashSyncStore.accountDir(accountId:local)),
+              absent(BearyTrashSyncStore.stateFileURL(accountId:local)),
+              !BearyPaths.restoreAdmission.blocked,
+              BearyTombstoneStore.strictBackupVoiceTombstones(accountId:local)?.isEmpty == true,
+              BearyTombstoneStore.strictBackupVoiceTombstones(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
+            throw Failure.existingStore
+        }
+        let ready = test.expectation(description:"initialize exact empty disposable archive")
+        DispatchQueue.global().async {
+            defer { ready.fulfill() }
+            let initialized = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId:local) {
+                guard let source = BearyEntrySyncStore.RowSnapshot.capture() else { return false }
+                return BearyEntrySyncStore.initializeDAVEmptyArchive(accountId:local,source:source,authorized:{
+                    ProcessInfo.processInfo.environment["SIMULATOR_UDID"]?.uppercased() == id.uuidString
+                })
+            }
+            XCTAssertTrue(initialized)
+        }
+        test.wait(for:[ready],timeout:15)
+        guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else {
+            throw Failure.initialization
+        }
+        #else
+        throw Failure.wrongHost
+        #endif
+    }
+}
+
 private final class DAVDayTestHost {
     let root:URL
     var config:BearyWebDAV.Config
@@ -2863,10 +2921,10 @@ final class DAVDayPublicationTests:XCTestCase {
 
     #if DEBUG
     func testR24SharedDayPurgeAfterInterruptedEdit() throws {
-        guard ProcessInfo.processInfo.environment["BEARY_DISPOSABLE_TEST_HOST"] == "1" else { throw XCTSkip("Requires empty isolated test host") }
+        try DAVDisposableFixture.prepare(account:510024,test:self)
         let account = 510024
         guard BearyEntrySyncStore.strictSyncOwners(accountId:account)?.isEmpty == true,
-              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else { throw XCTSkip("Expected empty verified archive") }
+              BearyTrashSyncStore.completeExportItems(accountId:account)?.isEmpty == true else { throw DAVDisposableFixture.Failure.initialization }
         let host = try DAVDayTestHost(account),done = expectation(description:"serialized DAV purge")
         DispatchQueue.global().async {
             defer { done.fulfill() }
