@@ -27,6 +27,30 @@ for forbidden in ("BearyOwnMediaStore", "diskData(", "cachedMemory", "storeMemor
 assert "isCanonicalPrivateMediaHash(hash)" in restricted and "privateVerifiedLocalMediaData(rawHash: hash, admit: admit)" in restricted
 assert "BearyCrypto.sha256Hex(bytes) == hash, admit()" in restricted
 assert "isCanonicalPrivateMediaHash(photo.imageKey)" in source
+# The original annual ticket already checks confirmed local identity, owner/session
+# epoch, clear and row publication. Loader nil alone never grants authority.
+assert "owner == BearyBookmarkStore.currentOwner()" in source
+assert "SessionManager.shared.isConfirmedLocalGuest" in source
+assert "BearyProfilePhotoProof.admitsPDFImage(" in restricted
+assert "loaderAccount: currentAccountId, ticketCurrent: read.mayStartStage" in restricted
+assert "currentAccountId == account" not in restricted
+admission=proof.split("static func admitsPDFImage(",1)[1].split("\n    }",1)[0]
+assert "guard ticketCurrent else { return false }" in admission
+assert "account == BearyGuestLANIdentity.accountId" in admission
+assert "loaderAccount == nil || loaderAccount == account" in admission
+assert "account > 0 && loaderAccount == account" in admission
+scene=read("SceneDelegate")
+assert "if let cachedUser = SessionManager.shared.restoreCachedUserFromVault()" in scene
+assert "BearyImageLoader.shared.setAccount(cachedUser.id)" in scene
+assert "BearyImageLoader.shared.setAccount(user?.id ?? SessionManager.localAccountId)" in scene
+# Synthetic cold-start and cross-identity matrix; native helper is also in XCTest.
+def admits(account, loader, original_ticket):
+    return original_ticket and ((account == -1 and loader in (None,-1)) or (account > 0 and loader == account))
+assert admits(-1,None,True) and admits(-1,-1,True)
+assert not admits(-1,None,False) and not admits(-1,-1,False)
+assert not admits(-1,42,True) and not admits(42,None,True) and not admits(42,-1,True)
+assert admits(42,42,True) and not admits(42,42,False) and not admits(42,43,True)
+assert not admits(0,0,True) and not admits(-2,-2,True)
 cloudSource=read("BearyCloudKitSync")
 readonly=cloudSource.split("func readOnlyMediaCandidates(",1)[1].split("\n    }",1)[0]
 for forbidden in ("ensureDirectory", "persistentFileURL", "registryCache", "FileManager"):

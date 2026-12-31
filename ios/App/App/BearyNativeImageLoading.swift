@@ -1200,8 +1200,12 @@ final class BearyImageLoader {
         let account = read.accountId
         let capturedGeneration = generation(for: account)
         func admit() -> Bool {
-            admitStage() && read.mayStartStage && currentAccountId == account && self.generation(for: account) == capturedGeneration
-                && read.mayStartStage && admitStage()
+            // A confirmed local read can precede the loader's first setAccount callback.
+            // The annual read ticket proves the same authority as the PDF ticket;
+            // do not normalize nil globally or grant it without the live ticket.
+            admitStage() && read.mayStartStage && BearyProfilePhotoProof.admitsPDFImage(
+                account: account, loaderAccount: currentAccountId, ticketCurrent: read.mayStartStage
+            ) && self.generation(for: account) == capturedGeneration && read.mayStartStage && admitStage()
         }
         return read.withRead {
             guard admit(), let bytes = BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: admit),
