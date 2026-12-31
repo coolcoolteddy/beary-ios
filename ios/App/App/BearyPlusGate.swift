@@ -182,17 +182,11 @@ enum BearyPlusGate {
     static func trashRetentionDays(user: MeUser?) -> Int {
         // 开发者模式强制关 Plus 只改门控判定，绝不按免费档真删回收站：
         // 强制关期间保留天数恒按 Plus 档，31–90 天条目不被本地清理误删。
-        // No active verification lease does not prove a free tier.
-        if user == nil {
-            let session = SessionManager.shared
-            guard session.identityResolved, !session.authUnknown, !session.cloudSessionExpired,
-                  session.isConfirmedLocalGuest, !BearyRevenueCat.shared.localVerificationPending,
-                  UserDefaults.standard.object(forKey: BearyMembershipUID.linkedKey) == nil else { return 90 }
-        }
+        // A restored diary can precede purchase recovery. No local marker proves free status.
         return BearyPlusGateLogic.trashRetentionDays(
             canUsePlus: canUsePlusFeature(user: user),
             isLoggedIn: user != nil,
-            realStateUnknown: user != nil && realPlusState(user: user) == nil,
+            realStateUnknown: realPlusState(user: user) == nil,
             plusForcedOff: BearyDeveloperMode.isPlusForcedOff)
     }
 

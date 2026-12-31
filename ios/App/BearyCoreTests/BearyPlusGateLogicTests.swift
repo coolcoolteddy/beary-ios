@@ -336,7 +336,10 @@ final class BearyPlusGateLogicTests: XCTestCase {
             plusForcedOff: false), 30)
         XCTAssertEqual(BearyPlusGateLogic.trashRetentionDays(
             canUsePlus: false, isLoggedIn: false, realStateUnknown: true,
-            plusForcedOff: false), 30)
+            plusForcedOff: false), 90, "Device restore before purchase recovery")
+        XCTAssertEqual(BearyPlusGateLogic.trashRetentionDays(
+            canUsePlus: false, isLoggedIn: false, realStateUnknown: false,
+            plusForcedOff: false), 90, "Queued verification without a local binding cannot prove free")
         XCTAssertEqual(BearyPlusGateLogic.trashRetentionDays(
             canUsePlus: false, isLoggedIn: false, realStateUnknown: false,
             plusForcedOff: true), 90)

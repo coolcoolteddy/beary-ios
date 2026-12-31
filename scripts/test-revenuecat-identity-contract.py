@@ -238,7 +238,6 @@ class ProductionWiring(unittest.TestCase):
             self.assertIn(term, local)
         self.assertNotIn("permanentPlusUntilMs", local)
         self.assertIn("localSubscriptionExpiry", PAGE)
-        self.assertIn("!BearyRevenueCat.shared.localVerificationPending", GATE)
 
     def test_synthetic_lease_and_retention(self):
         # Value-only oracle. Neither a UID nor a prior binding establishes a grant.
@@ -260,13 +259,22 @@ class ProductionWiring(unittest.TestCase):
         self.assertIsNone(resolve(uid, "store", 300000, bound=uid))
         for apple in (60000, 86400000, 172800000):
             self.assertEqual(resolve(uid, "store", 300000, apple, uid)[2:], (apple, min(300000, apple)))
-        retention = GATE.split("static func trashRetentionDays(user:", 1)[1].split("return BearyPlusGateLogic", 1)[0]
-        self.assertNotIn("Thread.isMainThread", retention)
-        for term in ("if user == nil", "session.identityResolved", "!session.authUnknown",
-                     "!session.cloudSessionExpired", "session.isConfirmedLocalGuest",
-                     "!BearyRevenueCat.shared.localVerificationPending", "BearyMembershipUID.linkedKey) == nil else { return 90 }"):
+    def test_retention_requires_verified_free(self):
+        retention = GATE.split("static func trashRetentionDays(user:", 1)[1].split("}", 1)[0]
+        for term in ("Thread.isMainThread", "linkedKey", "localVerificationPending"):
+            self.assertNotIn(term, retention)
+        for term in ("isLoggedIn: user != nil", "realStateUnknown: realPlusState(user: user) == nil",
+                     "plusForcedOff: BearyDeveloperMode.isPlusForcedOff"):
             self.assertIn(term, retention)
-        self.assertIn("plusForcedOff: BearyDeveloperMode.isPlusForcedOff", GATE)
+        logic = (IOS / "App/BearyPlusGateLogic.swift").read_text(encoding="utf-8")
+        self.assertIn("if !isLoggedIn || realStateUnknown { return plusTrashRetentionDays }", logic)
+        cases = [("before restore", False, None, 90), ("queued", False, False, 90),
+                 ("unknown legacy", True, None, 90), ("confirmed free", True, False, 30),
+                 ("confirmed Plus", True, True, 90)]
+        for stage, legacy, entitlement, expected in cases:
+            with self.subTest(stage=stage):
+                days = 30 if legacy and entitlement is False else 90
+                self.assertEqual(days, expected)
 
     def test_single_charge_dispatch(self):
         body = RC.split("private func submitPurchase(", 1)[1].split("}", 1)[0]

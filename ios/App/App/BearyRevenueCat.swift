@@ -191,12 +191,10 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     @MainActor private lazy var lane = BearyRevenueCatLane()
     private var isConfigured = false
     private var storedReceipt: LocalReceipt?
-    private var checkingLocal = false
     private var localReceipt: LocalReceipt? {
         get { publicationLock.withLock { storedReceipt } }
         set { publicationLock.withLock { storedReceipt = newValue } }
     }
-    var localVerificationPending: Bool { publicationLock.withLock { checkingLocal } }
     @MainActor private var receiptObserver: Task<Void, Never>?
     @MainActor private var receiptExpiry: Task<Void, Never>?
     @MainActor private var delegateRead: Ticket?
@@ -854,11 +852,7 @@ extension BearyRevenueCat {
         #endif
         guard lane.trade({ [self] in
             var outcome = LocalResult.failed
-            publicationLock.withLock { checkingLocal = true }
-            defer {
-                publicationLock.withLock { checkingLocal = false }
-                completion(outcome)
-            }
+            defer { completion(outcome) }
             guard localBound(ticket), visible() else { return }
             do {
                 var saleID: UInt64?
