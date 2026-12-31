@@ -176,7 +176,7 @@ final class BearyMCPDeviceConnection: NSObject {
     private func publish(_ value: String, busy: Bool = false) {
         self.busy = busy
         state = value
-        NotificationCenter.default.post(name: Self.changed, object: self)
+        BearyBroadcast.post(name: Self.changed, object: self)
     }
 
     private func stop() {
