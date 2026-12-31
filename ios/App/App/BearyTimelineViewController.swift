@@ -124,7 +124,14 @@ class BearyTimelineViewController: UIViewController {
         let complete: Bool
         let entries: [Entry]
     }
-    var tagFilterSnapshot: TagFilterSnapshot?
+    var tagFilterSnapshot: TagFilterSnapshot? {
+        didSet { tagDayCounts = nil }
+    }
+    var tagDayCounts: [String: Int]?
+    var tagDayKey: String?
+    var calendarSelectionKey: String? {
+        selectedTagFilter == nil ? selectedDayKey : tagDayKey
+    }
     var tagFilterSnapshotPending = false
     var tagFilterLoadSeq = 0
     var tagFilterLoadKey: String?
@@ -303,7 +310,7 @@ class BearyTimelineViewController: UIViewController {
     }
     /// 标签筛选（2026-12-13 整理负一屏 v8）：nil 为全部；非 nil 时时间线
     /// 只展示带该标签的本机可见日记（暗格／上锁口径与抽屉篇数一致），
-    /// 日历收起，顶部出筛选条。只影响展示，不删数据。
+    /// 日历只可点命中日，纸签清除筛选。只影响展示，不删数据。
     var selectedTagFilter: String? {
         didSet {
             cachedSections = nil
@@ -335,7 +342,9 @@ class BearyTimelineViewController: UIViewController {
     /// 筛选变化通知容器（同步抽屉选中态）。
     var onTagFilterChanged: ((String?) -> Void)?
     private var tagReturn: (anchors: [SyncViewportAnchor], offset: CGPoint, top: Bool,
-                            owner: BearyBookmarkProjection.Owner, clear: BearyLocalClearDurableState.LocalMutationTicket)?
+                            owner: BearyBookmarkProjection.Owner, clear: BearyLocalClearDurableState.LocalMutationTicket,
+                            anchor: (year: Int, month: Int, day: Int)?, month: (year: Int, month: Int)?,
+                            mode: BearyCalendarCardView.ViewMode)?
     /// 第 3 项翻周/翻月选区跟随：新视图月份缓存未到齐时挂起，到达后在
     /// fetchCalendarMonth 回包里重试（tryStepFollowSelection）。
     var pendingStepFollow = false
@@ -531,10 +540,12 @@ class BearyTimelineViewController: UIViewController {
         let direction: CGFloat = entryDirection ?? (tag == nil ? -1 : 1)
         if selectedTagFilter == nil, let clear = BearyLocalClearDurableState.captureLocalMutation() {
             tagReturn = (captureSyncViewportAnchors(), tableView.contentOffset, isAtTop,
-                         BearyBookmarkStore.currentOwner(), clear)
+                         BearyBookmarkStore.currentOwner(), clear, calendarAnchor, calendarDisplayedMonth, calendarMode)
         }
         tagFilterSnapshot = nil
         selectedTagFilter = tag
+        tagDayKey = tag == nil ? nil : selectedDayKey
+        pendingStepFollow = false
         tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagFilterLoadSeq += 1
@@ -542,6 +553,13 @@ class BearyTimelineViewController: UIViewController {
         onTagFilterChanged?(tag)
         clearStaggerEntries()
         transitionFilterContent(entryDirection: direction) {
+            if tag == nil, let origin = self.tagReturn,
+               origin.owner == BearyBookmarkStore.currentOwner(),
+               BearyLocalClearDurableState.acceptsLocalMutation(origin.clear) {
+                self.calendarAnchor = origin.anchor
+                self.calendarDisplayedMonth = origin.month
+                self.calendarMode = origin.mode
+            }
             self.updateTagFilterBar()
             self.tableView.reloadData()
             self.updateChrome()
@@ -626,6 +644,7 @@ class BearyTimelineViewController: UIViewController {
 
     func updateTagFilterBar() {
         calendarCard.setFilter(tag: selectedTagFilter, count: nil, keys: nil)
+        renderCalendar()
         refreshHeaderHeight()
     }
 

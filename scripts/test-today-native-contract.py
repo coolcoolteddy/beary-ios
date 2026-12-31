@@ -84,3 +84,49 @@ assert "calendar.monthStats" not in source("BearyTimelineCalendar")
 assert "calendar.tagFilter" in source("BearyTimelineCalendar")
 assert "count: complete ? built.reduce" in source("BearyTimelineSections")
 assert "restoreSyncViewport(origin.anchors" in source("BearyTimelineViewController")
+
+# The two calendars (visible and drag preview) must use the same filtered day.
+cal = source("BearyTimelineCalendar")
+load = source("BearyTimelineCalendarLoad")
+panel = source("BearyTimelineDayPanel")
+sections = source("BearyTimelineSections")
+vc = source("BearyTimelineViewController")
+route = panel.split("func selectDay(key: String) {")[1].split("prepareDayEntriesInBackground")[0]
+for token in ("validTagFilterSnapshot(tag: tag)?.complete", "tagDayCounts?[key]",
+              "tagDayKey = key", "calendarAnchor = anchor", "calendarDisplayedMonth =",
+              "renderCalendar()", "tableView.scrollToRow", "return"):
+    assert token in route, token
+assert "selectedDayKey =" not in route
+assert "return buildCalendarDays(mode: calendarMode, anchor: target.anchor" in load
+assert "days.map { $0.filtered(counts: counts, selected: tagDayKey)" in load
+assert "snapshot?.entries.count == total" in sections
+assert "self.calendarAnchor = origin.anchor" in vc and "self.restoreSyncViewport(origin.anchors" in vc
+assert "insertArrangedSubview(filterButton" in cal and "filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)" in cal
+assert "dayTraits.insert(.notEnabled)" in cal and "dayTraits.insert(.selected)" in cal
+
+# Exercise the actual Swift value type in isolation when the Swift toolchain is available.
+import shutil, subprocess, tempfile
+if shutil.which("swift"):
+    model = "struct BearyCalendarDay:" + cal.split("struct BearyCalendarDay:",1)[1].split("\n}",1)[0] + "\n}"
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "Filter.swift"
+        path.write_text("""enum BearyBeijingDay {
+    static func dayKey(year: Int, month: Int, day: Int) -> String { "\\(year)-\\(month)-\\(day)" }
+}
+""" + model + """
+let day = BearyCalendarDay(year: 2026, month: 12, day: 31, isOffMonth: false, isFuture: false,
+    isToday: true, isSelected: true, published: 10, unpublished: 4, dataLoaded: true, dataFailed: false)
+let hit = day.filtered(counts: [day.key: 2], selected: day.key)
+precondition(hit.isSelected && hit.isEnabled && hit.published == 2 && hit.unpublished == 0)
+let miss = day.filtered(counts: [:], selected: day.key)
+precondition(!miss.isEnabled && !miss.isSelected && miss.mutedMark && miss.published == 0)
+let retired = hit.filtered(counts: nil, selected: day.key)
+precondition(!retired.dataLoaded && !retired.isSelected && !retired.isEnabled && !retired.mutedMark)
+var other = day
+other.isOffMonth = true
+precondition(!other.filtered(counts: [day.key: 1], selected: day.key).isSelected)
+precondition(day.published == 10 && day.unpublished == 4)
+""", encoding="utf8")
+        subprocess.run(["swift", str(path)], check=True)
+else:
+    print("Filtered calendar source contracts passed; Swift runtime unavailable")

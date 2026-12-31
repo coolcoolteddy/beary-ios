@@ -693,6 +693,7 @@ extension BearyTimelineViewController {
         }
         headerHeightNeedsRefresh = false
         lastHeaderWidth = width
+        calendarCard.fitFilter(width: width)
         let size = fittingHeaderHeight()
         // Measuring must not collapse the installed table header first.
         // Reassigning an unchanged header invalidates every row's geometry.

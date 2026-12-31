@@ -44,8 +44,10 @@ extension BearyTimelineViewController {
     func currentSections() -> [DaySection] {
         if let tag = selectedTagFilter, validTagFilterSnapshot(tag: tag) == nil {
             // A cached section is not independent authority for tag names/rows.
+            let hadCounts = tagDayCounts != nil
             tagFilterSnapshot = nil
             cachedSections = nil
+            if hadCounts { renderCalendar() }
         }
         if let cached = cachedSections { return cached }
         var built = buildSections()
@@ -65,9 +67,13 @@ extension BearyTimelineViewController {
             built = Array(fixed) + built.dropFirst(fixed.count).sorted { $0.dayKey < $1.dayKey }
         }
         if let tag = selectedTagFilter {
-            let complete = tagFilterSnapshot?.complete == true
+            let snapshot = validTagFilterSnapshot(tag: tag)
+            let total = built.reduce(0) { $0 + $1.entries.count }
+            let complete = snapshot?.complete == true && snapshot?.entries.count == total
+            tagDayCounts = complete ? Dictionary(built.map { ($0.dayKey, $0.entries.count) }, uniquingKeysWith: +) : nil
+            if complete, let key = tagDayKey, tagDayCounts?[key] == nil { tagDayKey = nil }
             calendarCard.setFilter(tag: tag,
-                                   count: complete ? built.reduce(0) { $0 + $1.entries.count } : nil,
+                                   count: complete ? total : nil,
                                    keys: complete ? Set(built.map(\.dayKey)) : nil)
         }
         cachedSections = built
@@ -202,7 +208,7 @@ extension BearyTimelineViewController {
     /// 且归档修订号与本状态戳未变才算就绪；未就绪时踢后台重算，
     /// 失效的旧快照不再展示，回空分区并
     /// 置 pending，空态据此不宣称无命中。整桶扫描永不进数据源。
-    private func validTagFilterSnapshot(tag: String) -> TagFilterSnapshot? {
+    func validTagFilterSnapshot(tag: String) -> TagFilterSnapshot? {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         let bookId = selectedBookId
         let owner = BearyBookmarkStore.currentOwner()
@@ -241,6 +247,7 @@ extension BearyTimelineViewController {
         tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagFilterSnapshot = nil
+        tagDayKey = nil
         cachedSections = nil
         tagFilterSnapshotPending = true
         if isViewLoaded {
@@ -317,6 +324,7 @@ extension BearyTimelineViewController {
                     source: admitted, complete: local.complete, entries: matched)
                 self.cachedSections = nil
                 _ = self.currentSections()
+                self.renderCalendar()
                 if !self.applySectionDiff(oldSections: oldSections) {
                     self.tableView.reloadData()
                 }

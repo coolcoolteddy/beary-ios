@@ -392,6 +392,9 @@ extension BearyTimelineViewController {
 
     func renderCalendar() {
         guard let days = buildCalendarDays(mode: calendarMode, anchor: calendarAnchor, displayed: calendarDisplayedMonth) else { return }
+        if let tag = selectedTagFilter, days.first?.dataLoaded != true {
+            calendarCard.setFilter(tag: tag, count: nil, keys: nil)
+        }
         switch calendarMode {
         case .week:
             // v14 改版：周/月同一块日历，标题只写年月（周模式用锚点所在年月，
@@ -412,6 +415,13 @@ extension BearyTimelineViewController {
     /// 日历格子纯构建：按给定锚点/月份与模式算出格子数组（不改状态、不拉数）。
     /// renderCalendar 与跟手横滑预览共用；缓存未到的月份按加载态画。
     func buildCalendarDays(mode: BearyCalendarCardView.ViewMode, anchor: (year: Int, month: Int, day: Int)?, displayed: (year: Int, month: Int)?) -> [BearyCalendarDay]? {
+        guard let days = baseCalendarDays(mode: mode, anchor: anchor, displayed: displayed) else { return nil }
+        guard let tag = selectedTagFilter else { return days }
+        let counts = validTagFilterSnapshot(tag: tag)?.complete == true ? tagDayCounts : nil
+        return days.map { $0.filtered(counts: counts, selected: tagDayKey) }
+    }
+
+    private func baseCalendarDays(mode: BearyCalendarCardView.ViewMode, anchor: (year: Int, month: Int, day: Int)?, displayed: (year: Int, month: Int)?) -> [BearyCalendarDay]? {
         switch mode {
         case .week:
             guard let anchor = anchor else { return nil }
@@ -484,7 +494,7 @@ extension BearyTimelineViewController {
         switch calendarMode {
         case .week:
             targetMode = .month
-            if let selected = selectedDayKey {
+            if let selected = calendarSelectionKey {
                 let parts = selected.split(separator: "-")
                 if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]) {
                     targetDisplayed = (year, month)
@@ -494,10 +504,12 @@ extension BearyTimelineViewController {
             }
         case .month:
             targetMode = .week
-            if let selected = selectedDayKey {
+            if let selected = calendarSelectionKey {
                 if let anchor = BearyBeijingDay.parseDayKey(selected) {
                     targetAnchor = anchor
                 }
+            } else if selectedTagFilter != nil, let displayed = calendarDisplayedMonth {
+                targetAnchor = (displayed.year, displayed.month, 1)
             } else if let displayed = calendarDisplayedMonth, let today = BearyBeijingDay.todayComponents(timeZone: .current), today.year == displayed.year && today.month == displayed.month {
                 targetAnchor = today
             }
@@ -520,6 +532,7 @@ extension BearyTimelineViewController {
     /// 新视图内全无有篇日时返回 true（落定、保留原选区，不清选区）。
     /// 锚点：周模式 = 新锚点日；月模式 = 原选中日的“日号”落到新月（超月长则截断）。
     func tryStepFollowSelection() -> Bool {
+        if selectedTagFilter != nil { pendingStepFollow = false; return true }
         guard selectedDayKey != nil else {
             pendingStepFollow = false
             return true
@@ -557,7 +570,7 @@ extension BearyTimelineViewController {
             guard calendarCache[BearyBeijingDay.monthKey(year: displayed.year, month: displayed.month)] != nil else { return false }
             guard let dim = BearyBeijingDay.daysInMonth(year: displayed.year, month: displayed.month) else { pendingStepFollow = false; return true }
             var anchorDay = calendarAnchor?.day ?? 1
-            if let selected = selectedDayKey {
+            if let selected = calendarSelectionKey {
                 let parts = selected.split(separator: "-")
                 if parts.count == 3, let day = Int(parts[2]) { anchorDay = day }
             }
@@ -595,6 +608,7 @@ extension BearyTimelineViewController {
     /// 返回值现恒为 false（历史跳转/取消语义已随不跳日口径删除）。
     @discardableResult
     func checkFixSelForSelectedDay() -> Bool {
+        guard selectedTagFilter == nil else { return false }
         guard let key = selectedDayKey else {
             pendingFixSelCheck = false
             return false
@@ -635,6 +649,7 @@ extension BearyTimelineViewController {
     /// 翻页路径永不调用本函数（翻页全空保留原选区）。
     @discardableResult
     func checkEntryJumpForSelectedDay() -> Bool {
+        guard selectedTagFilter == nil else { return false }
         guard let key = selectedDayKey else {
             pendingEntryJumpCheck = false
             return false
@@ -708,7 +723,8 @@ extension BearyTimelineViewController {
         calendarDisplayedMonth = target.displayed
         // 第 3 项：锚点改完即挂起跟随；缓存已齐时当场跟随，
         // 未齐时月份到达后在 fetchCalendarMonth 回包里跟随。
-        if selectedDayKey != nil {
+        if selectedTagFilter != nil { tagDayKey = nil }
+        if selectedTagFilter == nil, selectedDayKey != nil {
             pendingStepFollow = true
         }
         fetchCalendarMonthsForCurrentView()
@@ -737,7 +753,7 @@ extension BearyTimelineViewController {
         var initial = today
         if let title = titleYearMonth {
             var day = calendarAnchor?.day ?? today.day
-            if let selected = selectedDayKey {
+            if let selected = calendarSelectionKey {
                 if let (year, month, selectedDay) = BearyBeijingDay.parseDayKey(selected),
                    year == title.year, month == title.month {
                     day = selectedDay
@@ -795,7 +811,7 @@ extension BearyTimelineViewController {
                 containsToday = false
             }
         }
-        calendarCard.setTodayButtonVisible(!containsToday || selectedDayKey != todayKey)
+        calendarCard.setTodayButtonVisible(!containsToday || calendarSelectionKey != todayKey)
     }
 
     /// C10 回到今天：先把锚点与显示月归到今天（月视图下 selectDay

@@ -230,6 +230,18 @@ struct BearyCalendarDay: Equatable {
     var unpublished: Int
     var dataLoaded: Bool
     var dataFailed: Bool
+    var mutedMark = false
+
+    func filtered(counts: [String: Int]?, selected: String?) -> Self {
+        var result = self
+        result.published = counts?[key] ?? 0
+        result.unpublished = 0
+        result.dataLoaded = counts != nil
+        result.dataFailed = false
+        result.mutedMark = counts != nil && result.published == 0 && isEnabled
+        result.isSelected = result.isEnabled && selected == key
+        return result
+    }
 
     var key: String {
         return BearyBeijingDay.dayKey(year: year, month: month, day: day)
@@ -583,7 +595,7 @@ final class BearyCalendarDayButton: UIButton {
         accessibilityTraits = dayTraits
         if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.today_suffix", comment: "") }
         if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.selected_suffix", comment: "") }
-        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished)
+        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.mutedMark ? 1 : day.published, unpublished: day.unpublished)
         // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
         markView.backgroundColor = .clear
         isEnabled = day.isEnabled
@@ -709,8 +721,24 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     let paperOrder = BearyHit44Button(type: .system)
     let filterButton = BearyHit44Button(type: .custom)
     private var filterDays: Set<String>?
+    private let narrowFilterRow = UIStackView()
+    private lazy var toggleWidth = toggleButton.widthAnchor.constraint(equalToConstant: 28)
+
+    func fitFilter(width: CGFloat) {
+        let separate = !filterButton.isHidden && (width < 375 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+        guard separate != (filterButton.superview === narrowFilterRow) else { return }
+        filterButton.removeFromSuperview()
+        narrowFilterRow.isHidden = !separate
+        if separate {
+            narrowFilterRow.insertArrangedSubview(filterButton, at: 0)
+        } else {
+            titleRow.insertArrangedSubview(filterButton, at: 3)
+        }
+    }
 
     func setFilter(tag: String?, count: Int?, keys: Set<String>?) {
+        if filterDays != keys || filterButton.isHidden != (tag == nil) { invalidateHorizontalDrag() }
+        toggleWidth.constant = tag == nil ? 28 : 44
         filterDays = keys
         for day in dayButtons { day.emphasize(keys) }
         filterButton.isHidden = tag == nil
@@ -892,7 +920,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         toggleButton.imageView?.contentMode = .scaleAspectFit
         toggleButton.accessibilityLabel = NSLocalizedString("timeline.hint.expand_week", comment: "")
         toggleButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        toggleButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        toggleWidth.isActive = true
         toggleButton.addTarget(self, action: #selector(didTapToggle), for: .touchUpInside)
         toggleButton.bearyAddPressFeedback()
 
@@ -928,6 +956,14 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         filterButton.backgroundColor = BearyColors.orange.withAlphaComponent(0.18)
         filterButton.layer.cornerRadius = BearyCorners.single
         filterButton.setContentCompressionResistancePriority(.init(500), for: .horizontal)
+        let minimumWidth = filterButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimumWidth.priority = UILayoutPriority(999)
+        minimumWidth.isActive = true
+        filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        narrowFilterRow.isHidden = true
+        let trailingSpace = UIView()
+        trailingSpace.setContentHuggingPriority(.init(1), for: .horizontal)
+        narrowFilterRow.addArrangedSubview(trailingSpace)
         filterButton.bearyAddPressFeedback()
         todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleRow.addArrangedSubview(filterButton)
@@ -993,7 +1029,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             incomingGridStack.bottomAnchor.constraint(equalTo: gridViewport.bottomAnchor),
         ])
 
-        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridViewport])
+        let outer = UIStackView(arrangedSubviews: [titleRow, narrowFilterRow, weekdayRow, gridViewport])
         outer.translatesAutoresizingMaskIntoConstraints = false
         outer.axis = .vertical
         outer.spacing = 0
@@ -1238,7 +1274,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         updateToggleChevron()
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
-        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
+        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)|\($0.mutedMark)" }.joined(separator: ";")
         if daysSignature == lastRenderedDaysSignature { return }
         // 首渲染或周/月模式切换才错峰入场（见 lastRenderedMode）；
         // 同模式切月/切周、数据增量重渲一律直显。
@@ -1568,6 +1604,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         let location = pan.location(in: self)
         let titleFrame = titleRow.convert(titleRow.bounds, to: self)
         if titleFrame.contains(location) { return false }
+        if !narrowFilterRow.isHidden, narrowFilterRow.convert(narrowFilterRow.bounds, to: self).contains(location) { return false }
         let velocity = pan.velocity(in: self)
         return abs(velocity.x) > abs(velocity.y)
     }
