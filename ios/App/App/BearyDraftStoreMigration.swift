@@ -291,7 +291,7 @@ extension BearyDraftStore {
 
     // Only an explicit drained clear retires the old global formats. Absence
     // is distinct from a protected, unreadable or malformed marker.
-    static let retirementName = "beary-retired-global-drafts-v1"
+    static let retirementName = "beary_retired_global_drafts_v1.marker"
     static let retirementBytes = Data("retired-v1".utf8)
 
     static func legacyRetired(in root: URL? = BearyPaths.restoredStoreRoot) -> Bool? {
