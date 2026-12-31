@@ -67,11 +67,11 @@ enum BearyDiaryTemplateStore {
     /// 写前守卫：现有文件在却解不出时先隔离并中止本次写入，
     /// 不整表覆盖坏文件；写成功后存一份 last-good 供自愈。
     @discardableResult
-    static func saveState(accountId: Int, state: State) -> Bool {
+    static func saveState(accountId: Int, state: State, shouldContinue: () -> Bool) -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
         // D23：高版本文件只读不写（先于损坏守卫判，免得把高版本当损坏隔离）。
-        guard let url = fileURL(accountId: accountId),
+        guard shouldContinue(), let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(state, encoder: JSONEncoder()) else { return false }
         guard BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
@@ -79,15 +79,22 @@ enum BearyDiaryTemplateStore {
         }) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            guard shouldContinue() else { return false }
             try data.writeAtomically(to: url)
         } catch {
             return false
         }
-        guard let roundTripped = try? Data(contentsOf: url),
+        guard shouldContinue(), let roundTripped = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(State.self, from: roundTripped),
               decoded == state else { return false }
+        guard shouldContinue() else { return false }
         BearyAuxStoreGuard.saveLastGood(data, for: url)
         return true
+    }
+
+    @discardableResult
+    static func saveState(accountId: Int, state: State) -> Bool {
+        saveState(accountId: accountId, state: state, shouldContinue: { true })
     }
 
     /// 存为模板：名字与正文都按 trim 后算，任一为空即拒绝（不落空模板）。
