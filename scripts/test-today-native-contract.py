@@ -82,7 +82,8 @@ assert '"TabPagesFilled", "TabDawnFilled", "TabMemoriesFilled"' in source("Scene
 assert "UITableViewCell" in pull
 assert "calendar.monthStats" not in source("BearyTimelineCalendar")
 assert "calendar.tagFilter" in source("BearyTimelineCalendar")
-assert "count: complete ? built.reduce" in source("BearyTimelineSections")
+assert "let total = built.reduce(0) { $0 + $1.entries.count }" in source("BearyTimelineSections")
+assert "count: complete ? total : nil" in source("BearyTimelineSections")
 assert "restoreSyncViewport(origin.anchors" in source("BearyTimelineViewController")
 
 # The two calendars (visible and drag preview) must use the same filtered day.
