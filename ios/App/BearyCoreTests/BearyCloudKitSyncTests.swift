@@ -1887,6 +1887,48 @@ final class DAVGenerationTests: XCTestCase {
         XCTAssertFalse(denied["book",default:[]].contains(where:{$0.id == "old" || $0.id == "used"}))
     }
 
+    func testDAVLocalBookOffsetDoesNotChangeRemoteGenerationOrResumePlan() throws {
+        typealias G = DAVGeneration
+        let scope = G.BookScope(standalone:false,legacy:[],associated:[],denied:[])
+        for (remoteOffset,localOffset) in [(1,0),(0,1)] {
+            var remote = G.empty()
+            let used = BearyBookSyncRecord(bookId:"used",name:"Used",coverTheme:"plain",
+                                           sortOrder:remoteOffset,updatedAt:10,deleted:0)
+            let old = BearyBookSyncRecord(bookId:"old",name:"Standalone",coverTheme:"plain",
+                                          sortOrder:1-remoteOffset,updatedAt:10,deleted:0)
+            remote["book"] = [try G.Row("old",old),try G.Row("used",used)]
+            remote["entry"] = [try G.Row("entry",BearySyncTestHelpers.makeEntry(id:"entry",createdAtMs:100))]
+            remote["assignment"] = [try G.Row("entry",BearyBookAssignmentRecord(entryId:"entry",bookId:"used",updatedAt:10,deleted:0))]
+            let projected = try G.bookProjection(remote,scope:scope)
+            var physical = projected
+            var actual = used;actual.sortOrder = localOffset
+            physical["book"] = [try G.Row("used",actual)]
+            XCTAssertNotEqual(try G.stamps(projected),try G.stamps(physical))
+            XCTAssertEqual(G.localBookContent(used),G.localBookContent(actual))
+            XCTAssertEqual(try G.localReadbackStamps(projected),try G.localReadbackStamps(physical))
+            // On the next round the local ordinal differs, but equal content
+            // and version retain the authenticated remote order, avoiding churn.
+            let next = try G.merge(physical,remote,base:G.stamps(remote))
+            XCTAssertEqual(next,remote)
+            let resumed = try JSONDecoder().decode(G.Inventory.self,from:G.encode(remote))
+            XCTAssertEqual(try G.stamps(resumed),try G.stamps(remote))
+            XCTAssertEqual(try G.localReadbackStamps(G.bookProjection(resumed,scope:scope)),
+                           try G.localReadbackStamps(physical))
+            var changes = [BearyBookSyncRecord]()
+            var changed = actual;changed.name = "Changed";changes.append(changed)
+            changed = actual;changed.updatedAt += 1;changes.append(changed)
+            changed = actual;changed.deleted = 1;changes.append(changed)
+            changed = actual;changed.coverHash = String(repeating:"a",count:64);changes.append(changed)
+            for changed in changes {
+                physical["book"] = [try G.Row("used",changed)]
+                XCTAssertNotEqual(G.localBookContent(used),G.localBookContent(changed))
+                XCTAssertNotEqual(try G.localReadbackStamps(projected),try G.localReadbackStamps(physical))
+            }
+            physical["book"] = [try G.Row("used",actual,["different-dependency"])]
+            XCTAssertNotEqual(try G.localReadbackStamps(projected),try G.localReadbackStamps(physical))
+        }
+    }
+
     func testTwoDevicesMissingChunkAndCompetingHead() throws {
         var files = [String:Data]()
         let io:DAVGeneration.IO = { name,body,tag in

@@ -1416,6 +1416,21 @@ extension DAVGeneration {
         let associated:Set<String>
         let denied:Set<String>
     }
+    // A physical book snapshot uses the local list offset, not the authenticated
+    // remote generation's ordinal. Compare all other book fields exactly.
+    // This is only for DAV local install/readback, never remote signatures,
+    // round input stamps, or the durable before/after plan.
+    static func localBookContent(_ record:BearyBookSyncRecord) -> BearyBookSyncRecord {
+        var content = record;content.sortOrder = 0
+        return content
+    }
+    static func localReadbackStamps(_ rows:Inventory) throws -> [String:String] {
+        var normalized = rows
+        normalized["book"] = try rows["book",default:[]].map { row in
+            try Row(row.id,localBookContent(row.value(BearyBookSyncRecord.self)),row.dependencies)
+        }
+        return try stamps(normalized)
+    }
     static func associatedBooks(_ rows:Inventory) throws -> Set<String> {
         Set(try books(rows).assignments.filter { $0.deleted == 0 }.compactMap(\.bookId))
     }
@@ -1749,7 +1764,7 @@ extension BearyDAVTransport {
             readConfig.roundLocalBooks = Set(authorizedRows["book",default:[]].map(\.id))
             readConfig.roundAssociatedBooks = scope.associated.union(try G.associatedBooks(authorizedRows))
             let reread = try capture(readConfig)
-            let expected = try G.stamps(authorizedRows),observed = try G.stamps(reread.rows)
+            let expected = try G.localReadbackStamps(authorizedRows),observed = try G.localReadbackStamps(reread.rows)
             let excluded = Set((rows["purge",default:[]]+rows["withdrawal",default:[]]).map(\.id))
             guard excluded.isDisjoint(with:(reread.rows["entry",default:[]]+reread.rows["trash",default:[]]).map(\.id)) else { throw G.Fault.incomplete }
             for (key,value) in observed where !key.hasPrefix("withdrawal/") {

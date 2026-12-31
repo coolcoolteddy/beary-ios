@@ -1133,8 +1133,9 @@ extension BearyBookSync {
         return queue.sync { BearyPaths.restoreAdmission.carryingDAV(permit) {
             guard authorized(),owner.isCurrent,let local = localSnapshot(accountId:account) else { return false }
             for book in set.books {
-                let value = local.books.filter { $0.bookId == book.bookId }
-                guard value == [book] || value == prior.books.filter({ $0.bookId == book.bookId }) else { return false }
+                let value = local.books.filter { $0.bookId == book.bookId }.map(DAVGeneration.localBookContent)
+                let previous = prior.books.filter { $0.bookId == book.bookId }.map(DAVGeneration.localBookContent)
+                guard value == [DAVGeneration.localBookContent(book)] || value == previous else { return false }
             }
             for a in set.assignments {
                 let value = local.assignments.filter { $0.entryId == a.entryId }
@@ -1144,7 +1145,9 @@ extension BearyBookSync {
             let deleted = Dictionary(uniqueKeysWithValues:set.books.filter { $0.deleted == 1 }.map { ($0.bookId,$0.updatedAt) })
             guard authorized(),applyExchangeResult(merged,accountId:account,owner:owner,sentPending:[:],pendingAtStart:[:],observedDeletes:deleted),
                   authorized(),owner.isCurrent,let read = localSnapshot(accountId:account) else { return false }
-            return set.books.allSatisfy { read.books.contains($0) } && set.assignments.allSatisfy { read.assignments.contains($0) }
+            let actualBooks = read.books.map(DAVGeneration.localBookContent)
+            return set.books.allSatisfy { actualBooks.contains(DAVGeneration.localBookContent($0)) } &&
+                   set.assignments.allSatisfy { read.assignments.contains($0) }
         } }
     }
 }
