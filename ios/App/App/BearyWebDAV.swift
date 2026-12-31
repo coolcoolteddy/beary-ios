@@ -222,6 +222,38 @@ enum BearyWebDAV {
             result.key = secret.key
             return result
         }
+        // Password changes are one Keychain-only commit. The encrypted journal
+        // contains neither password nor a credential version. Do not pair a
+        // Keychain update with a fallible disk rename. The round lease excludes
+        // active transfers; the shared short owner/publication gate admits the
+        // one atomic Keychain operation (no network or UI on this worker).
+        func replacingPassword(_ replacement:String,owner:Owner,source:BearyEntrySyncStore.RowSnapshot) throws -> Config {
+            guard !replacement.isEmpty,owner.grant.account == account,owner.grant.target == target,
+                  owner.current(),source.current() else { throw F.stale }
+            let root = try Self.url(account).deletingLastPathComponent()
+            let round = try DAVProcessLease(root,"round");defer { withExtendedLifetime(round) {} }
+            Self.journalLock.lock();defer { Self.journalLock.unlock() }
+            let commit = try DAVProcessLease(root,"commit");defer { withExtendedLifetime(commit) {} }
+            guard try Self.read(account) == self,clearPlan == nil,!BearyLocalClearDurableState.hasUnresolved,
+                  owner.current(),source.current() else { throw F.stale }
+            var next = self;next.password = replacement
+            if replacement == password { return next }
+            let secret = try JSONEncoder().encode(Credentials(user:user,password:replacement,key:key))
+            let query = Self.query(account) as CFDictionary
+            let changes = [kSecValueData as String:secret] as CFDictionary
+            try Self.commitPasswordChange(current:{owner.current() && source.current()},commit:{
+                owner.commit(source,install:{ SecItemUpdate(query,changes) == errSecSuccess })
+            },verify:{ try Self.read(account) == next })
+            return next
+        }
+        // Actual password path uses this ordering. A false commit mutates
+        // nothing; a successful single Keychain commit is never followed by a
+        // disk write or a stale rollback. A revoked caller receives no grant.
+        static func commitPasswordChange(current:() -> Bool,commit:() -> Bool,verify:() throws -> Bool) throws {
+            guard current() else { throw F.stale }
+            guard commit() else { throw F.denied }
+            guard current(),try verify() else { throw F.partial }
+        }
         mutating func save(add: Bool, owner: Owner? = nil, source: BearyEntrySyncStore.RowSnapshot? = nil, clearAuthorization:(() -> Bool)? = nil) throws {
             Self.journalLock.lock(); defer { Self.journalLock.unlock() }
             let url = try Self.url(account)
@@ -231,20 +263,21 @@ enum BearyWebDAV {
             guard add ? prior == nil : prior?.sequence == sequence && prior?.target == target else { throw F.stale }
             if let clearAuthorization {
                 guard !add,clearAuthorization(),BearyLocalClearDurableState.explicitClearDrained else { throw F.stale }
-            } else if prior?.clearPlan != nil || BearyLocalClearDurableState.hasUnresolved { throw F.stale }
+            } else {
+                guard let owner,let source,owner.grant.account == account,owner.grant.target == target,
+                      owner.current(),source.current(),prior?.clearPlan == nil,
+                      !BearyLocalClearDurableState.hasUnresolved else { throw F.stale }
+            }
+            guard add || prior?.password == password else { throw F.stale }
             var createdSecret = false
             defer { if createdSecret { SecItemDelete(Self.query(account) as CFDictionary) } }
-            if add || prior?.password != password {
+            if add {
                 let secret = try JSONEncoder().encode(Credentials(user:user,password:password,key:key))
                 var q = Self.query(account)
-                if add {
-                    q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-                    q[kSecValueData as String] = secret
-                    guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw F.denied }
-                    createdSecret = true
-                } else {
-                    guard SecItemUpdate(q as CFDictionary,[kSecValueData as String:secret] as CFDictionary) == errSecSuccess else { throw F.denied }
-                }
+                q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+                q[kSecValueData as String] = secret
+                guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { throw F.denied }
+                createdSecret = true
             }
             sequence = UUID()
             var payload = self

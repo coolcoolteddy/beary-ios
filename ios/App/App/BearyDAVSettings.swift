@@ -128,14 +128,21 @@ extension BearySyncSettingsViewController {
                     alert.addTextField { $0.placeholder = NSLocalizedString("settings.sync.dav_action6", comment: ""); $0.isSecureTextEntry = true }
                     alert.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action7", comment: ""), style: .default) { [weak alert] _ in
                         guard let password = alert?.textFields?.first?.text, !password.isEmpty, valid(),
-                              !BearyWebDAV.running else { return }
-                        var updated = saved
-                        updated.password = password
-                        do {
-                            guard try BearyWebDAV.Config.read(account) == saved else { return }
-                            try updated.save(add: false)
-                            start(updated,false)
-                        } catch { self.davMessage(NSLocalizedString("settings.sync.dav_action8", comment: "")) }
+                              !BearyWebDAV.running,let pin = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+                        let grant = BearyWebDAV.Grant(saved)
+                        let owner = BearyWebDAV.Owner(webDAV:grant)
+                        DispatchQueue.global(qos:.userInitiated).async {
+                            defer { grant.revoke() }
+                            do {
+                                let updated = try saved.replacingPassword(password,owner:owner,source:pin)
+                                DispatchQueue.main.async {
+                                    guard valid(),!BearyCloudKitSync.isEnabled else { return }
+                                    BearyWebDAV.syncManually(updated) { message in if valid() { self.davMessage(message) } }
+                                }
+                            } catch {
+                                DispatchQueue.main.async { if valid() { self.davMessage(NSLocalizedString("settings.sync.dav_action8", comment: "")) } }
+                            }
+                        }
                     })
                 } else {
                     for (index, label) in ["https://nas.example/dav/",NSLocalizedString("settings.sync.dav_action9", comment: ""),NSLocalizedString("settings.sync.dav_action10", comment: ""),NSLocalizedString("settings.sync.dav_action11", comment: "")].enumerated() { // local-first: allow settings placeholder only

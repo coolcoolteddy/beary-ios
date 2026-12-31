@@ -2779,6 +2779,25 @@ private final class DAVDayTestHost {
 }
 
 final class DAVDayPublicationTests:XCTestCase {
+    func testManualDAVPasswordSingleCommitAndRevokedGrant() throws {
+        var allowed = false
+        var writes = 0, reads = 0
+        func attempt(_ mutate:() -> Bool) throws {
+            try BearyWebDAV.Config.commitPasswordChange(current:{allowed},commit:{writes += 1; return mutate()},
+                verify:{reads += 1; return true})
+        }
+        XCTAssertThrowsError(try attempt { true })
+        XCTAssertEqual(writes,0);XCTAssertEqual(reads,0)
+        allowed = true
+        XCTAssertThrowsError(try attempt { false })
+        XCTAssertEqual(writes,1);XCTAssertEqual(reads,0)
+        XCTAssertThrowsError(try attempt { allowed = false; return true })
+        XCTAssertEqual(writes,2);XCTAssertEqual(reads,0)
+        allowed = true
+        try attempt { true }
+        XCTAssertEqual(writes,3);XCTAssertEqual(reads,1)
+    }
+
     func testManualDAVLocalRowOwnershipDoesNotAcceptForeignAuthor() {
         let local = SessionManager.localAccountId
         XCTAssertTrue(BearyWebDAV.owns(nil, account: local))
