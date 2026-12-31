@@ -60,11 +60,8 @@ enum BearyTagPath {
     struct CreationQuota {
         private var keys: Set<String>
 
-        let requiresLocalScope: Bool
-
-        init(initialKeys: Set<String>, requiresLocalScope: Bool = false) {
+        init(initialKeys: Set<String>) {
             keys = initialKeys
-            self.requiresLocalScope = requiresLocalScope
         }
 
         mutating func include(_ tags: [String], trim: Bool) {
@@ -74,8 +71,14 @@ enum BearyTagPath {
             }
         }
 
-        func permits(_ pending: Set<String>, limit: Int) -> Bool {
-            BearyTagPath.permitsCreation(existing: keys, pending: pending, limit: limit)
+        enum Decision: Equatable { case allowed, incomplete, overLimit }
+
+        func decision(_ pending: Set<String>, serverKeys: Set<String>, sourceReady: Bool, limit: Int) -> Decision {
+            if pending.allSatisfy({ keys.contains($0) || serverKeys.contains($0) }) { return .allowed }
+            guard sourceReady else { return .incomplete }
+            guard keys.count < limit else { return .overLimit }
+            return BearyTagPath.permitsCreation(existing: keys.union(serverKeys), pending: pending,
+                                                limit: limit) ? .allowed : .overLimit
         }
     }
 

@@ -174,34 +174,22 @@ final class BearyTagPathTests: XCTestCase {
         XCTAssertTrue(BearyTagPath.permitsCreation(existing: nine.union(["a", "a/b"]), pending: ["a/b"], limit: 10))
     }
 
-    func testFirstTagAfterClearRequiresProvenEmptyPrimary() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: root) }
-        let primary = root.appendingPathComponent("primary")
-        let backup = root.appendingPathComponent("backup")
-        let staging = root.appendingPathComponent("staging")
-        func firstTag() -> Bool {
-            guard BearyEntrySyncStore.strictlyEmptyTagBucket(primary: primary, backup: backup, staging: staging)
-            else { return false }
-            return BearyTagPath.CreationQuota(initialKeys: [], requiresLocalScope: true)
-                .permits(["first"], limit: 10)
-        }
-        try fm.createDirectory(at: primary, withIntermediateDirectories: false)
-        try Data("broken".utf8).write(to: primary.appendingPathComponent("marker"))
-        XCTAssertFalse(firstTag())
-        try fm.removeItem(at: primary)
-        XCTAssertTrue(firstTag())
-        try fm.createDirectory(at: primary, withIntermediateDirectories: false)
-        XCTAssertTrue(firstTag())
-        for dir in [backup, staging] {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: false)
-            XCTAssertFalse(firstTag())
-            try fm.removeItem(at: dir)
-        }
-        try Data("[]".utf8).write(to: primary.appendingPathComponent("2026-01-01.json"))
-        XCTAssertFalse(firstTag())
+    func testPickerQuotaEmptyAndUnmarkedLocalLibrary() {
+        var quota = BearyTagPath.CreationQuota(initialKeys: [])
+        XCTAssertEqual(quota.decision(["first"], serverKeys: [], sourceReady: true, limit: 10), .allowed)
+        quota.include(["private"], trim: true)
+        XCTAssertEqual(quota.decision(["new"], serverKeys: [], sourceReady: true, limit: 10), .allowed)
+        XCTAssertEqual(quota.decision(["private"], serverKeys: [], sourceReady: false, limit: 10), .allowed)
+        XCTAssertEqual(quota.decision(["private", "new"], serverKeys: [], sourceReady: false, limit: 10), .incomplete)
+    }
+
+    func testPickerQuotaUsesCurrentServerResponseWithoutRetainingOldNames() {
+        let quota = BearyTagPath.CreationQuota(initialKeys: Set((1...9).map { String($0) }))
+        XCTAssertEqual(quota.decision(["remote"], serverKeys: [], sourceReady: false, limit: 10), .incomplete)
+        XCTAssertEqual(quota.decision(["remote"], serverKeys: ["remote"], sourceReady: true, limit: 10), .allowed)
+        XCTAssertEqual(quota.decision(["new"], serverKeys: ["remote"], sourceReady: true, limit: 10), .overLimit)
+        XCTAssertEqual(quota.decision(["new"], serverKeys: ["1"], sourceReady: true, limit: 10), .allowed)
+        XCTAssertEqual(quota.decision(["remote"], serverKeys: ["other"], sourceReady: true, limit: 10), .overLimit)
     }
 
     func testPickerQuotaCountsPrivateKeysWithoutPublishingNames() {
@@ -209,12 +197,12 @@ final class BearyTagPathTests: XCTestCase {
         quota.include([" Locked ", "LOCKED", "archive", "  "], trim: true)
         quota.include(["1", "Archive"], trim: false)
         for _ in 0..<100 {
-            XCTAssertTrue(quota.permits(["extra"], limit: 10))
-            XCTAssertFalse(quota.permits(["extra", "other"], limit: 10))
+            XCTAssertEqual(quota.decision(["extra"], serverKeys: [], sourceReady: true, limit: 10), .allowed)
+            XCTAssertEqual(quota.decision(["extra", "other"], serverKeys: [], sourceReady: true, limit: 10), .overLimit)
         }
         quota.include(["parent/child"], trim: true)
-        XCTAssertTrue(quota.permits(["locked", "archive"], limit: 10))
-        XCTAssertFalse(quota.permits(["parent"], limit: 10))
+        XCTAssertEqual(quota.decision(["locked", "archive"], serverKeys: [], sourceReady: true, limit: 10), .allowed)
+        XCTAssertEqual(quota.decision(["parent"], serverKeys: [], sourceReady: true, limit: 10), .overLimit)
     }
 
     func testDerivedHierarchyKeepsLegacyAndCountsUniqueEntries() {

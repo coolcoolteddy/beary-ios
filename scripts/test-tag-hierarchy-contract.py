@@ -29,6 +29,28 @@ def matches(raw, query, descendants=True):
         and "/" not in query and "／" not in query and parts(raw)[0].lower() == query.lower())
 
 class TagHierarchyContract(unittest.TestCase):
+    def test_picker_quota_source_and_retirement(self):
+        picker = read("BearyTagPickerViewController.swift")
+        stats = read("BearyTagStats.swift")
+        retire = picker.split("func retireLocalTagNames()", 1)[1].split("private func", 1)[0]
+        for reset in ("creationQuota = nil", "localTagProof = nil", "serverTags.removeAll()"):
+            self.assertIn(reset, retire)
+        load = picker.split("func loadMyTags()", 1)[1].split("private func fetchServerTags", 1)[0]
+        self.assertLess(load.index("creationQuota = nil"), load.index("captureLocalMutation"))
+        self.assertLess(load.index("guard let quota = localSnapshot?.quota else"), load.index("self.creationQuota = quota"))
+        self.assertIn("acceptsLocalMutation(clear), proof.current()", load)
+        self.assertIn("!BearySyncRouter.allowsBearyServerSync", load)
+        self.assertIn("if let quotaKeys {", stats)
+        self.assertIn("for entry in raw { membership.include", stats)
+        server = picker.split("func fetchServerTags()", 1)[1].split("case .failure", 1)[0]
+        self.assertIn("self.localTagGeneration == generation", server)
+        self.assertIn("self.quotaSourceReady = true", server)
+        check = picker.split("func permitsPending(", 1)[1].split("private func toggleTag", 1)[0]
+        self.assertNotIn("localEntries(", check)
+        self.assertIn("originCurrent && localTagProof?.current() == true", check)
+        self.assertIn("serverKeys: Set(serverTags.map", check)
+        self.assertIn("case nil, .incomplete:", check)
+
     def test_model_sources_registered_in_both_existing_targets(self):
         pbx = (ROOT / "ios/App/App.xcodeproj/project.pbxproj").read_text()
         self.assertEqual(pbx.count("BearyTagPath.swift in Sources"),4)

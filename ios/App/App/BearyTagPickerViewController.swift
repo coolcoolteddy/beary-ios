@@ -80,10 +80,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private var localTagGeneration = 0
     private var localTagLoading = false
     private var creationQuota: BearyTagPath.CreationQuota?
-    private var admitsFreshLocalBucket: Bool {
-        !BearyLocalClearDurableState.hasUnresolved
-            && !BearySyncRouter.allowsBearyServerSync(accountId: originOwner.accountId)
-    }
+    private var quotaSourceReady = false
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
@@ -99,6 +96,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         localTagLoading = false
         localTagProof = nil
         creationQuota = nil
+        quotaSourceReady = false
         verifiedLocalKeys.removeAll()
         serverTags.removeAll()
         // Keep this sheet's explicit choices and input, not retired history.
@@ -443,9 +441,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         // 断网保留本地列不亮失败。
         guard originCurrent, !localTagLoading else { return }
         creationQuota = nil
-        let owner = originOwner
+        quotaSourceReady = false
         let initial = initialKeys
-        let history = serverTags
+        let owner = originOwner
         guard let clear = BearyLocalClearDurableState.captureLocalMutation(),
               let proof = BearyEntrySyncStore.RowSnapshot.capture() else {
             if childParent != nil { closeChildForm() }
@@ -460,8 +458,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // 单次全量读：原先 loadAllEntries 判完整 + visibleLocalEntries
             // 聚合各全量解码一遍全部日文件，打开标签页白等一倍。
-            let quotaKeys = initial.union(history.map { BearyTagPath.key($0.tag) })
-            let localSnapshot = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof, quotaKeys: quotaKeys)
+            let localSnapshot = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof, quotaKeys: initial)
             let localComplete = localSnapshot?.complete == true
             var counts: [String: (tag: String, count: Int)] = [:]
             for entry in localSnapshot?.entries ?? [] {
@@ -483,7 +480,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                     self.retireLocalTagNames()
                     return
                 }
-                guard localSnapshot != nil else {
+                guard let quota = localSnapshot?.quota else {
                     self.localTagProof = nil
                     if self.childParent != nil { self.closeChildForm() }
                     self.loadFailed = true
@@ -491,11 +488,14 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                     return
                 }
                 self.localTagProof = proof
-                self.creationQuota = localSnapshot?.quota.flatMap { quota in
-                    (!quota.requiresLocalScope || self.admitsFreshLocalBucket) ? quota : nil
+                self.creationQuota = quota
+                if !localComplete, let uid = SessionManager.shared.currentUser?.id {
+                    self.quotaSourceReady = !BearySyncRouter.allowsBearyServerSync(accountId: uid)
+                } else {
+                    self.quotaSourceReady = true
                 }
                 self.refreshChildPreview()
-                self.loadFailed = self.creationQuota == nil
+                self.loadFailed = false
                 let oldVerified = self.verifiedLocalKeys
                 self.verifiedLocalKeys = Set(local.map { BearyTagPath.key($0.tag) })
                 self.localTags.removeAll {
@@ -509,9 +509,10 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                 }
                 self.rebuildMyTags()
                 self.refreshTagList()
-                // Remote suggestions cannot certify missing private rows.
-                guard !localComplete, let uid = SessionManager.shared.currentUser?.id,
-                      BearySyncRouter.allowsBearyServerSync(accountId: uid) else { return }
+                // 本地完整：标签以本地聚合为准，不发服务器请求。
+                // 路线门（16 主要1）：游客无完整性标记此前必打
+                // 服务器；现行非云路恒拦，本地聚合即终态。
+                guard !self.quotaSourceReady else { return }
                 self.fetchServerTags()
             }
         }
@@ -530,7 +531,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                       self.localTagProof?.current() == true else { return }
                 switch result {
                 case .success(let tags):
+                    self.loadFailed = false
                     self.serverTags = tags
+                    self.quotaSourceReady = true
                     // 服务端已有的本地行不再单存（服务端行带篇数）；服务端没有的
                     // 已选标签补进本地行，面板里有行可点才能取消选中。
                     self.localTags.removeAll { local in
@@ -746,18 +749,20 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private func permitsPending(_ pending: Set<String>, presentLimit: Bool) -> Bool {
         guard !pending.isEmpty,
               !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else { return true }
-        guard originCurrent, localTagProof?.current() == true, let creationQuota,
-              !creationQuota.requiresLocalScope || admitsFreshLocalBucket else {
+        let quota = originCurrent && localTagProof?.current() == true ? creationQuota : nil
+        switch quota?.decision(pending, serverKeys: Set(serverTags.map { BearyTagPath.key($0.tag) }),
+                               sourceReady: quotaSourceReady, limit: BearyPlusGate.freeTagLimit) {
+        case .allowed:
+            return true
+        case nil, .incomplete:
             if presentLimit {
                 BearyToast.show(in: view, message: NSLocalizedString("tag.local_source_incomplete", comment: ""))
             }
             return false
-        }
-        guard creationQuota.permits(pending, limit: BearyPlusGate.freeTagLimit) else {
+        case .overLimit:
             if presentLimit { BearyPlusGate.presentPlusPage(from: self) }
             return false
         }
-        return true
     }
 
     private func toggleTag(_ tag: String) {

@@ -37,15 +37,9 @@ enum BearyTagStats {
             return entry
         }
         var quota: BearyTagPath.CreationQuota?
-        // Only the picker can admit a fresh local bucket. Keep the shared
-        // completion flag unchanged for search, drawer and sync consumers.
-        let freshEmpty = quotaKeys != nil && raw.isEmpty && marker == nil
-            && BearyEntrySyncStore.strictlyEmptyTagBucket(
-                primary: BearyEntrySyncStore.accountDir(accountId: accountId),
-                backup: BearyEntrySyncStore.backupDir(accountId: accountId),
-                staging: BearyEntrySyncStore.stagingDir(accountId: accountId))
-        if complete || freshEmpty, let quotaKeys {
-            var membership = BearyTagPath.CreationQuota(initialKeys: quotaKeys, requiresLocalScope: freshEmpty)
+        // Readiness for new keys depends on the sync route, not solely on the marker.
+        if let quotaKeys {
+            var membership = BearyTagPath.CreationQuota(initialKeys: quotaKeys)
             // Locked and archived rows count, but must never feed presentation.
             for entry in raw { membership.include(entry.tags ?? [], trim: true) }
             // Preserve exact visible legacy spellings as well as trimmed quota keys.
