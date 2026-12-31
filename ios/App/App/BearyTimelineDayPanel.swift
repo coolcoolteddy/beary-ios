@@ -84,6 +84,7 @@ extension BearyTimelineViewController {
     }
 
     func didSelectCalendarDay(_ day: BearyCalendarDay) {
+        if selectedTagFilter != nil, !day.isEnabled { return }
         selectDay(key: day.key)
     }
 
@@ -95,6 +96,25 @@ extension BearyTimelineViewController {
     /// TL-8：点已选中日不取消筛选，只重渲 + 重拉当日；
     /// E4-5：同日在途拉取未完成时不重复发请求。
     func selectDay(key: String) {
+        if let tag = selectedTagFilter {
+            guard validTagFilterSnapshot(tag: tag)?.complete == true,
+                  let index = currentSections().firstIndex(where: { $0.dayKey == key }),
+                  let anchor = BearyBeijingDay.parseDayKey(key),
+                  index < tableView.numberOfSections, tableView.numberOfRows(inSection: index) > 0,
+                  tagDayCounts?[key] != nil else {
+                renderCalendar()
+                return
+            }
+            pendingStepFollow = false
+            tagDayKey = key
+            calendarAnchor = anchor
+            calendarDisplayedMonth = (anchor.year, anchor.month)
+            renderCalendar()
+            refreshHeaderHeight()
+            tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top,
+                                  animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
         // 80 包 A2-3③：切日先清错峰队列并 +1 代际，旧队列条目不得在新日数据行上重播。
         staggerGeneration += 1
         clearStaggerEntries()

@@ -997,8 +997,9 @@ extension BearyChromeViewController {
             self?.gotoEntry(entryId: quoteId)
         }
         // 标签 chip 点按走容器统一标签路由（见 presentTagPage）。
-        vc.onOpenTag = { [weak self] tag in
-            self?.presentTagPage(tag: tag)
+        vc.onOpenTag = { [weak vc] tag in
+            guard vc?.batchSelect?.isActive != true else { return }
+            vc?.setTagFilter(tag)
         }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         // 游客备份卡直达同步页（不用登录 Beary 账号即可开 iCloud）。
