@@ -82,8 +82,12 @@ def main():
                 raise RuntimeError("Invalid capture for " + stage)
             (tmp / ("BearyParity161Clip-saved-" + stage)).touch(exist_ok=False)
 
-        for page in ("today", "review"):
-            capture(page, page + ".png", 6)
+        capture("today", "today.png", 6)
+        capture("postcard-open", "postcard-open.png", 8)
+        capture("postcard-closed", "postcard-closed.png", 6)
+        capture("paper-detail", "paper-detail.png", 8)
+        capture("paper-return", "paper-return.png", 8)
+        capture("review", "review.png", 12)
         await_marker(tmp, "tabs-complete", time.monotonic() + 18)
         capture("batch-three", "selected.png", 10)
         capture("batch-folded", "folded.png", 8)
@@ -91,6 +95,20 @@ def main():
         capture("drawer", "drawer.png", 6)
         capture("new-book", "new-book.png", 8)
         await_marker(tmp, "capture-complete", time.monotonic() + 5)
+
+        # Continue the same recorder through the original isolated composer relaunch.
+        # Do not accept permission dialogs, alter layers, or write diary content here.
+        run(*SIM, "terminate", device, "com.teddyhn.beary")
+        run(*SIM, "privacy", device, "revoke", "location", "com.teddyhn.beary")
+        run(*SIM, "launch", device, "com.teddyhn.beary",
+            "-BearyScreenshotPage", "composer", "-BearyScreenshotSeed",
+            "-BearyParity161", "-BearyParity161Clip", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans")
+        await_marker(tmp, "editor", time.monotonic() + 20)
+        run(*SIM, "io", device, "screenshot", str(output / "editor.png"), timeout=10)
+        (tmp / "BearyParity161Clip-go-weather").touch(exist_ok=False)
+        await_marker(tmp, "weather-mounted", time.monotonic() + 14)
+        await_marker(tmp, "weather-finished", time.monotonic() + 8)
+        run(*SIM, "io", device, "screenshot", str(output / "weather-rest.png"), timeout=10)
         complete = True
     finally:
         if video.poll() is None:
@@ -108,15 +126,6 @@ def main():
         raise RuntimeError("Incomplete capture")
     print("Clip captured; inspect footage, not merely marker success.")
 
-    # Same isolated, seed-only app. Inspect the actual compact metadata row
-    # without touching or accepting any system permission dialog.
-    run(*SIM, "terminate", device, "com.teddyhn.beary")
-    run(*SIM, "privacy", device, "revoke", "location", "com.teddyhn.beary")
-    run(*SIM, "launch", device, "com.teddyhn.beary",
-        "-BearyScreenshotPage", "composer", "-BearyScreenshotSeed",
-        "-BearyParity161", "-BearyParity161Clip", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh-Hans")
-    await_marker(tmp, "editor", time.monotonic() + 16)
-    run(*SIM, "io", device, "screenshot", str(output / "editor.png"))
 
 if __name__ == "__main__":
     main()
