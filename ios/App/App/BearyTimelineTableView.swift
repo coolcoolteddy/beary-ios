@@ -326,7 +326,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
            let measured = timelineHeights.height(at: indexPath, revision: token) { return measured }
         return estimatedTimelineRowHeight(for: entry, tableWidth: estimationTableWidth(using: tableView),
                                           position: datePosition(section: indexPath.section, row: entryRow, in: sections),
-                                          paper: !isDayPanelSection(indexPath.section, in: sections))
+                                          paper: usesDiaryPaper(section: indexPath.section, in: sections))
     }
 
     // MARK: - E-P1-9·离屏 300px 预加载（与 BearyFeedViewController :3356 同口径）
@@ -372,7 +372,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             cell.prepareDiarySheet()
             cell.reservePaperCheck = entry.canJoinPaperSelection
             cell.configure(entry: entry, datePosition: datePosition(section: path.section, row: path.row, in: sections),
-                           paper: !isDayPanelSection(path.section, in: sections), footerSourceOwner: owner)
+                           paper: usesDiaryPaper(section: path.section, in: sections), footerSourceOwner: owner)
             return cell
         }
         guard indexPath.section < sections.count,
@@ -389,7 +389,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.prepareDiarySheet()
         cell.configure(entry: configured,
                        datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
-                       paper: !isDayPanelSection(indexPath.section, in: sections), footerSourceOwner: footerCorpusOwner(for: configured))
+                       paper: usesDiaryPaper(section: indexPath.section, in: sections), footerSourceOwner: footerCorpusOwner(for: configured))
         cell.onMeasuredHeight = recorder
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry

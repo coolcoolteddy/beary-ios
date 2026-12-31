@@ -26,8 +26,22 @@ final class TodayPaper: UIView {
         }
         salutation.text = String(format: NSLocalizedString("today.hiNamed", comment: ""), name)
     }
+    private var greetingHour = 12
     func showEntries(_ present: Bool?) {
         write.isHidden = present != false
+        updateGreeting()
+    }
+
+    private func updateGreeting() {
+        let empty = !write.isHidden
+        switch greetingHour {
+        case 5..<12:
+            hello.text = empty ? NSLocalizedString("today.empty.morning", comment: "") : NSLocalizedString("today.morning", comment: "")
+        case 12..<18:
+            hello.text = empty ? NSLocalizedString("today.empty.afternoon", comment: "") : NSLocalizedString("today.afternoon", comment: "")
+        default:
+            hello.text = empty ? NSLocalizedString("today.empty.evening", comment: "") : NSLocalizedString("today.evening", comment: "")
+        }
     }
     let date = TimelineInkNumber()
     private let month = TimelineInkNumber()
@@ -117,13 +131,17 @@ final class TodayPaper: UIView {
         note.isUserInteractionEnabled = false
         note.contentMode = .redraw
         note.isOpaque = false
-        note.backgroundColor = BearyColors.surface1Warm
+        note.registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: TodayBlankNote, _: UITraitCollection) in
+            view.setNeedsDisplay()
+        }
+        note.backgroundColor = .clear
+        note.transform = CGAffineTransform(rotationAngle: -1.2 * .pi / 180)
         note.translatesAutoresizingMaskIntoConstraints = false
-        note.layer.cornerRadius = BearyCorners.blankNote
+        note.layer.masksToBounds = false
         note.layer.shadowOffset = CGSize(width: 0, height: 4)
         note.layer.shadowRadius = 7
         note.layer.shadowOpacity = 0.06
-        note.layer.shadowColor = UIColor.black.cgColor
+        note.layer.shadowColor = BearyColors.diaryShadow.cgColor
         write.addSubview(note)
         let caption = UILabel()
         caption.text = NSLocalizedString("today.compose", comment: "")
@@ -131,7 +149,8 @@ final class TodayPaper: UIView {
         caption.font = BearyDynamicType.diaryBodyFont()
         caption.adjustsFontForContentSizeCategory = true
         caption.numberOfLines = 0
-        let pencil = UIImageView(image: UIImage(named: "TodayNote"))
+        let pencil = UIImageView(image: UIImage(named: "TodayInkpot"))
+        pencil.isAccessibilityElement = false
         pencil.contentMode = .scaleAspectFit
         for view in [caption as UIView, pencil] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -187,12 +206,8 @@ final class TodayPaper: UIView {
         date.font = UIFont(name: "BradleyHandITCTT-Bold", size: base.pointSize) ?? base
         weekday.font = BearyDynamicType.captionFont()
         dates.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
-        let hour = BearyBeijingDay.calendar(timeZone: timeZone).component(.hour, from: now)
-        switch hour {
-        case 5..<12: hello.text = NSLocalizedString("today.morning", comment: "")
-        case 12..<18: hello.text = NSLocalizedString("today.afternoon", comment: "")
-        default: hello.text = NSLocalizedString("today.evening", comment: "")
-        }
+        greetingHour = BearyBeijingDay.calendar(timeZone: timeZone).component(.hour, from: now)
+        updateGreeting()
         let formatter = DateFormatter()
         formatter.calendar = BearyBeijingDay.calendar(timeZone: timeZone)
         formatter.timeZone = timeZone
@@ -248,9 +263,32 @@ final class TodayPaper: UIView {
 }
 
 private final class TodayBlankNote: UIView {
+    private func outline() -> UIBezierPath {
+        let p = UIBezierPath()
+        let w = bounds.width, h = bounds.height
+        p.move(to: CGPoint(x: 5, y: 0))
+        p.addLine(to: CGPoint(x: w - 6, y: 0))
+        p.addQuadCurve(to: CGPoint(x: w, y: 6), controlPoint: CGPoint(x: w, y: 0))
+        p.addLine(to: CGPoint(x: w, y: h - 18))
+        p.addQuadCurve(to: CGPoint(x: w - 18, y: h), controlPoint: CGPoint(x: w, y: h))
+        p.addLine(to: CGPoint(x: 5, y: h))
+        p.addQuadCurve(to: CGPoint(x: 0, y: h - 5), controlPoint: CGPoint(x: 0, y: h))
+        p.addLine(to: CGPoint(x: 0, y: 5))
+        p.addQuadCurve(to: CGPoint(x: 5, y: 0), controlPoint: .zero)
+        p.close()
+        return p
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.shadowPath = outline().cgPath
+    }
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        context.setFillColor(BearyColors.ink.withAlphaComponent(0.10).cgColor)
+        let paper = outline()
+        BearyColors.diaryPaper.setFill()
+        paper.fill()
+        paper.addClip()
+        context.setFillColor(BearyColors.diaryGrain.cgColor)
         for y in stride(from: CGFloat(7), to: bounds.height, by: 17) {
             for x in stride(from: CGFloat(8), to: bounds.width, by: 17) {
                 context.fillEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))

@@ -155,7 +155,42 @@ final class BearyTimelineCell: UITableViewCell {
     private var paperMarks: PaperMarks?
     private var paperFace: UIView?
     private lazy var cardBottom = cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom)
+    private lazy var cardLeading = cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
     private lazy var cardTrailing = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+    private var deskAngle: CGFloat = 0
+
+    func setTodayArrangement(_ variant: Int?) {
+        guard reuseIdentifier != "Beary.SelectedPaper" else { return }
+        guard let variant else {
+            cardLeading.constant = 0
+            cardTrailing.constant = 0
+            cardBottom.constant = -Geometry.bottom
+            deskAngle = 0
+            cardView.transform = .identity
+            return
+        }
+        let near = CGFloat(6 + (variant / 2) % 3 * 3)
+        let far = CGFloat(18 + (variant / 2) % 2 * 7)
+        let left = variant.isMultiple(of: 2)
+        cardLeading.constant = left ? near : far
+        cardTrailing.constant = -(left ? far : near)
+        cardBottom.constant = -CGFloat(8 + variant % 4)
+        deskAngle = (left ? -1 : 1) * (0.28 + CGFloat(variant % 5) * 0.055) * .pi / 180
+        applyDeskAngle()
+    }
+
+    private func applyDeskAngle() {
+        guard deskAngle != 0 else { return }
+        // Bound the long edge's horizontal excursion and the wide edge's
+        // vertical excursion. No transforms on the cell or its row bounds.
+        let room = max(0, min(cardLeading.constant, -cardTrailing.constant) - 3)
+        let limit = min(2 * room / max(1, cardView.bounds.height),
+                        6 / max(1, cardView.bounds.width))
+        let angle = min(abs(deskAngle), limit) * (deskAngle < 0 ? -1 : 1)
+        var placement = CGAffineTransform(rotationAngle: angle)
+        placement.ty = cardView.transform.ty
+        if cardView.transform != placement { cardView.transform = placement }
+    }
     private var exposure: NSLayoutConstraint?
     #if DEBUG && targetEnvironment(simulator)
     var paperAXProbe: ((Int) -> Bool)?
@@ -377,6 +412,9 @@ final class BearyTimelineCell: UITableViewCell {
         releasePaper()
         paperMarks?.reset()
         BearyPaperFace.style(sheet, id: entry.id)
+        // Today rotates the entire note including the ink. Do not tilt the
+        // paper a second time; the selected reading stack is always straight.
+        if deskAngle != 0 || reuseIdentifier == "Beary.SelectedPaper" { sheet.transform = .identity }
     }
 
     // Only called by the dedicated Today reuse pool.
@@ -966,7 +1004,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 只定左右与高，不参与行高计算（行高仍由内容列底缘 -4 定）。
             // 分割线左 16 = 正文左线，右 -16；日期组头／吸顶日期同取左 16；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
-            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 0),
+            cardLeading,
             cardTrailing,
             cardBottom,
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
@@ -1018,7 +1056,7 @@ final class BearyTimelineCell: UITableViewCell {
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
         if horizontal == .required {
             updatePaperWidth(targetSize.width)
-            dateRow.prepareForWidth(targetSize.width + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0))
+            dateRow.prepareForWidth(targetSize.width - cardLeading.constant + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0))
         }
         let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                                  verticalFittingPriority: vertical)
@@ -1030,6 +1068,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        applyDeskAngle()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
         if isLockFoamActive { return }
@@ -1166,11 +1205,13 @@ final class BearyTimelineCell: UITableViewCell {
             if UIAccessibility.isReduceMotionEnabled == false {
                 let lift = CGAffineTransform(translationX: 0, y: -2)
                 cardView.transform = lift
+                applyDeskAngle()
                 dividerView.transform = lift
             }
         case .ended, .cancelled, .failed:
             cardView.backgroundColor = BearyColors.bg
             cardView.transform = .identity
+            applyDeskAngle()
             dividerView.transform = .identity
         default:
             break
@@ -1337,6 +1378,7 @@ final class BearyTimelineCell: UITableViewCell {
         layer.removeAnimation(forKey: "paper.move")
         layer.removeAnimation(forKey: "paper.lift")
         reservePaperCheck = false
+        if deskAngle != 0 { setTodayArrangement(nil) }
         if reuseIdentifier == "Beary.SelectedPaper" {
             setFoldedPaperDepth(0)
             setPaperExposure(nil)

@@ -33,6 +33,24 @@ final class BearyToday: UITableViewController {
     private var valid: (() -> Bool)?
     private var generation = 0
     private var selected = false
+    // A page visit owns one arrangement. Reuse, refresh and returning from
+    // selection never roll new positions under the reader's finger.
+    private var paperSalt = UInt32.random(in: 0...UInt32.max)
+    private var arrangements = [String: Int]()
+
+    private func arrangement(for id: String, row: Int) -> Int {
+        if let known = arrangements[id] { return known }
+        let hash = id.utf8.reduce(paperSalt) { ($0 &* 16777619) ^ UInt32($1) }
+        let side = (row + Int(paperSalt & 1)) % 2
+        let value = Int(hash % 6) * 2 + side
+        arrangements[id] = value
+        return value
+    }
+
+    private func resetArrangement() {
+        arrangements.removeAll(keepingCapacity: false)
+        paperSalt = UInt32.random(in: 0...UInt32.max)
+    }
     private var foreground = true
     private var pending = false
     private var lastWidth: CGFloat = 0
@@ -144,6 +162,7 @@ final class BearyToday: UITableViewController {
     }
 
     func enter() {
+        if !selected { resetArrangement() }
         selected = true
         tableView.scrollsToTop = true
         foreground = UIApplication.shared.applicationState == .active
@@ -350,6 +369,7 @@ final class BearyToday: UITableViewController {
         let day = BearyBeijingDay.dayKey(for: now, calendar: BearyBeijingDay.deviceCalendar)
         let owner = BearyBookmarkStore.currentOwner()
         if lastOwner != owner || lastDay != day {
+            resetArrangement()
             batchSelect?.leavePapers()
             anchor = nil
             offset = nil
@@ -455,6 +475,11 @@ final class BearyToday: UITableViewController {
         cell.accessibilityElementsHidden = false
         cell.prepareTodaySheet()
         cell.reservePaperCheck = batchSelect?.isActive == true && entry.canJoinPaperSelection
+        if batchSelect?.isActive != true, let id = entry.id {
+            cell.setTodayArrangement(arrangement(for: id, row: source.row))
+        } else {
+            cell.setTodayArrangement(nil)
+        }
         cell.configure(entry: entry, paper: true, footerSourceOwner: lastOwner)
         let binding = cell.lockBlurView.bindingGeneration
         let current: () -> Bool = { [weak self, weak cell] in
