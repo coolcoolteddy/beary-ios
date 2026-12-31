@@ -9,7 +9,7 @@ import re
 root = Path(__file__).resolve().parents[1]
 app = root / "ios/App/App"
 logic = (app / "BearyAnnualReportFillLogic.swift").read_text()
-annual = (app / "BearyAnnualReportViewController.swift").read_text()
+annual = (app / "BearyAnnualReportViewController.swift").read_text() + (app / "BearyAnnualReportData.swift").read_text("utf-8") + (app / "BearyAnnualReportRenderingViews.swift").read_text("utf-8")
 fancy = (app / "BearyYearReviewFancyViewController.swift").read_text()
 catalog = json.loads((app / "Localizable.xcstrings").read_text())["strings"]
 scope = logic.split("enum AnnualReportCountCopy", 1)[1]
@@ -69,7 +69,7 @@ for key in ("nightPast", "nightCurrent", "fancyNightPast", "fancyNightCurrent"):
     assert "late night" in localized(key, "en", 1) and "late nights" not in localized(key, "en", 1)
     assert "late nights" in localized(key, "en", 0) and "late nights" in localized(key, "en", 2)
 
-animator = annual.split("private final class CountUpAnimator", 1)[1].split("private func bobAnimation", 1)[0]
+animator = annual.split("final class CountUpAnimator", 1)[1].split("func bobAnimation", 1)[0]
 assert animator.count("setDisplayedValue(target)") == 2
 assert "setDisplayedValue(0)" in animator and "setDisplayedValue(Int((Double(target) * eased).rounded()))" in animator
 assert "lastUnitWasSingular != singular" in animator
