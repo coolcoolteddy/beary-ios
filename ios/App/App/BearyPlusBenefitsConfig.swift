@@ -83,9 +83,17 @@ final class BearyPlusBenefitsStore {
             .sorted { ($0.order, $0.id) < ($1.order, $1.id) }
     }
 
-    /// 展开页按组分的可见权益；空组不渲染。
+    /// 计划中的权益仍在目录内，但不计入当前可用数量或付费对比。
+    var currentBenefits: [PlusBenefit] {
+        visibleBenefits.filter { !BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }
+    }
+
+    var plannedBenefits: [PlusBenefit] {
+        visibleBenefits.filter { BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }
+    }
+
     var groupedBenefits: [(group: BearyPlusBenefitGroup, items: [PlusBenefit])] {
-        let visible = visibleBenefits
+        let visible = currentBenefits
         return BearyPlusBenefitGroup.allCases.compactMap { group in
             let items = visible.filter { BearyPlusBenefitGroup.group(for: $0.id) == group }
             return items.isEmpty ? nil : (group, items)

@@ -40,6 +40,18 @@ final class BearyPlusBenefitsProjectionTests: XCTestCase {
         XCTAssertNotEqual(rows[0].copy.desc, server[0].serverDesc)
     }
 
+    func testBetaRemainsCataloguedButCannotCountAsCurrent() {
+        let defaults = BearyPlusBenefitsProjection.defaultLayouts()
+        XCTAssertEqual(defaults.filter { BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }.map(\.id), ["beta"])
+        XCTAssertEqual(defaults.filter { $0.visible && !BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }.count, 14)
+        let reordered = BearyPlusBenefitsProjection.project(server: [
+            PlusBenefitServerItem(id: "beta", order: 0, visible: true, serverTitle: "A live paid perk", serverDesc: "now"),
+            PlusBenefitServerItem(id: "pin", order: 1, visible: true, serverTitle: nil, serverDesc: nil)
+        ])
+        XCTAssertEqual(reordered.filter { $0.visible && !BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }.map(\.id), ["pin"])
+        XCTAssertEqual(reordered.filter { $0.visible && BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }.map(\.id), ["beta"])
+    }
+
     func testOrderAndVisibilityFollowServer() {
         let server = [
             PlusBenefitServerItem(id: "pin", order: 1, visible: true, serverTitle: "x", serverDesc: "y"),

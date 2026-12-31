@@ -61,6 +61,7 @@ enum BearyTwilightCopy {
     struct Snapshot {
         let visible: [Entry]
         let benefitCount: Int
+        var hasPlannedBenefits: Bool = false
         let quotes: [Quote]
         let selection: Plan
         let loading, busy, confirming, guest: Bool
@@ -401,7 +402,12 @@ enum BearyTwilightCopy {
                 .padding(.top, compact ? 4 : 12).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
             if !s.visible.isEmpty {
                 comparison(stacked: layout.stacked, narrow: layout.narrow)
-                link("moreCount", .benefits, title: String(format: l("moreCount"), s.benefitCount))
+            }
+            if s.benefitCount > 0 {
+                link("plus.benefits.current_count_link", .benefits, title: String.localizedStringWithFormat(l("plus.benefits.current_count_link"), s.benefitCount))
+                    .padding(.top, layout.rows ? 0 : 14)
+            } else if s.hasPlannedBenefits {
+                link("plus.benefits.planned_title", .benefits)
                     .padding(.top, layout.rows ? 0 : 14)
             }
             status

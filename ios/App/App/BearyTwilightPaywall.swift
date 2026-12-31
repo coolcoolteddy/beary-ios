@@ -54,7 +54,7 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
             return Row(title: title, free: l("small"), plus: l("allSizes"))
         case "snapshot_retention":
             return Row(title: l("snapshot"), free: "—", plus: l("yes"), usesTick: true)
-        case "privacy_shield", "beta", "mcp":
+        case "privacy_shield", "mcp":
             return Row(title: title, free: "—", plus: l("yes"), usesTick: true)
         default:
             // Support and future rows have no known quantitative comparison.
@@ -78,6 +78,7 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
             PlusBenefit(id: entry.layout.id, title: entry.copy.title, desc: entry.copy.desc,
                         icon: entry.copy.icon, order: entry.layout.order, visible: true)
         }
+        let current = benefits.filter { !BearyPlusBenefitsProjection.isPlannedBenefit(id: $0.id) }
         let quotes = BearyPlusProduct.allCases.map { plan in
             BearyTwilightPaywall.Quote(id: plan,
                 title: BearyTwilightCopy.planTitle(plan),
@@ -86,7 +87,8 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
         let title = member ? NSLocalizedString("plus.cta.subscribed_manage", comment: "")
                            : NSLocalizedString("plus.cta.subscribe", comment: "")
         let state = BearyTwilightPaywall.Snapshot(
-            visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
+            visible: current.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: current.count,
+            hasPlannedBenefits: current.count != benefits.count,
             quotes: quotes, selection: selection, loading: false, busy: false,
             confirming: false, guest: !member, comparisonLines: ([], false), restoreEmptyAt: emptyAt,
             member: member, lifetimeEntry: nil, title: title, enabled: false,

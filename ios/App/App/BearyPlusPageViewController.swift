@@ -148,11 +148,13 @@ final class BearyPlusPageViewController: UIViewController {
             BearyTwilightPaywall.Quote(id: plan, title: BearyTwilightCopy.planTitle(plan),
                                       price: effectivePrice(for: plan)?.display)
         }
-        let benefits = BearyPlusBenefitsStore.shared.visibleBenefits
+        let store = BearyPlusBenefitsStore.shared
+        let benefits = store.currentBenefits
         let upgrade = membershipState == .storeSubscription && !isConfirmingEntitlement
             ? ownedSubscriptionPlan.flatMap { BearyRevenueCat.shared.upgradeIntent(from: $0) } : nil
         let state = BearyTwilightPaywall.Snapshot(
             visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
+            hasPlannedBenefits: !store.plannedBenefits.isEmpty,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
             busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
             comparisonLines: comparisonLines(),

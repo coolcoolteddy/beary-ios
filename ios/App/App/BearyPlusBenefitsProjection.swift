@@ -51,6 +51,9 @@ enum BearyPlusBenefitsProjection {
         Spec(id: "widget", icon: "icon_widget_panel", order: 15),
     ]
 
+    // No reviewed in-app early-access feature has been opened in this build.
+    static func isPlannedBenefit(id: String) -> Bool { id == "beta" }
+
     static var catalogIDs: Set<String> {
         Set(defaultSpecs.map(\.id))
     }

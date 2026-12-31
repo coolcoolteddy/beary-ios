@@ -1,7 +1,7 @@
 import UIKit
 
 // ===== 全部权益（Plus 页展开态，卡片宫格）=====
-// 标题是动态计数（全部 N 项权益，N＝可见权益数，随服务端配置变）。
+// 标题是动态计数（当前 N 项权益，N＝可见且已开放的权益数，随服务端配置变）。
 // A 方向重做（2026-11-29，按修正预览 B2 一比一）：三组（写日记／封面与外观／
 // 回顾与保障），每组下面是两列卡片；每张卡片图标＋名＋
 // 一句说明（说明文案见预览 B2；规范里有定版的按定版——私信长期保存那句是
@@ -35,7 +35,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
     }
 
     private lazy var topBarView: BearyTopBar = {
-        let bar = BearyTopBar(title: NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String, titleTrailingInset: 52, adaptiveHeight: true) { [weak self] in self?.backButtonTapped() }
+        let bar = BearyTopBar(title: NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.currentBenefits.count) as String, titleTrailingInset: 52, adaptiveHeight: true) { [weak self] in self?.backButtonTapped() }
         bar.titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         return bar
     }()
@@ -101,7 +101,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
 
     /// 按当前配置重建标题计数与清单（polish-p3-18）；无可见权益显空态不留白。
     private func rebuildContent() {
-        topBarView.titleLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String
+        topBarView.titleLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.currentBenefits.count) as String
         // 末尾 spacer 在 viewDidLoad 后追加，重建时保留它、只换它之前的行。
         let spacer = contentStack.arrangedSubviews.last
         for arranged in contentStack.arrangedSubviews where arranged !== spacer {
@@ -110,7 +110,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
         }
         emptyStateView?.removeFromSuperview()
         emptyStateView = nil
-        if groups.isEmpty {
+        let planned = BearyPlusBenefitsStore.shared.plannedBenefits
+        if groups.isEmpty && planned.isEmpty {
             let empty = BearyStateView()
             empty.translatesAutoresizingMaskIntoConstraints = false
             empty.configure(kind: .empty, title: NSLocalizedString("plus.benefits.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
@@ -141,6 +142,23 @@ final class BearyPlusBenefitsViewController: UIViewController {
             contentStack.insertArrangedSubview(groupHeader(group: group), at: index); index += 1
             contentStack.insertArrangedSubview(groupGrid(group: group), at: index); index += 1
         }
+        if !planned.isEmpty {
+            let header = groupHeader(group: BenefitGroup(nameKey: "plus.benefits.planned_title", items: []), showsCount: false)
+            contentStack.insertArrangedSubview(header, at: index); index += 1
+            for benefit in planned {
+                let wrap = UIView()
+                wrap.translatesAutoresizingMaskIntoConstraints = false
+                let card = benefitCard(item: BenefitItem(icon: benefit.icon, name: benefit.title, desc: benefit.desc))
+                wrap.addSubview(card)
+                NSLayoutConstraint.activate([
+                    card.topAnchor.constraint(equalTo: wrap.topAnchor),
+                    card.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
+                    card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+                    card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+                ])
+                contentStack.insertArrangedSubview(wrap, at: index); index += 1
+            }
+        }
     }
 
     // MARK: - 内容列（Plus 页同款两分支互斥）
@@ -170,7 +188,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
     // MARK: - 组头与卡片宫格
 
     /// 组头：组名 14 加粗＋“N 项”13 灰（左右 16、顶 18、底 8）。
-    private func groupHeader(group: BenefitGroup) -> UIView {
+    private func groupHeader(group: BenefitGroup, showsCount: Bool = true) -> UIView {
         let header = UIView()
         header.translatesAutoresizingMaskIntoConstraints = false
         let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.sectionTitleFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
@@ -178,15 +196,20 @@ final class BearyPlusBenefitsViewController: UIViewController {
         let countLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
         countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.group_count", comment: "") as NSString, group.items.count) as String
         header.addSubview(nameLabel)
-        header.addSubview(countLabel)
+        if showsCount { header.addSubview(countLabel) }
         NSLayoutConstraint.activate([
             nameLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 18),
             nameLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: BearySpace.lg),
             nameLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -BearySpace.sm),
-            countLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            countLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: BearySpace.sm),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -BearySpace.lg),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -BearySpace.lg),
         ])
+        if showsCount {
+            NSLayoutConstraint.activate([
+                countLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+                countLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: BearySpace.sm),
+                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -BearySpace.lg),
+            ])
+        }
         return header
     }
 
