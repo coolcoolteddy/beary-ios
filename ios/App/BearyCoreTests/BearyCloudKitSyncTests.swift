@@ -2124,10 +2124,11 @@ final class DAVTerminalReceiptTests: XCTestCase {
                 }
             }
             XCTAssertTrue(trash(nil,first))
-            bin.title = "changed"
+            let changedTitle = UUID().uuidString
+            bin.title = changedTitle
             XCTAssertTrue(trash(first,bin))
             XCTAssertFalse(trash(first,nil))
-            XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId:account)?.first?.title,"changed")
+            XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId:account)?.first?.title,changedTitle)
         }
         wait(for:[done],timeout:15)
     }

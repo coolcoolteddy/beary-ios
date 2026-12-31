@@ -445,7 +445,7 @@ enum BearyWebDAV {
                     c.create = false; c.automatic = false;c.storage = try c.readIdentity(create:true)
                     try c.save(add:true,owner:owner,source:source)
                 }
-                result = "已核验远端存储库，尚未完成同步"
+                result = NSLocalizedString("settings.sync.dav_connection_verified", comment: "")
 
             } catch F.conflict { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
               catch F.partial { result = NSLocalizedString("settings.sync.dav_status4", comment: "") }

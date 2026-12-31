@@ -30,7 +30,7 @@ extension BearySyncSettingsViewController {
             SessionManager.shared.currentAuthEpoch == auth &&
             SessionManager.shared.confirmsCleanupOwner(account, revision: revision, scope: .transport)
         }
-        let alert = UIAlertController(title: NSLocalizedString("settings.sync.dav_action0", comment: ""), message: "试验功能。默认只纳入新增普通日记和相关原件、附件、收藏与日记本。暂停后可纳入已有日记。永久删除会传播，旧副本可能保留。", preferredStyle: .alert)
+        let alert = UIAlertController(title: NSLocalizedString("settings.sync.dav_action0", comment: ""), message: NSLocalizedString("settings.sync.dav_trial_note", comment: ""), preferredStyle: .alert)
         if let last = BearyWebDAV.lastStatus(account), let text = alert.message {
             alert.message = text + "\n\n" + last
         }
@@ -42,12 +42,12 @@ extension BearySyncSettingsViewController {
             }
         }
         if let root = BearyPaths.appSupport,DAVLocalDispatch.present(DAVPublicationCut.url(root)) {
-            alert.message = "本机有未完成的恢复。请使用原账号确认。恢复仅处理本机文件，不连接服务器。"
-            alert.addAction(UIAlertAction(title:"确认并继续本机恢复",style:.default) { _ in
+            alert.message = NSLocalizedString("settings.sync.dav_resume_note", comment: "")
+            alert.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_resume", comment: ""),style:.default) { _ in
                 guard valid() else { return }
                 DAVLocalDispatch.intercept(.reauthorize,account:account)
             })
-            alert.addAction(UIAlertAction(title:"取消",style:.cancel))
+            alert.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_cancel", comment: ""),style:.cancel))
             present(alert,animated:true)
             return
         }
@@ -57,35 +57,35 @@ extension BearySyncSettingsViewController {
             do {
                 if let saved = try BearyWebDAV.Config.read(account) {
                     if saved.publication == nil && (saved.storage == nil || (try? saved.readIdentity()) != saved.storage) {
-                        alert.message = "无法确认旧记录归属。请保留原件并重新确认同步位置。"
-                        alert.addAction(UIAlertAction(title:"保留原件并暂停",style:.default) { [weak self] _ in
+                        alert.message = NSLocalizedString("settings.sync.dav_unbound", comment: "")
+                        alert.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_preserve", comment: ""),style:.default) { [weak self] _ in
                             guard let self,valid(),!BearyCloudKitSync.isEnabled else { return }
                             DispatchQueue.global(qos:.userInitiated).async {
                                 let result:String
-                                do { try saved.preserveAndPause();result = "旧记录已保留，同步已暂停。" }
-                                catch { result = "无法安全重置，原记录已保留。" }
+                                do { try saved.preserveAndPause();result = NSLocalizedString("settings.sync.dav_preserved", comment: "") }
+                                catch { result = NSLocalizedString("settings.sync.dav_reset_failed", comment: "") }
                                 DispatchQueue.main.async { if valid() { self.davMessage(result) } }
                             }
                         })
                     }
                     if saved.automatic != true && saved.installTip == nil && saved.roundJournal == nil {
-                        alert.addAction(UIAlertAction(title:saved.includeStandaloneBooks == true ? "停止纳入独立日记本" : "纳入独立日记本",style:.default) { [weak self] _ in
+                        alert.addAction(UIAlertAction(title:saved.includeStandaloneBooks == true ? NSLocalizedString("settings.sync.dav_stop_books", comment: "") : NSLocalizedString("settings.sync.dav_include_books", comment: ""),style:.default) { [weak self] _ in
                             guard let self,valid(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
                                   let pin = BearyEntrySyncStore.RowSnapshot.capture() else { return }
                             let enable = saved.includeStandaloneBooks != true
-                            let confirm = UIAlertController(title:enable ? "同步独立日记本？" : "停止同步独立日记本？",message:"包括名称、封面和删除记录。不会因此纳入私密日记。停止后保留旧副本。",preferredStyle:.alert)
-                            confirm.addAction(UIAlertAction(title:"取消",style:.cancel))
-                            confirm.addAction(UIAlertAction(title:"确认",style:.default) { _ in
+                            let confirm = UIAlertController(title:enable ? NSLocalizedString("settings.sync.dav_confirm_books", comment: "") : NSLocalizedString("settings.sync.dav_confirm_stop_books", comment: ""),message:NSLocalizedString("settings.sync.dav_books_note", comment: ""),preferredStyle:.alert)
+                            confirm.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_cancel", comment: ""),style:.cancel))
+                            confirm.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_confirm", comment: ""),style:.default) { _ in
                                 guard valid(),pin.current(),!BearyCloudKitSync.isEnabled else { return }
                                 var c = saved;c.includeStandaloneBooks = enable
                                 let grant = BearyWebDAV.Grant(c);defer { grant.revoke() }
                                 do { try c.save(add:false,owner:BearyWebDAV.Owner(webDAV:grant),source:pin) }
-                                catch { self.davMessage("未能保存，请重新选择") }
+                                catch { self.davMessage(NSLocalizedString("settings.sync.dav_save_failed", comment: "")) }
                             })
                             self.present(confirm,animated:true)
                         })
                     }
-                    alert.addAction(UIAlertAction(title:"纳入已有普通日记",style:.default) { [weak self] _ in
+                    alert.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_include_existing", comment: ""),style:.default) { [weak self] _ in
                         guard let self,valid(),!BearyCloudKitSync.isEnabled,!BearyWebDAV.running,
                               saved.automatic != true,saved.roundJournal == nil,saved.installTip == nil,
                               let pin = BearyEntrySyncStore.RowSnapshot.capture(),
@@ -97,15 +97,15 @@ extension BearySyncSettingsViewController {
                                   saved.excluded.contains(id) else { return nil }
                             return id
                         })
-                        guard !ids.isEmpty else { self.davMessage("没有符合条件的已有日记");return }
-                        let confirm = UIAlertController(title:"纳入这 \(ids.count) 篇已有日记？",message:"开启后会同步正文、原件、附件、收藏和相关日记本。上锁、暗格和只留本机的内容除外。旧副本仍可能保留。",preferredStyle:.alert)
-                        confirm.addAction(UIAlertAction(title:"取消",style:.cancel))
-                        confirm.addAction(UIAlertAction(title:"纳入同步",style:.default) { _ in
+                        guard !ids.isEmpty else { self.davMessage(NSLocalizedString("settings.sync.dav_no_existing", comment: ""));return }
+                        let confirm = UIAlertController(title:String(format: NSLocalizedString("settings.sync.dav_confirm_existing", comment: ""), Int64(ids.count)),message:NSLocalizedString("settings.sync.dav_existing_note", comment: ""),preferredStyle:.alert)
+                        confirm.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_cancel", comment: ""),style:.cancel))
+                        confirm.addAction(UIAlertAction(title:NSLocalizedString("settings.sync.dav_enroll", comment: ""),style:.default) { _ in
                             guard valid(),pin.current(),proof.current,!BearyCloudKitSync.isEnabled else { return }
                             var c = saved;c.enrolled = (c.enrolled ?? []).union(ids);c.excluded.subtract(ids)
                             let grant = BearyWebDAV.Grant(c);defer { grant.revoke() }
                             do { try c.save(add:false,owner:BearyWebDAV.Owner(webDAV:grant),source:pin) }
-                            catch { self.davMessage("未能保存，请重新选择") }
+                            catch { self.davMessage(NSLocalizedString("settings.sync.dav_save_failed", comment: "")) }
                         })
                         self.present(confirm,animated:true)
                     })
