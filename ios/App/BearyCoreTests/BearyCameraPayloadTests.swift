@@ -47,6 +47,13 @@ final class BearyCameraPayloadTests: XCTestCase {
         XCTAssertTrue(review.resume(authorized: true))
         XCTAssertEqual(review.visible?.data, value.data)
         XCTAssertTrue(review.visible?.preview === value.preview)
+        // Resign followed by actual background entry, then repeated activation.
+        XCTAssertTrue(review.suspend(valid: true))
+        XCTAssertTrue(review.suspend(valid: true))
+        XCTAssertNil(review.visible)
+        XCTAssertTrue(review.resume(authorized: true))
+        XCTAssertTrue(review.resume(authorized: true))
+        XCTAssertEqual(review.visible?.data, value.data)
     }
 
     func testInvalidReviewCannotReturnOnLaterActivation() throws {

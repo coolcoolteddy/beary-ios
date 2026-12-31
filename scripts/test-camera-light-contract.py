@@ -14,11 +14,17 @@ assert "picker.valid =" in crop and "self.currentPickerPreviewScope() == scope" 
 assert "picker.onFinish =" in crop and "if let value { self.ingestCameraPhoto" in crop
 assert "#selector(suspendReview), name: UIApplication.willResignActiveNotification" in camera
 assert "scene === self.scene { suspendReview() }" in camera
-assert "UIScene.didEnterBackgroundNotification" in camera and "UIScene.didDisconnectNotification" in camera
+assert "#selector(sceneInactive(_:)), name: UIScene.didEnterBackgroundNotification" in camera
+assert "#selector(sceneEnded(_:)), name: UIScene.didDisconnectNotification" in camera
+assert "BearyAppLockManager.didInstallLock" in camera
+lock = source("AppLockScene")
+assert "lockOverlay = overlay\n        if existing == nil { BearyBroadcast.post(name: Self.didInstallLock" in lock
+assert "editor.viewIfLoaded?.isHidden = true" in camera
+assert camera.count("self.cropGeneration == generation") == 4
 assert "scene === self.scene { cancel() }" in camera
 resume = camera.split("func resumeReview()")[1].split("func sceneEnded")[0]
 assert "scene?.activationState == .foregroundActive" in resume
-assert "valid() && !BearyAppLockManager.shared.isLocked" in resume
+assert "self.valid() && !BearyAppLockManager.shared.isLocked" in resume
 assert "pending.resume(authorized: authorized)" in resume and "finish(" not in resume
 assert camera.count("finish(photo)") == 1 and "let photo = pending.visible" in camera
 text = source("ComposerText")
