@@ -81,7 +81,7 @@ class SourceContract(unittest.TestCase):
         self.assertIn("SessionManager.shared.isConfirmedLocalGuest", primary)
         self.assertNotIn("seedToken", activation + primary)
         ui = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
-        test = ui.split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[1]
+        test = ui.split("func testPDFNativeOrdinaryRenderAndFileExport()", 1)[1]
         self.assertLess(test.index("pdf62.native.seed.ready"), test.index('settings.tap()'))
         self.assertIn('app.buttons["pdf62.native.today.settings"]', test)
         self.assertIn('XCTAssertEqual(settings.label, "Settings")', test)
@@ -102,7 +102,7 @@ class SourceContract(unittest.TestCase):
         scene = (app / "SceneDelegate.swift").read_text(encoding="utf8")
         self.assertLess(scene.index("BearyScreenshotSeed.prepareIfNeeded()"),
                         scene.index("BearyChromeViewController()"))
-        reduce = ui.split("private func enablePDFNativeReduceMotion()", 1)[1].split("func testPDFNativeOrdinaryRenderAndShareRetirement()", 1)[0]
+        reduce = ui.split("private func enablePDFNativeReduceMotion()", 1)[1].split("func testPDFNativeOrdinaryRenderAndFileExport()", 1)[0]
         for token in ('XCUIApplication(bundleIdentifier: "com.apple.Preferences")', 'tapRow("Accessibility")',
                       'tapRow("Motion")', 'preferences.switches["Reduce Motion"]',
                       'if initial == "0"', 'frame.width > 100', 'hit.tap()',
@@ -133,7 +133,7 @@ class SourceContract(unittest.TestCase):
         self.assertIn('arch=$(uname -m)', target)
         self.assertIn("bounded 420 xcodebuild", target)
         self.assertIn("bounded 360 xcodebuild -test-timeouts-enabled YES", target)
-        self.assertIn("testPDFNativeOrdinaryRenderAndShareRetirement", target)
+        self.assertIn("testPDFNativeOrdinaryRenderAndFileExport", target)
         self.assertIn('d["passedTests"] == 1 and d["failedTests"] == 0 and d["skippedTests"] == 0', target)
 
     def test_isolated_system_copy_control_cannot_satisfy_real_delivery(self):
@@ -150,9 +150,11 @@ class SourceContract(unittest.TestCase):
             self.assertNotIn(token, control)
         test = (app.parent / "BearyScreenshotTests/BearyScreenshotTests.swift").read_text(encoding="utf8")
         cursor = 0
-        for token in ("controlCopy.tap()", 'proof("|retired"', "copy.tap()", 'proof("|delivered"',
-                      'XCTAssertEqual(controlResult, "control-verified"'):
+        for token in ('save.tap()', 'item.tap(); selectedLocal = true', 'XCTAssertTrue(localNavigation.contains',
+                      'saveAction.tap()', 'proof("|retired|file-saved"', 'share.tap()', 'copyID', 'close.tap()', 'proof("|retired"'):
             cursor = test.index(token, cursor) + len(token)
+        self.assertNotIn("controlCopy.tap()", test)
+        self.assertNotIn("copy.tap()", test)
 
     def test_selected_sheet_only(self):
         view = read("PDFStudio")
@@ -160,7 +162,7 @@ class SourceContract(unittest.TestCase):
             self.assertNotIn(denied, view)
         for required in ("handoffLocalOwner() == account", "capturePrivateRead(on:window",
                          "permit.isCurrent", "ticket.isCurrent", "gate.active === self",
-                         "self.sheet === activityViewController", "activityType != nil, Thread.isMainThread",
+                         "self.sheet === activityViewController", "activityType != nil, activityType != .copyToPasteboard, Thread.isMainThread",
                          "root.presentingViewController?.presentedViewController === root",
                          "self.delivery.take()", "lease.delivery.revoke()", "coordinator.finish()",
                          "share?.finish()", "gate.retire()", "defer { pending = nil }"):
@@ -200,11 +202,11 @@ class SourceContract(unittest.TestCase):
         view = read("PDFStudio")
         saver = view.split("private final class PDFSaveLease", 1)[1].split("// UIKit asks for placeholders", 1)[0]
         for required in ("retired = true; pending = nil", "guard !retired else { return nil }",
-                         "defer { pending = nil }", "active(), gate.check(), sourceCurrent()",
+                         "return pending", "active(), gate.check(), sourceCurrent()",
                          "FileWrapper(regularFileWithContents: bytes)", "configuration.contentType == .pdf",
                          "throw CocoaError(.fileReadUnknown)"):
             self.assertIn(required, saver)
-        self.assertEqual(saver.count("active(), gate.check(), sourceCurrent()"), 3)
+        self.assertEqual(saver.count("active(), gate.check(), sourceCurrent()"), 4)
         for denied in ("UIPasteboard", "NSItemProvider", "temporaryDirectory", "Data(contentsOf:", ".write(to:"):
             self.assertNotIn(denied, saver)
         action = view.split("Button(Copy62.save)", 1)[1].split("Button(Copy62.share)", 1)[0]
@@ -217,6 +219,13 @@ class SourceContract(unittest.TestCase):
         self.assertIn("activeFile?.finish()", view)
         self.assertIn("if !visible { fileDocument?.lease.finish() }", view)
         self.assertIn("fileDocument?.lease.finish()\n            fileExportPresented = false", view)
+        for required in ('activity.excludedActivityTypes = [.copyToPasteboard]', 'activityType != .copyToPasteboard',
+                         'itemForActivityType: .mail) == nil', 'case .success(let url) = result',
+                         'gate.probeRetired = (try? lease.wrapper()) == nil', 'lease.readSavedFixture(url)',
+                         'url.lastPathComponent == filename', 'PDFGate.readProviderFile(url, expectedSize: expectedSize)',
+                         'SHA256.hash(data: bytes) == expectedDigest', 'saved.pageCount == document?.pageCount',
+                         'nativeProbe(document: saved', 'gate.probeStage = "file-saved"'):
+            self.assertIn(required, view)
 
     def test_pdf_copy_completion_survives_dismantle(self):
         view = read("PDFStudio")

@@ -267,7 +267,7 @@ private final class PDFGate: @unchecked Sendable {
         }
     }
 
-    private nonisolated static func readProviderFile(_ url: URL, expectedSize: Int) -> Data? {
+    fileprivate nonisolated static func readProviderFile(_ url: URL, expectedSize: Int) -> Data? {
         guard url.isFileURL, (url.host ?? "").isEmpty, expectedSize > 0 else { return nil }
         let path = url.path
         var entry = stat()
@@ -361,27 +361,52 @@ private final class PDFSaveLease: @unchecked Sendable {
     private var retired = false
     private let gate: PDFGate
     private let sourceCurrent: () -> Bool
+    #if DEBUG && targetEnvironment(simulator)
+    private let expectedDigest: SHA256.Digest?
+    private let expectedSize: Int?
+    #endif
     init(bytes: Data, gate: PDFGate, sourceCurrent: @escaping () -> Bool) {
+        #if DEBUG && targetEnvironment(simulator)
+        expectedDigest = BearyScreenshotSeed.isPDFNativeProbe ? SHA256.hash(data: bytes) : nil
+        expectedSize = BearyScreenshotSeed.isPDFNativeProbe ? bytes.count : nil
+        #endif
         pending = bytes
         self.gate = gate
         self.sourceCurrent = sourceCurrent
     }
     func finish() { lock.withLock { retired = true; pending = nil } }
     private func active() -> Bool { lock.withLock { !retired } }
-    private func take() -> Data? {
+    private func snapshot() -> Data? {
         lock.withLock {
             guard !retired else { return nil }
-            defer { pending = nil }
+            // The already-authorized system file exporter may ask for the
+            // same immutable snapshot more than once in this presentation.
             return pending
         }
     }
     func wrapper() throws -> FileWrapper {
-        guard active(), gate.check(), sourceCurrent(), let bytes = take(),
+        guard active(), gate.check(), sourceCurrent(), let bytes = snapshot(),
               active(), gate.check(), sourceCurrent() else { throw CocoaError(.fileWriteNoPermission) }
         let wrapper = FileWrapper(regularFileWithContents: bytes)
         guard active(), gate.check(), sourceCurrent() else { throw CocoaError(.fileWriteNoPermission) }
         return wrapper
     }
+    #if DEBUG && targetEnvironment(simulator)
+    // Only the dedicated synthetic fixture reads the final URL returned by
+    // the actual OS save completion. No comparison to in-memory source bytes.
+    func readSavedFixture(_ url: URL) -> PDFDocument? {
+        guard BearyScreenshotSeed.isPDFNativeProbe, !active(), gate.check(), sourceCurrent(),
+              let expectedDigest, let expectedSize, url.isFileURL, url.lastPathComponent == filename,
+              !url.pathComponents.contains("Mobile Documents"), !url.pathComponents.contains("CloudStorage") else { return nil }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem) != true,
+              let bytes = PDFGate.readProviderFile(url, expectedSize: expectedSize),
+              bytes.count == expectedSize, SHA256.hash(data: bytes) == expectedDigest,
+              gate.check(), sourceCurrent() else { return nil }
+        return PDFDocument(data: bytes)
+    }
+    #endif
 }
 
 private struct PDFSaveDocument: FileDocument {
@@ -463,7 +488,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
         if let activity {
             probingRetirement = true
             defer { probingRetirement = false }
-            guard self.activityViewController(activity, itemForActivityType: .copyToPasteboard) == nil else {
+            guard self.activityViewController(activity, itemForActivityType: .mail) == nil else {
                 gate.probeStage = "denial-failed"
                 return
             }
@@ -510,7 +535,7 @@ private final class PDFLease: NSObject, UIActivityItemSource, Identifiable {
 
     nonisolated func activityViewController(_ activityViewController: UIActivityViewController,
                                             itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
-        guard activityType != nil, Thread.isMainThread else { return nil }
+        guard activityType != nil, activityType != .copyToPasteboard, Thread.isMainThread else { return nil }
         let data = MainActor.assumeIsolated { () -> Data? in
             #if DEBUG && targetEnvironment(simulator)
             let label = self.probingRetirement ? "retire-check" : (activityType == .copyToPasteboard ? "copy-request" : "other-request")
@@ -552,6 +577,9 @@ private struct Activity62: UIViewControllerRepresentable {
     func makeCoordinator() -> PDFLease { lease }
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let activity = UIActivityViewController(activityItems:[lease],applicationActivities:nil)
+        // iOS 26 actual Copy returns success but produces no pasteboard data;
+        // Save PDF is independent and other native destinations stay available.
+        activity.excludedActivityTypes = [.copyToPasteboard]
         lease.bind(activity)
         activity.completionWithItemsHandler = { [lease, weak activity, failed] destination,completed,_,error in
             lease.delivery.revoke()
@@ -960,7 +988,7 @@ private struct Studio62: View {
                         Spacer()
                         #if DEBUG && targetEnvironment(simulator)
                         if BearyScreenshotSeed.isPDFNativeProbe {
-                            PDFSystemCopyControl()
+                            Text(Copy62.cancel).hidden().accessibilityHidden(true)
                         } else {
                             Text(Copy62.cancel).hidden().accessibilityHidden(true)
                         }
@@ -976,6 +1004,9 @@ private struct Studio62: View {
                               !fileExportPresented else { return }
                         fileDocument?.lease.finish()
                         deliveryFailed = false
+                        #if DEBUG && targetEnvironment(simulator)
+                        if BearyScreenshotSeed.isPDFNativeProbe { gate.invalidateProbe() }
+                        #endif
                         let lease = PDFSaveLease(bytes: result.bytes, gate: gate, sourceCurrent: source.current)
                         gate.activeFile = lease
                         fileDocument = PDFSaveDocument(lease: lease)
@@ -1020,6 +1051,17 @@ private struct Studio62: View {
                       contentType: .pdf, defaultFilename: fileDocument?.lease.filename ?? "Beary.pdf") { [lease = fileDocument?.lease] result in
             guard let lease, gate.activeFile === lease, fileDocument?.lease === lease else { return }
             lease.finish()
+            #if DEBUG && targetEnvironment(simulator)
+            if BearyScreenshotSeed.isPDFNativeProbe {
+                gate.probeRetired = (try? lease.wrapper()) == nil
+                if case .success(let url) = result, gate.probeRetired, gate.valid(), gate.check(),
+                   let source, source.current(), let saved = lease.readSavedFixture(url),
+                   saved.pageCount == document?.pageCount,
+                   nativeProbe(document: saved, source: source, options: options) == "pdf62.native.collection" {
+                    gate.probeStage = "file-saved"
+                } else { gate.probeStage = "file-save-unverified" }
+            }
+            #endif
             gate.activeFile = nil
             fileDocument = nil
             if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled,

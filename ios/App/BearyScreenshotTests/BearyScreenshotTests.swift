@@ -437,7 +437,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     // Real app/PDFKit on an offline synthetic simulator. The same method
     // runs on iPhone and iPad. It does not claim to exercise physical printing.
-    func testPDFNativeOrdinaryRenderAndShareRetirement() throws {
+    func testPDFNativeOrdinaryRenderAndFileExport() throws {
         let env = ProcessInfo.processInfo.environment
         guard let dedicatedDevice = env["BEARY_PDF_NATIVE_ACCEPTANCE"] else {
             throw XCTSkip("Only run on a newly created disposable PDF acceptance simulator")
@@ -526,121 +526,72 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(app.frame.contains(share.frame))
         XCTAssertTrue(app.frame.contains(page.frame))
         XCTAssertLessThan(page.frame.midY, share.frame.midY)
-        // The system action can be exposed as a cell or a text descendant,
-        // not necessarily a button. Resolve each presentation independently.
-        func systemCopy(_ name: String, requireAction: Bool = false) throws -> (XCUIApplication, XCUIElement) {
-            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let activityID = UIActivity.ActivityType.copyToPasteboard.rawValue
-            let deadline = Date().addingTimeInterval(30)
-            var expanded = false
-            repeat {
-                for host in [app, system] {
-                    let elements = host.descendants(matching: .any)
-                    let match = host === app
-                        ? NSPredicate(format: "identifier == %@ OR label == %@", activityID, "Copy")
-                        : NSPredicate(format: "identifier == %@", activityID)
-                    // A remote sheet can expose the action before its wrapper.
-                    // Track the same semantic query across the tap, never an index.
-                    let action: XCUIElement?
-                    if requireAction {
-                        let byID = elements.matching(identifier: activityID).firstMatch
-                        let cell = host.cells.matching(NSPredicate(
-                            format: "identifier == %@ AND label == %@", "actionGroupCell", "Copy"
-                        )).firstMatch
-                        action = [byID, cell].first { $0.exists && $0.isHittable }
-                    } else {
-                        action = elements.matching(match).allElementsBoundByIndex.first { $0.isHittable }
-                    }
-                    if let action {
-                        print("[PDFNative] system Copy host=\(host === app ? "app" : "system") type=\(action.elementType.rawValue)")
-                        return (host, action)
-                    }
-                    // Expand only an identified activity surface, never the
-                    // underlying document, Settings or a random system view.
-                    if !expanded {
-                        let list = elements.matching(identifier: "ActivityListView").firstMatch
-                        if list.exists && list.isHittable {
-                            list.swipeUp()
-                            expanded = true
-                        }
-                    }
-                }
-                sleep(1)
-            } while Date() < deadline
-            let tree = app.debugDescription
-            print("[PDFNative] share hierarchy tail:\n" + String(tree.suffix(12000)))
-            diagnose(app, name: name)
-            throw NSError(domain: "PDFNative", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "No hittable system Copy destination: " + name
-            ])
-        }
-        // Record the independent typed-provider result first. Defer its assertion
-        // so an empty system clipboard still exercises the real lease below.
-        let control = app.buttons["pdf62.copy.control"]
-        waitForHittable(app, control, name: "pdf-native-control")
-        control.tap()
-        var tappedControl = false
-        do {
-            let (_, controlCopy) = try systemCopy("pdf-native-control-copy", requireAction: true)
-            controlCopy.tap()
-            tappedControl = true
-            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: controlCopy)
-            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
-        } catch {
-            print("[PDFNative] no system Copy on typed control")
-            for host in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
-                let close = host.buttons["header.closeButton"].firstMatch
-                if close.exists && close.isHittable { close.tap(); break }
+        let save = app.buttons["Save PDF"]
+        waitForHittable(app, save, name: "pdf-native-save")
+        save.tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        let hosts = [app, system, files]
+        // Select only an unambiguously local location. Never save into an
+        // automatically selected iCloud/third-party folder or overwrite files.
+        let local = UIDevice.current.userInterfaceIdiom == .pad ? "On My iPad" : "On My iPhone"
+        func hit(_ label: String) -> XCUIElement? {
+            for host in hosts {
+                let item = host.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first { $0.isHittable }
+                if let item { return item }
             }
+            return nil
         }
-        waitForHittable(app, control, name: "pdf-native-control-closed")
-        let finished = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value BEGINSWITH %@", "control-"), object: control
-        )
-        _ = XCTWaiter.wait(for: [finished], timeout: 8)
-        let controlResult = control.value as? String ?? "missing"
-        print("[PDFNative] typed system Copy control=\(controlResult)")
-        waitForHittable(app, share, name: "pdf-native-share-after-control")
+        let localDeadline = Date().addingTimeInterval(30)
+        var selectedLocal = false
+        repeat {
+            if let item = hit(local) { item.tap(); selectedLocal = true; break }
+            if let browse = hit("Browse") { browse.tap() }
+            else if let locations = hit("Locations") { locations.tap() }
+            else if let back = hit("Back") { back.tap() }
+            sleep(1)
+        } while Date() < localDeadline
+        guard selectedLocal else { diagnose(app, name: "pdf-native-local-unavailable"); XCTFail("No explicitly local Files location"); return }
+        let localNavigation = hosts.map { $0.navigationBars[local].firstMatch }
+        let localReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            localNavigation.contains { $0.exists }
+        }, object: nil)
+        guard XCTWaiter.wait(for: [localReady], timeout: 10) == .completed else {
+            diagnose(app, name: "pdf-native-local-not-confirmed"); XCTFail("Local Files destination not confirmed"); return
+        }
+        // The product gives every request an independent random filename.
+        // Require the real local navigation state immediately before Save.
+        let saveAction = try XCTUnwrap(hosts.map { $0.buttons["Save"].firstMatch }.first { $0.exists && $0.isHittable }, "System Save button missing")
+        XCTAssertTrue(localNavigation.contains { $0.exists })
+        saveAction.tap()
+        // Never approve overwrite or other unexpected confirmation. The
+        // receipt reads only the exact final file URL provided by the OS.
+        proof("|retired|file-saved", "pdf-native-final-file")
+        waitForHittable(app, share, name: "pdf-native-share-after-save")
         share.tap()
-        let (sheetHost, _) = try systemCopy("pdf-native-system-sheet")
-        // Dismiss the actual system sheet, rather than substituting a fake
-        // activity. The old item-source callback must subsequently deny bytes.
+        let listDeadline = Date().addingTimeInterval(30)
+        var host: XCUIApplication?
+        repeat {
+            host = [app, system].first { $0.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch.exists }
+            if host != nil { break }
+            sleep(1)
+        } while Date() < listDeadline
+        let sheetHost = try XCTUnwrap(host, "Native share sheet missing")
         let list = sheetHost.descendants(matching: .any).matching(identifier: "ActivityListView").firstMatch
+        XCTAssertTrue(list.exists)
+        let copyID = UIActivity.ActivityType.copyToPasteboard.rawValue
+        XCTAssertFalse(list.descendants(matching: .any).matching(identifier: copyID).firstMatch.exists,
+                       "Unavailable Copy destination must not be offered")
+        XCTAssertFalse(list.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch.exists)
         let close = list.buttons.matching(identifier: "header.closeButton").firstMatch
         waitForHittable(app, close, name: "pdf-native-system-close")
         close.tap()
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: list)
         guard XCTWaiter.wait(for: [dismissed], timeout: 10) == .completed else {
-            diagnose(app, name: "pdf-native-sheet-still-open")
-            XCTFail("System share sheet remained visible after Close")
-            return
+            diagnose(app, name: "pdf-native-sheet-still-open"); XCTFail("Native share sheet remained visible after Close"); return
         }
         proof("|retired", "pdf-native-retired")
-        waitForHittable(app, share, name: "pdf-native-share-again")
-        share.tap()
-        let (_, copy) = try systemCopy("pdf-native-copy-destination", requireAction: true)
-        // An actual local native destination, not a synthetic completion.
-        // The PDFLease probe requires real item-source bytes, successful Copy
-        // completion, a changed system pasteboard with exactly the same PDF SHA,
-        // and real PDFKit text extraction from those pasted bytes.
-        XCTAssertTrue(copy.exists && copy.isHittable, "System Copy action disappeared before tap")
-        copy.tap()
-        let copiedDismissal = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: copy)
-        let studioReady = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
-            guard let button = object as? XCUIElement else { return false }
-            return button.exists && button.isHittable
-        }, object: share)
-        guard XCTWaiter.wait(for: [copiedDismissal, studioReady], timeout: 10) == .completed else {
-            diagnose(app, name: "pdf-native-copy-sheet-still-open")
-            XCTFail("Copy action remained visible or Studio did not regain interaction")
-            return
-        }
-        proof("|delivered", "pdf-native-selected-destination")
-        XCTAssertTrue(tappedControl, "No typed control Copy action was tapped")
-        XCTAssertEqual(controlResult, "control-verified", "Independent typed system PDF Copy failed")
-        if let value = page.value as? String, let shape = value.range(of: " items=") {
-            print("[PDFNative] verified Copy" + String(value[shape.lowerBound...]))
-        }
+        print("[PDFNative] verified actual OS saved file and retired share lease")
     }
 
     func test13Settings() {

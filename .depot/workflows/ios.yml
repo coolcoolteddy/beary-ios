@@ -131,6 +131,6 @@ jobs:
               plistlib.dump(root, f)
           PY
           echo "Starting single native PDF acceptance"
-          bounded 360 xcodebuild -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 -xctestrun "$XCTESTRUN" -destination "$DESTINATION" -only-testing:BearyScreenshotTests/BearyScreenshotTests/testPDFNativeOrdinaryRenderAndShareRetirement -parallel-testing-enabled NO -resultBundlePath build-pdf-native/PDFNative.xcresult test-without-building
+          bounded 360 xcodebuild -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 -xctestrun "$XCTESTRUN" -destination "$DESTINATION" -only-testing:BearyScreenshotTests/BearyScreenshotTests/testPDFNativeOrdinaryRenderAndFileExport -parallel-testing-enabled NO -resultBundlePath build-pdf-native/PDFNative.xcresult test-without-building
           # A missing opt-in must not turn the dedicated acceptance into a green skip.
           bounded 30 xcrun xcresulttool get test-results summary --path build-pdf-native/PDFNative.xcresult | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["passedTests"] == 1 and d["failedTests"] == 0 and d["skippedTests"] == 0, d'
