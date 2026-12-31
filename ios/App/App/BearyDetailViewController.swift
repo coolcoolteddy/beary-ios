@@ -305,7 +305,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
-        label.isAccessibilityElement = false // The navigation date already announces the time.
+        label.isAccessibilityElement = true
         return label
     }()
     let readingMood = UILabel()
@@ -883,12 +883,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         guard isViewLoaded else { return }
         let richTextChanged = BearyDynamicType.richTextTraitsChanged(
             previous: previousTraitCollection, current: traitCollection)
+        let appearanceChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection)
+        if richTextChanged || appearanceChanged {
+            renderReadingMood()
+        }
         if richTextChanged {
             rebuildRichTextPreservingScroll()
         }
-        if commentsSectionStack.superview != nil,
-           richTextChanged
-               || traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+        if commentsSectionStack.superview != nil, richTextChanged || appearanceChanged {
             if hasCurrentCommentProjection {
                 renderComments()
             } else {

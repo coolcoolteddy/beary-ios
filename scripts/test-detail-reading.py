@@ -54,4 +54,37 @@ for key in ("changed", "locked", "reused"):
     assert transfer("carousel", 4, **{key: True}) == (None, False)
 for offset, expected in ((-1, 0), (97.5, 97.5), (400, 240)):
     assert transfer("strip", offset)[0] == expected
-print("Detail reading source checks and synthetic examples passed (no UIKit)")
+
+render = swift(detail+"Render")
+update = swift(detail+"Update")
+mood = render.split("func renderReadingMood()")[1].split("func renderHeaderMeta")[0]
+assert mood.index("readingMood.attributedText = nil") < mood.index("firstMoodKey")
+assert "updateReadingMetaVisibility()" in mood and "secondaryFont()" in mood
+assert "if bodyChanged && !headerMetaChanged { renderReadingMood() }" in update
+assert "renderReadingMood()" in render.split("func renderHeaderMeta()")[1]
+assert "if richTextChanged || appearanceChanged {\n            renderReadingMood()" in swift(detail)
+assert "readingMood.isAccessibilityElement = false" in mood
+assert "attachment.accessibilityLabel = moodNames[key]" in swift("NativeText")
+assert "label.isAccessibilityElement = true" in swift(detail).split("let readingTime:")[1].split("let readingMood")[0]
+assert "topCenterLabel.accessibilityLabel = dateText" in render
+assert "dateText, editedText" in render
+sources = card.split("func sharedElementSources(entryId:")[1]
+assert "guard !node.isHidden, node.alpha > 0" in sources
+assert "bindingGeneration == binding" in sources
+paper, regular = sources.split("if sheet != nil {", 1)[1].split("} else {", 1)
+assert "sheetClock" in paper and "sheetSky" in paper and "timeLabel" not in paper
+assert "view: timeLabel" in regular and "view: metaWeatherStack" in regular
+
+flight = swift("EdgeDismiss").split("final class BearySharedHeroFlight")[1].split("func bearyMakeSharedFlight")[0]
+for signal in ("willResignActiveNotification", "willDeactivateNotification", "didBecomeActiveNotification",
+               "bearyUserDidChange", "authEpochDidChange", "didBeginNotification",
+               "bearyLocalDataDidClear", "revealClearedNotification", "bearyLocalEntriesDidChange"):
+    assert signal in flight, signal
+assert "self?.cleanup()" in flight
+cleanup = flight.split("func cleanup()")[1]
+assert cleanup.index("cleanedUp = true") < cleanup.index("elements.removeAll()") < cleanup.index("removeFromSuperview()")
+assert "guard !cleanedUp, observers.isEmpty" in flight
+apply = flight.split("func apply(progress:")[1].split("func begin(in detailView")[0]
+assert "guard !cleanedUp" in apply and "isStillValid()" not in apply
+assert "completeTransition" not in flight
+print("Detail reading, withdrawal and metadata contracts passed (no UIKit)")

@@ -411,6 +411,10 @@ extension BearyDetailViewController {
     func updateDetailBottomRowVisibility() {
         BearyBottomRow.updateVisibility(locationLabel: detailLocationLabel, locationIconView: detailLocationIconView, weatherSpacer: detailLocationTrailingSpacer, locationStack: detailLocationStack, weatherWrapLabel: weatherWrapLabel, weatherNameLabel: weatherNameLabel, weatherTempLabel: weatherTempLabel)
         detailLocationStack.isHidden = detailLocationLabel.isHidden
+        updateReadingMetaVisibility()
+    }
+
+    func updateReadingMetaVisibility() {
         weatherGroup.isHidden = weatherWrapLabel.isHidden && weatherNameLabel.isHidden && weatherTempLabel.isHidden
         readingTime.isHidden = readingTime.text?.isEmpty != false
         readingMeta.isHidden = readingTime.isHidden && weatherGroup.isHidden && readingMood.isHidden

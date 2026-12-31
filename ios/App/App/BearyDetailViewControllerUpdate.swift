@@ -63,8 +63,7 @@ extension BearyDetailViewController {
         placeholderStateView.isHidden = true
         // 审计 4/11：头部按元素判定。天气/气温单独成支——只变气温时不
         // 再因缺 temperatureC 的分支条件漏刷，也不再整段重走头部；
-        // 心情不参与头部渲染（#421 后心情只缀正文末尾），不再列入头部
-        // 触发条件；淡入只给真正变化的文字。
+        // 正文里的心情独立刷新，避免重启天气动画。
         let timeChanged = old.createdAt != merged.createdAt
         let recipientChanged = old.mentionedName != merged.mentionedName
         let weatherChanged = old.weather != merged.weather || old.temperatureC != merged.temperatureC
@@ -93,6 +92,7 @@ extension BearyDetailViewController {
         }
         let bodyChanged = !BearyAnnotationInputs.sameText(old.content, merged.content)
         let gifMappingChanged = old.images != merged.images && merged.content?.contains("[gif:") == true
+        if bodyChanged && !headerMetaChanged { renderReadingMood() }
         if bodyChanged || gifMappingChanged {
             // 必须走 detailBodyAttributedText（内联记号转图），
             // 不能退回纯文本，否则记号原串会直接露出来。

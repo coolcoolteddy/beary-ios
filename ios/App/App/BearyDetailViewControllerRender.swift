@@ -114,20 +114,25 @@ extension BearyDetailViewController {
         smartCalcLabel.isHidden = false
     }
 
+    func renderReadingMood() {
+        readingMood.attributedText = nil
+        if let key = BearyText.firstMoodKey(in: entry.content ?? ""),
+           let token = BearyText.inlineMoodToken(for: key) {
+            readingMood.attributedText = BearyText.inlineAttributedText(
+                from: token, font: BearyDynamicType.secondaryFont(), color: BearyColors.gray,
+                paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark)
+        }
+        // VoiceOver reads the localized attachment name in the selectable body.
+        readingMood.isAccessibilityElement = false
+        readingMood.isHidden = readingMood.attributedText == nil
+        updateReadingMetaVisibility()
+    }
+
     func renderHeaderMeta() {
         // 页标题位常驻日期含星期（2026-12-17 Li 定）：日期走
         // 统一 formatter（中文 12月15日 星期二，跨年带年）；无日期不显。
         // 正文顶部不再重复日期行。公开篇编辑于只进无障碍文案。
         readingTime.text = nil
-        readingMood.attributedText = nil
-        if let key = BearyText.firstMoodKey(in: entry.content ?? ""),
-           let token = BearyText.inlineMoodToken(for: key) {
-            readingMood.attributedText = BearyText.inlineAttributedText(
-                from: token, font: readingTime.font, color: BearyColors.gray,
-                paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark)
-        }
-        readingMood.isAccessibilityElement = false
-        readingMood.isHidden = readingMood.attributedText == nil
         if let createdAt = entry.createdAt {
             let createdDate = Date(millisecondsSince1970: createdAt)
             let dateText = BearyLocalizedDate.slashDateWeekdayString(from: createdDate, timeZone: entry.diaryTimeZone)
@@ -135,13 +140,12 @@ extension BearyDetailViewController {
             topCenterLabel.text = dateText
             topCenterLabel.isHidden = false
             topCenterLabel.isAccessibilityElement = true
-            let createdText = BearyLocalizedDate.slashDateTimeString(from: createdDate, timeZone: entry.diaryTimeZone)
             if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
                 let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(millisecondsSince1970: updatedAt), timeZone: entry.diaryTimeZone)
-                topCenterLabel.accessibilityLabel = String(format: NSLocalizedString("detail.edited_at", comment: ""), createdText, editedText)
+                topCenterLabel.accessibilityLabel = String(format: NSLocalizedString("detail.edited_at", comment: ""), dateText, editedText)
             } else {
-                topCenterLabel.accessibilityLabel = createdText
+                topCenterLabel.accessibilityLabel = dateText
             }
         } else {
             topCenterLabel.text = nil
@@ -149,6 +153,7 @@ extension BearyDetailViewController {
             topCenterLabel.isAccessibilityElement = false
             topCenterLabel.accessibilityLabel = nil
         }
+        renderReadingMood()
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
             BearyMotion.setHidden(false, on: recipientRow)
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。

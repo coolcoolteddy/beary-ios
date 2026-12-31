@@ -120,13 +120,38 @@ final class BearySharedHeroFlight {
         let targetAlphas: [CGFloat]
     }
 
-    let elements: [Element]
+    private(set) var elements: [Element]
     var progress: CGFloat = 0
     /// 认领代次：取消飞回未跑完又开拖认领时 +1，旧 completion 不清理。
     var generation = 0
     private var cleanedUp = false
 
+    private var observers: [NSObjectProtocol] = []
+
     init(elements: [Element]) { self.elements = elements }
+
+    // Own these observers on the flight itself: an animator can take over a
+    // drag, and a stationary finger may never deliver another changed event.
+    private func observeWithdrawal() {
+        let events: [Notification.Name] = [
+            UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+            UIScene.willDeactivateNotification, UIApplication.didBecomeActiveNotification,
+            .bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow local invalidation only
+            BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+            BearyDiaryLock.revealClearedNotification, .bearyPeoplePrivacySourcesDidChange,
+            .bearyLocalEntriesDidChange, .bearySyncDidComplete,
+            UIAccessibility.reduceMotionStatusDidChangeNotification
+        ]
+        observers = events.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.cleanup()
+            }
+        }
+    }
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
 
     private func localFrame(_ element: Element, at progress: CGFloat) -> CGRect {
         let t = progress.clampedToUnit
@@ -144,6 +169,8 @@ final class BearySharedHeroFlight {
     /// 动画块终态共用；动画块内调用即被 UIView 动画插值）。
     func apply(progress: CGFloat) {
         self.progress = progress
+        guard !cleanedUp else { return }
+        guard !BearyAppLockManager.shared.isLocked else { cleanup(); return }
         let t = progress.clampedToUnit
         // 交叉淡化只走中段：两端定格纯源／纯目标排版，落地不跳变。
         let fade = ((t - 0.3) / 0.4).clampedToUnit
@@ -171,6 +198,14 @@ final class BearySharedHeroFlight {
 
     /// 起飞：飞层挂详情 view 最上层、两端真元素同帧藏起（防双影）。
     func begin(in detailView: UIView, at progress: CGFloat) {
+        guard !cleanedUp, observers.isEmpty else { return }
+        guard UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+              elements.allSatisfy({ $0.source.isStillValid() }) else {
+            cleanedUp = true
+            elements.removeAll()
+            return
+        }
+        observeWithdrawal()
         for element in elements {
             element.container.clipsToBounds = true
             element.container.isUserInteractionEnabled = false
@@ -192,7 +227,16 @@ final class BearySharedHeroFlight {
     func cleanup() {
         guard !cleanedUp else { return }
         cleanedUp = true
-        for element in elements {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        // Retire only the snapshots. UIKit still owns cancellation, progress
+        // and completion. A handed-off flight cannot create a second overlay.
+        let retiring = elements
+        elements.removeAll()
+        for element in retiring {
+            element.container.removeFromSuperview()
+        }
+        for element in retiring {
             for (index, box) in element.target.hideViews.enumerated() {
                 box.view?.alpha = index < element.targetAlphas.count ? element.targetAlphas[index] : 1
             }
@@ -201,7 +245,6 @@ final class BearySharedHeroFlight {
                     box.view?.alpha = index < element.sourceAlphas.count ? element.sourceAlphas[index] : 1
                 }
             }
-            element.container.removeFromSuperview()
         }
     }
 }
