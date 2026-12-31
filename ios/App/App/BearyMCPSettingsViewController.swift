@@ -11,6 +11,15 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     // A cache can be stale. Only a successful list response can opt into the
     // first-connection decoration; loading, failure and an existing key cannot.
     private var confirmedKeyList = false
+    private let ownerAccountId = BearyAPI.shared.authAccountId
+    private let ownerAuthEpoch = BearyAPI.shared.authEpoch // local-first: allow local authority invalidation only
+    private var isLeavingSheet = false
+    private var didRetireSheet = false
+
+    private var ownsCurrentSession: Bool {
+        ownerAccountId == BearyAPI.shared.authAccountId && ownerAuthEpoch == BearyAPI.shared.authEpoch // local-first: allow local authority comparison only
+    }
+    private var canUseSheet: Bool { ownsCurrentSession && !isLeavingSheet && !didRetireSheet }
 
     /// key 列表（nil = 还没拉到；空数组 = 已确认没有）。
     private var keys: [MCPKeyItem]?
@@ -60,8 +69,11 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
                            bottom: scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor))
         // 本地化批4支21：先画本账号上次的 key 元数据缓存，后台刷新
         // 回填（viewWillAppear 的 refreshKeys）；完整 key 不在缓存里。
-        if keys == nil {
-            keys = BearyMCPKeyMetadataCache.load(accountId: BearyAPI.shared.authAccountId)
+        if keys == nil, ownsCurrentSession {
+            keys = BearyMCPKeyMetadataCache.load(accountId: ownerAccountId)
+        }
+        for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange] { // local-first: allow local authority invalidation only
+            NotificationCenter.default.addObserver(self, selector: #selector(ownerChanged), name: name, object: nil)
         }
         render()
     }
@@ -69,7 +81,10 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // 离开本页再回来：刚建好的 key 不再显示（只出现一次）。
-        freshKey = nil
+        guard ownsCurrentSession, !didRetireSheet else { return }
+        let returningFromCancelledDismissal = isLeavingSheet
+        isLeavingSheet = false
+        if !returningFromCancelledDismissal { freshKey = nil }
         confirmedKeyList = false
         refreshKeys()
         refreshCalls()
@@ -77,13 +92,50 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     }
 
     /// 拉 key 列表（进页与返回时都刷新；失败只记态、不弹 toast，新建行照常可用）。
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed || presentingViewController?.isBeingDismissed == true {
+            isLeavingSheet = true
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isLeavingSheet || presentingViewController == nil { retireSheet() }
+    }
+
+    private func retireSheet() {
+        didRetireSheet = true
+        freshKey = nil
+        keys = nil
+        calls = nil
+        confirmedKeyList = false
+        keysGeneration += 1
+        callsGeneration += 1
+        sendFlashToken += 1
+        keyListTask?.cancel()
+        keyListTask = nil
+        if isViewLoaded { render() }
+    }
+
+    @objc private func ownerChanged() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.ownerChanged() }
+            return
+        }
+        guard !ownsCurrentSession, !didRetireSheet else { return }
+        retireSheet()
+        dismiss(animated: BearyMotion.animated(true))
+    }
+
     private func refreshKeys() {
+        guard canUseSheet else { return }
         keysGeneration += 1
         let generation = keysGeneration
         keyListTask?.cancel()
         keyListTask = BearyAPI.shared.mcpKeyList { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, generation == self.keysGeneration else { return }
+                guard let self = self, self.canUseSheet, generation == self.keysGeneration else { return }
                 self.keyListTask = nil
                 switch result {
                 case .success(let resp):
@@ -113,11 +165,12 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
 
     /// 拉调用记录（失败只记态、不弹 toast，key 区照常可用）。
     private func refreshCalls() {
+        guard canUseSheet else { return }
         callsGeneration += 1
         let generation = callsGeneration
         BearyAPI.shared.mcpCallList { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, generation == self.callsGeneration else { return }
+                guard let self = self, self.canUseSheet, generation == self.callsGeneration else { return }
                 switch result {
                 case .success(let items):
                     self.calls = items
@@ -160,7 +213,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     }
 
     override func accessibilityPerformEscape() -> Bool {
-        guard presentingViewController != nil, presentedViewController == nil,
+        guard presentingViewController != nil, presentedViewController == nil, !isCreatingKey,
               !BearyMotion.isPageTransitionActive(self) else { return false }
         dismiss(animated: BearyMotion.animated(true))
         return true
@@ -186,6 +239,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
             heightCache.invalidate()
             view.setNeedsLayout()
         }
+        guard !didRetireSheet, ownsCurrentSession else { return }
         let firstConnection = BearyIllustration.mcpFirstConnection(
             confirmedEmpty: confirmedKeyList && keys?.isEmpty == true,
             isCreating: isCreatingKey, hasFreshKey: freshKey != nil)
@@ -442,6 +496,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     }
 
     @objc private func sendToAgentTapped(_ sender: UIButton) {
+        guard canUseSheet else { return }
         guard hasUsableKey else {
             createTapped()
             return
@@ -486,7 +541,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     }
 
     @objc private func freshKeyCopyTapped(_ sender: UIButton) {
-        guard let freshKey = freshKey else { return }
+        guard canUseSheet, let freshKey = freshKey else { return }
         BearyClipboard.copySecretExpiring(freshKey)
         BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
     }
@@ -496,7 +551,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     /// 新建 key：站内底 sheet 输入名字（默认“豆包”，留空也按默认建）
     /// ＋选只读（默认）／读写，建好后当页展示只出现一次的完整 key。
     @objc private func createTapped() {
-        guard !isCreatingKey else { return }
+        guard canUseSheet, !isCreatingKey else { return }
         // MCP 建 key 是 Plus 权益：免费撞门直跳 Plus 页；存量 key
         // 列表/作废照常（调用侧权益校验在服务端）。
         guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
@@ -510,28 +565,30 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     }
 
     private func createKey(name: String?, scope: String, didRetryAfter403: Bool = false) {
-        guard !isCreatingKey else { return }
+        guard canUseSheet, !isCreatingKey else { return }
         // 名称只占位不预填；留空按默认名建（与占位一致）。
         let name = (name?.nonBlank) ?? NSLocalizedString("settings.security.mcp_default_name", comment: "")
         isCreatingKey = true
+        isModalInPresentation = true
         render()
         BearyAPI.shared.mcpKeyCreate(name: name, scope: scope) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.ownsCurrentSession else { return }
                 // 刚买 Plus 的时序窗：客户端认 RevenueCat 已放行，服务端
                 // 只认 plus_until 靠 webhook 落库，未到时回 403 not_plus。
                 // 先 refreshMe 对齐权益再重试一次（只一次，不循环）；
                 // isCreatingKey 全程不放开，防重试期间连点重复建 key。
                 if case .failure(let error) = result, error.isPermissionDenied,
-                   !didRetryAfter403 {
+                   !didRetryAfter403, self.canUseSheet {
                     SessionManager.shared.refreshMe { [weak self] _ in
-                        guard let self = self else { return }
+                        guard let self = self, self.canUseSheet else { return }
                         self.isCreatingKey = false
                         self.createKey(name: name, scope: scope, didRetryAfter403: true)
                     }
                     return
                 }
                 self.isCreatingKey = false
+                self.isModalInPresentation = false
                 defer { self.render() }
                 switch result {
                 case .success(let resp):
@@ -539,14 +596,14 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
                         // 完整 key 只在内存里留着、当页展示，不写盘、不记日志。
                         // 元数据直接并入本机缓存并 kick：重新加 key
                         // 立即恢复拉队列/轮询，不等列表刷新成功。
-                        var cached = BearyMCPKeyMetadataCache.load(accountId: BearyAPI.shared.authAccountId) ?? []
+                        var cached = BearyMCPKeyMetadataCache.load(accountId: self.ownerAccountId) ?? []
                         cached.removeAll { $0.id == resp.id }
                         cached.append(MCPKeyItem(id: resp.id, keyPrefix: resp.keyPrefix,
                                                  name: resp.name, createdAt: resp.createdAt,
                                                  lastUsedAt: nil, callCount: 0,
                                                  revokedAt: nil, scope: resp.scope))
-                        BearyMCPKeyMetadataCache.save(items: cached, accountId: BearyAPI.shared.authAccountId)
-                        self.freshKey = key
+                        BearyMCPKeyMetadataCache.save(items: cached, accountId: self.ownerAccountId)
+                        if self.canUseSheet { self.freshKey = key }
                         self.confirmedKeyList = false
                         if let uid = SessionManager.shared.currentUser?.id {
                             BearyMCPInboxSync.shared.kick(userId: uid)
@@ -570,14 +627,14 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
 
     /// 删除 key：先确认（删后这个 key 立即失效，可重新建一个），再调接口刷新列表。
     @objc private func deleteTapped(_ sender: UIButton) {
-        guard let idString = sender.accessibilityIdentifier, let id = Int(idString) else { return }
+        guard canUseSheet, let idString = sender.accessibilityIdentifier, let id = Int(idString) else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.security.mcp_delete_confirm_title", comment: ""), message: NSLocalizedString("settings.security.mcp_delete_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.security.mcp_delete", comment: ""), style: .default) { [weak self] in
-                guard let self = self else { return }
+                guard let self = self, self.canUseSheet else { return }
                 BearyAPI.shared.mcpKeyRevoke(id: id) { [weak self] result in
                     DispatchQueue.main.async {
-                        guard let self = self else { return }
+                        guard let self = self, self.ownsCurrentSession else { return }
                         switch result {
                         case .success(let resp):
                             if resp.ok == true {
@@ -589,9 +646,9 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
                                 let remaining = (self.keys ?? [])
                                     .filter { $0.revokedAt == nil && $0.id != id }
                                 if self.keys != nil {
-                                    BearyMCPKeyMetadataCache.save(items: remaining, accountId: BearyAPI.shared.authAccountId)
+                                    BearyMCPKeyMetadataCache.save(items: remaining, accountId: self.ownerAccountId)
                                 } else {
-                                    BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
+                                    BearyMCPKeyMetadataCache.invalidate(accountId: self.ownerAccountId)
                                 }
                                 // 本地列表同步落地：刷新失败也明示
                                 // 未连接；最后一把连刚建 key 的当页

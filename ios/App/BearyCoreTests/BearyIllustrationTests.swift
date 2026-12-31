@@ -30,7 +30,7 @@ final class BearyIllustrationTests: XCTestCase {
                     samples.append(try appearanceSample(image, for: art))
                 }
                 let delta = samples[0] - samples[1]
-                XCTAssertGreaterThan(art == .search || art == .clipnote || art == .mcpRobot ? delta : -delta, art == .mcpRobot ? 5 : 20, art.rawValue)
+                XCTAssertGreaterThan(art == .search || art == .clipnote ? delta : -delta, 20, art.rawValue)
             }
         }
     }
@@ -48,7 +48,7 @@ final class BearyIllustrationTests: XCTestCase {
         case .upgrade: sample = (40, 36, 0)
         case .reminder: sample = (50, 22, 0)
         case .backup: sample = (20, 53, 1)
-        case .mcpRobot: sample = (36, 20, 2)
+        case .mcpRobot: sample = (39, 44, 0)
         }
         let scale = Int(image.scale)
         let rect = CGRect(x: CGFloat(sample.x * scale + scale / 2), y: CGFloat(sample.y * scale + scale / 2), width: 1, height: 1)
@@ -61,6 +61,11 @@ final class BearyIllustrationTests: XCTestCase {
         context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         return try withExtendedLifetime(context) {
             let bytes = try XCTUnwrap(context.data)
+            // The approved robot has subtle per-channel palette changes (maximum 14).
+            // Its stable almost-opaque pixel differs by 31 across RGB combined at every scale.
+            if art == .mcpRobot {
+                return (0..<3).reduce(0) { $0 + Int(bytes.load(fromByteOffset: $1, as: UInt8.self)) }
+            }
             return Int(bytes.load(fromByteOffset: sample.channel, as: UInt8.self))
         }
     }
@@ -130,7 +135,7 @@ final class BearyIllustrationTests: XCTestCase {
             XCTAssertEqual(view.bounds.size, CGSize(width: side, height: side))
             XCTAssertEqual(view.traitCollection.userInterfaceStyle, .dark)
             let dark = try appearanceSample(XCTUnwrap(view.image), for: art)
-            XCTAssertGreaterThan(art == .search || art == .clipnote || art == .mcpRobot ? light - dark : dark - light, art == .mcpRobot ? 5 : 20, art.rawValue)
+            XCTAssertGreaterThan(art == .search || art == .clipnote ? light - dark : dark - light, 20, art.rawValue)
         }
         slot.update(nil, in: wrap, bundle: bundle)
         XCTAssertFalse(slot.isInstalled)
