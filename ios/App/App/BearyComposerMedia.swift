@@ -166,18 +166,21 @@ extension BearyComposerViewController {
     /// 发布在途时不接新文件（图片钮同款第一道守卫）；多选一次可加多份，
     /// 每份单独过上限（见 addAttachmentFile）。
     @objc func didTapAddFile() {
-        if isPublishing {
-            return
-        }
-        // 选择器类型与可导入格式对齐：只放行路由收得下的音频／视频
-        // 扩展名，不再用 UTType.audio/movie 把 mkv/ogg 等选得进来、
-        // 回包又落附件不支持（假寐反馈导入不了的一源）。
-        let mediaTypes = (Array(BearyVoiceStore.supportedExtensions) + ["mp4", "mov", "m4v"])
-            .compactMap { UTType(filenameExtension: $0) }
+        guard editDocumentClearIsCurrent, !isPublishing, !isClosing,
+              !isDraftExitSaving, !editOriginFrozen, !editDocumentCloseRequested,
+              !isPublishOriginMismatch(), presentedViewController == nil else { return }
+        // Only advertise media that can be added to this document now.
+        // Keep the existing extension allowlists and the callback checks:
+        // the system picker may still return a disallowed or newly stale URL.
+        let voiceCapture = voiceItem == nil && pendingVoiceItem == nil && voiceRecorder == nil
+            ? captureVoice(.imported) : nil
+        let extensions = (voiceCapture == nil ? [] : Array(BearyVoiceStore.supportedExtensions))
+            + (videoItem == nil ? ["mp4", "mov", "m4v"] : [])
+        let mediaTypes = extensions.compactMap { UTType(filenameExtension: $0) }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + mediaTypes, asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
-        voiceImport = captureVoice(.imported).map { (ObjectIdentifier(picker), $0) }
+        voiceImport = voiceCapture.map { (ObjectIdentifier(picker), $0) }
         bindVideoPicker(picker)
         present(picker, animated: BearyMotion.animated(true))
     }
@@ -204,12 +207,10 @@ extension BearyComposerViewController {
             return .failed
         }
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let sizeNumber = attrs[.size] as? NSNumber else {
+        guard let size = BearyDiaryAttachmentStore.regularFileSize(at: url), size > 0 else {
             if !quiet { showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
             return .failed
         }
-        let size = sizeNumber.int64Value
         // 附件免费单份 10MB、Plus 不限（2026-12-11 Li 定）；存量大附件
         // 不删、照常可用，只拦新增。撞门先 toast 说明再跳 Plus 页。
         if size > BearyPlusGate.freeAttachmentMaxBytes,
@@ -1880,7 +1881,7 @@ extension BearyComposerViewController {
                     if isBatch { failedCount += 1 } else {
                         showToast(message: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
                     }
-                } else if voiceItem != nil {
+                } else if voiceItem != nil || pendingVoiceItem != nil {
                     if isBatch { failedCount += 1 } else {
                         showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
                     }

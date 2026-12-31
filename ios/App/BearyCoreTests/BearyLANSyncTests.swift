@@ -398,6 +398,12 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertFalse(BearyLANPairingPolicy.isWellFormedCode("1234567"))
         XCTAssertFalse(BearyLANPairingPolicy.isWellFormedCode("12345a"))
         XCTAssertFalse(BearyLANPairingPolicy.isWellFormedCode(""))
+        for malformed in ["１２３４５６", "١٢٣٤٥٦", "¹²³⁴⁵⁶", "12345６"] {
+            XCTAssertFalse(BearyLANPairingPolicy.isWellFormedCode(malformed))
+            XCTAssertFalse(BearyLANPairingPolicy.isWellFormedCode(BearyLANPairingPolicy.inputDigits(malformed)))
+        }
+        XCTAssertEqual(BearyLANPairingPolicy.inputDigits("00-42 17"), "004217")
+        XCTAssertEqual(BearyLANPairingPolicy.inputDigits("1234567"), "123456")
     }
 
     func testQRPayloadRoundTripAndRejectsForeignCodes() {
@@ -2701,9 +2707,11 @@ final class BearyLANSyncSettingsTests: XCTestCase {
             joinRunner: { _, _, _, _ in joinCalls += 1 }
         )
         viewModel.startJoining()
-        viewModel.join(code: "12ab")
-        XCTAssertEqual(viewModel.flow, .failed(.malformedCode))
-        XCTAssertEqual(joinCalls, 0)
+        for malformed in ["12ab", "１２３４５６", "١٢٣٤٥٦", "¹²³⁴⁵⁶"] {
+            viewModel.join(code: malformed)
+            XCTAssertEqual(viewModel.flow, .failed(.malformedCode))
+            XCTAssertEqual(joinCalls, 0)
+        }
     }
 
     func testJoinSuccessPairsAndListsDevice() {

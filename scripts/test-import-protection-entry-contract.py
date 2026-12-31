@@ -15,9 +15,9 @@ assert analyze.index("guard structure.allowsCloudAnalysis") < analyze.index("str
 assert "completion(.failure(.forbidden))" in analyze
 assert "structure.textLines == nil, structure.allowsCloudAnalysis" in mapping
 retry = body(mapping, "private func aiRetryButtonTapped()", "private func contactButtonTapped()")
-assert retry.index("guard !isRetryingAI, structure.allowsCloudAnalysis") < retry.index("BearyDiaryImportAnalyze.analyze(structure: structure)")
+assert retry.index("guard !isRetryingAI, structure.allowsCloudAnalysis") < retry.index("BearyDiaryImportAnalyze.analyze(structure: structure, authorized:")
 initial = body(settings, "private func analyzeThenMap(", "private func analyzeThenSegment(")
-assert initial.index("guard structure.allowsCloudAnalysis") < initial.index("BearyDiaryImportAnalyze.analyze(structure: structure)")
+assert initial.index("guard structure.allowsCloudAnalysis") < initial.index("BearyDiaryImportAnalyze.analyze(structure: structure, authorized:")
 assert "if !structure.allowsCloudAnalysis ||" in settings
 assert "BearyImportProtection.allowsCloudAnalysis(columns: columns, rows: Array(rows.dropFirst()))" in parser
 assert "BearyImportProtection.allowsCloudAnalysis(items: items)" in parser

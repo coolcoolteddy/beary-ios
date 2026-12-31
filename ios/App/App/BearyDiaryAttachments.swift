@@ -685,8 +685,16 @@ enum BearyDiaryAttachmentStore {
         }
     }
 
+    static func regularFileSize(at url: URL) -> Int64? {
+        guard url.isFileURL, let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = attributes[.size] as? NSNumber else { return nil }
+        return size.int64Value
+    }
+
     static func prepareDraftFile(sourceURL: URL,fileName: String,isPlus: Bool = false) -> PreparedDraftFile? {
-        guard isAllowedExtension(fileName) else { return nil }
+        guard isAllowedExtension(fileName), let sourceSize = regularFileSize(at: sourceURL),
+              isWithinQuota(size: sourceSize, isPlus: isPlus) else { return nil }
         let ext = (fileName as NSString).pathExtension.lowercased()
         let storedName = UUID().uuidString + "." + ext
         // A private temporary copy pins the bytes before hashing. Neither this
@@ -695,10 +703,8 @@ enum BearyDiaryAttachmentStore {
         var handedOff = false
         defer { if !handedOff { try? FileManager.default.removeItem(at: staged) } }
         do { try FileManager.default.copyItem(at: sourceURL, to: staged) } catch { return nil }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: staged.path),
-              let sizeNumber = attrs[.size] as? NSNumber else { return nil }
-        let size = sizeNumber.int64Value
-        guard isWithinQuota(size: size, isPlus: isPlus) else { return nil }
+        guard let size = regularFileSize(at: staged),
+              isWithinQuota(size: size, isPlus: isPlus) else { return nil }
         let hash = fileHash(at: staged)
         handedOff = true
         return PreparedDraftFile(staged,BearyDiaryAttachment(id: UUID().uuidString,fileName: fileName,
