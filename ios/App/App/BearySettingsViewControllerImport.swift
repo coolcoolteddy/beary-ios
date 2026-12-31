@@ -488,15 +488,42 @@ final class BearyDiaryImportCoordinator: NSObject {
     private func runBackupRestore(
         result: BearyDiaryImport.ParseResult,
         package: BearyBackup.RestorePackage,
-        accountId: Int
+        accountId: Int,
+        retry: BearyBackup.DiaryRetry? = nil,
+        originalScope: (() -> Bool)? = nil
     ) {
-        setDiaryImportProgress(NSLocalizedString("settings.backup.restoring", comment: ""))
-        BearyBackup.restore(package, accountId: accountId, shouldContinue: {
+        let flow = flowGeneration
+        let session = SessionManager.shared.currentSessionGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let owner = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        let current: () -> Bool = originalScope ?? {
             (SessionManager.shared.currentUser?.id ?? -1) == accountId
-        }) { [weak self] report in
-            result.cleanupTempFiles()
-            guard let self = self else { return }
-            self.resetDiaryImportState()
+                && SessionManager.shared.currentSessionGeneration == session
+                && SessionManager.shared.currentAuthEpoch == auth
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == owner
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge
+                && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+        }
+        setDiaryImportProgress(NSLocalizedString("settings.backup.restoring", comment: ""))
+        BearyBackup.restore(package, accountId: accountId, retry: retry, shouldContinue: current) { [weak self] report in
+            guard let self, self.flowGeneration == flow else {
+                result.cleanupTempFiles()
+                return
+            }
+            let finish: () -> Void = { [weak self] in
+                result.cleanupTempFiles()
+                guard let self, self.flowGeneration == flow else { return }
+                self.resetDiaryImportState()
+            }
+            guard current() else {
+                finish()
+                self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+                return
+            }
             var parts: [String] = [
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
                        report.diaries, report.drafts, report.trash),
@@ -513,6 +540,10 @@ final class BearyDiaryImportCoordinator: NSObject {
             }
             if report.keptCrossDay > 0 {
                 parts.append(String(format: NSLocalizedString("settings.backup.cross_day", comment: ""), report.keptCrossDay))
+            }
+            if report.protectedDiaries > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.protected_diaries", comment: ""),
+                                    report.protectedDiaries))
             }
             if report.keptUnverified > 0 {
                 parts.append(String(format: NSLocalizedString("settings.backup.unverified", comment: ""), report.keptUnverified))
@@ -535,8 +566,34 @@ final class BearyDiaryImportCoordinator: NSObject {
             if report.cancelled {
                 parts.append(NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
             }
-            BearyDevLastTransfer.record(parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
-            self.presenter?.showToast(message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
+            let message = parts.joined(separator: NSLocalizedString("common.list_separator", comment: ""))
+            BearyDevLastTransfer.record(message)
+            let failures = report.retry
+            guard failures.count > 0, !report.cancelled, !report.interrupted,
+                  let host = self.presenter, host.viewIfLoaded?.window != nil,
+                  host.presentedViewController == nil, UIApplication.shared.applicationState == .active else {
+                finish()
+                self.presenter?.showToast(message: message)
+                return
+            }
+            BearyConfirmSheet.show(
+                from: host, title: NSLocalizedString("settings.backup.restore_title", comment: ""),
+                message: message, actions: [
+                    BearyConfirmSheet.Action(
+                        title: NSLocalizedString("settings.backup.retry_failed_diaries", comment: ""),
+                        style: .default, handler: { [weak self] in
+                            guard let self, self.flowGeneration == flow, current(),
+                                  self.presenter?.viewIfLoaded?.window != nil,
+                                  UIApplication.shared.applicationState == .active else {
+                                finish()
+                                return
+                            }
+                            self.runBackupRestore(result: result, package: package, accountId: accountId,
+                                                  retry: failures, originalScope: current)
+                        }),
+                    BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""),
+                                             style: .cancel, handler: finish)
+                ], onDismissWithoutAction: finish)
         }
     }
 

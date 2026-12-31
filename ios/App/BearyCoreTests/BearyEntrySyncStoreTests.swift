@@ -571,6 +571,49 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testFailedRestoreRetryRequiresUnchangedOriginEvenAtSameRevision() {
+        let row = BearySyncTestHelpers.makeEntry(id: "restore-origin", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.matchesRestoreOrigin(nil, nil))
+        XCTAssertTrue(BearyEntrySyncStore.matchesRestoreOrigin(row, row))
+        XCTAssertFalse(BearyEntrySyncStore.matchesRestoreOrigin(nil, row))
+        XCTAssertFalse(BearyEntrySyncStore.matchesRestoreOrigin(row, nil))
+        var changed = row
+        changed.content = "modified after the failure"
+        XCTAssertFalse(BearyEntrySyncStore.matchesRestoreOrigin(changed, row))
+        changed = row
+        changed.deviceOnly = true
+        XCTAssertFalse(BearyEntrySyncStore.matchesRestoreOrigin(changed, row))
+    }
+
+    func testBackupCannotUseNewerVoiceFreeDiaryToUnlockOrReplaceDeviceOnly() throws {
+        var current = BearySyncTestHelpers.makeEntry(id: "restore-private", createdAtMs: 1735689600000)
+        current.authorId = testAccountId
+        current.updatedAt = current.createdAt
+        current.faceLocked = 1
+        var incoming = current
+        incoming.content = "synthetic replacement"
+        incoming.updatedAt = 1735689602000
+        for flag in [nil, 0, 2, -1] as [Int?] {
+            incoming.faceLocked = flag
+            XCTAssertFalse(BearyEntrySyncStore.permitsBackupReplacement(current, with: incoming))
+        }
+        incoming.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.permitsBackupReplacement(current, with: incoming))
+        current.faceLocked = 0
+        incoming.faceLocked = 0
+        XCTAssertTrue(BearyEntrySyncStore.permitsBackupReplacement(current, with: incoming))
+        current.deviceOnly = true
+        for flag in [nil, false, true] as [Bool?] {
+            incoming.deviceOnly = flag
+            XCTAssertFalse(BearyEntrySyncStore.permitsBackupReplacement(current, with: incoming))
+        }
+        current.deviceOnly = false
+        XCTAssertFalse(BearyEntrySyncStore.permitsBackupReplacement(current, with: incoming))
+        incoming.deviceOnly = false
+        current.archived = 1
+        XCTAssertFalse(BearyEntrySyncStore.permitsBackupReplacement(current, with: incoming))
+    }
+
     func testMCPInboxStrictDayNeverClobbersRecoveryAndConfirmsNewDay() throws {
         let account = testAccountId
         let day = "2025-01-01"
