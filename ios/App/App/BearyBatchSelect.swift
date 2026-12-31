@@ -23,6 +23,60 @@ struct BearyBatchAction {
     var isDestructive: Bool = false
 }
 
+/// PaperFinal opens a single choice near the pressed paper, not a bottom sheet.
+private final class BearyPaperSelectionPopover: UIViewController, UIPopoverPresentationControllerDelegate {
+    private let choose: () -> Void
+    private var resolved = false
+
+    init(choose: @escaping () -> Void) {
+        self.choose = choose
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .popover
+        let title = NSLocalizedString("batch.select", comment: "")
+        let font = BearyDynamicType.buttonCompactFont()
+        preferredContentSize = CGSize(
+            width: max(160, min(280, ceil((title as NSString).size(withAttributes: [.font: font]).width) + 32)),
+            height: max(52, ceil(font.lineHeight) + 16))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.surface1Warm
+        view.accessibilityViewIsModal = true
+        let button = UIButton(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(NSLocalizedString("batch.select", comment: ""), for: .normal)
+        button.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 0
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.addTarget(self, action: #selector(didChoose), for: .touchUpInside)
+        view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            button.topAnchor.constraint(equalTo: view.topAnchor),
+            button.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+    }
+
+    func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
+
+    @objc private func didChoose() {
+        guard !resolved else { return }
+        resolved = true
+        dismiss(animated: BearyMotion.animated(true), completion: choose)
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        resolved = true
+        dismiss(animated: BearyMotion.animated(true))
+        return true
+    }
+}
+
 private final class BearyBatchCountPillHost: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -170,7 +224,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     func installEntryGesture() {
         guard entryGesture == nil, let host = host else { return }
         let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleEntryLongPress(_:)))
-        gesture.minimumPressDuration = 0.45
+        gesture.minimumPressDuration = usesPaperMenu ? 0.41 : 0.45
         gesture.delegate = self
         host.view.addGestureRecognizer(gesture)
         entryGesture = gesture
@@ -293,8 +347,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
               let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         let owner = BearyBookmarkStore.currentOwner()
         let generation = selectionGeneration
-        let select = BearyConfirmSheet.Action(title: NSLocalizedString("batch.select", comment: ""),
-            handler: { [weak self, weak row, weak host] in
+        let select = BearyPaperSelectionPopover(choose: { [weak self, weak row, weak host] in
                 guard let self, let row, let host, self.host === host,
                       self.selectionGeneration == generation, !Self.isAnyActive, !self.isExecuting,
                       host.viewIfLoaded?.window != nil, row.window === host.viewIfLoaded?.window,
@@ -304,8 +357,15 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
                       self.config.visibleRows().contains(where: { $0.0 == entryId && $0.2 === row }),
                       self.config.allIds().contains(entryId) else { return }
                 self.activate(preselecting: entryId)
-            }, iconName: "icon_check_circle")
-        BearyConfirmSheet.show(from: host, title: "", message: nil, actions: [select])
+            })
+        guard let popover = select.popoverPresentationController else { return }
+        popover.delegate = select
+        popover.sourceView = host.view
+        // Keep the menu centred like the reference, at the touched vertical position.
+        popover.sourceRect = CGRect(x: host.view.bounds.midX, y: point.y, width: 1, height: 1)
+        popover.permittedArrowDirections = [.up, .down]
+        popover.backgroundColor = BearyColors.surface1Warm
+        host.present(select, animated: BearyMotion.animated(true))
     }
 
     func activate(preselecting entryId: String? = nil) {
@@ -872,8 +932,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         if gestureRecognizer === entryGesture {
             // 实况照片区域长按只播实况、不进多选（2026-12-15 Li 定）；
             // 正文/meta/非实况图长按照常进多选。
-            return !isActive && rowId(at: point) != nil
-                && !BearyLiveLongPress.isLivePhotoArea(host.view.hitTest(point, with: nil))
+            let hit = host.view.hitTest(point, with: nil)
+            guard !isActive, rowId(at: point) != nil,
+                  !BearyLiveLongPress.isLivePhotoArea(hit) else { return false }
+            if usesPaperMenu {
+                // The final preview does not start selection from buttons or
+                // the photo strip; their own tap/hold/pinch gestures remain intact.
+                var target = hit
+                while let view = target, !(view is UITableViewCell) {
+                    if view is UIControl || view is UIImageView
+                        || (view is UIScrollView && view !== paperTable) { return false }
+                    target = view.superview
+                }
+            }
+            return true
         }
         guard ownsGlobalSelection else { return false }
         if gestureRecognizer === tapGesture {

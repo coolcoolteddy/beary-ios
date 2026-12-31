@@ -135,7 +135,10 @@ extension BearyChromeViewController {
         vc.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
         vc.presentationController?.delegate = vc
         vc.onClose = { [weak vc] in vc?.dismiss(animated: BearyMotion.animated(true)) }
-        vc.onLocalProfileSaved = { [weak self] in self?.profileVC?.reloadProfile() }
+        vc.onLocalProfileSaved = { [weak self] in
+            self?.profileVC?.reloadProfile()
+            self?.todayVC?.refreshProfilePresentation()
+        }
         vc.onEditProfile = { [weak self] in self?.presentEditProfile() }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         // 退出登录后回游客时间线（本地免登，审计 C8-4）：退出不清

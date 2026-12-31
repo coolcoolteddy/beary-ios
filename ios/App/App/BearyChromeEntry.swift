@@ -847,11 +847,7 @@ extension BearyChromeViewController {
             self?.presentDraftBoxFromChrome()
         }
         if todayOrigin {
-            c.modalPresentationStyle = .pageSheet
-            c.isModalInPresentation = true
-            c.sheetPresentationController?.detents = [.large()]
-            c.sheetPresentationController?.prefersGrabberVisible = true
-            c.presentationController?.delegate = c
+            configureWritingSheet(c)
         } else {
             configureComposerPresentation(c, forEdit: false)
         }
@@ -939,12 +935,24 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 92 包：新建与编辑共用整页——iPhone 与 iPad 一律 .fullScreen + 系统默认上滑过渡，
-    /// 不再按宽分流、不再用底 sheet 与居中卡片两套自定义转场（底 sheet 转场在 iPhone 上
-    /// 有主线程卡死问题，90 包修法未生效，整页直接绕开该路径）。iPad 列居中由编辑器
-    /// 自身 updateColumnConstraints 定（宽 ≥821 时 600 居中），不在此定宽。forEdit 仅保留
-    /// 参数位（两模式同路径）。底 sheet/居中卡片类本身保留，邀请弹窗仍在用，不要删。
+    // One native sheet for phone composition. Interactive cancellation still
+    // asks the editor to protect pending draft changes before it dismisses.
+    private func configureWritingSheet(_ composer: BearyComposerViewController) {
+        composer.modalPresentationStyle = .pageSheet
+        composer.isModalInPresentation = true
+        composer.sheetPresentationController?.detents = [.large()]
+        composer.sheetPresentationController?.prefersGrabberVisible = true
+        composer.sheetPresentationController?.preferredCornerRadius = 19
+        composer.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
+        composer.presentationController?.delegate = composer
+    }
+
     func configureComposerPresentation(_ composer: BearyComposerViewController, forEdit: Bool) {
+        if traitCollection.userInterfaceIdiom == .phone {
+            configureWritingSheet(composer)
+            return
+        }
+        // Preserve the existing iPad split/editor lifecycle.
         composer.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐（完成模式，见 BearyEdgeDismiss）：编辑器取消不能由
         // 手势直接 dismiss——新建态要先存草稿、编辑态要先清临时文件，且发布在途
@@ -1087,7 +1095,20 @@ extension BearyChromeViewController {
         #endif
         if let paper, let detail = paper.detail {
             paper.attach(c)
-            composerEdgeDismiss?.onSourceViewWillReveal = { [weak paper] in paper?.checkReveal() }
+            if c.modalPresentationStyle == .pageSheet {
+                // A sheet can dismiss after clear/retirement without firing the
+                // detail appearance callbacks. Handle all actual modal exits,
+                // but not dismissal of a picker or alert owned by this editor.
+                c.onDetailPaperSheetDidClose = { [weak c, weak detail, weak paper] in
+                    guard let c, let detail, let paper, detail.editPaper === paper else { return true }
+                    guard c.presentingViewController == nil,
+                          detail.presentedViewController !== c else { return false }
+                    _ = paper.finishReturn()
+                    return true
+                }
+            } else {
+                composerEdgeDismiss?.onSourceViewWillReveal = { [weak paper] in paper?.checkReveal() }
+            }
             detail.present(c, animated: BearyMotion.animated(true)) { [weak paper] in
                 paper?.didPresent()
             }

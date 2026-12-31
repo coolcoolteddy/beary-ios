@@ -251,7 +251,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             return min(limit, ceil(rect.height))
         }
         if !geometry.title.isEmpty {
-            let font = BearyDynamicType.cardTitleFont()
+            let font = BearyDynamicType.serifDesign(for: BearyDynamicType.cardTitleFont())
             height += textHeight(geometry.title, font: font, spacing: font.lineHeight * Geometry.titleSpacing,
                                  lines: Geometry.titleLines) + BearySpace.sm
         }
@@ -454,20 +454,22 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
 
 
-    // 有条目时日期、星期跟首篇菜单同行；空面板仍用原来的日期头。
-    // 独立状态行保留篇数、同步和失败重试，加载中无文案时不留空行。
+    // The latest diary preview has no second count row. Keep the empty
+    // date, pending-sync notice and retry; a populated/loaded day starts at its paper.
     private func hasPanelHeader(_ section: Int) -> Bool {
         let sections = currentSections()
-        guard isDayPanelSection(section, in: sections) else { return false }
-        return sections[section].entries.isEmpty || dayState == .loaded || dayState == .failed
+        guard isDayPanelSection(section, in: sections), let dayKey = selectedDayKey else { return false }
+        return sections[section].entries.isEmpty || dayState == .failed
+            || (dayState == .loaded && BearyEntrySync.shared.hasPendingRefetch(dayKey: dayKey))
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         guard batchSelect?.isActive != true, hasPanelHeader(section), let dayKey = selectedDayKey else { return nil }
         let empty = currentSections()[section].entries.isEmpty
         let parts = dayPanelTitleParts(key: dayKey, includeWeekday: empty)
+        let notice = parts.failed ? parts.suffix : NSLocalizedString("timeline.day_panel.syncing_suffix", comment: "")
         let title = empty ? parts.head + parts.suffix
-            : parts.suffix.trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
+            : notice.trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
         let header = BearyTimelineDayHeaderView(kind: .dayPanel)
         header.configure(title: title, showsRetry: parts.failed)
         if parts.failed {

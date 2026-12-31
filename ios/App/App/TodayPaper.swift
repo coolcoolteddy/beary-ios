@@ -27,6 +27,13 @@ final class TodayPaper: UIView {
         salutation.text = String(format: NSLocalizedString("today.hiNamed", comment: ""), name)
     }
     private var greetingHour = 12
+    var isConfirmedEmpty: Bool { !write.isHidden }
+    private var writeHeight: NSLayoutConstraint?
+
+    func setViewportHeight(_ height: CGFloat) {
+        guard height > 0 else { return }
+        writeHeight?.constant = min(236, max(140, height * 0.24))
+    }
     func showEntries(_ present: Bool?) {
         write.isHidden = present != false
         updateGreeting()
@@ -158,13 +165,17 @@ final class TodayPaper: UIView {
         }
         write.accessibilityLabel = caption.text
         write.isHidden = true
-        let height = write.heightAnchor.constraint(equalTo: widthAnchor, multiplier: 0.52)
+        let height = write.heightAnchor.constraint(equalToConstant: 204)
         height.priority = .defaultHigh
+        writeHeight = height
         let cap = write.heightAnchor.constraint(lessThanOrEqualToConstant: 236)
         cap.priority = UILayoutPriority(999)
+        let fullWidth = content.widthAnchor.constraint(equalTo: widthAnchor)
+        fullWidth.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.centerXAnchor.constraint(equalTo: centerXAnchor),
+            content.widthAnchor.constraint(lessThanOrEqualToConstant: 540),
+            fullWidth,
             content.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             dateLine.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -56),
