@@ -1,8 +1,8 @@
 import UIKit
 
-/// Decorations belong to the sheet, never to the media stack or a separate tap target.
+/// The pin and its shadow stay on the actual paper; no overlay covers the note.
 @MainActor
-final class PaperMarks {
+final class PaperMarks: NSObject, UIGestureRecognizerDelegate {
     static let inset: CGFloat = 18
     private let pin = UIImageView(image: UIImage(named: "PaperInkPin"))
     private let shadow = UIImageView(image: UIImage(named: "PaperInkShadow"))
@@ -10,7 +10,21 @@ final class PaperMarks {
     private var edges: [NSLayoutConstraint] = []
     private var owner: BearyBookmarkProjection.Owner?
 
+    private weak var mountedPage: UIView?
+    private var pressedGeneration: Int?
+    private static let flightScale: CGFloat = 29.44 / 32
+
     init(page: UIView) {
+        super.init()
+        mountedPage = page
+        if let host = page.superview {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(reseatPin(_:)))
+            tap.delegate = self
+            host.addGestureRecognizer(tap)
+        }
+        for event in [UIApplication.willResignActiveNotification, UIAccessibility.reduceMotionStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(stopMotion), name: event, object: nil)
+        }
         for image in [pin, shadow] {
             image.translatesAutoresizingMaskIntoConstraints = false
             page.insertSubview(image, at: 0)
@@ -65,55 +79,179 @@ final class PaperMarks {
     private var boundPinned = false
     private var motionID = 0
 
-    func stopMotion() {
+    private var pinDetails: [CALayer] = []
+
+    @objc func stopMotion() {
         motionID += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for detail in pinDetails { detail.removeFromSuperlayer() }
+        pinDetails.removeAll()
+        pin.layer.mask = nil
+        shadow.layer.mask = nil
         for image in [pin, shadow] {
             image.layer.removeAnimation(forKey: "paperLand")
+            image.layer.removeAnimation(forKey: "paperShade")
             image.isHidden = !boundPinned
         }
     }
 
     func reset() {
-        motionID += 1
         boundPinned = false
         owner = nil
         bookmark.clearBinding()
-        for image in [pin, shadow] {
-            image.layer.removeAnimation(forKey: "paperLand")
-            image.isHidden = true
-        }
+        stopMotion()
         pin.isAccessibilityElement = false
         pin.accessibilityLabel = nil
     }
 
+    // The approved ink-pin preview lifts and reseats the pin on a direct tap.
+    // This is visual feedback only: never change pin state, open a menu, or
+    // consume taps on the ribbon, editor controls, media or a multi-select row.
+    private var canReseat: Bool {
+        guard boundPinned, !pin.isHidden, pin.window != nil,
+              let mountedPage, !mountedPage.isHidden, mountedPage.alpha > 0,
+              !BearyBatchSelectController.isAnyActive, !BearyAppLockManager.shared.isLocked,
+              !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isReduceMotionEnabled,
+              BearyMotion.animated(true), owner == BearyBookmarkStore.currentOwner() else { return false }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        other.view === gestureRecognizer.view && other is UILongPressGestureRecognizer
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        pressedGeneration = nil
+        guard pin.bounds.contains(touch.location(in: pin)), canReseat else { return false }
+        var node = touch.view
+        while let view = node, view !== gestureRecognizer.view {
+            if view is UIControl || view is UIScrollView || view is UITextView { return false }
+            node = view.superview
+        }
+        pressedGeneration = motionID
+        return true
+    }
+
+    @objc private func reseatPin(_ tap: UITapGestureRecognizer) {
+        guard tap.state == .ended, pressedGeneration == motionID, canReseat,
+              pin.bounds.contains(tap.location(in: pin)),
+              pin.layer.animation(forKey: "paperLand") == nil else { return }
+        animatePin(reseat: true, pinned: true)
+    }
+
     func land(pinned: Bool) {
         guard owner == BearyBookmarkStore.currentOwner(), boundPinned == pinned else { return }
+        animatePin(reseat: false, pinned: pinned)
+    }
+
+    private func animatePin(reseat: Bool, pinned: Bool) {
         stopMotion()
+        guard BearyMotion.animated(true), !UIAccessibility.isReduceMotionEnabled,
+              pin.window != nil, UIApplication.shared.applicationState == .active else { return }
         let token = motionID
+        let duration: CFTimeInterval = reseat ? 0.51 : 0.20
+        let scale = Self.flightScale
+        let frames = reseat ? 32 : 14
+        let lifts: [CGFloat] = (0...frames).map { frame in
+            let t = CGFloat(frame) / CGFloat(frames)
+            if reseat {
+                let phase = sin(CGFloat.pi * t)
+                return phase * phase
+            }
+            return pinned ? (1 - t) * (1 - t) : t * t
+        }
         CATransaction.begin()
-        if !pinned {
-            CATransaction.setCompletionBlock { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self, self.motionID == token else { return }
-                    self.stopMotion()
-                }
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.motionID == token else { return }
+                self.stopMotion()
             }
         }
-        for image in [pin, shadow] {
-            let move = CABasicAnimation(keyPath: "transform")
-            let offset = image === pin ? CGPoint(x: 5, y: -8) : CGPoint(x: 4, y: 1)
-            image.isHidden = false
-            let lifted = CATransform3DMakeTranslation(offset.x, offset.y, 0)
-            move.fromValue = NSValue(caTransform3D: pinned ? lifted : CATransform3DIdentity)
-            move.toValue = NSValue(caTransform3D: pinned ? CATransform3DIdentity : lifted)
+        func keyframes(_ key: String) -> CAKeyframeAnimation {
+            let animation = CAKeyframeAnimation(keyPath: key)
+            animation.duration = duration
+            animation.calculationMode = .linear
             if !pinned {
-                move.fillMode = .forwards
-                move.isRemovedOnCompletion = false
+                animation.fillMode = .forwards
+                animation.isRemovedOnCompletion = false
             }
-            move.duration = 0.2
-            move.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            image.layer.add(move, forKey: "paperLand")
+            return animation
         }
+        pin.isHidden = false
+        shadow.isHidden = false
+        let head = keyframes("transform")
+        head.values = lifts.map { f in
+            NSValue(caTransform3D: CATransform3DMakeTranslation(6 * scale * f, -9.6 * scale * f, 0))
+        }
+        let cast = keyframes("transform")
+        cast.values = lifts.map { f in
+            let expansion = 1 + 0.11 * f
+            // CSS scales about the SVG origin; CALayer scales about its centre.
+            let offset = 16 * (expansion - 1)
+            let shift = CATransform3DMakeTranslation((5 * f + offset) * scale, (1.8 * f + offset) * scale, 0)
+            return NSValue(caTransform3D: CATransform3DScale(shift, expansion, expansion, 1))
+        }
+        let shade = keyframes("opacity")
+        shade.values = lifts.map { NSNumber(value: Double(1 - 0.56 * $0)) }
+        // Reuse the two shipped transparent 32-unit assets. Only during
+        // flight, isolate the contact spot and metal shaft from the artwork.
+        // Their rest state is the original image, not another rendered asset.
+        if let page = mountedPage, pin.bounds.width > 0, shadow.bounds.width > 0 {
+            func split(_ image: UIImageView, part: UIBezierPath) -> CALayer {
+                let fixed = CALayer()
+                fixed.frame = image.frame
+                fixed.contents = image.image?.cgImage
+                fixed.contentsScale = image.image?.scale ?? 1
+                let clip = CAShapeLayer()
+                clip.frame = image.bounds
+                clip.path = part.cgPath
+                fixed.mask = clip
+                let rest = UIBezierPath(rect: image.bounds)
+                rest.append(part)
+                let reverse = CAShapeLayer()
+                reverse.frame = image.bounds
+                reverse.fillRule = .evenOdd
+                reverse.path = rest.cgPath
+                image.layer.mask = reverse
+                page.layer.insertSublayer(fixed, below: image.layer)
+                pinDetails.append(fixed)
+                return fixed
+            }
+            let hole = split(shadow, part: UIBezierPath(ovalIn: CGRect(
+                x: 6.25 * scale, y: 21.55 * scale, width: 3.98 * scale, height: 2.6 * scale)))
+            let contact = keyframes("opacity")
+            contact.values = lifts.map { NSNumber(value: Double(max(0, 1 - 4 * $0))) }
+            hole.add(contact, forKey: "contact")
+
+            let shaft = UIBezierPath()
+            shaft.move(to: CGPoint(x: 9 * scale, y: 16 * scale))
+            shaft.addLine(to: CGPoint(x: 12.1 * scale, y: 18.25 * scale))
+            shaft.addLine(to: CGPoint(x: 9 * scale, y: 24.2 * scale))
+            shaft.addLine(to: CGPoint(x: 6 * scale, y: 23 * scale))
+            shaft.close()
+            let needle = split(pin, part: shaft)
+            // Work in the tilted shaft's axis so its thickness stays constant.
+            let restAngle = atan2(CGFloat(-9.1), CGFloat(6))
+            let restLength = hypot(CGFloat(6), CGFloat(9.1))
+            let flex = keyframes("transform")
+            flex.values = lifts.map { f -> NSValue in
+                let dx = 6 + 2.6 * f
+                let dy = -9.1 - 4.7 * f
+                let stretch = hypot(dx, dy) / restLength
+                var t = CGAffineTransform(translationX: (-8 + 3.4 * f) * scale, y: (6.7 - 4.9 * f) * scale)
+                t = t.rotated(by: atan2(dy, dx)).scaledBy(x: stretch, y: 1).rotated(by: -restAngle)
+                t = t.translatedBy(x: 8 * scale, y: -6.7 * scale)
+                return NSValue(caTransform3D: CATransform3DMakeAffineTransform(t))
+            }
+            needle.add(flex, forKey: "shaft")
+        }
+        pin.layer.add(head, forKey: "paperLand")
+        shadow.layer.add(cast, forKey: "paperLand")
+        shadow.layer.add(shade, forKey: "paperShade")
         CATransaction.commit()
     }
 }

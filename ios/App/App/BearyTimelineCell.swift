@@ -1106,6 +1106,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { releasePaper(); stopPaperPin() }
         // 离屏即停播（cell 复用池离树时动画不空转）；入窗后刷新（可见才播）。
         // 上锁泡沫盖着时内联 GIF 不播（糊着动也漏轮廓），揭示后恢复。
         let visible = window != nil && !isLockFoamActive
@@ -2808,6 +2809,8 @@ extension BearyTimelineCell: UIScrollViewDelegate {
     private weak var stack: UIView?
     private weak var strip: UIView?
     private var raised = false
+    private var contactInWindow: CGPoint?
+    private static let movementLimit: CGFloat = 7
     init(host: UIView, page: BearyDiaryLeaf, stack: UIView?, strip: UIView) {
         super.init()
         self.page = page
@@ -2815,7 +2818,7 @@ extension BearyTimelineCell: UIScrollViewDelegate {
         self.strip = strip
         let press = UILongPressGestureRecognizer(target: self, action: #selector(change(_:)))
         press.minimumPressDuration = 0.19
-        press.allowableMovement = 7
+        press.allowableMovement = Self.movementLimit
         press.numberOfTouchesRequired = 1
         press.cancelsTouchesInView = false
         press.delegate = self
@@ -2826,17 +2829,27 @@ extension BearyTimelineCell: UIScrollViewDelegate {
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let page, page.bounds.contains(touch.location(in: page)) else { return false }
+        guard !raised, let page, let window = page.window,
+              page.bounds.contains(touch.location(in: page)) else { return false }
         var node = touch.view
         while let view = node, view !== gestureRecognizer.view {
             if view is UIControl || view is UIScrollView { return false }
             node = view.superview
         }
+        contactInWindow = touch.location(in: window)
         return true
     }
+
+    private func staysOnPaper(_ press: UILongPressGestureRecognizer) -> Bool {
+        guard let contactInWindow, let window = page?.window, press.numberOfTouches == 1 else { return false }
+        let p = press.location(in: window)
+        return hypot(p.x - contactInWindow.x, p.y - contactInWindow.y) <= Self.movementLimit
+    }
+
     @objc private func change(_ press: UILongPressGestureRecognizer) {
         switch press.state {
         case .began:
+            guard staysOnPaper(press) else { return }
             raised = true
             if UIAccessibility.isReduceMotionEnabled {
                 page?.backgroundColor = BearyColors.surface1Warm
@@ -2844,9 +2857,12 @@ extension BearyTimelineCell: UIScrollViewDelegate {
             }
             animate(raised: true)
         case .changed:
-            // Tiny finger movements must not put the sheet back down.
-            break
+            // allowableMovement applies only before recognition. Follow the
+            // original window position, not a transformed or scrolling cell.
+            guard raised, !staysOnPaper(press) else { return }
+            reset()
         case .ended, .cancelled, .failed:
+            contactInWindow = nil
             guard raised else { return }
             raised = false
             if UIAccessibility.isReduceMotionEnabled { reset() } else { animate(raised: false) }
@@ -2869,6 +2885,7 @@ extension BearyTimelineCell: UIScrollViewDelegate {
     }
 
     @objc func reset() {
+        contactInWindow = nil
         raised = false
         for view in [page as UIView?, stack, strip] {
             view?.layer.removeAnimation(forKey: "transform")
