@@ -53,7 +53,9 @@ final class BearyToday: UITableViewController {
     }
     private var foreground = true
     private var pending = false
+    private var firstPaperPending = false
     private var lastWidth: CGFloat = 0
+    private var lastViewportHeight: CGFloat = 0
     private var lastDay: String?
     private var lastOwner: BearyBookmarkProjection.Owner?
     private var anchor: (String, CGFloat)?
@@ -122,7 +124,8 @@ final class BearyToday: UITableViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if lastWidth != tableView.bounds.width { stopArrival(); fit() }
+        let viewportHeight = view.window?.bounds.height ?? tableView.bounds.height
+        if lastWidth != tableView.bounds.width || lastViewportHeight != viewportHeight { stopArrival(); fit() }
     }
 
     private lazy var arrival = PaperArrival(tableView)
@@ -147,6 +150,8 @@ final class BearyToday: UITableViewController {
         let width = tableView.bounds.width
         guard width > 0 else { return }
         lastWidth = width
+        lastViewportHeight = view.window?.bounds.height ?? tableView.bounds.height
+        paper.setViewportHeight(lastViewportHeight)
         let size = paper.systemLayoutSizeFitting(CGSize(width: width, height: 0),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         if paper.frame.size != size {
@@ -194,6 +199,16 @@ final class BearyToday: UITableViewController {
 
     private var portraitRevision = 0
 
+    func refreshProfilePresentation() {
+        guard selected, foreground else { return }
+        refreshPortrait()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshProfilePresentation()
+    }
+
     private func retirePortrait() {
         portraitRevision &+= 1
         paper.showPortrait(nil)
@@ -218,7 +233,7 @@ final class BearyToday: UITableViewController {
         }
         portraitRevision &+= 1
         // Match the local Settings header, without ever consulting a credential profile.
-        let nickname = session.isConfirmedLocalGuest ? BearyLocalDisplayName.value : nil
+        let nickname = session.isConfirmedLocalGuest ? BearyLocalDisplayName.value : session.localPresentationUser?.settingsDisplayName
         guard permit.isCurrent, session.handoffLocalOwner() == account,
               session.currentSessionGeneration == owner.generation, session.currentAuthEpoch == epoch,
               BearyLocalClearDurableState.acceptsLocalMutation(ticket) else {
@@ -226,12 +241,14 @@ final class BearyToday: UITableViewController {
             return
         }
         paper.showNickname(nickname)
+        let fallback = BearyWinkfoldAvatars.defaultAssetName(accountId: account)
+        let fallbackImage = BearyWinkfoldAvatars.defaultImage(accountId: account)?.withRenderingMode(.alwaysOriginal)
         guard let asset = BearyCrayonPortraits.selectedName(accountId: account) else {
-            paper.showPortrait(nil)
+            paper.showPortrait(fallback, image: fallbackImage)
             return
         }
         let revision = portraitRevision
-        if !paper.isShowingPortrait(asset) { paper.showPortrait(nil) }
+        if !paper.isShowingPortrait(asset) { paper.showPortrait(fallback, image: fallbackImage) }
         BearyCrayonPortraits.load(asset, points: 44, scale: window.screen.scale) { [weak self, weak window] image in
             guard let self, self.portraitRevision == revision else { return }
             guard let window, self.paper.window === window, self.selected, self.foreground,
@@ -245,13 +262,16 @@ final class BearyToday: UITableViewController {
                 self.retirePortrait()
                 return
             }
-            self.paper.showPortrait(asset, image: image)
+            if let image { self.paper.showPortrait(asset, image: image) }
+            else { self.paper.showPortrait(fallback, image: fallbackImage) }
         }
     }
 
     private func receive(_ name: Notification.Name) {
         guard selected else { return }
         if name == BearyAppLockManager.privateReadsRetired {
+            firstPaperPending = false
+            stopArrival()
             retirePortrait()
             return
         }
@@ -283,11 +303,16 @@ final class BearyToday: UITableViewController {
             && foreground && lastOwner == BearyBookmarkStore.currentOwner()
             && !BearyAppLockManager.shared.isLocked
             && lastDay == BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar)
+        // The preview replaces the confirmed empty paper with the first
+        // committed entry. Capture only the state, never previously drawn pixels.
+        let revealFirst = ordinary && (firstPaperPending ||
+            (rows.isEmpty && paper.isConfirmedEmpty))
         if ordinary && valid?() == true {
             readEpoch += 1
         } else {
             withdraw(keepingShell: ordinary && (name == .bearyLocalEntriesDidChange || pinScope?() == true))
         }
+        firstPaperPending = revealFirst
         guard foreground, !pending else { return }
         pending = true
         DispatchQueue.main.async { [weak self] in
@@ -332,6 +357,7 @@ final class BearyToday: UITableViewController {
     }
 
     private func withdraw(keepingShell: Bool = false) {
+        firstPaperPending = false
         retirePortrait()
         readEpoch += 1
         if !keepingShell {
@@ -370,6 +396,7 @@ final class BearyToday: UITableViewController {
         let owner = BearyBookmarkStore.currentOwner()
         if lastOwner != owner || lastDay != day {
             resetArrangement()
+            firstPaperPending = false
             batchSelect?.leavePapers()
             anchor = nil
             offset = nil
@@ -443,6 +470,16 @@ final class BearyToday: UITableViewController {
                     self.anchor = nil
                     self.tableView.contentOffset.y = max(-self.tableView.adjustedContentInset.top, min(bottom, target))
                     self.offset = nil
+                }
+                let reveal = self.firstPaperPending
+                self.firstPaperPending = false
+                if reveal, source.complete, !entries.isEmpty, self.batchSelect?.isActive != true,
+                   self.valid?() == true {
+                    self.tableView.layoutIfNeeded()
+                    let first = IndexPath(row: 0, section: 0)
+                    if let cell = self.tableView.cellForRow(at: first) {
+                        self.arrival.firstWritten(cell)
+                    }
                 }
                 self.settlePin(complete: source.complete)
             }
@@ -646,6 +683,7 @@ final class BearyToday: UITableViewController {
     private unowned let tableView: UITableView
     init(_ table: UITableView) { tableView = table }
     private let arrivalKey = "beary.paper.arrival"
+    private let writtenMaskName = "beary.paper.firstWritten"
     private var waiting = Set<ObjectIdentifier>()
     private var rushing = false
     private var previousY: CGFloat = 0
@@ -655,10 +693,15 @@ final class BearyToday: UITableViewController {
         waiting.removeAll()
         lastTick = 0
         rushing = false
-        for cell in tableView.visibleCells { (cell as? BearyTimelineCell)?.releasePaper(); cell.layer.removeAnimation(forKey: arrivalKey) }
+        for cell in tableView.visibleCells {
+            (cell as? BearyTimelineCell)?.releasePaper()
+            cell.layer.removeAnimation(forKey: arrivalKey)
+            clearFirstWritten(cell)
+        }
     }
 
     func begin(_ cell: UITableViewCell) {
+        clearFirstWritten(cell)
         cell.layer.removeAnimation(forKey: arrivalKey)
         if tableView.isDragging || tableView.isDecelerating {
             if lastTick == 0 { previousY = tableView.contentOffset.y; lastTick = CACurrentMediaTime() }
@@ -667,9 +710,42 @@ final class BearyToday: UITableViewController {
     }
 
     func end(_ cell: UITableViewCell) {
+        clearFirstWritten(cell)
         (cell as? BearyTimelineCell)?.releasePaper()
         waiting.remove(ObjectIdentifier(cell))
         cell.layer.removeAnimation(forKey: arrivalKey)
+    }
+
+    private func clearFirstWritten(_ cell: UITableViewCell) {
+        if cell.layer.mask?.name == writtenMaskName { cell.layer.mask = nil }
+    }
+
+    func firstWritten(_ cell: UITableViewCell) {
+        guard tableView.window != nil, !UIAccessibility.isReduceMotionEnabled,
+              !UIAccessibility.isVoiceOverRunning, cell.layer.mask == nil,
+              cell.bounds.width > 0, cell.bounds.height > 0 else { return }
+        let mask = CAShapeLayer()
+        mask.name = writtenMaskName
+        mask.frame = cell.bounds
+        let full = cell.bounds.insetBy(dx: -12, dy: -12)
+        let start = CGRect(x: full.minX, y: full.minY, width: full.width,
+                           height: max(3, full.height * 0.06))
+        mask.path = UIBezierPath(rect: full).cgPath
+        cell.layer.mask = mask
+        let animation = CABasicAnimation(keyPath: "path")
+        animation.fromValue = UIBezierPath(rect: start).cgPath
+        animation.toValue = mask.path
+        animation.duration = 0.245
+        animation.beginTime = mask.convertTime(CACurrentMediaTime(), from: nil) + 0.115
+        animation.fillMode = .backwards
+        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 0.73, 0.24, 1)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak cell, weak mask] in
+            guard let cell, let mask, cell.layer.mask === mask else { return }
+            cell.layer.mask = nil
+        }
+        mask.add(animation, forKey: writtenMaskName)
+        CATransaction.commit()
     }
 
     func scroll(_ scrollView: UIScrollView) {

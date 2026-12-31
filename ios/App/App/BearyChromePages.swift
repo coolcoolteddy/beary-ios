@@ -1,6 +1,7 @@
 import UIKit
 
-/// PaperFinal.html: the page reveal and the hand-drawn dates share one clock.
+/// Beary-Tabs.html: one 265ms crossfade clock and continuous shared date.
+/// PaperFinal.html supplies the ink shape and independent date/icon paths.
 /// No snapshot of either page, no gesture recognizer and no new diary reads.
 @MainActor final class WeekInkFlight: UIView {
     struct Pose {
@@ -59,7 +60,13 @@ import UIKit
     private var valid: (() -> Bool)?
     private var completion: (() -> Void)?
     private(set) var hostSize = CGSize.zero
-    private static let duration: CFTimeInterval = 0.30
+    private static let duration: CFTimeInterval = 0.265
+    private weak var departingPage: UIView?
+    private weak var arrivingPage: UIView?
+    func holds(_ page: UIView?) -> Bool {
+        guard let page else { return false }
+        return departingPage === page || arrivingPage === page
+    }
 
     func carry() -> Carry? { valid?() == true ? last : nil }
 
@@ -99,23 +106,18 @@ import UIKit
         link = nil
         prepare = nil
         releaseInk()
+        departingPage = nil
+        arrivingPage = nil
         removeFromSuperview()
         let done = completion
         completion = nil
         done?()
     }
 
-    // Invert the x component of cubic-bezier(.28,.68,.22,1).
+    // Latest Beary-Tabs: 1 - (1 - t)^3, no wipe or full-screen swipe.
     static func progress(_ t: CGFloat) -> CGFloat {
-        if t <= 0 || t >= 1 { return min(1, max(0, t)) }
-        var lo: CGFloat = 0, hi: CGFloat = 1
-        for _ in 0..<14 {
-            let u = (lo + hi) / 2, v = 1 - u
-            let x = 0.84 * v * v * u + 0.66 * v * u * u + u * u * u
-            if x < t { lo = u } else { hi = u }
-        }
-        let u = (lo + hi) / 2, v = 1 - u
-        return 2.04 * v * v * u + 3 * v * u * u + u * u * u
+        let r = 1 - min(1, max(0, t))
+        return 1 - r * r * r
     }
 
     @objc private func tick(_ clock: CADisplayLink) {
@@ -134,12 +136,16 @@ import UIKit
     }
 
     func reveal(in host: UIView, from old: UIView, to new: UIView, direction: CGFloat,
+                tabDistance: CGFloat, top: UIView?, previousTopAlpha: CGFloat,
+                fab: UIView?, previousFabAlpha: CGFloat,
                 carry: Carry?, prepare: @escaping () -> Bool, done: @escaping () -> Void) {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         frame = host.bounds
         hostSize = host.bounds.size
         host.addSubview(self)
+        departingPage = old
+        arrivingPage = new
         prior = carry
         let events = BearyProfilePhotoSource.invalidations + [
             .bearyPeopleExposureDidChange, UIApplication.willResignActiveNotification,
@@ -151,35 +157,40 @@ import UIKit
                                                    name: event, object: nil)
         }
         if prepare() { render(0) } else { self.prepare = prepare }
-        let top = host.safeAreaInsets.top
-        func mask(_ page: UIView) -> CALayer {
-            let layer = CALayer()
-            layer.backgroundColor = UIColor.black.cgColor
-            layer.frame = page.bounds.inset(by: UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0))
-            page.layer.mask = layer
-            return layer
-        }
-        let maskIn = mask(new), maskOut = mask(old)
+        // Drawer rounded masks remain owned by the drawer, not this flight.
+        // Incoming opacity and a subtle 10pt shift reproduce Beary-Tabs.
         let key = "beary.paper.reveal"
-        func move(_ layer: CALayer, _ a: CGFloat, _ b: CGFloat) {
-            let animation = CABasicAnimation(keyPath: "transform.translation.x")
+        func animate(_ layer: CALayer, property: String, from a: CGFloat, to b: CGFloat,
+                     additive: Bool = false, suffix: String) {
+            let animation = CABasicAnimation(keyPath: property)
             animation.fromValue = a
             animation.toValue = b
             animation.duration = Self.duration
-            animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.28, 0.68, 0.22, 1)
-            animation.isAdditive = true
+            // Exact cubic-out: x=t, y=1-(1-t)^3.
+            animation.timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
+            animation.isAdditive = additive
             animation.fillMode = .both
             animation.isRemovedOnCompletion = false
-            layer.add(animation, forKey: key)
+            layer.add(animation, forKey: key + suffix)
         }
-        move(maskIn, direction * new.bounds.width, 0)
-        move(new.layer, direction * 19, 0)
-        move(old.layer, 0, -direction * 16)
-        completion = { [weak old, weak new] in
-            if new?.layer.mask === maskIn { new?.layer.mask = nil }
-            if old?.layer.mask === maskOut { old?.layer.mask = nil }
-            old?.layer.removeAnimation(forKey: key)
-            new?.layer.removeAnimation(forKey: key)
+        let travel = direction * tabDistance * 10
+        animate(new.layer, property: "opacity", from: 0, to: 1, suffix: ".alpha")
+        animate(new.layer, property: "transform.translation.x", from: travel, to: 0, additive: true, suffix: ".x")
+        animate(old.layer, property: "transform.translation.x", from: 0, to: -travel, additive: true, suffix: ".x")
+        if let top, top.alpha != previousTopAlpha {
+            // Keep the header pinned beneath the status bar while it fades.
+            animate(top.layer, property: "opacity", from: previousTopAlpha, to: top.alpha, suffix: ".alpha")
+            if top.alpha == 0 {
+                animate(top.layer, property: "transform.translation.y", from: 60, to: 60, additive: true, suffix: ".y")
+            }
+        }
+        if let fab, fab.alpha != previousFabAlpha {
+            animate(fab.layer, property: "opacity", from: previousFabAlpha, to: fab.alpha, suffix: ".alpha")
+        }
+        completion = { [weak old, weak new, weak top, weak fab] in
+            for view in [old, new, top, fab].compactMap({ $0 }) {
+                for suffix in [".alpha", ".x", ".y"] { view.layer.removeAnimation(forKey: key + suffix) }
+            }
             done()
         }
         began = CACurrentMediaTime()
@@ -802,8 +813,8 @@ extension BearyChromeViewController {
             // 离页时记下的阅读位置（个人页 pageDidReturn 同口径）。
             searchVC?.pageDidReturn()
         }
-        // Only the three bottom-bar destinations use PaperFinal's masked
-        // reveal. The drawer, left-swipe actions, split pane and search keep
+        // Only the three bottom-bar destinations use Beary-Tabs crossfade.
+        // The drawer, left-swipe actions, split pane and search keep
         // their own navigation; this adds no horizontal paging gesture.
         let order: [ContainerPage] = [.timeline, .today, .me]
         if UIAccessibility.isReduceMotionEnabled || outgoingView == nil || page == .search || previousPage == .search {
@@ -817,19 +828,29 @@ extension BearyChromeViewController {
                   let previousPage, let from = order.firstIndex(of: previousPage), let to = order.firstIndex(of: page),
                   !BearyDesktop.isSplitLayout(view.bounds.width),
                   !UIAccessibility.isVoiceOverRunning, UIView.areAnimationsEnabled, view.window != nil,
-                  old.layer.mask == nil, incomingView.layer.mask == nil, old.superview === view,
+                  traitCollection.userInterfaceIdiom == .phone, old.superview === view,
                   incomingView.superview === view {
             old.isUserInteractionEnabled = false
+            old.isHidden = false
             old.alpha = 1
             incomingView.alpha = 1
             if page == .me { BearyMotion.markPageSwitch() }
             view.insertSubview(incomingView, aboveSubview: old)
             incomingView.layoutIfNeeded()
+            let previousTopAlpha = topGlass.layer.presentation().map { CGFloat($0.opacity) } ?? topGlass.alpha
+            let previousFabAlpha = composeFabButton?.layer.presentation().map { CGFloat($0.opacity) } ?? composeFabButton?.alpha ?? 0
+            // Restore geometry once; the flight fades the pinned header.
+            setBarsVisible(true, animated: false)
             let flight = WeekInkFlight()
             weekFlight = flight
+            // Lazy target layout may have applied normal hidden-column policy.
+            // Keep the departing page visible only until this flight finishes.
+            old.isHidden = false
             let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
             let direction: CGFloat = ((to > from) != rtl) ? 1 : -1
-            flight.reveal(in: view, from: old, to: incomingView, direction: direction, carry: carry,
+            flight.reveal(in: view, from: old, to: incomingView, direction: direction,
+                          tabDistance: CGFloat(abs(to - from)), top: topGlass, previousTopAlpha: previousTopAlpha,
+                          fab: composeFabButton, previousFabAlpha: previousFabAlpha, carry: carry,
                           prepare: { [weak self, weak flight] in
                 guard let self, let flight else { return false }
                 switch (previousPage, page) {
@@ -852,6 +873,7 @@ extension BearyChromeViewController {
                     self.stopCoverMotionForLeavingPage(previousPage)
                 }
             })
+            bringChromeToFront()
         } else if let outgoing = outgoingView, outgoing !== incomingView {
             if incomingWasHidden { incomingView.alpha = 0 }
             outgoing.isUserInteractionEnabled = false
@@ -895,6 +917,7 @@ extension BearyChromeViewController {
         // 只认“进搜索 / 离搜索”两次变迁：他页之间切页不碰栏（首页滚动藏栏、
         // 时间线/个人主页/消息的原口径保持原样）。setBarsVisible 内 header
         // 与上面一行同值收敛，无额外 header 变化。
+        if weekFlight != nil { return } // already restored before the tab flight
         if page == .search && !splitActive {
             setBarsVisible(true, animated: false)
         } else if previousPage == .search {

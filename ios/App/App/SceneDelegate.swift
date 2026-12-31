@@ -1683,7 +1683,10 @@ final class BearyChromeViewController: UIViewController {
         // 分栏开关时左时间线显隐跟随：进分栏（搜索/回顾页
         // 变宽）亮出左栏，出分栏（变窄）藏回，免得压在整页下。
         if currentPage == .search || currentPage == .me {
-            timelineVC?.view.isHidden = !wantSplit
+            // Only the active phone tab flight keeps the departing page visible.
+            // No interaction or sync eligibility is restored by that visual hold.
+            let inFlight = currentPage == .me && weekFlight?.holds(timelineVC?.view) == true
+            if !inFlight { timelineVC?.view.isHidden = !wantSplit }
         }
         for (page, column) in pageColumns {
             if wantSplit && page == .timeline {

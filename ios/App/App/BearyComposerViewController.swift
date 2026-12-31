@@ -404,6 +404,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 等回调走到 dismiss，本路由只换最后的关页动作。
     var onCloseRequest: (() -> Void)?
 
+    /// Only the admitted detail → editor sheet pair installs this hook. Its
+    /// return value confirms that the editor itself, not a child modal, closed.
+    var onDetailPaperSheetDidClose: (() -> Bool)?
+
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         // 先收键盘再关页面（Li 2026-12-21 定 A）：键盘还立着时
         // 先 endEditing，等键盘动画落定再走原关页动作，页面与
@@ -423,6 +427,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             completion?()
         } else {
             super.dismiss(animated: flag) {
+                if let didClose = self.onDetailPaperSheetDidClose {
+                    self.onDetailPaperSheetDidClose = nil
+                    // Child dismissal is not the editor exit; keep the hook.
+                    if !didClose() { self.onDetailPaperSheetDidClose = didClose }
+                }
                 completion?()
                 SceneDelegate.composerClosedForLanguageRefresh()
             }

@@ -131,6 +131,11 @@ final class BearyDiaryLeaf: UIView {
         return UIColor(patternImage: image)
     }
     private let texture = UIView()
+
+    // Explicit treatment per host; never infer the grain view from layer order.
+    func setGrainOpacity(_ opacity: CGFloat) {
+        texture.alpha = max(0, min(1, opacity))
+    }
     private var lastSize = CGSize.zero
 
     func apply(seed: UInt32) {

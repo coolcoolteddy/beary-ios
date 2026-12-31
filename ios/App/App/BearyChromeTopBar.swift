@@ -1590,13 +1590,17 @@ extension BearyChromeViewController {
             self.bottomTabBar?.accessibilityElementsHidden = self.chromeHideProgress >= 0.5
             self.bottomBlurPad?.transform = bottomTransform
             self.bottomBlurPad?.alpha = bottomAlpha
+            // Approved phone Review has no writing FAB. Diary/Today and
+            // split/desktop retain their existing write routes.
+            let fabVisible = self.currentPage != .me || self.splitActive
+                || self.traitCollection.userInterfaceIdiom != .phone
             self.composeFabButton?.transform = bottomTransform
-            self.composeFabButton?.alpha = bottomAlpha
-            self.composeFabButton?.isUserInteractionEnabled = self.chromeHideProgress < 0.5
-            self.composeFabButton?.accessibilityElementsHidden = self.chromeHideProgress >= 0.5
-            for cap in self.christmasSnowCaps {
+            self.composeFabButton?.alpha = fabVisible ? bottomAlpha : 0
+            self.composeFabButton?.isUserInteractionEnabled = fabVisible && self.chromeHideProgress < 0.5
+            self.composeFabButton?.accessibilityElementsHidden = !fabVisible || self.chromeHideProgress >= 0.5
+            for (index, cap) in self.christmasSnowCaps.enumerated() {
                 cap.transform = bottomTransform
-                cap.alpha = bottomAlpha
+                cap.alpha = index == 1 && !fabVisible ? 0 : bottomAlpha
             }
             // 顶部容器栈与顶栏同属顶部整体：栈同走 60pt 行程、
             // 横幅叠槽位收回量，终态与旧版一致（见

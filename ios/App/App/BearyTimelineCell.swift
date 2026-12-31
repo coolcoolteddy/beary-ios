@@ -158,10 +158,12 @@ final class BearyTimelineCell: UITableViewCell {
     private lazy var cardLeading = cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
     private lazy var cardTrailing = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
     private var deskAngle: CGFloat = 0
+    private var deskVariant: Int?
 
     func setTodayArrangement(_ variant: Int?) {
         guard reuseIdentifier != "Beary.SelectedPaper" else { return }
         guard let variant else {
+            deskVariant = nil
             cardLeading.constant = 0
             cardTrailing.constant = 0
             cardBottom.constant = -Geometry.bottom
@@ -169,14 +171,26 @@ final class BearyTimelineCell: UITableViewCell {
             cardView.transform = .identity
             return
         }
-        let near = CGFloat(6 + (variant / 2) % 3 * 3)
-        let far = CGFloat(18 + (variant / 2) % 2 * 7)
+        deskVariant = variant
+        updateDeskInsets(width: bounds.width)
+        cardBottom.constant = -CGFloat(8 + variant % 2)
         let left = variant.isMultiple(of: 2)
-        cardLeading.constant = left ? near : far
-        cardTrailing.constant = -(left ? far : near)
-        cardBottom.constant = -CGFloat(8 + variant % 4)
         deskAngle = (left ? -1 : 1) * (0.28 + CGFloat(variant % 5) * 0.055) * .pi / 180
         applyDeskAngle()
+    }
+
+    // The visible leaf starts another 6 pt inside its card. Use the
+    // approved roughly 7%-width reference and only vary its margins.
+    private func updateDeskInsets(width: CGFloat) {
+        guard let variant = deskVariant, width > 0 else { return }
+        let baseline = max(4, (width * 0.07).rounded() - 6)
+        let near = max(3, baseline + CGFloat((variant / 2) % 3 * 3 - 4))
+        let far = baseline + CGFloat(4 + (variant / 2) % 3 * 3)
+        let left = variant.isMultiple(of: 2)
+        let leading = left ? near : far
+        let trailing = -(left ? far : near)
+        if cardLeading.constant != leading { cardLeading.constant = leading }
+        if cardTrailing.constant != trailing { cardTrailing.constant = trailing }
     }
 
     private func applyDeskAngle() {
@@ -412,6 +426,9 @@ final class BearyTimelineCell: UITableViewCell {
         releasePaper()
         paperMarks?.reset()
         BearyPaperFace.style(sheet, id: entry.id)
+        // Diary uses the clean paper of the final three-tab reference;
+        // Today keeps its recognisable dotted paper and the stack keeps its grain.
+        (sheet as? BearyDiaryLeaf)?.setGrainOpacity(reuseIdentifier == "Beary.SelectedPaper" ? 0.6 : (self.sheet == nil ? 0.18 : 1))
         // Today rotates the entire note including the ink. Do not tilt the
         // paper a second time; the selected reading stack is always straight.
         if deskAngle != 0 || reuseIdentifier == "Beary.SelectedPaper" { sheet.transform = .identity }
@@ -1055,6 +1072,7 @@ final class BearyTimelineCell: UITableViewCell {
                                           withHorizontalFittingPriority horizontal: UILayoutPriority,
                                           verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
         if horizontal == .required {
+            updateDeskInsets(width: targetSize.width)
             updatePaperWidth(targetSize.width)
             dateRow.prepareForWidth(targetSize.width - cardLeading.constant + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0))
         }
@@ -1151,11 +1169,14 @@ final class BearyTimelineCell: UITableViewCell {
         let trimmedTitle = preparedTitle ?? (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * Geometry.titleSpacing
+        let baseTitleFont = BearyDynamicType.cardTitleFont()
+        let paperTitleFont = sheet == nil && paperFace != nil
+            ? BearyDynamicType.serifDesign(for: baseTitleFont) : baseTitleFont
+        titleParagraph.lineSpacing = paperTitleFont.lineHeight * Geometry.titleSpacing
         titleParagraph.lineBreakMode = .byTruncatingTail
-        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.font = paperTitleFont
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil
-            : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+            : BearyText.inlineAttributedText(from: trimmedTitle, font: paperTitleFont, color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
@@ -1763,7 +1784,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 轮播按纸面宽度等比展示。未知比例先沿用占位高度。
         let carouselPageWidth = thumbsScrollView.bounds.width
         let pair = sheet == nil && timelinePaper && !locked && geometry.paperPair
-        let estimateWidth = carouselPageWidth > 0 ? carouselPageWidth : max(0, bounds.width - (leafLeft?.constant ?? 0) + (leafRight?.constant ?? 0))
+        let estimateWidth = carouselPageWidth > 0 ? carouselPageWidth : max(0, bounds.width - cardLeading.constant + cardTrailing.constant - (leafLeft?.constant ?? 0) + (leafRight?.constant ?? 0))
         let stripHeight = fullWidth && !imageKeys.isEmpty
             ? BearyImageStrip.fullWidthHeight(forKey: imageKeys[0], dims: entry.imgDims, pageWidth: estimateWidth)
             : (pair ? Geometry.pairHeight : geometry.stripHeight(pageWidth: carouselPageWidth))
