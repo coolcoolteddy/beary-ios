@@ -185,6 +185,7 @@ enum BearyDiaryImport {
         /// 是备份包但校验没过（损坏／被改／版本太新／已加密）：
         /// 整包拒绝并明说，不落通用识别把 data.json 当日记猜。
         var backupInvalid: Bool = false
+        var restoreSpaceIssue: BearyBackupPackage.RestoreSpaceIssue? = nil
         var protectionRejectedEntries: Int = 0
 
         func cleanupTempFiles() {
@@ -253,6 +254,7 @@ enum BearyDiaryImport {
         /// 解压不完整标记（损坏／单条目失败／临时目录失败），与超限
         /// 分开记：提示文案不同（损坏或空间不足 vs 太大）。
         private(set) var incomplete = false
+        var spaceIssue: BearyBackupPackage.RestoreSpaceIssue?
 
         /// 预留条目额度：整层条目数超剩余额度即触顶、整层不解。
         func reserveEntries(_ count: Int) -> Bool {
@@ -456,6 +458,10 @@ enum BearyDiaryImport {
     /// 据此明说「文件过大／嵌套太深」或「压缩包可能损坏」，不落到
     /// 笼统的「没有认出日记」。
     private static func budgetExceededResult(_ budget: ZipBudget) -> ParseResult? {
+        if let issue = budget.spaceIssue {
+            return ParseResult(kind: .generic, entries: [], skippedEntries: 0,
+                               skippedMedia: 0, restoreSpaceIssue: issue)
+        }
         guard budget.exceeded || budget.incomplete else { return nil }
         return ParseResult(kind: .generic, entries: [], skippedEntries: 0,
                            skippedMedia: 0, budgetExceeded: budget.exceeded,
@@ -500,6 +506,11 @@ enum BearyDiaryImport {
         if let parsed = BearyBackup.parseRestorePackage(files: files) {
             switch parsed {
             case .success(let package):
+                // Compatible ZIP input has already been extracted under ZipBudget.
+                if let issue = BearyBackup.spaceIssue(for: package) {
+                    return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                                       skippedMedia: 0, restoreSpaceIssue: issue)
+                }
                 return ParseResult(
                     kind: .backup, entries: [], skippedEntries: 0,
                     skippedMedia: 0, backup: package)
@@ -690,13 +701,15 @@ enum BearyDiaryImport {
                 extraction = nil
             }
             guard let extraction = extraction else {
+                if budget.spaceIssue != nil { return budgetExceededResult(budget) }
                 // 整层超限不退还（既有口径）；解压不完整只保留标记、
                 // 额度退还，不让损坏候选顶掉后续候选。
                 if !budget.exceeded { budget.restoreKeepingIncomplete(snapshot) }
                 continue
             }
             if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
-               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 {
+               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 ||
+               nested.restoreSpaceIssue != nil || nested.backupInvalid {
                 nested.extraTempDirectories.append(extraction.tempDirectory)
                 return nested
             }
@@ -3627,10 +3640,14 @@ enum BearyDiaryImport {
                                          skippedMedia: 0, extractionIncomplete: true)
             let tempDirectory = BearyPaths.temporary
                 .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
+            let available = BearyBackup.availableRestoreBytes(at: BearyPaths.temporary)
+            if let issue = BearyBackupPackage.restoreSpaceIssue(
+                available: available, extraction: plan.capacity.payloadBytes,
+                installation: plan.capacity.payloadBytes) {
+                return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                                   skippedMedia: 0, restoreSpaceIssue: issue)
+            }
             guard (try? FileManager.ensureDirectory(at: tempDirectory)) != nil else { return incomplete }
-            let available = try? tempDirectory.resourceValues(
-                forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                .volumeAvailableCapacityForImportantUsage
             guard let files = BearyBackupPackage.extractNativeArchive(
                 plan: plan, to: tempDirectory, availableBytes: available, read: read) else {
                 try? FileManager.default.removeItem(at: tempDirectory)
@@ -3690,15 +3707,13 @@ enum BearyDiaryImport {
             }
             // 条目额度全局共用：本层条目数超剩余额度整层不解并明说。
             guard budget.reserveEntries(totalEntries) else { return nil }
-            let tempDirectory = BearyPaths.temporary
-                .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
-            guard (try? FileManager.ensureDirectory(at: tempDirectory)) != nil else {
-                // 临时目录建不出来（多半空间不足）：置不完整标记，
-                // 调用方明说，不与未识别格式混为一谈。
-                budget.markIncomplete()
-                return nil
-            }
-            var out: [FileEntry] = []
+            // Inspect the directory once before creating any extraction file.
+            // Store offsets instead of buffering untrusted, arbitrarily long names.
+            var pending: [(index: Int, nameOffset: Int, nameLength: Int, local: Int,
+                           method: UInt16, compressed: Int, size: Int)] = []
+            var planned = 0
+            var hasManifest = false
+            var hasData = false
             for index in 0..<totalEntries {
                 // 中央目录本身坏了无法再同步：已解出的照常返回，一份
                 // 没有才判死（临时目录一并删）。
@@ -3707,11 +3722,8 @@ enum BearyDiaryImport {
                     // 目录中途损坏：已解出的照常返回，但置不完整标记，
                     // 调用方先明说有内容没解开，不静默部分导入。
                     budget.markIncomplete()
-                    if out.isEmpty {
-                        try? FileManager.default.removeItem(at: tempDirectory)
-                        return nil
-                    }
-                    return Extraction(entries: out, tempDirectory: tempDirectory)
+                    if pending.isEmpty { return nil }
+                    break
                 }
                 let method = readUInt16(header, at: 10)
                 var compressedSize64 = UInt64(readUInt32(header, at: 20))
@@ -3759,14 +3771,12 @@ enum BearyDiaryImport {
                 let compressedSize = Int(compressedSize64)
                 let uncompressedSize = Int(uncompressedSize64)
                 let localHeaderOffset = Int(localHeaderOffset64)
-                guard let nameData = access.read(offset: offset + 46, count: nameLength),
+                let nameOffset = offset + 46
+                guard let nameData = access.read(offset: nameOffset, count: nameLength),
                       let rawName = decodeEntryName(nameData) else {
                     budget.markIncomplete()
-                    if out.isEmpty {
-                        try? FileManager.default.removeItem(at: tempDirectory)
-                        return nil
-                    }
-                    return Extraction(entries: out, tempDirectory: tempDirectory)
+                    if pending.isEmpty { return nil }
+                    break
                 }
                 // 个别打包工具用反斜杠作路径分隔，统一成正斜杠再认结构。
                 let name = rawName.replacingOccurrences(of: "\\", with: "/")
@@ -3779,6 +3789,35 @@ enum BearyDiaryImport {
                 // 调用方明确提示有内容未导入，不静默。
                 guard uncompressedSize <= maxZipFileBytes else { budget.markExceeded(); continue }
                 guard budget.canFit(bytes: uncompressedSize) else { continue }
+                // A damaged earlier entry may free budget for a larger later one.
+                planned += min(uncompressedSize, budget.remainingBytes - planned)
+                if name == BearyBackupPackage.manifestFileName { hasManifest = true }
+                if name == BearyBackupPackage.dataFileName { hasData = true }
+                pending.append((index, nameOffset, nameLength, localHeaderOffset, method,
+                                compressedSize, uncompressedSize))
+            }
+            let installation = hasManifest && hasData ? Int64(planned) : 0
+            if let issue = BearyBackupPackage.restoreSpaceIssue(
+                available: BearyBackup.availableRestoreBytes(at: BearyPaths.temporary),
+                extraction: Int64(planned), installation: installation) {
+                budget.spaceIssue = issue
+                return nil
+            }
+            let tempDirectory = BearyPaths.temporary
+                .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
+            guard (try? FileManager.ensureDirectory(at: tempDirectory)) != nil else {
+                // 临时目录建不出来（多半空间不足）：置不完整标记，
+                // 调用方明说，不与未识别格式混为一谈。
+                budget.markIncomplete()
+                return nil
+            }
+            var out: [FileEntry] = []
+            for entry in pending {
+                let (index, nameOffset, nameLength, localHeaderOffset, method, compressedSize, uncompressedSize) = entry
+                guard budget.canFit(bytes: uncompressedSize) else { continue }
+                guard let bytes = access.read(offset: nameOffset, count: nameLength),
+                      let raw = decodeEntryName(bytes) else { budget.markIncomplete(); continue }
+                let name = raw.replacingOccurrences(of: "\\", with: "/")
                 // 临时文件名只用序号，不拼包内路径（防 ../ 穿越）。
                 let fileURL = tempDirectory.appendingPathComponent("entry-\(index)")
                 guard extractEntry(

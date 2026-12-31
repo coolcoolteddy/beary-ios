@@ -560,6 +560,25 @@ enum BearyBackupPackage {
     private static let maxClassicZipEntries = Int(UInt16.max) - 1
     private static let storedFlags: UInt16 = 0x0800
 
+    // One copy for the extracted files, another for the destination. After
+    // extraction the first is already charged to free space. A small reserve
+    // covers metadata and temporary writes; this estimate isn't a reservation.
+    enum RestoreSpaceIssue: Equatable {
+        case unavailable
+        case shortage(Int64)
+    }
+
+    static func restoreSpaceIssue(available: Int64?, extraction: Int64 = 0,
+                                  installation: Int64) -> RestoreSpaceIssue? {
+        guard let available, available >= 0, extraction >= 0, installation >= 0 else {
+            return .unavailable
+        }
+        let (payload, overflow) = extraction.addingReportingOverflow(installation)
+        let (required, tooLarge) = payload.addingReportingOverflow(16 * 1024 * 1024)
+        guard !overflow, !tooLarge else { return .unavailable }
+        return available < required ? .shortage(required - available) : nil
+    }
+
     struct NativeCapacity: Equatable {
         let localBytes: Int64
         let centralBytes: Int64

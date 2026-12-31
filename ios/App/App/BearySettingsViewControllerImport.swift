@@ -271,7 +271,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0) {
+            if result == nil || (result?.restoreSpaceIssue == nil && result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0) {
                 result?.cleanupTempFiles()
                 let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -308,6 +308,12 @@ final class BearyDiaryImportCoordinator: NSObject {
                 }
                 // 真备份包：校验没过整包拒绝明说；校验过先明说
                 // 范围与计数、确认后合并恢复（不进导入预览）。
+                if let issue = result?.restoreSpaceIssue {
+                    result?.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    presenter.showToast(message: Self.restoreSpaceMessage(issue))
+                    return
+                }
                 if let result = result, result.backupInvalid {
                     result.cleanupTempFiles()
                     self.resetDiaryImportState()
@@ -485,6 +491,16 @@ final class BearyDiaryImportCoordinator: NSObject {
             })
     }
 
+    private static func restoreSpaceMessage(_ issue: BearyBackupPackage.RestoreSpaceIssue) -> String {
+        switch issue {
+        case .unavailable:
+            return NSLocalizedString("settings.backup.space_unknown", comment: "")
+        case .shortage(let bytes):
+            let amount = ByteCountFormatter.string(fromByteCount: max(1_000_000, bytes), countStyle: .file)
+            return String(format: NSLocalizedString("settings.backup.space_short", comment: ""), amount)
+        }
+    }
+
     private func runBackupRestore(
         result: BearyDiaryImport.ParseResult,
         package: BearyBackup.RestorePackage,
@@ -522,6 +538,11 @@ final class BearyDiaryImportCoordinator: NSObject {
             guard current() else {
                 finish()
                 self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+                return
+            }
+            if let issue = report.spaceIssue, retry == nil {
+                finish()
+                self.presenter?.showToast(message: Self.restoreSpaceMessage(issue))
                 return
             }
             var parts: [String] = [
@@ -566,9 +587,10 @@ final class BearyDiaryImportCoordinator: NSObject {
             if report.cancelled {
                 parts.append(NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
             }
-            let message = parts.joined(separator: NSLocalizedString("common.list_separator", comment: ""))
+            let message = report.spaceIssue.map { Self.restoreSpaceMessage($0) }
+                ?? parts.joined(separator: NSLocalizedString("common.list_separator", comment: ""))
             BearyDevLastTransfer.record(message)
-            let failures = report.retry
+            let failures = report.spaceIssue == nil ? report.retry : (retry ?? report.retry)
             guard failures.count > 0, !report.cancelled, !report.interrupted,
                   let host = self.presenter, host.viewIfLoaded?.window != nil,
                   host.presentedViewController == nil, UIApplication.shared.applicationState == .active else {

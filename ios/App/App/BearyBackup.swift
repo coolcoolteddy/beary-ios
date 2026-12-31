@@ -57,6 +57,7 @@ enum BearyBackup {
     }
 
     struct RestoreReport {
+        var spaceIssue: BearyBackupPackage.RestoreSpaceIssue?
         var retry = DiaryRetry()
         var protectedDiaries = 0
         var diaries: Int = 0
@@ -1224,7 +1225,7 @@ enum BearyBackup {
                 // 排队期间切号不把旧包设置写进新账号。
                 func finish() {
                     if !scopeIsCurrent() { report.cancelled = true }
-                    if !report.cancelled {
+                    if !report.cancelled && report.spaceIssue == nil {
                         BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
                     }
                     completion(report)
@@ -1635,6 +1636,41 @@ enum BearyBackup {
         return Set(keys.compactMap { $0.nonBlank })
     }
 
+    static func availableRestoreBytes(at directory: URL) -> Int64? {
+        if let bytes = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage, bytes >= 0 { return bytes }
+        return (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+            .volumeAvailableCapacity).map { Int64($0) }
+    }
+
+    static func spaceIssue(for package: RestorePackage, retry: DiaryRetry? = nil)
+        -> BearyBackupPackage.RestoreSpaceIssue? {
+        let payload = package.payload
+        var paths: Set<String>?
+        if let ids = retry?.failedIDs {
+            // Don't make a single failed entry pay for successful videos again.
+            var keys = Set<String>()
+            for row in payload.diaries where ids.contains(row.id ?? "") {
+                keys.formUnion(requiredVisualKeys(row))
+                if let key = row.voiceKey?.nonBlank { keys.insert(key) }
+            }
+            var selected: Set<String> = [BearyBackupPackage.dataFileName]
+            for ref in payload.media where keys.contains(ref.key) { selected.insert(ref.path) }
+            for ref in payload.voice where ids.contains(ref.entryId) { selected.insert(ref.path) }
+            for ref in payload.attachments where ids.contains(ref.entryId) { selected.insert(ref.path) }
+            for ref in payload.stickerLibrary?.refs ?? [] where ids.contains(ref.entryId) { selected.insert(ref.path) }
+            for ref in payload.transcriptSidecars ?? [] where ids.contains(ref.key) { selected.insert(ref.path) }
+            paths = selected
+        }
+        var bytes: Int64 = 0
+        for file in package.manifest.files where paths?.contains(file.path) != false {
+            guard file.bytes >= 0, file.bytes <= Int64.max - bytes else { return .unavailable }
+            bytes += file.bytes
+        }
+        return BearyBackupPackage.restoreSpaceIssue(
+            available: availableRestoreBytes(at: BearyPaths.temporary), installation: bytes)
+    }
+
     private static func restoreSync(
         _ package: RestorePackage,
         accountId: Int,
@@ -1644,6 +1680,13 @@ enum BearyBackup {
     ) -> (RestoreReport, [(key: String, value: String, updatedAtMs: Int64?)]) {
         var report = RestoreReport()
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
+        // User confirmation may have been open for a while. Recheck on the
+        // restore queue before touching the journal, media cache or diaries.
+        if let issue = spaceIssue(for: package, retry: retry) {
+            report.spaceIssue = issue
+            report.failed = 1
+            return (report, [])
+        }
         guard let support = BearyPaths.appSupport, BearyEditorPreparedFile.safeRestorePath(support),
               (try? FileManager.ensureDirectory(at: support)) != nil,
               let logURL = recoveryURL(), let rootIdentity = recoveryRootIdentity(logURL) else {
