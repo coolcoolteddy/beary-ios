@@ -69,6 +69,13 @@ extension BearyProfileViewController {
     /// 抽屉位移落位：日记层平移；吸顶按打开进度淡出
     /// （收起时不动，收起完成回调里由滚动回调重算）。
 
+    func reviewWall(in projection: ReviewPhotoIndex) -> [BearyProfilePhotoItem] {
+        // Suppress matching artwork on the paper only. Viewer order and occurrence identity stay intact.
+        let shown = reviewPresentedIDs
+        let photos = projection.items.lazy.filter { !shown.contains($0.id) }
+        return Array(photos.prefix(6))
+    }
+
     // ===== 模块区底部开口（2026-11-30 Li 定）=====
     /// 批 C 照片区：标题“照片”+ 右上角“更多照片 ›”（官方 icon_chevron_right），
     /// 下方 3 列 × 2 行 6 张墙（圆角 12、间距 8、边距 20，与预览同几何）。
@@ -77,10 +84,7 @@ extension BearyProfileViewController {
     func makePhotosFooterView() -> UIView? {
         guard photoSourceIsCurrent, let projection = reviewIndex else { return nil }
         let all = projection.items
-        // Suppress matching artwork on the paper only. Viewer order and occurrence identity stay intact.
-        let shown = reviewPresentedIDs
-        let photos = all.lazy.filter { !shown.contains($0.id) }
-        let wall = Array(photos.prefix(6))
+        let wall = reviewWall(in: projection)
         let ids = projection.pages.ids
         let previewIDs = wall.map(\.id)
         if ids != cachedPhotoIDs || previewIDs != cachedPreviewIDs {

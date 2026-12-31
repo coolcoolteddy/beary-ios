@@ -174,7 +174,8 @@ enum BearyMarkdownExport {
     #if DEBUG
     static func syntheticDocument(_ row: Entry, photos: [String: String]) -> String {
         Builder.markdownDocument(for: row, date: Date(timeIntervalSince1970: 0), title: row.title ?? "",
-                                 dateTimeFormatter: DateFormatter(), imageFileByKey: photos,
+                                 dateTimeFormatter: DateFormatter(), metadataFormatter: Builder.makeMetadataFormatter(),
+                                 imageFileByKey: photos,
                                  videoFileByKey: [:], attachmentRefs: [], voiceRef: nil, readSongs: false)
     }
     #endif
@@ -422,6 +423,7 @@ enum BearyMarkdownExport {
             let dayFormatter = DateFormatter()
             dayFormatter.locale = Locale(identifier: "en_US_POSIX")
             dayFormatter.dateFormat = "yyyy-MM-dd"
+            let metadataFormatter = Self.makeMetadataFormatter()
             var usedNames = Set<String>()
             var entryFiles: [BearyExportCollections.EntryFile] = []
             for entry in entries {
@@ -446,6 +448,7 @@ enum BearyMarkdownExport {
                 usedNames.insert(fileName)
                 let text = Self.markdownDocument(for: entry, date: date, title: title,
                                             dateTimeFormatter: dateTimeFormatter,
+                                            metadataFormatter: metadataFormatter,
                                             imageFileByKey: availableImageFileByKey,
                                             videoFileByKey: availableVideoFileByKey,
                                             attachmentRefs: entry.id.flatMap { attachmentRefsByEntryId[$0] } ?? [],
@@ -505,7 +508,14 @@ enum BearyMarkdownExport {
             try? FileManager.default.removeItem(at: stagingDir)
         }
 
-        private static func frontMatter(for entry: Entry, dateLine: String, readSongs: Bool) -> String {
+        static func makeMetadataFormatter() -> ISO8601DateFormatter {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            return formatter
+        }
+
+        private static func frontMatter(for entry: Entry, dateLine: String, readSongs: Bool,
+                                        metadataFormatter: ISO8601DateFormatter) -> String {
             func quoted(_ value: String) -> String {
                 guard let data = try? JSONSerialization.data(
                     withJSONObject: [value]),
@@ -515,9 +525,7 @@ enum BearyMarkdownExport {
             }
             func iso(_ ms: Int?) -> String? {
                 guard let ms else { return nil }
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime]
-                return formatter.string(
+                return metadataFormatter.string(
                     from: Date(millisecondsSince1970: ms))
             }
             var lines = ["---", "beary: 1", "date: " + dateLine]
@@ -627,7 +635,7 @@ enum BearyMarkdownExport {
         /// 一篇的 .md 全文：标题、日期、正文、图片、视频／实况、语音、
         /// 附件、标签，空段不留空行。媒体引用一律相对路径指 zip 内原文件。
         static func markdownDocument(for entry: Entry, date: Date, title: String,
-                                      dateTimeFormatter: DateFormatter,
+                                      dateTimeFormatter: DateFormatter, metadataFormatter: ISO8601DateFormatter,
                                       imageFileByKey: [String: String],
                                       videoFileByKey: [String: String],
                                       attachmentRefs: [(relativePath: String, displayName: String)],
@@ -638,7 +646,8 @@ enum BearyMarkdownExport {
             // frontmatter 带回标记（条2）：上锁／只留本机／置顶／
             // 天气／地点／引用／转录／时区，导入认回；旧文件无
             // frontmatter 导入走原路。字符串值 JSON 转义单行。
-            blocks.append(Self.frontMatter(for: entry, dateLine: dateLine, readSongs: readSongs))
+            blocks.append(Self.frontMatter(for: entry, dateLine: dateLine, readSongs: readSongs,
+                                           metadataFormatter: metadataFormatter))
             blocks.append("# " + (title.isEmpty ? dateLine : title))
             if !title.isEmpty {
                 blocks.append(dateLine)

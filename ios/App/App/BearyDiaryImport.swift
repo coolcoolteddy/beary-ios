@@ -582,6 +582,7 @@ enum BearyDiaryImport {
                 uniquingKeysWith: { first, _ in first })
             var entries: [ImportEntry] = []
             var skipped = sidecarFailed ? 1 : 0
+            let dates = BearyDiaryImportDesensitize.DateParser()
             for file in mdFiles {
                 guard let fileData = file.loadData(), let text = decodeText(fileData) else {
                     skipped += 1
@@ -593,7 +594,7 @@ enum BearyDiaryImport {
                     (file.name as NSString).lastPathComponent] != nil
                 let result = parseMarkdownEntries(
                     text: text, fileName: file.name, mediaFiles: mediaFiles,
-                    preferSingle: mapped)
+                    preferSingle: mapped, dates: dates)
                 let parsed = result.entries
                 // 空结果只计一次：分篇全失败按失败篇数计，不再叠加。
                 skipped += parsed.isEmpty
@@ -629,12 +630,13 @@ enum BearyDiaryImport {
         if !htmlFiles.isEmpty {
             var entries: [ImportEntry] = []
             var skipped = 0
+            let dates = BearyDiaryImportDesensitize.DateParser()
             for file in htmlFiles {
                 guard let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8) else {
                     skipped += 1
                     continue
                 }
-                if let entry = parseHTML(text: text, fileName: file.name, mediaFiles: mediaFiles) {
+                if let entry = parseHTML(text: text, fileName: file.name, mediaFiles: mediaFiles, dates: dates) {
                     entries.append(entry)
                 } else {
                     skipped += 1
@@ -718,6 +720,7 @@ enum BearyDiaryImport {
         var entries: [ImportEntry] = []
         var skipped = 0
         var protectionRejected = 0
+        let dates = BearyDiaryImportDesensitize.DateParser()
         for raw in rawEntries {
             guard let protection = BearyImportProtection.json(raw) else {
                 skipped += 1
@@ -730,7 +733,7 @@ enum BearyDiaryImport {
                 .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
                 ?? TimeZone.current.identifier
             guard let dateString = raw["creationDate"] as? String,
-                  let date = parseDate(dateString,
+                  let date = dates.parse(dateString,
                                        timeZone: TimeZone(identifier: tzName) ?? .current) else {
                 skipped += 1
                 continue
@@ -914,17 +917,17 @@ enum BearyDiaryImport {
     /// 只认出一篇时保留单篇写法的结果（时区等字段更全）。
     private static func parseMarkdownEntries(
         text: String, fileName: String, mediaFiles: MediaFiles,
-        preferSingle: Bool = false
+        preferSingle: Bool = false, dates: BearyDiaryImportDesensitize.DateParser = .init()
     ) -> (entries: [ImportEntry], skippedDrafts: Int) {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var single: ImportEntry?
         let firstNonEmpty = lines.firstIndex { !$0.trimmedWhitespace.isEmpty }
         if let first = firstNonEmpty, lines[first].trimmedWhitespace == "---" {
-            single = parseFrontMatter(lines: lines, startIndex: first, fileName: fileName, mediaFiles: mediaFiles)
+            single = parseFrontMatter(lines: lines, startIndex: first, fileName: fileName, mediaFiles: mediaFiles, dates: dates)
         }
         if single == nil {
-            single = parseBearyMarkdown(lines: lines, fileName: fileName, mediaFiles: mediaFiles)
+            single = parseBearyMarkdown(lines: lines, fileName: fileName, mediaFiles: mediaFiles, dates: dates)
         }
         // 自家 frontmatter 篇强制单篇：自动分篇会把标记行当正文
         // 切走、上锁等标记全丢（条2）。
@@ -949,7 +952,7 @@ enum BearyDiaryImport {
         var entries: [ImportEntry] = []
         var skippedDrafts = 0
         for draft in drafts {
-            guard let date = parseDate(draft.dateText, timeZone: tz) else {
+            guard let date = dates.parse(draft.dateText, timeZone: tz) else {
                 // 分篇日期认不出：计跳过明说，不静默漏篇。
                 skippedDrafts += 1
                 continue
@@ -979,7 +982,7 @@ enum BearyDiaryImport {
     }
 
     /// A 写法：--- 包起来的 front matter（date 必填）＋正文。
-    private static func parseFrontMatter(lines: [String], startIndex: Int, fileName: String, mediaFiles: MediaFiles) -> ImportEntry? {
+    private static func parseFrontMatter(lines: [String], startIndex: Int, fileName: String, mediaFiles: MediaFiles, dates: BearyDiaryImportDesensitize.DateParser) -> ImportEntry? {
         guard let closeIndex = lines[(startIndex + 1)...].firstIndex(where: { $0.trimmedWhitespace == "---" }) else {
             return nil
         }
@@ -998,15 +1001,15 @@ enum BearyDiaryImport {
                 .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
             if var entry = parseBearyMarkdown(
                 lines: bodyLinesAll, fileName: fileName,
-                mediaFiles: mediaFiles, tzName: fmTzName) {
-                applyFrontMatterMarkers(fields, to: &entry)
+                mediaFiles: mediaFiles, tzName: fmTzName, dates: dates) {
+                applyFrontMatterMarkers(fields, to: &entry, dates: dates)
                 return entry
             }
         }
         guard let dateRaw = fields["date"] else { return nil }
         let tzName = fields["timezone"].flatMap { TimeZone(identifier: $0) != nil ? $0 : nil } ?? TimeZone.current.identifier
         let tz = TimeZone(identifier: tzName) ?? .current
-        guard let date = parseDate(dateRaw, timeZone: tz) else { return nil }
+        guard let date = dates.parse(dateRaw, timeZone: tz) else { return nil }
         var skippedMedia = 0
         var tags: [String] = []
         if let tagsRaw = fields["tags"] {
@@ -1037,7 +1040,7 @@ enum BearyDiaryImport {
             video: extracted.video, skippedMedia: skippedMedia,
             skippedVoice: extracted.skippedVoice,
             skippedVideo: extracted.skippedVideo)
-        applyFrontMatterMarkers(fields, to: &entry)
+        applyFrontMatterMarkers(fields, to: &entry, dates: dates)
         return entry
     }
 
@@ -1062,18 +1065,18 @@ enum BearyDiaryImport {
     /// 引用／转录／回应认回。只升不降：frontmatter 写 false
     /// 不取消已有标记（去重命中时同理，落盘只补不降）。
     private static func applyFrontMatterMarkers(
-        _ fields: [String: String], to entry: inout ImportEntry
+        _ fields: [String: String], to entry: inout ImportEntry, dates: BearyDiaryImportDesensitize.DateParser
     ) {
         if frontMatterBool(fields["face_locked"]) { entry.faceLocked = true }
         if frontMatterBool(fields["device_only"]) { entry.deviceOnly = true }
         if frontMatterBool(fields["pinned"]) { entry.pinned = true }
         let tz = TimeZone(identifier: entry.tzName) ?? .current
         if let raw = fields["face_locked_at"] {
-            entry.faceLockedAtMs = parseDate(raw, timeZone: tz)
+            entry.faceLockedAtMs = dates.parse(raw, timeZone: tz)
                 .map { Int($0.timeIntervalSince1970 * 1000) }
         }
         if let raw = fields["pinned_at"] {
-            entry.pinnedAtMs = parseDate(raw, timeZone: tz)
+            entry.pinnedAtMs = dates.parse(raw, timeZone: tz)
                 .map { Int($0.timeIntervalSince1970 * 1000) }
         }
         if let weather = frontMatterString(fields["weather"]),
@@ -1131,7 +1134,7 @@ enum BearyDiaryImport {
                 .components(separatedBy: ",")
                 .compactMap { mediaKey(fromReference: $0) }
             if let raw = fields["quote_created_at"] {
-                quote.createdAt = parseDate(raw, timeZone: tz)
+                quote.createdAt = dates.parse(raw, timeZone: tz)
                     .map { Int($0.timeIntervalSince1970 * 1000) }
             }
             quote.locked = fields["quote_locked"].map { frontMatterBool($0) }
@@ -1157,7 +1160,7 @@ enum BearyDiaryImport {
     /// 正文、图片行、末行 `#标签1 #标签2`。无 front matter、无地点行。
     private static func parseBearyMarkdown(
         lines: [String], fileName: String,
-        mediaFiles: MediaFiles, tzName: String? = nil
+        mediaFiles: MediaFiles, tzName: String? = nil, dates: BearyDiaryImportDesensitize.DateParser
     ) -> ImportEntry? {
         let nonEmpty = lines.enumerated().filter { !$0.element.trimmedWhitespace.isEmpty }
         guard let first = nonEmpty.first else { return nil }
@@ -1170,17 +1173,17 @@ enum BearyDiaryImport {
         let firstLine = first.element.trimmedWhitespace
         if firstLine.hasPrefix("# ") {
             let rest = String(firstLine.dropFirst(2)).trimmedWhitespace
-            if let parsed = parseDate(rest, timeZone: tz) {
+            if let parsed = dates.parse(rest, timeZone: tz) {
                 date = parsed
             } else {
                 title = rest
                 if let second = nonEmpty.dropFirst().first,
-                   let parsed = parseDate(second.element.trimmedWhitespace, timeZone: tz) {
+                   let parsed = dates.parse(second.element.trimmedWhitespace, timeZone: tz) {
                     date = parsed
                     bodyStartIndex = second.offset + 1
                 }
             }
-        } else if let parsed = parseDate(firstLine, timeZone: tz) {
+        } else if let parsed = dates.parse(firstLine, timeZone: tz) {
             date = parsed
         }
         if date == nil {
@@ -1188,7 +1191,7 @@ enum BearyDiaryImport {
             let base = (fileName as NSString).lastPathComponent
             if base.count >= 10 {
                 let prefix = String(base.prefix(10))
-                date = parseDate(prefix, timeZone: tz)
+                date = dates.parse(prefix, timeZone: tz)
             }
         }
         guard let resolvedDate = date else { return nil }
@@ -1431,16 +1434,16 @@ enum BearyDiaryImport {
     /// 照片认 <img src> 相对引用，按 HTML 所在目录去包内找图文件附上
     /// （每篇最多 9 张，超了记 skippedMedia；原图不压缩、不限单张大小）。
     /// 文件名里的日期只认 YYYY-MM-DD 与 YYYYMMDD 两种写法。
-    private static func parseHTML(text: String, fileName: String, mediaFiles: MediaFiles) -> ImportEntry? {
+    private static func parseHTML(text: String, fileName: String, mediaFiles: MediaFiles, dates: BearyDiaryImportDesensitize.DateParser) -> ImportEntry? {
         let tz = TimeZone.current
         var date: Date?
         let base = (fileName as NSString).lastPathComponent
         if let match = firstMatch(in: base, pattern: "\\d{4}-\\d{2}-\\d{2}") {
-            date = parseDate(match, timeZone: tz)
+            date = dates.parse(match, timeZone: tz)
         }
         if date == nil, let match = firstMatch(in: base, pattern: "\\d{8}") {
             let dashed = match.prefix(4) + "-" + match.dropFirst(4).prefix(2) + "-" + match.dropFirst(6).prefix(2)
-            date = parseDate(String(dashed), timeZone: tz)
+            date = dates.parse(String(dashed), timeZone: tz)
         }
         // 标题：<title> → 第一个 <h1>；取到的那块从 HTML 里去掉，不进正文。
         var html = text
@@ -1460,7 +1463,7 @@ enum BearyDiaryImport {
         let extractedMedia = extractHTMLMedia(from: html, htmlFileName: fileName, mediaFiles: mediaFiles)
         let plainText = htmlToPlainText(extractedMedia.cleanedHTML)
         if date == nil {
-            date = firstDate(in: plainText, timeZone: tz)
+            date = firstDate(in: plainText, timeZone: tz, dates: dates)
         }
         guard let resolvedDate = date else { return nil }
         var lines = plainText.components(separatedBy: "\n")
@@ -1707,7 +1710,7 @@ enum BearyDiaryImport {
     }
 
     /// 纯文本里找第一个能解出的日期串（只认 parseDate 能解的几种写法）。
-    private static func firstDate(in text: String, timeZone: TimeZone) -> Date? {
+    private static func firstDate(in text: String, timeZone: TimeZone, dates: BearyDiaryImportDesensitize.DateParser) -> Date? {
         let pattern = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?"
             + "|\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?"
             + "|\\d{4}/\\d{2}/\\d{2}[ ]\\d{2}:\\d{2}"
@@ -1716,7 +1719,7 @@ enum BearyDiaryImport {
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches {
             guard let range = Range(match.range, in: text) else { continue }
-            if let date = parseDate(String(text[range]), timeZone: timeZone) {
+            if let date = dates.parse(String(text[range]), timeZone: timeZone) {
                 return date
             }
         }
@@ -1750,6 +1753,7 @@ enum BearyDiaryImport {
         var entries: [ImportEntry] = []
         var skipped = 0
         var protectionRejected = 0
+        let dates = BearyDiaryImportDesensitize.DateParser()
         for row in rows.dropFirst() {
             guard let protection = BearyImportProtection.csv(columns: header, row: row) else {
                 skipped += 1
@@ -1760,7 +1764,7 @@ enum BearyDiaryImport {
                 skipped += 1
                 continue
             }
-            guard let date = parseDateValue(row[dateCol], timeZone: tz) else {
+            guard let date = parseDateValue(row[dateCol], timeZone: tz, dates: dates) else {
                 skipped += 1
                 continue
             }
@@ -2093,6 +2097,7 @@ enum BearyDiaryImport {
         var rejectedMedia = 0
         var rejectedVoice = 0
         var rejectedVideo = 0
+        let dates = BearyDiaryImportDesensitize.DateParser()
         for item in items {
             guard let protection = BearyImportProtection.json(item) else {
                 skipped += 1
@@ -2109,7 +2114,7 @@ enum BearyDiaryImport {
                 .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
                 ?? tz.identifier
             let entryTz = TimeZone(identifier: tzName) ?? tz
-            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: entryTz) }) else {
+            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: entryTz, dates: dates) }) else {
                 skipped += 1
                 continue
             }
@@ -2171,9 +2176,9 @@ enum BearyDiaryImport {
                 locationCity: item["location_city"] as? String,
                 locationStreet: item["location_street"] as? String,
                 transcriptText: item["transcript_text"] as? String,
-                archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: entryTz).map { Int($0.timeIntervalSince1970 * 1000) },
-                faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: entryTz).map { Int($0.timeIntervalSince1970 * 1000) },
-                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: entryTz).map { Int($0.timeIntervalSince1970 * 1000) },
+                archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) },
+                faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) },
+                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) },
                 sourceEntryId: (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             // 媒体候选（条1）：自家 JSON 的 images URL／image_keys、
             // live_videos、video、voice_key、quote、emotes 全认回；
@@ -2284,7 +2289,7 @@ enum BearyDiaryImport {
                 quote.images = quoteRefs.compactMap { mediaKey(fromReference: $0) }
                 entry.skippedMedia += quoteRefs.count - (quote.images?.count ?? 0)
                 quote.createdAt = parseDateValue(
-                    quoteDict["created_at"] ?? "", timeZone: tz)
+                    quoteDict["created_at"] ?? "", timeZone: tz, dates: dates)
                     .map { Int($0.timeIntervalSince1970 * 1000) }
                 quote.isPublic = quoteDict["is_public"] as? Bool
                 quote.gone = quoteDict["gone"] as? Bool
@@ -2336,9 +2341,9 @@ enum BearyDiaryImport {
     }
 
     /// 日期值可能是字符串，也可能是数字时间戳（毫秒／秒都认）。
-    private static func parseDateValue(_ value: Any, timeZone: TimeZone) -> Date? {
+    private static func parseDateValue(_ value: Any, timeZone: TimeZone, dates: BearyDiaryImportDesensitize.DateParser) -> Date? {
         if let text = value as? String {
-            if let date = parseDate(text, timeZone: timeZone) { return date }
+            if let date = dates.parse(text, timeZone: timeZone) { return date }
             if let number = Double(text) {
                 return dateFromTimestamp(number)
             }
@@ -4243,13 +4248,14 @@ enum BearyDiaryImport {
             let tz = TimeZone.current
             var entries: [ImportEntry] = []
             var skipped = 0
+            let dates = BearyDiaryImportDesensitize.DateParser()
             for row in rows.dropFirst() {
                 guard let protection = BearyImportProtection.csv(columns: columns, row: row) else {
                     skipped += 1
                     continue
                 }
                 guard dateCol < row.count, bodyCol < row.count,
-                      let date = parseDateValue(row[dateCol], timeZone: tz) else {
+                      let date = parseDateValue(row[dateCol], timeZone: tz, dates: dates) else {
                     skipped += 1
                     continue
                 }
@@ -4303,6 +4309,7 @@ enum BearyDiaryImport {
             let tz = TimeZone.current
             var entries: [ImportEntry] = []
             var skipped = 0
+            let dates = BearyDiaryImportDesensitize.DateParser()
             for item in items {
                 guard let protection = BearyImportProtection.json(item) else {
                     skipped += 1
@@ -4316,7 +4323,7 @@ enum BearyDiaryImport {
                     ?? tz.identifier
                 let entryTz = TimeZone(identifier: tzName) ?? tz
                 guard let rawDate = item[dateField],
-                      let date = parseDateValue(rawDate, timeZone: entryTz),
+                      let date = parseDateValue(rawDate, timeZone: entryTz, dates: dates),
                       let body = stringValue(item[bodyField]), !body.isEmpty else {
                     skipped += 1
                     continue
@@ -4376,12 +4383,13 @@ enum BearyDiaryImport {
             var currentYear: Int?
             var chunkLines: [String] = []
             var chunkYear: Int?
+            let dates = BearyDiaryImportDesensitize.DateParser()
             func flushChunk() {
                 guard !chunkLines.isEmpty else { return }
                 if let entry = entryFromTextChunk(
                     lines: chunkLines, mapping: mapping,
                     sourceDate: nil, sourceTitle: nil,
-                    defaultYear: chunkYear, timeZone: tz) {
+                    defaultYear: chunkYear, timeZone: tz, dates: dates) {
                     entries.append(entry)
                 } else {
                     skipped += 1
@@ -4449,7 +4457,7 @@ enum BearyDiaryImport {
         sourceDate: String?,
         sourceTitle: String?,
         defaultYear: Int?,
-        timeZone: TimeZone
+        timeZone: TimeZone, dates: BearyDiaryImportDesensitize.DateParser
     ) -> ImportEntry? {
         let kindOf = { (line: String) in BearyDiaryImportDesensitize.classify(line) }
         let kindFor = { (field: String?) -> BearyDiaryImportDesensitize.LineKind? in
@@ -4461,14 +4469,14 @@ enum BearyDiaryImport {
         let resolvedYear = defaultYear ?? lines.compactMap { BearyDiaryImportDesensitize.extractYear($0) }.last
         var date: Date?
         if let source = sourceDate {
-            date = dateFromLine(source, defaultYear: resolvedYear, timeZone: timeZone)
+            date = dateFromLine(source, defaultYear: resolvedYear, timeZone: timeZone, dates: dates)
         }
         if date == nil {
             let dateKind = kindFor(mapping.dateField)
             let dateLine = lines.first(where: { dateKind != nil && kindOf($0) == dateKind })
                 ?? lines.first(where: { BearyDiaryImportDesensitize.extractDateComponents($0, defaultYear: resolvedYear) != nil })
             if let dateLine = dateLine {
-                date = dateFromLine(dateLine, defaultYear: resolvedYear, timeZone: timeZone)
+                date = dateFromLine(dateLine, defaultYear: resolvedYear, timeZone: timeZone, dates: dates)
             }
         }
         guard let resolvedDate = date else { return nil }
@@ -4564,12 +4572,12 @@ enum BearyDiaryImport {
     }
 
     /// 行里的日期串 → Date；缺年时用 defaultYear 补，补不上返回 nil。
-    private static func dateFromLine(_ line: String, defaultYear: Int?, timeZone: TimeZone) -> Date? {
+    private static func dateFromLine(_ line: String, defaultYear: Int?, timeZone: TimeZone, dates: BearyDiaryImportDesensitize.DateParser) -> Date? {
         guard let components = BearyDiaryImportDesensitize.extractDateComponents(line, defaultYear: defaultYear) else {
             return nil
         }
         let text = String(format: "%04d/%02d/%02d", components.year, components.month, components.day)
-        return parseDate(text, timeZone: timeZone)
+        return dates.parse(text, timeZone: timeZone)
     }
 
     /// 任意 JSON 值转展示／正文用的字符串：字符串原样、数字转十进制、
