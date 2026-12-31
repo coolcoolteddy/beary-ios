@@ -67,7 +67,7 @@ import UIKit
         flight.finalColor = BearyColors.orange
         let ink = TimelineInkNumber(frame: flight.bounds)
         ink.text = today.text
-        ink.textColor = BearyColors.ink
+        ink.textColor = BearyColors.onBrand
         ink.font = today.font
         ink.textAlignment = .center
         flight.addSubview(ink)
