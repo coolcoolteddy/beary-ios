@@ -183,6 +183,8 @@ final class BearySettingsViewController: UIViewController {
     /// polish-p3-3：行尾 detail 同步进覆盖钮 accessibilityValue，钮须留引用随刷新更新。
     var languageRowButton: UIButton?
     var themeRowButton: UIButton?
+    var weekStartButton: UIButton?
+    var weekStartDetail: UILabel?
     var imageLayoutRowButton: UIButton?
     var plusEntryRowButton: UIButton?
     /// 个性化卡行尾文案（主题选择框选完刷新，见 refreshPersonalizeRowDetails）。

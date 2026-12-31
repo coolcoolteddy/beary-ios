@@ -37,6 +37,8 @@ enum BearyWidgetSnapshotWriter {
     static func startObserving() {
         guard !observing else { return }
         observing = true
+        identityObservers.append(NotificationCenter.default.addObserver(
+            forName: BearyBeijingDay.weekStartChanged, object: nil, queue: .main) { _ in refresh() })
         syncObserver = NotificationCenter.default.addObserver(
             forName: .bearySyncStateDidChange, object: nil, queue: nil) { _ in
             // 同步完成（新数据落盘）才重算；同步中／失败不碰快照（旧快照仍可看）。
