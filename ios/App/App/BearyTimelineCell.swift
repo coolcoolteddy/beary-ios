@@ -512,7 +512,7 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func refreshBookPaperStyle() {
         let owner = BearyBookmarkStore.currentOwner()
         guard let row = currentEntry, row.isContentExposable, !row.isSample,
-              !BearyDiaryLock.isLockedUnrevealed(row), footerRenderedOwner.map({ $0 == owner }) != false,
+              !BearyDiaryLock.isLockedUnrevealed(entry: row), footerRenderedOwner.map({ $0 == owner }) != false,
               let id = row.id, row.isMine != false else {
             activeBookPaper = nil
             bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)

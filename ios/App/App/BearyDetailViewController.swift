@@ -348,7 +348,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     @objc func refreshBookPaperStyle() {
         let owner = BearyBookmarkStore.currentOwner()
         guard owner == bookmarkEntryOwner, entry.isContentExposable, !entry.isSample,
-              entry.isMine != false, !BearyDiaryLock.isLockedUnrevealed(entry),
+              entry.isMine != false, !BearyDiaryLock.isLockedUnrevealed(entry: entry),
               !bodyStack.isHidden, let id = entry.id else {
             activeBookPaper = .none
             bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
@@ -360,7 +360,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     private func updateBookPaperGeometry() {
         guard activeBookPaper != .none, !bodyStack.isHidden, !entry.isPlaceholder,
-              !BearyDiaryLock.isLockedUnrevealed(entry) else {
+              !BearyDiaryLock.isLockedUnrevealed(entry: entry) else {
             bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
             return
         }
