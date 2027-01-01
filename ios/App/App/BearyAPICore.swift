@@ -3,11 +3,13 @@ import UIKit
 
 // O-2 拆分：会话／鉴权状态／GET 去重缓存（自 BearyAPI.swift 纯搬移，零行为变化）
 
+extension Notification.Name {
+    static let bearyAuthEpochDidChange = Notification.Name("bearyAuthEpochDidChange")
+}
+
 extension BearyAPI {
 
-    static var authEpochDidChange: Notification.Name {
-        Notification.Name("bearyAuthEpochDidChange")
-    }
+    static var authEpochDidChange: Notification.Name { .bearyAuthEpochDidChange }
 
     func bumpAuthEpoch() {
         authStateQueue.sync {

@@ -30,6 +30,8 @@ enum BearyBackup {
         var missingMedia: Int
         var conflictCount: Int = 0
         var conflictsCurrent: () -> Bool = { true }
+        var diaryReceiptHashes = Set<String>()
+        var hasDiaryMarkers = false
     }
 
     enum ExportError: Error {
@@ -50,6 +52,126 @@ enum BearyBackup {
         var filesOnDisk: [String: URL]
         var tempDirectory: URL?
         var conflictCount: Int { payload.conflictSnapshots?.count ?? 0 }
+        // Only this in-memory confirmation can request copies. No field in
+        // an imported package can opt into recovery or choose a destination ID.
+        fileprivate var copyIDs: [String: String] = [:]
+        var recoverAsCopies: Set<String> {
+            get { Set(copyIDs.keys) }
+            set { copyIDs = Dictionary(uniqueKeysWithValues: newValue.map { ($0, UUID().uuidString.lowercased()) }) }
+        }
+
+        func recoverableDiaries(accountId: Int) -> [Entry] {
+            guard let record = BearyDiaryBackupMarkers.snapshot(owner: accountId),
+                  let local = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId) else { return [] }
+            let imported = record.inbound
+            func blocked(_ id: String) -> Bool {
+                local[id] == .purge || (!imported.isEmpty && imported.contains(BearyBackupPackage.diaryDigest(id)))
+            }
+            let ids = payload.diaries.compactMap(\.id) + payload.trash.map(\.id)
+            let counts = Dictionary(grouping: ids, by: BearyOrdinaryExportScope.stem)
+            let candidates = Set(ids.filter { blocked($0) && counts[BearyOrdinaryExportScope.stem($0)]?.count == 1 })
+            guard !candidates.isEmpty,
+                  let publication = BearyPeoplePublicationFence.shared.current(),
+                  let live = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: accountId, expectedPublication: publication),
+                  let trash = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
+                  BearyPeoplePublicationFence.shared.current() == publication else { return [] }
+            let present = Set(live.compactMap(\.id)).union(trash.map(\.id))
+            let archived: [Entry] = payload.trash.compactMap { item in
+                guard item.isContentVisible, !item.isDeviceOnly, !item.isSample,
+                      let row = item.entrySnapshot, row.id == item.id else { return nil }
+                return row
+            }
+            return (payload.diaries + archived).filter { entry in
+                guard let id = entry.id, candidates.contains(id), !present.contains(id),
+                      BearyDiaryAttachmentStore.isValidSyncId(id), entry.isMine != false,
+                      BearyDiaryBookStore.ordinaryExportAllows(entry) else { return false }
+                return true
+            }
+        }
+
+        // Translate the selected sources once, before space estimation,
+        // uniqueness checks, media preparation and normal restore receipts.
+        // Retries keep the exact same fresh IDs, never revive the original.
+        fileprivate func recovering(_ account: Int, retry: DiaryRetry?) -> RestorePackage? {
+            guard !copyIDs.isEmpty else { return self }
+            let wanted = retry.map { attempt in copyIDs.filter { attempt.failedIDs.contains($0.value) } } ?? copyIDs
+            guard !wanted.isEmpty else { return self }
+            let eligible = Set(recoverableDiaries(accountId: account).compactMap(\.id))
+            guard Set(wanted.keys).isSubset(of: eligible) else { return nil }
+            var result = self
+            var p = payload
+            func replace(_ id: String) -> String { wanted[id] ?? id }
+            for item in p.trash where wanted[item.id] != nil {
+                guard let row = item.entrySnapshot else { return nil }
+                p.diaries.append(row)
+            }
+            p.trash.removeAll { wanted[$0.id] != nil }
+            for index in p.diaries.indices {
+                var row = p.diaries[index]
+                if let id = row.id, let destination = wanted[id] {
+                    row.id = destination
+                    row.authorId = account
+                    row.isMine = true
+                    row.localOrigin = true
+                    row.serverBaselineFingerprint = nil
+                }
+                if let quoted = row.quoteId, let destination = wanted[quoted] {
+                    row.quoteId = destination
+                    row.quote = nil
+                }
+                p.diaries[index] = row
+            }
+            func copiedAttachment(_ original: BearyBackupPackage.AttachmentRef) -> BearyBackupPackage.AttachmentRef {
+                guard let destination = wanted[original.entryId] else { return original }
+                var ref = original
+                if original.item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) ||
+                    original.item.storedName.hasPrefix("stlib1.") || original.path.hasPrefix("sticker-library/") {
+                    guard original.permitsLibraryRestore(account: account, enabled: DiaryStamp.enabled),
+                          let hash = original.item.contentHash else { return original }
+                    ref.item.id = BearyDiaryAttachmentStore.shelfID(destination, account, hash)
+                }
+                ref.entryId = destination
+                return ref
+            }
+            p.attachments = p.attachments.map(copiedAttachment)
+            if var library = p.stickerLibrary, var refs = library.refs {
+                refs = refs.map(copiedAttachment)
+                library.refs = refs
+                p.stickerLibrary = library
+            }
+            for i in p.voice.indices { p.voice[i].entryId = replace(payload.voice[i].entryId) }
+            if var sidecars = p.transcriptSidecars {
+                let drafts = Set(p.drafts.compactMap { $0.voice?.voiceId })
+                for i in sidecars.indices {
+                    let id = sidecars[i].key
+                    if !drafts.contains(id) { sidecars[i].key = replace(id) }
+                }
+                p.transcriptSidecars = sidecars
+            }
+            if var songs = p.songs {
+                for i in songs.indices { let id = songs[i].entryId; songs[i].entryId = replace(id) }
+                p.songs = songs
+            }
+            p.conflictSnapshots = p.conflictSnapshots?.map {
+                BearyBackupPackage.ConflictText(entryId: replace($0.entryId), title: $0.title, content: $0.content, createdAt: $0.createdAt)
+            }
+            var c = p.collections
+            var comments: [String: String] = [:]
+            for i in c.comments.indices {
+                let original = c.comments[i]
+                guard let destination = wanted[original.entryId], !original.uuid.isEmpty else { continue }
+                c.comments[i].entryId = destination
+                let uuid = comments[original.uuid] ?? UUID().uuidString.lowercased()
+                comments[original.uuid] = uuid
+                c.comments[i].uuid = uuid
+            }
+            for i in c.snapshots.indices { c.snapshots[i].entryId = replace(payload.collections.snapshots[i].entryId) }
+            for i in c.bookAssignments.indices { c.bookAssignments[i].entryId = replace(payload.collections.bookAssignments[i].entryId) }
+            for i in c.bookmarks.indices { c.bookmarks[i].entryId = replace(payload.collections.bookmarks[i].entryId) }
+            p.collections = c
+            result.payload = p
+            return result
+        }
     }
 
     struct DiaryRetry {
@@ -64,6 +186,9 @@ enum BearyBackup {
         var spaceIssue: BearyBackupPackage.RestoreSpaceIssue?
         var retry = DiaryRetry()
         var protectedDiaries = 0
+        var skippedRetiredDiaries = 0
+        var acceptedDiaryMarkers = 0
+        var ignoredDiaryMarkers = 0
         var skippedRelatedRecords = 0
         var diaries: Int = 0
         var diariesSkippedNewer: Int = 0
@@ -159,7 +284,8 @@ enum BearyBackup {
             }
             guard !payload.diaries.isEmpty || !payload.drafts.isEmpty
                     || !payload.trash.isEmpty || !payload.templates.isEmpty
-                    || !payload.collections.isEmpty || payload.templateBackupTombstones?.isEmpty == false else {
+                    || !payload.collections.isEmpty || payload.templateBackupTombstones?.isEmpty == false
+                    || payload.diaryBackupRetiredHashes?.isEmpty == false else {
                 cleanup()
                 BearyPerf.end(interval)
                 completion(.failure(ExportError.empty))
@@ -237,6 +363,17 @@ enum BearyBackup {
             else { return false }
             payload.diaries = entries
             payload.trash = trash
+            // A peer tombstone alone can never create an exportable marker.
+            guard let marks = BearyTombstoneStore.backupPurgeStamps(accountId),
+                  let receipts = BearyDiaryBackupMarkers.snapshot(owner: accountId), scope.current() else { return false }
+            let retired = marks.compactMap { id, stamp -> String? in
+                guard !projection.presentIDs.contains(id) else { return nil }
+                let digest = BearyBackupPackage.diaryDigest(id)
+                guard let proof = receipts.local[digest],
+                      proof == BearyBackupPackage.diaryDigest(stamp) else { return nil }
+                return digest
+            }
+            payload.diaryBackupRetiredHashes = retired.isEmpty ? nil : retired.sorted()
             if includeConflicts {
                 // The ordinary projection has already checked complete
                 // primary/trash ownership and privacy. It includes no deleted
@@ -364,7 +501,7 @@ enum BearyBackup {
             return draftSnapshotCurrent()
         }
 
-        private func mediaKeys(entries: [Entry], trash: [TrashItem]) -> [String] {
+        static func mediaKeys(entries: [Entry], trash: [TrashItem], payload: Payload) -> [String] {
             var keys: [String] = []
             var seen = Set<String>()
             func add(_ key: String?) {
@@ -404,7 +541,7 @@ enum BearyBackup {
                                       lookup: (String) -> [URL] = {
                                           BearyCloudKitSync.localMediaCandidates(forKey: $0, createDirectories: false)
                                       }) {
-            for key in mediaKeys(entries: entries, trash: trash) {
+            for key in Self.mediaKeys(entries: entries, trash: trash, payload: payload) {
                 guard scope.current(), BearyOrdinaryExportScope.canonical(key) else {
                     missingMedia += 1
                     continue
@@ -729,7 +866,9 @@ enum BearyBackup {
                     + (payload.draftSongs ?? []).count)
             // Finish is terminal; no other stage needs the in-memory records
             // after metadata and counts have been captured.
+            let exportVersion = payload.writeVersion()
             let conflictCount = payload.conflictSnapshots?.count ?? 0
+            let diaryReceiptHashes = Set((payload.diaries.compactMap(\.id) + payload.trash.map(\.id)).map(BearyBackupPackage.diaryDigest))
             payload = Payload()
             var records: [BearyBackupPackage.FileRecord] = [metadata.record]
             for staged in stagedFiles {
@@ -744,7 +883,7 @@ enum BearyBackup {
             records.sort { $0.path < $1.path }
             let manifest = BearyBackupPackage.Manifest(
                 format: BearyBackupPackage.formatName,
-                formatVersion: BearyBackupPackage.formatVersion,
+                formatVersion: exportVersion,
                 exportedAt: ISO8601DateFormatter().string(from: Date()),
                 encryption: "none",
                 excludes: ["vault", "locked", "device_only"],
@@ -794,7 +933,8 @@ enum BearyBackup {
             cleanup()
             return .success(ExportReport(
                 zipURL: zipURL, counts: counts, missingMedia: missingMedia, conflictCount: conflictCount,
-                conflictsCurrent: conflictProof?.currentCheck() ?? { true }))
+                conflictsCurrent: conflictProof?.currentCheck() ?? { true }, diaryReceiptHashes: diaryReceiptHashes,
+                hasDiaryMarkers: exportVersion == BearyBackupPackage.markedVersion))
         }
 
         #if DEBUG
@@ -1137,6 +1277,7 @@ enum BearyBackup {
         } catch {
             return .failure(.manifestUnreadable)
         }
+        guard payload.permitsVersion(manifest.formatVersion) else { return .failure(.manifestUnreadable) }
         return .success(RestorePackage(
             manifest: manifest, payload: payload,
             filesOnDisk: byName, tempDirectory: nil))
@@ -1646,6 +1787,11 @@ enum BearyBackup {
     ) -> (RestoreReport, [(key: String, value: String, updatedAtMs: Int64?)]) {
         var report = RestoreReport()
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
+        guard package.payload.permitsVersion(package.manifest.formatVersion),
+              let package = package.recovering(accountId, retry: retry) else {
+            report.failed = 1
+            return (report, [])
+        }
         // User confirmation may have been open for a while. Recheck on the
         // restore queue before touching the journal, media cache or diaries.
         if let issue = spaceIssue(for: package, retry: retry) {
@@ -1696,6 +1842,51 @@ enum BearyBackup {
             payload.attachmentTombstones = []
         } else {
             report.missingMedia = package.manifest.missingMedia
+        }
+        // Only filter incoming material. A restored marker is never a deletion
+        // instruction for this device, the sync service, or the recycle bin.
+        guard let priorMarkers = BearyDiaryBackupMarkers.snapshot(owner: accountId), shouldContinue() else {
+            report.failed += 1
+            return (report, [])
+        }
+        let incoming = payload.diaryBackupRetiredHashes ?? []
+        guard let tombstones = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId) else {
+            report.failed += 1
+            return (report, [])
+        }
+        let protectedHashes = priorMarkers.inbound.union(incoming)
+        func retired(_ id: String) -> Bool {
+            tombstones[id] == .purge || (!protectedHashes.isEmpty && protectedHashes.contains(BearyBackupPackage.diaryDigest(id)))
+        }
+        if !protectedHashes.isEmpty || tombstones.values.contains(.purge) {
+            let count = payload.diaries.count + payload.trash.count
+            payload.diaries.removeAll { $0.id.map(retired) == true }
+            payload.trash.removeAll { retired($0.id) }
+            report.skippedRetiredDiaries += count - payload.diaries.count - payload.trash.count
+            // Quotes can embed the removed entry even when their own parent survives.
+            func withoutRetiredQuote(_ row: Entry) -> Entry {
+                guard row.quoteId.map(retired) == true || row.quote?.id.map(retired) == true else { return row }
+                var clean = row
+                clean.quoteId = nil
+                clean.quote = nil
+                return clean
+            }
+            payload.diaries = payload.diaries.map(withoutRetiredQuote)
+            for i in payload.trash.indices {
+                let parent = payload.trash[i].entrySnapshot
+                payload.trash[i].entrySnapshot = parent.map(withoutRetiredQuote)
+            }
+            for i in payload.drafts.indices where payload.drafts[i].quoteId.map(retired) == true {
+                var draft = payload.drafts[i].quoteReferenceOnly
+                draft.quoteId = nil
+                payload.drafts[i] = draft
+            }
+            payload.stickerLibrary?.refs?.removeAll { retired($0.entryId) }
+            payload.voice.removeAll { retired($0.entryId) }
+            payload.attachments.removeAll { retired($0.entryId) }
+            payload.conflictSnapshots?.removeAll { retired($0.entryId) }
+            let required = Set(Builder.mediaKeys(entries: payload.diaries, trash: payload.trash, payload: payload))
+            payload.media.removeAll { !required.contains($0.key) }
         }
         let initialEntries = BearyDiaryBookStore.localEntries(accountId: accountId)
         // These tolerant reads can only expand the reject scope. The actual
@@ -1794,6 +1985,7 @@ enum BearyBackup {
         for entry in existing {
             if let id = entry.id, !id.isEmpty { existingById[id] = entry }
         }
+        let recoveredIDs = Set(package.copyIDs.values)
         var installedIds = Set<String>()
         // Also quarantine the reserved namespace from pre-release mixed backups.
         func reserved(_ ref: AttachmentRef) -> Bool {
@@ -1874,6 +2066,10 @@ enum BearyBackup {
             if entry.isSample { continue }
             guard !entry.isArchived, let id = entry.id, !id.isEmpty else {
                 report.failed += 1
+                continue
+            }
+            if recoveredIDs.contains(id), existingById[id] != nil {
+                report.keptUnverified += 1
                 continue
             }
             if let retry, !BearyEntrySyncStore.matchesRestoreOrigin(existingById[id], retry.original[id]) {
@@ -2610,6 +2806,33 @@ enum BearyBackup {
         // 不在此等主线程，交 restore() 主线程块应用（R2 P1-15）；
         // 已切号则整段不交、标 cancelled。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
+        // Commit only the confirmed package's restore-only markers. A retry
+        // handles failed rows only, never the rest of the original package.
+        let installedParents = restoredEntryIds.union(restoredTrashIds)
+        if retry == nil, !report.interrupted, !report.cancelled,
+           !incoming.isEmpty || !installedParents.isEmpty {
+            var ignored = 0
+            let remembered = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                BearyLocalClearDurableState.withLocalMutation(draftTicket) {
+                    guard shouldContinue(),
+                          let scope = BearyOrdinaryExportScope.forConflictRestore(accountId: accountId, admitted: shouldContinue),
+                          let signal = scope.projection(includeTrash: true), scope.current() else { return false }
+                    let admittedIDs = Set(signal.entries.compactMap(\.id) + signal.trash.map(\.id)).intersection(installedParents)
+                    if !incoming.isEmpty {
+                        let existingDigests = Set(signal.presentIDs.map(BearyBackupPackage.diaryDigest))
+                        ignored = existingDigests.intersection(incoming).count
+                    }
+                    return BearyDiaryBackupMarkers.rememberImported(incoming, owner: accountId, present: signal.presentIDs, admitted: admittedIDs)
+                        && scope.current()
+                } == true
+            }
+            guard remembered, shouldContinue() else {
+                report.failed += 1
+                return (report, [])
+            }
+            report.acceptedDiaryMarkers = incoming.count - ignored
+            report.ignoredDiaryMarkers = ignored
+        }
         let pendingSettings = payload.settings.map {
             (key: $0.key, value: $0.value, updatedAtMs: $0.updatedAtMs)
         }

@@ -510,6 +510,26 @@ final class BearyBackupPackageTests: XCTestCase {
             BearyBackupPackage.nativeCapacity(manifest: current, manifestBytes: 128))
     }
 
+    func testOnlyPermanentDiaryMarkersNeedV3() {
+        var payload = BearyBackupPackage.Payload()
+        XCTAssertEqual(payload.writeVersion(), 2)
+        XCTAssertTrue(payload.permitsVersion(1))
+        XCTAssertTrue(payload.permitsVersion(2))
+        XCTAssertFalse(payload.permitsVersion(3))
+        let marker = BearyBackupPackage.diaryDigest("synthetic-entry")
+        payload.diaryBackupRetiredHashes = [marker]
+        XCTAssertEqual(payload.writeVersion(), 3)
+        XCTAssertTrue(payload.permitsVersion(3))
+        XCTAssertFalse(payload.permitsVersion(2))
+        XCTAssertFalse(payload.permitsVersion(1))
+        payload.diaryBackupRetiredHashes = []
+        XCTAssertFalse(payload.permitsVersion(3))
+        payload.diaryBackupRetiredHashes = [marker, marker]
+        XCTAssertFalse(payload.permitsVersion(3))
+        payload.diaryBackupRetiredHashes = ["not-a-digest"]
+        XCTAssertFalse(payload.permitsVersion(3))
+    }
+
     func testVerifyRejectsUnknownFormatVersions() {
         var unknown = manifest(files: [])
         unknown.formatVersion = 0
@@ -520,10 +540,10 @@ final class BearyBackupPackageTests: XCTestCase {
             BearyBackupPackage.nativeCapacity(manifest: unknown, manifestBytes: 128))
 
         var newer = manifest(files: [])
-        newer.formatVersion = BearyBackupPackage.formatVersion + 1
+        newer.formatVersion = BearyBackupPackage.markedVersion + 1
         XCTAssertEqual(
             BearyBackupPackage.verify(manifest: newer, filesOnDisk: [:]),
-            .unsupportedVersion(BearyBackupPackage.formatVersion + 1))
+            .unsupportedVersion(BearyBackupPackage.markedVersion + 1))
         XCTAssertNil(
             BearyBackupPackage.nativeCapacity(manifest: newer, manifestBytes: 128))
     }
@@ -584,10 +604,10 @@ final class BearyBackupPackageTests: XCTestCase {
             BearyBackupPackage.verify(manifest: encrypted, filesOnDisk: [:]),
             .encryptedUnsupported)
         var newer = manifest(files: [])
-        newer.formatVersion = BearyBackupPackage.formatVersion + 1
+        newer.formatVersion = BearyBackupPackage.markedVersion + 1
         XCTAssertEqual(
             BearyBackupPackage.verify(manifest: newer, filesOnDisk: [:]),
-            .unsupportedVersion(BearyBackupPackage.formatVersion + 1))
+            .unsupportedVersion(BearyBackupPackage.markedVersion + 1))
     }
 
     func testWriteZipProducesReadableArchive() throws {

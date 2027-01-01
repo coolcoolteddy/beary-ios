@@ -11,8 +11,21 @@ import Foundation
 enum BearyBackupPackage {
 
     static let formatName = "beary-backup"
-    /// 写出当前版本；读取兼容 1...formatVersion，更高或未知版本明确拒绝。
+    // v1/v2 stay readable. Only nonempty permanent diary markers need a v3 reader.
     static let formatVersion = 2
+    static let markedVersion = 3
+    static let maxDiaryMarkers = 500_000
+
+    static func diaryDigest(_ id: String) -> String {
+        sha256(data: Data(("beary-backup-diaries-v1:" + id).utf8))
+    }
+
+    static func validDiaryMarkers(_ hashes: [String]) -> Bool {
+        !hashes.isEmpty && hashes.count <= maxDiaryMarkers &&
+        Set(hashes).count == hashes.count && hashes.allSatisfy {
+            $0.utf8.count == 64 && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+    }
     static let manifestFileName = "manifest.json"
     static let dataFileName = "data.json"
 
@@ -300,6 +313,20 @@ enum BearyBackupPackage {
     /// data.json 全文。Entry／TrashItem 走 snake_case 口径
     /// （BearyJSON），其余集合与各自落盘口径往返一致。
     struct Payload: Codable {
+        var diaryBackupRetiredHashes: [String]? = nil
+        func writeVersion() -> Int {
+            diaryBackupRetiredHashes?.isEmpty == false ? BearyBackupPackage.markedVersion : BearyBackupPackage.formatVersion
+        }
+
+        func permitsVersion(_ version: Int) -> Bool {
+            guard let hashes = diaryBackupRetiredHashes else { return (1...BearyBackupPackage.formatVersion).contains(version) }
+            guard version == BearyBackupPackage.markedVersion, BearyBackupPackage.validDiaryMarkers(hashes) else { return false }
+            let retired = Set(hashes)
+            return !diaries.contains { row in
+                row.id.map { retired.contains(BearyBackupPackage.diaryDigest($0)) } == true
+            } && !trash.contains { retired.contains(BearyBackupPackage.diaryDigest($0.id)) }
+        }
+
         var diaries: [Entry] = []
         var collections: BearyExportCollections.Payload = .init()
         var drafts: [BearyDraft] = []
@@ -336,13 +363,13 @@ enum BearyBackupPackage {
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case diaries, collections, drafts, trash, templates, settings, media
             case attachments, voice, draftFiles, attachmentTombstones, avatar, transcriptSidecars
-            case songs, draftSongs, stickerLibrary, conflictSnapshots, templateBackupTombstones
+            case songs, draftSongs, stickerLibrary, conflictSnapshots, templateBackupTombstones, diaryBackupRetiredHashes
         }
 
         /// The stream uses the same exhaustive key list as synthesized v1
         /// Codable. Only nil optional top-level values are omitted.
         func writeMetadata(to writer: MetadataJSONWriter) throws {
-            guard conflictSnapshots.map(BearyBackupPackage.validConflictTexts) != false else {
+            guard permitsVersion(writeVersion()), conflictSnapshots.map(BearyBackupPackage.validConflictTexts) != false else {
                 throw MetadataStreamError.capacityExceeded
             }
             let keys = CodingKeys.allCases.filter { key in
@@ -354,6 +381,7 @@ enum BearyBackupPackage {
                 case .draftSongs: return draftSongs != nil
                 case .conflictSnapshots: return conflictSnapshots != nil
                 case .templateBackupTombstones: return templateBackupTombstones != nil
+                case .diaryBackupRetiredHashes: return diaryBackupRetiredHashes != nil
                 default: return true
                 }
             }
@@ -377,6 +405,7 @@ enum BearyBackupPackage {
                 case .draftSongs: try writer.array(draftSongs ?? [])
                 case .conflictSnapshots: try writer.array(conflictSnapshots ?? [])
                 case .templateBackupTombstones: try writer.array(templateBackupTombstones ?? [])
+                case .diaryBackupRetiredHashes: try writer.array(diaryBackupRetiredHashes ?? [])
                 }
             }
         }
@@ -409,7 +438,17 @@ enum BearyBackupPackage {
                 throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                     debugDescription: "Ambiguous conflict text section"))
             }
+            let markerKeys = keys.filter { $0.filter { $0 != "_" }.lowercased() == "diarybackupretiredhashes" }
+            guard markerKeys.count <= 1, markerKeys.allSatisfy({
+                $0 == "diary_backup_retired_hashes" || $0 == "diaryBackupRetiredHashes"
+            }) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Ambiguous diary markers"))
+            }
             value = try Payload(from: decoder)
+            guard markerKeys.isEmpty == (value.diaryBackupRetiredHashes == nil),
+                  value.permitsVersion(value.writeVersion()) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid diary markers"))
+            }
             guard value.conflictSnapshots.map(BearyBackupPackage.validConflictTexts) != false else {
                 throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                     debugDescription: "Oversize conflict text section"))
@@ -654,7 +693,7 @@ enum BearyBackupPackage {
         allowedExtra: Set<String> = [manifestFileName]
     ) -> VerifyFailure? {
         guard manifest.format == formatName else { return .unsupportedFormat }
-        guard manifest.formatVersion >= 1, manifest.formatVersion <= formatVersion else {
+        guard manifest.formatVersion >= 1, manifest.formatVersion <= markedVersion else {
             return .unsupportedVersion(manifest.formatVersion)
         }
         guard manifest.encryption == "none" else { return .encryptedUnsupported }
@@ -729,7 +768,7 @@ enum BearyBackupPackage {
     /// 第三方解压预算套到本机合法视频。路径与摘要也必须成套。
     static func nativeCapacity(manifest: Manifest, manifestBytes: Int) -> NativeCapacity? {
         guard manifest.format == formatName,
-              manifest.formatVersion > 0, manifest.formatVersion <= formatVersion,
+              manifest.formatVersion > 0, manifest.formatVersion <= markedVersion,
               manifest.encryption == "none",
               manifestBytes > 0, manifestBytes <= maxManifestBytes,
               manifest.files.count < maxClassicZipEntries

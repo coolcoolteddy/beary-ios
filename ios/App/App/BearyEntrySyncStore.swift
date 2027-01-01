@@ -7684,6 +7684,100 @@ enum BearySyncConflictSnapshotStore {
 /// 回收站落盘：与日记桶平行、绝不混写。
 /// 目录：Application Support / beary_trash_sync_<uid>/，单文件 trash.json（[TrashItem]，服务端序 deleted_at DESC, id DESC）。
 /// 空数组文件是有意义的“已同步、回收站为空”，只有文件缺失/损坏才回网络；空了不删文件。
+// Backup-only deny list. No sync API accepts this state as authority to delete a row.
+// Only the local, verified trash writer can produce a first-hand purge receipt.
+enum BearyDiaryBackupMarkers {
+    private static let lock = NSLock()
+    private static let prefix = "beary.diaryBackupMarkers.v1."
+    private static func key(_ owner: Int) -> String { prefix + String(owner) }
+    private struct Record: Codable, Equatable {
+        var known = Set<String>()
+        var local: [String: String] = [:]
+        var inbound = Set<String>()
+        var valid: Bool {
+            guard Set(local.keys).isSubset(of: known) else { return false }
+            let all = known.union(inbound)
+            return all.isEmpty || BearyBackupPackage.validDiaryMarkers(Array(all))
+        }
+    }
+
+    private static func readLocked(_ owner: Int) -> Record? {
+        guard let raw = UserDefaults.standard.object(forKey: key(owner)) else { return Record() }
+        guard let data = raw as? Data, let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.valid else { return nil }
+        return record
+    }
+
+    private static func update(_ owner: Int, change: (inout Record) -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var record = readLocked(owner) else { return false }
+        let before = record
+        change(&record)
+        if before == record { return true }
+        guard record.valid, let bytes = try? JSONEncoder().encode(record) else { return false }
+        let defaults = UserDefaults.standard
+        let name = key(owner)
+        let prior = defaults.object(forKey: name)
+        defaults.set(bytes, forKey: name)
+        guard defaults.synchronize(), readLocked(owner) == record else {
+            if let prior { defaults.set(prior, forKey: name) }
+            else { defaults.removeObject(forKey: name) }
+            _ = defaults.synchronize()
+            return false
+        }
+        return true
+    }
+
+    // The receipt is bound to the exact committed purge, not just a
+    // reusable diary ID. Backup bookkeeping cannot veto a permanent delete.
+    fileprivate static func recordLocal(_ id: String, owner: Int, eligible: Bool) {
+        let digest = BearyBackupPackage.diaryDigest(id)
+        let stamp = eligible ? BearyTombstoneStore.backupPurgeStamps(owner)?[id] : nil
+        _ = update(owner) { record in
+            guard record.known.contains(digest) else { return }
+            if let stamp {
+                record.local[digest] = BearyBackupPackage.diaryDigest(stamp)
+            } else {
+                record.local.removeValue(forKey: digest)
+                record.known.remove(digest)
+            }
+        }
+    }
+
+    static func rememberExported(_ hashes: Set<String>, owner: Int) -> Bool {
+        guard !hashes.isEmpty else { return true }
+        return update(owner) { $0.known.formUnion(hashes) }
+    }
+
+    static func rememberImported(_ hashes: [String], owner: Int, present: Set<String>, admitted: Set<String>) -> Bool {
+        guard hashes.isEmpty || BearyBackupPackage.validDiaryMarkers(hashes) else { return false }
+        let protected = Set(present.map(BearyBackupPackage.diaryDigest))
+        let restored = Set(admitted.map(BearyBackupPackage.diaryDigest))
+        return update(owner) { record in
+            record.known.formUnion(restored)
+            record.inbound.formUnion(Set(hashes).subtracting(protected))
+        }
+    }
+
+    static func snapshot(owner: Int) -> (local: [String: String], inbound: Set<String>)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = readLocked(owner) else { return nil }
+        return (value.local, value.inbound)
+    }
+
+    static func clearLocalData() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let defaults = UserDefaults.standard
+        for name in defaults.dictionaryRepresentation().keys where name.hasPrefix(prefix) {
+            defaults.removeObject(forKey: name)
+        }
+        return defaults.synchronize() && !defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix(prefix) }
+    }
+}
+
 enum BearyTrashSyncStore {
     // Voice recovery needs the adopted media and the original owner, not only IDs.
     static func strictVoiceTrashItems(accountId: Int, expectedSequence: Int, expectedPublication: Int) -> [TrashItem]? {
@@ -8401,8 +8495,17 @@ enum BearyTrashSyncStore {
               current.isSyncable == expected.isSyncable else { return false }
         // Register irrevocable intent only. Keep the trash row until both
         // directories have receipts. Never take metaLock under table locks.
-        return BearyTombstoneStore.withVerifiedPurge(accountId: accountId, entryId: current.id,
-                                                     localOnly: !current.isSyncable, retainCleanup: true, authorized: authorized) { .registered }
+        let eligible = current.isContentVisible && !current.isDeviceOnly && !current.isSample
+            && current.isSyncable && current.entrySnapshot.map { row in
+                row.id == current.id && row.isSyncable && BearyDiaryBookStore.ordinaryExportAllows(row)
+            } == true
+        guard BearyTombstoneStore.withVerifiedPurge(accountId: accountId, entryId: current.id,
+                localOnly: !current.isSyncable, retainCleanup: true, authorized: authorized,
+                removeTrash: { .registered }) else { return false }
+        // Only this originating local action knows the row and its privacy.
+        // Never infer permission from resumed cleanup or from a peer.
+        BearyDiaryBackupMarkers.recordLocal(current.id, owner: accountId, eligible: eligible)
+        return true
     }
 
     enum PeerTrashPurgeOutcome { case committed, protected, failed }
