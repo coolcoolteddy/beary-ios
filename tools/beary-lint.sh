@@ -296,16 +296,16 @@ if [ "$rc" -gt 1 ]; then
 fi
 awk -f "$AWK_FILE" -v MODE=diff "$DIFF_TMP"
 rc=$?
-if [ -f "$ROOT/tools/check-local-first.py" ]; then
-    python3 "$ROOT/tools/check-local-first.py" --base "$BASE" "$ROOT" || rc=1
-fi
-if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
-    python3 "$ROOT/tools/check-distribution-channel.py" --base "$BASE" "$ROOT" || rc=1
-fi
-if [ -f "$ROOT/scripts/check-itunes-exception-registry.py" ]; then
-    python3 "$ROOT/scripts/check-itunes-exception-registry.py" || rc=1
-fi
-if [ -f "$ROOT/scripts/check-cloudkit-schema.py" ]; then
-    python3 "$ROOT/scripts/check-cloudkit-schema.py" --base "$BASE" "$ROOT" || rc=1
-fi
+# 生产增量模式必须执行全部守卫。隔离 diff fixture 和存量盘点已在上方返回。
+run_required_check() {
+    if [ ! -f "$1" ]; then
+        echo "beary-lint 缺少必要检查脚本：$1" >&2
+        return 1
+    fi
+    python3 "$@"
+}
+run_required_check "$ROOT/tools/check-local-first.py" --base "$BASE" "$ROOT" || rc=1
+run_required_check "$ROOT/tools/check-distribution-channel.py" --base "$BASE" "$ROOT" || rc=1
+run_required_check "$ROOT/scripts/check-itunes-exception-registry.py" || rc=1
+run_required_check "$ROOT/scripts/check-cloudkit-schema.py" --base "$BASE" "$ROOT" || rc=1
 exit $rc
