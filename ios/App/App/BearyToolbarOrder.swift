@@ -46,7 +46,7 @@ enum ToolbarDrop {
 
 
 struct BearyToolbarOrder: Codable, Equatable {
-    static let tools = ["template", "image", "camera", "sticker", "voice", "quote", "file", "song", "mention"]
+    static let tools = ["sticker", "template", "image", "camera", "voice", "quote", "file", "song", "mention"]
     var ids = tools
     var hidden = Set<String>()
 
@@ -60,10 +60,10 @@ struct BearyToolbarOrder: Codable, Equatable {
     }
 
     mutating func normalize() {
-        // Add the newly approved sticker tool beside the camera without
-        // reordering or unhiding any existing user-customized tool.
-        if !ids.contains("sticker"), let camera = ids.firstIndex(of: "camera") {
-            ids.insert("sticker", at: camera + 1)
+        // A stored order is the user's choice, including the exact old
+        // nine-tool ordering. Only insert a missing sticker; never re-sort.
+        if !ids.contains("sticker") {
+            ids.insert("sticker", at: 0)
         }
         var seen = Set<String>()
         ids = (ids + Self.tools).filter { seen.insert($0).inserted }

@@ -239,8 +239,7 @@ extension BearyComposerViewController {
         // 无相机设备沿用原来的隐藏条件。
         configureToolButton(button: cameraToolButton, icon: BearyIconImages.image(named: "ink_form_composer_camera", pointSize: 24), label: NSLocalizedString("composer.camera.take_photo", comment: ""), action: #selector(didTapCamera))
         cameraToolButton.isHidden = !UIImagePickerController.isSourceTypeAvailable(.camera)
-        configureToolButton(button: stickerToolButton, icon: UIImage(systemName: "face.smiling",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)),
+        configureToolButton(button: stickerToolButton, icon: BearyToolbarArtwork.sticker,
             label: NSLocalizedString("stamp.library", comment: ""), action: #selector(didTapStickerTool))
         configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
@@ -330,8 +329,8 @@ extension BearyComposerViewController {
         guard !buttons.isEmpty else { return }
         let layout = ToolbarGrid(width: width, count: buttons.count, minimum: BearyHit44.minSize, inset: BearySpace.lg)
         let (rowCount, columns, margin) = (layout.rows, layout.columns, layout.margin)
-        toolbarTools.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)
-        let current = toolbarTools.arrangedSubviews.flatMap { ($0 as? UIStackView)?.arrangedSubviews ?? [] }
+        toolbarTools.directionalLayoutMargins = NSDirectionalEdgeInsets(top: toolbarTools.directionalLayoutMargins.top, leading: margin, bottom: 0, trailing: margin)
+        let current = toolbarTools.arrangedSubviews.flatMap { ($0 as? UIStackView)?.arrangedSubviews ?? [] }.compactMap { $0 as? UIButton }
         guard toolbarTools.arrangedSubviews.count != rowCount || !current.elementsEqual(buttons, by: { $0 === $1 }) else { return }
         for oldRow in toolbarTools.arrangedSubviews { oldRow.removeFromSuperview() }
         for start in stride(from: 0, to: buttons.count, by: columns) {
@@ -341,6 +340,12 @@ extension BearyComposerViewController {
             row.heightAnchor.constraint(equalToConstant: BearyHit44.minSize).isActive = true
             for button in buttons[start..<min(start + columns, buttons.count)] {
                 row.addArrangedSubview(button)
+            }
+            for _ in min(columns, buttons.count - start)..<columns {
+                let spacer = UIView()
+                spacer.isUserInteractionEnabled = false
+                spacer.isAccessibilityElement = false
+                row.addArrangedSubview(spacer)
             }
             toolbarTools.addArrangedSubview(row)
         }

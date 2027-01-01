@@ -1,5 +1,61 @@
 import UIKit
 
+// In Settings the grip responds to drags, keyboard and AX activation only.
+// A tap that never turns into a drag must not change the user's selection.
+@MainActor
+private final class BearyToolbarDragGrip: UIButton {
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { false }
+}
+
+// The approved R2 sticker silhouette is the original folded-corner smile,
+// not the generic system face. Both toolbar and organizer use this vector.
+@MainActor
+enum BearyToolbarArtwork {
+    static let sticker: UIImage = {
+        UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+            UIColor.black.setStroke()
+            let path = UIBezierPath()
+            path.lineWidth = 1.9
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            // SVG M20.8 13.7 A9 9 0 1 0 13.7 21 L21 14 H17 Q14 14 14 17 V21
+            let first = CGPoint(x: 20.8, y: 13.7)
+            let last = CGPoint(x: 13.7, y: 21)
+            let dx = last.x - first.x, dy = last.y - first.y
+            let distance = hypot(dx, dy)
+            let h = sqrt(81 - distance * distance / 4)
+            let center = CGPoint(x: (first.x + last.x) / 2 - dy * h / distance,
+                                 y: (first.y + last.y) / 2 + dx * h / distance)
+            path.move(to: first)
+            path.addArc(withCenter: center, radius: 9,
+                        startAngle: atan2(first.y - center.y, first.x - center.x),
+                        endAngle: atan2(last.y - center.y, last.x - center.x), clockwise: false)
+            path.addLine(to: CGPoint(x: 21, y: 14))
+            path.addLine(to: CGPoint(x: 17, y: 14))
+            path.addQuadCurve(to: CGPoint(x: 14, y: 17), controlPoint: CGPoint(x: 14, y: 14))
+            path.addLine(to: CGPoint(x: 14, y: 21))
+            path.move(to: CGPoint(x: 8, y: 9))
+            path.addLine(to: CGPoint(x: 8.2, y: 9))
+            path.move(to: CGPoint(x: 15, y: 9))
+            path.addLine(to: CGPoint(x: 15.2, y: 9))
+            path.move(to: CGPoint(x: 8, y: 13))
+            path.addQuadCurve(to: CGPoint(x: 12, y: 14), controlPoint: CGPoint(x: 10, y: 15))
+            path.stroke()
+        }.withRenderingMode(.alwaysTemplate)
+    }()
+
+    // Original R2 right-side grip: three 19×2 bars, 5 pt between centers.
+    static let grip: UIImage = {
+        UIGraphicsImageRenderer(size: CGSize(width: 19, height: 12)).image { _ in
+            UIColor.black.setFill()
+            for y in [CGFloat(0), 5, 10] {
+                UIBezierPath(roundedRect: CGRect(x: 0, y: y, width: 19, height: 2),
+                             cornerRadius: 1).fill()
+            }
+        }.withRenderingMode(.alwaysTemplate)
+    }()
+}
+
 @MainActor
 private extension ToolbarSession {
     static let changed = Notification.Name("beary.toolbar.order.changed")
@@ -42,6 +98,8 @@ extension BearyComposerViewController {
     }
 
     func installOrganizer() {
+        toolbarHold.minimumPressDuration = 0.44
+        toolbarHold.allowableMovement = 7
         toolbarHold.cancelsTouchesInView = true
         toolbarHold.delaysTouchesEnded = true
         toolbarHold.addTarget(self, action: #selector(holdToolbar(_:)))
@@ -146,10 +204,12 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
     private var closed = false
     private var lifted: String?
     private var start = CGPoint.zero
+    private var dragMoved = false
     private let ghost = UIImageView()
     private let reset = UIButton(type: .system)
     private let done = UIButton(type: .system)
     private let header = UIStackView()
+    private let organizerTitle = UILabel()
     private var inlineHeight: NSLayoutConstraint?
     private var previewSpaces: [ObjectIdentifier: UIView] = [:]
     private var previewHeights: [ObjectIdentifier: NSLayoutConstraint] = [:]
@@ -217,17 +277,16 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         header.isLayoutMarginsRelativeArrangement = true
         header.layoutMargins = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         header.addArrangedSubview(cancel)
-        if inline {
-            let title = label(NSLocalizedString("toolbar.organize_inline", comment: ""), .headline)
-            title.textAlignment = .center
-            title.accessibilityTraits = .header
-            title.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            header.addArrangedSubview(title)
-        } else {
-            header.addArrangedSubview(UIView())
-        }
+        organizerTitle.text = NSLocalizedString(inline ? "toolbar.organize_inline" : "toolbar.customize", comment: "")
+        organizerTitle.font = .preferredFont(forTextStyle: .headline)
+        organizerTitle.adjustsFontForContentSizeCategory = true
+        organizerTitle.numberOfLines = 0
+        organizerTitle.textAlignment = .center
+        organizerTitle.accessibilityTraits = .header
+        organizerTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        header.addArrangedSubview(organizerTitle)
         header.addArrangedSubview(done)
-        if inline { cancel.widthAnchor.constraint(equalTo: done.widthAnchor).isActive = true }
+        cancel.widthAnchor.constraint(equalTo: done.widthAnchor).isActive = true
         panel.addArrangedSubview(header)
         panel.addArrangedSubview(scroll)
         content.axis = .vertical
@@ -242,12 +301,6 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             content.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
             content.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
         ])
-        if !inline {
-            let title = label(NSLocalizedString("toolbar.customize", comment: ""), .title2)
-            title.textAlignment = .center
-            title.accessibilityTraits = .header
-            content.addArrangedSubview(title)
-        }
         for group in [shown, hiddenGroup] {
             if !inline || group === hiddenGroup {
                 let key = group === shown ? "toolbar.shown" : (inline ? "toolbar.hidden_inline" : "toolbar.hidden")
@@ -271,8 +324,12 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             configure(reset, NSLocalizedString("toolbar.reset", comment: ""), #selector(restore))
             content.addArrangedSubview(reset)
         }
-        ghost.backgroundColor = BearyColors.sheetCard
-        ghost.layer.cornerRadius = BearyCorners.single
+        ghost.backgroundColor = BearyColors.sheetBackground
+        ghost.layer.cornerRadius = 14 // beary-lint: allow approved R2 floating tool radius
+        ghost.layer.shadowColor = UIColor.black.cgColor
+        ghost.layer.shadowOpacity = 0.2
+        ghost.layer.shadowOffset = CGSize(width: 0, height: 5)
+        ghost.layer.shadowRadius = 9
         ghost.tintColor = BearyColors.ink
         ghost.contentMode = .center
         ghost.isHidden = true
@@ -383,8 +440,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         case "template": return (BearyIconImages.image(named: "icon_file_text", pointSize: 24), NSLocalizedString("template.composer.tool_label", comment: ""))
         case "image": return (BearyIconImages.image(named: "ink_form_composer_add_image", pointSize: 24), NSLocalizedString("timeline.composer.add_image", comment: ""))
         case "camera": return (BearyIconImages.image(named: "ink_form_composer_camera", pointSize: 24), NSLocalizedString("composer.camera.take_photo", comment: ""))
-        case "sticker": return (UIImage(systemName: "face.smiling", withConfiguration:
-            UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)), NSLocalizedString("stamp.library", comment: ""))
+        case "sticker": return (BearyToolbarArtwork.sticker, NSLocalizedString("stamp.library", comment: ""))
         case "voice": return (BearyIconImages.image(named: "icon_mic", pointSize: 24), NSLocalizedString("composer.voice.add", comment: ""))
         case "file": return (BearyIconImages.image(named: "icon_attachment", pointSize: 24), NSLocalizedString("attachment.add", comment: ""))
         case "song": return (BearyIconImages.image(named: "ink_form_composer_song", pointSize: 24), NSLocalizedString("song.of_day", comment: ""))
@@ -407,7 +463,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
                 let empty = label(NSLocalizedString("toolbar.drop", comment: ""), .footnote)
                 empty.textAlignment = .center
                 empty.textColor = .secondaryLabel
-                empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true // beary-lint: allow approved R2 empty shelf height
                 group.addArrangedSubview(empty)
                 continue
             }
@@ -418,6 +474,15 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
                 group.addArrangedSubview(row)
                 for index in offset..<min(ids.count, offset + width) {
                     row.addArrangedSubview(cell(ids[index], index, ids.count, concealed))
+                }
+                // CSS grid retains its column width for a short final row.
+                if inline {
+                    for _ in min(width, ids.count - offset)..<width {
+                        let spacer = UIView()
+                        spacer.isUserInteractionEnabled = false
+                        spacer.isAccessibilityElement = false
+                        row.addArrangedSubview(spacer)
+                    }
                 }
                 if !inline && offset < ids.count - 1 {
                     let line = UIView()
@@ -437,12 +502,25 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         let icon = UIImageView(image: image)
         icon.contentMode = .center
         icon.tintColor = BearyColors.ink
-        icon.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: inline ? 44 : 24).isActive = true
         let item = UIStackView()
         item.alignment = .center
-        item.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        item.heightAnchor.constraint(greaterThanOrEqualToConstant: inline ? 44 : 46).isActive = true // beary-lint: allow approved R2 list row
+        if !inline {
+            item.spacing = 13 // beary-lint: allow approved R2 icon-to-title gap
+            item.isLayoutMarginsRelativeArrangement = true
+            item.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 4)
+        }
         let primary = UIButton(type: .custom)
-        primary.showsMenuAsPrimaryAction = true
+        // R2 inline tiles toggle directly; settings uses only the trailing grip.
+        primary.showsMenuAsPrimaryAction = false
+        primary.isUserInteractionEnabled = inline
+        if inline {
+            primary.accessibilityValue = nil
+            primary.addAction(UIAction { [weak self] _ in
+                _ = self?.move(id, !concealed, Int.max)
+            }, for: .touchUpInside)
+        }
         primary.accessibilityLabel = title
         primary.accessibilityValue = "\(index + 1) / \(count)"
         let handle: UIView
@@ -469,11 +547,17 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         } else {
             item.addArrangedSubview(icon)
             item.addArrangedSubview(label(title, .body))
-            let grip = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
-            grip.tintColor = .tertiaryLabel
-            grip.contentMode = .center
+            let grip = BearyToolbarDragGrip(type: .custom)
+            grip.setImage(BearyToolbarArtwork.grip, for: .normal)
+            grip.tintColor = .secondaryLabel
+            grip.imageView?.contentMode = .center
             grip.widthAnchor.constraint(equalToConstant: 44).isActive = true
-            grip.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            grip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            grip.accessibilityLabel = title
+            grip.accessibilityHint = NSLocalizedString(concealed ? "toolbar.show" : "toolbar.hide", comment: "")
+            grip.addAction(UIAction { [weak self] _ in
+                _ = self?.move(id, !concealed, Int.max)
+            }, for: .primaryActionTriggered)
             item.addArrangedSubview(grip)
             handle = grip
         }
@@ -487,7 +571,10 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             primary.leadingAnchor.constraint(equalTo: item.leadingAnchor),
             primary.trailingAnchor.constraint(equalTo: inline ? item.trailingAnchor : handle.leadingAnchor)
         ])
-        item.accessibilityElements = [primary]
+        // Settings exposes the actual, trailing interactive grip to AX.
+        // The invisible row surface does not masquerade as a second button.
+        primary.isAccessibilityElement = inline
+        item.accessibilityElements = [inline ? primary : handle]
         handle.isUserInteractionEnabled = true
         handle.accessibilityIdentifier = id
         let pan = UIPanGestureRecognizer(target: self, action: #selector(reorder(_:)))
@@ -496,11 +583,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         scroll.panGestureRecognizer.require(toFail: pan)
         cells[id] = item
         var actions = [UIAccessibilityCustomAction]()
-        var menu = [UIAction]()
         func action(_ name: String, _ target: Bool, _ position: Int) -> UIAccessibilityCustomAction {
-            menu.append(UIAction(title: name) { [weak self] _ in
-                self?.move(id, target, position)
-            })
             return UIAccessibilityCustomAction(name: name) { [weak self] _ in
                 self?.move(id, target, position) ?? false
             }
@@ -511,8 +594,11 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             actions.append(action(concealed ? NSLocalizedString("toolbar.show", comment: "") :
                 NSLocalizedString("toolbar.hide", comment: ""), !concealed, Int.max))
         }
-        primary.accessibilityCustomActions = actions
-        primary.menu = UIMenu(children: menu)
+        (inline ? primary : handle).accessibilityCustomActions = actions
+        if inline {
+            primary.accessibilityHint = NSLocalizedString(concealed ? "toolbar.show" : "toolbar.hide", comment: "")
+        }
+        // The settings row does not pop a second control surface. AX actions remain.
         return item
     }
 
@@ -543,8 +629,16 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             done.isEnabled = false
             reset.isEnabled = false
             start = point
+            dragMoved = false
             ghost.image = tool(id).0
-            ghost.bounds.size = CGSize(width: 48, height: 48)
+            ghost.bounds.size = CGSize(width: 50, height: 50)
+            if inline {
+                organizerTitle.text = tool(id).1
+                ghost.center = CGPoint(x: point.x, y: point.y - 8)
+                ghost.transform = CGAffineTransform(scaleX: 1.1, y: 1.1)
+                ghost.isHidden = false
+                cells[id]?.alpha = 0.19
+            }
             return
         }
         guard sender === activeGesture, let source = lifted else { return }
@@ -552,11 +646,13 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         case .changed, .ended:
             let end = sender.state == .ended
             defer { if end { clearDrag() } }
-            guard !ghost.isHidden || hypot(point.x - start.x, point.y - start.y) > 6 else { return }
+            guard dragMoved || hypot(point.x - start.x, point.y - start.y) >= 7 else { return }
+            dragMoved = true
             pointer = point
-            ghost.center = point
+            ghost.center = CGPoint(x: point.x, y: point.y - 8)
+            ghost.transform = CGAffineTransform(scaleX: 1.1, y: 1.1)
             ghost.isHidden = false
-            cells[source]?.alpha = 0.35
+            cells[source]?.alpha = 0.19
             if !end { updateTimer() }
             locate(source, commit: end)
         case .cancelled, .failed:
@@ -617,9 +713,9 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             let rtl = group.effectiveUserInterfaceLayoutDirection == .rightToLeft
             for start in stride(from: 0, to: ids.count, by: grid.columns) {
                 let count = min(grid.columns, ids.count - start)
-                let slot = width / CGFloat(count)
+                let slot = width / CGFloat(grid.columns)
                 for col in 0..<count {
-                    let visual = rtl ? count - 1 - col : col
+                    let visual = rtl ? grid.columns - 1 - col : col
                     frames[ids[start + col]] = CGRect(x: outer.minX + grid.margin + CGFloat(visual) * slot,
                         y: groupFrame.minY + CGFloat(start / grid.columns) * BearyHit44.minSize,
                         width: slot, height: BearyHit44.minSize)
@@ -628,7 +724,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         } else {
             var y = groupFrame.minY
             for id in ids {
-                let height = baseFrame(id)?.height ?? BearyHit44.minSize
+                let height = baseFrame(id)?.height ?? 46
                 frames[id] = CGRect(x: groupFrame.minX, y: y, width: groupFrame.width, height: height)
                 y += height + 0.5
             }
@@ -754,11 +850,14 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         restorePreview(animated: false)
         activeGesture = nil
         lifted = nil
+        dragMoved = false
         if !inline { isModalInPresentation = false }
         done.isEnabled = true
         reset.isEnabled = true
         marker.isHidden = true
         ghost.isHidden = true
+        ghost.transform = .identity
+        organizerTitle.text = NSLocalizedString(inline ? "toolbar.organize_inline" : "toolbar.customize", comment: "")
         for cell in cells.values { cell.alpha = 1 }
         shown.layer.borderWidth = 0
         hiddenGroup.layer.borderWidth = 0

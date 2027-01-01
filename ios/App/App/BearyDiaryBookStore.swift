@@ -896,6 +896,26 @@ enum BearyDiaryBookStore {
     }
 
     // Unlike an optional inbox assignment, even an empty book list needs a receipt.
+    // Read-only export projection: only the caller's already admitted diary
+    // IDs get book names. Use the same book/clear receipt as the other strict
+    // assignment readers; no repair, default seeding, cover read or write.
+    static func pdfBookNames(accountId: Int, entryIds: Set<String>,
+                             current: () -> Bool) -> (names: [String:String], receipt: InboxAssignmentProof)? {
+        guard current(), let receipt = captureMCPBooks(), receipt.isCurrent,
+              let state = completeExportState(accountId: accountId),
+              Set(state.books.map(\.id)).count == state.books.count,
+              receipt.isCurrent, current() else { return nil }
+        let namesByBook = Dictionary(uniqueKeysWithValues: state.books.map { ($0.id,$0.name) })
+        var names: [String:String] = [:]
+        for id in entryIds {
+            guard let book = state.assignments[id], let name = namesByBook[book],
+                  !name.isEmpty else { continue }
+            names[id] = name
+        }
+        guard receipt.isCurrent, current() else { return nil }
+        return (names,receipt)
+    }
+
     static func captureMCPBooks() -> InboxAssignmentProof? {
         guard editorCommitLock.try() else { return nil }
         defer { editorCommitLock.unlock() }
