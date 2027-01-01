@@ -7,6 +7,124 @@ import XCTest
 // 本文件只兜清单与校验口径。
 
 final class BearyBackupPackageTests: XCTestCase {
+    func testConflictTextOptInWireRoundTripAndStrictShape() throws {
+        typealias Package = BearyBackupPackage
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let old = try encoder.encode(Package.Payload())
+        XCTAssertNil(try decoder.decode(Package.RestorePayload.self, from: old).value.conflictSnapshots)
+        XCTAssertNil((try JSONSerialization.jsonObject(with: old) as? [String: Any])?["conflict_snapshots"])
+        var payload = Package.Payload()
+        let text = Package.ConflictText(entryId: "fixture", title: "prior title", content: "prior body",
+                                        createdAt: 1_735_689_600_000)
+        payload.conflictSnapshots = [text]
+        let destination = tempDir.appendingPathComponent("opt-in-metadata.json")
+        _ = try Package.writeMetadataFile(payload, to: destination)
+        let bytes = try Data(contentsOf: destination)
+        let decoded = try decoder.decode(Package.RestorePayload.self, from: bytes).value
+        XCTAssertEqual(decoded.conflictSnapshots, [text])
+        XCTAssertTrue(decoded.collections.snapshots.isEmpty)
+        XCTAssertTrue(decoded.media.isEmpty)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        var rows = try XCTUnwrap(object["conflict_snapshots"] as? [[String: Any]])
+        rows[0]["images"] = ["forbidden-media"]
+        object["conflict_snapshots"] = rows
+        XCTAssertThrowsError(try decoder.decode(Package.RestorePayload.self,
+            from: JSONSerialization.data(withJSONObject: object)))
+        rows[0].removeValue(forKey: "images")
+        rows[0]["entryId"] = "ambiguous"
+        object["conflict_snapshots"] = rows
+        XCTAssertThrowsError(try decoder.decode(Package.RestorePayload.self,
+            from: JSONSerialization.data(withJSONObject: object)))
+        object["conflictSnapshots"] = []
+        XCTAssertThrowsError(try decoder.decode(Package.RestorePayload.self,
+            from: JSONSerialization.data(withJSONObject: object)))
+    }
+
+    func testConflictRestoreAddsOnlyNewTextUnderSameParentWithoutEviction() throws {
+        typealias Package = BearyBackupPackage
+        func row(_ entry: String = "fixture", _ n: Int) -> Package.ConflictText {
+            .init(entryId: entry, title: nil, content: "text-\(n)", createdAt: n + 1)
+        }
+        let existing = (0..<9).map { row("fixture", $0) }
+        let merge = try XCTUnwrap(Package.mergeConflictTexts([row("fixture", 10), row("fixture", 0),
+            row("fixture", 11)], existing: existing, entryId: "fixture"))
+        XCTAssertEqual(merge.added, [row("fixture", 11)])
+        XCTAssertEqual(merge.duplicates, 1)
+        let retried = try XCTUnwrap(Package.mergeConflictTexts(merge.added, existing: existing + merge.added, entryId: "fixture"))
+        XCTAssertTrue(retried.added.isEmpty)
+        XCTAssertEqual(retried.duplicates, 1)
+        XCTAssertNil(Package.mergeConflictTexts([row("other", 1)], existing: existing, entryId: "fixture"))
+        XCTAssertFalse(Package.validConflictTexts((0..<11).map { row("fixture", $0) }))
+        XCTAssertFalse(Package.validConflictTexts([.init(entryId: "fixture", title: nil,
+            content: String(repeating: "x", count: Package.maxConflictRecordBytes + 1), createdAt: 1)]))
+    }
+
+    #if DEBUG
+    func testOptInStrictConflictFileProofNeverReadsExcludedBodiesAndExpiresOnChange() throws {
+        let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(
+            "tmp/beary-conflict-backup-fixture-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let visible = dir.appendingPathComponent("visible.json")
+        let excluded = dir.appendingPathComponent("hidden.json")
+        let missing = dir.appendingPathComponent("missing.json")
+        let snapshot = BearyEntrySnapshot(id: nil, entryId: "visible", content: "safe",
+            title: "earlier", createdAt: 1_735_689_600_000, starred: 0)
+        let bytes = try XCTUnwrap(BearyStoreSchema.encodeArray([snapshot], encoder: BearyJSON.encoder))
+        try bytes.write(to: visible)
+        try Data("not valid, must never decode excluded body".utf8).write(to: excluded)
+        let proof = try XCTUnwrap(BearySyncConflictSnapshotStore.syntheticBackupConflictProjection(
+            in: dir, parents: ["visible", "missing"]))
+        XCTAssertEqual(proof.texts.map(\.entryId), ["visible"])
+        let stampOnly = proof.currentCheck()
+        XCTAssertTrue(stampOnly())
+        try Data("invalid eligible file".utf8).write(to: visible, options: .atomic)
+        XCTAssertFalse(stampOnly())
+        XCTAssertNil(BearySyncConflictSnapshotStore.syntheticBackupConflictProjection(in: dir, parents: ["visible"]))
+        try FileManager.default.removeItem(at: visible)
+        let absent = try XCTUnwrap(BearySyncConflictSnapshotStore.syntheticBackupConflictProjection(in: dir, parents: ["missing"]))
+        XCTAssertTrue(absent.texts.isEmpty)
+        XCTAssertTrue(absent.currentCheck()())
+        try Data("changed formerly absent file".utf8).write(to: missing)
+        XCTAssertFalse(absent.currentCheck()())
+    }
+    #endif
+
+    func testConflictRestoreRechecksParentIdentityAndOrdinaryPermission() {
+        typealias Package = BearyBackupPackage
+        var source = Entry()
+        source.id = "fixture"
+        source.authorId = 42
+        source.createdAt = 1234567
+        source.updatedAt = 1234567
+        source.faceLocked = 0
+        source.archived = 0
+        var target = source
+        target.content = "newer local text"
+        target.updatedAt = 1234568
+        let allow: (Entry) -> Bool = { ($0.faceLocked ?? 0) == 0 && ($0.archived ?? 0) == 0 && !$0.isDeviceOnly }
+        XCTAssertTrue(Package.conflictParentMatches(id: "fixture", source: source, target: target,
+            restored: false, ordinaryAllows: allow))
+        target.faceLocked = 1
+        XCTAssertFalse(Package.conflictParentMatches(id: "fixture", source: source, target: target,
+            restored: true, ordinaryAllows: allow))
+        target = source
+        target.id = "other"
+        XCTAssertFalse(Package.conflictParentMatches(id: "fixture", source: source, target: target,
+            restored: true, ordinaryAllows: allow))
+        target = source
+        target.createdAt = 999999
+        XCTAssertFalse(Package.conflictParentMatches(id: "fixture", source: source, target: target,
+            restored: true, ordinaryAllows: allow))
+        target = source
+        target.authorId = 99
+        XCTAssertFalse(Package.conflictParentMatches(id: "fixture", source: source, target: target,
+            restored: false, ordinaryAllows: allow))
+    }
+
 
     private var tempDir: URL!
 

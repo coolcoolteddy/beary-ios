@@ -28,10 +28,13 @@ enum BearyBackup {
         /// 取不到字节的媒体／附件／草稿文件数。调用方分享前
         /// 必须明说并确认，不静默丢。
         var missingMedia: Int
+        var conflictCount: Int = 0
+        var conflictsCurrent: () -> Bool = { true }
     }
 
     enum ExportError: Error {
         case incomplete
+        case conflictsUnavailable
         case empty
         /// 存储空间不足（预检或写 zip 后复检确认）：与通用构建
         /// 失败分开，界面明说清空间，不让用户盲目重试（R2 P1-16）。
@@ -46,6 +49,7 @@ enum BearyBackup {
         var payload: Payload
         var filesOnDisk: [String: URL]
         var tempDirectory: URL?
+        var conflictCount: Int { payload.conflictSnapshots?.count ?? 0 }
     }
 
     struct RestoreReport {
@@ -55,6 +59,9 @@ enum BearyBackup {
         var keptUnverified = 0
         var interrupted = false
         var collections: Int = 0
+        var restoredConflictCount: Int = 0
+        var skippedConflictCount: Int = 0
+        var existingConflictCount: Int = 0
         var drafts: Int = 0
         var trash: Int = 0
         var templates: Int = 0
@@ -80,11 +87,11 @@ enum BearyBackup {
     /// 缺失媒体计入 missingMedia 并写进清单，不向远端请求，
     /// 不静默当完整。用户可先自行同步，再重新备份。
     static func exportAll(
-        accountId: Int, scope: BearyOrdinaryExportScope,
+        accountId: Int, scope: BearyOrdinaryExportScope, includeConflicts: Bool = false,
         completion: @escaping (Result<ExportReport, Error>) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
-            Builder(accountId: accountId, scope: scope).run { result in
+            Builder(accountId: accountId, scope: scope, includeConflicts: includeConflicts).run { result in
                 DispatchQueue.main.async { completion(result) }
             }
         }
@@ -101,15 +108,19 @@ enum BearyBackup {
         let scope: BearyOrdinaryExportScope
         let accountId: Int
         let stagingDir: URL
+        let includeConflicts: Bool
+        private var conflictReadFailed = false
+        private var conflictProof: BearySyncConflictSnapshotStore.BackupConflictProjection?
         var payload = Payload()
         var missingMedia = 0
         /// 包内文件：相对路径 → 源文件（媒体／附件／语音／草稿文件）。
         var stagedFiles: [(name: String, source: URL)] = []
         var counter = 0
 
-        init(accountId: Int, scope: BearyOrdinaryExportScope) {
+        init(accountId: Int, scope: BearyOrdinaryExportScope, includeConflicts: Bool = false) {
             self.scope = scope
             self.accountId = accountId
+            self.includeConflicts = includeConflicts
             stagingDir = FileManager.default.temporaryDirectory.appendingPathComponent(
                 "beary-backup-" + UUID().uuidString, isDirectory: true)
         }
@@ -130,7 +141,7 @@ enum BearyBackup {
             guard collectRecords() else {
                 cleanup()
                 BearyPerf.end(interval)
-                completion(.failure(ExportError.incomplete))
+                completion(.failure(conflictReadFailed ? ExportError.conflictsUnavailable : ExportError.incomplete))
                 return
             }
             guard !payload.diaries.isEmpty || !payload.drafts.isEmpty
@@ -198,6 +209,19 @@ enum BearyBackup {
             else { return false }
             payload.diaries = entries
             payload.trash = trash
+            if includeConflicts {
+                // The ordinary projection has already checked complete
+                // primary/trash ownership and privacy. It includes no deleted
+                // parent in entries; do not use its broader reserved set.
+                let parents = Set(entries.compactMap(\.id))
+                guard let proof = BearySyncConflictSnapshotStore.completeBackupConflicts(
+                    accountId: accountId, parents: parents, current: scope.current) else {
+                    conflictReadFailed = scope.current()
+                    return false
+                }
+                payload.conflictSnapshots = proof.texts
+                conflictProof = proof
+            }
 
             // 集合全量收集后滤掉暗格篇的记录；日记本全量
             // （含空本与封面字节），指派只留非暗格篇的。
@@ -639,6 +663,9 @@ enum BearyBackup {
         private func finish() -> Result<ExportReport, Error> {
             // 媒体引用按 key 排序，包内容稳定可比对。
             guard draftSnapshotCurrent() else { cleanup(); return .failure(ExportError.buildFailed) }
+            guard !includeConflicts || conflictProof?.isCurrent() == true else {
+                cleanup(); return .failure(ExportError.conflictsUnavailable)
+            }
             payload.media.sort { $0.key < $1.key }
             // Stage the v1 metadata as bounded records, not a single Data that
             // would remain resident throughout media hashing and ZIP writing.
@@ -671,6 +698,7 @@ enum BearyBackup {
                     + (payload.draftSongs ?? []).count)
             // Finish is terminal; no other stage needs the in-memory records
             // after metadata and counts have been captured.
+            let conflictCount = payload.conflictSnapshots?.count ?? 0
             payload = Payload()
             var records: [BearyBackupPackage.FileRecord] = [metadata.record]
             for staged in stagedFiles {
@@ -728,9 +756,14 @@ enum BearyBackup {
                 cleanup()
                 return .failure(ExportError.buildFailed)
             }
+            guard !includeConflicts || conflictProof?.isCurrent() == true else {
+                try? FileManager.default.removeItem(at: zipURL)
+                cleanup(); return .failure(ExportError.conflictsUnavailable)
+            }
             cleanup()
             return .success(ExportReport(
-                zipURL: zipURL, counts: counts, missingMedia: missingMedia))
+                zipURL: zipURL, counts: counts, missingMedia: missingMedia, conflictCount: conflictCount,
+                conflictsCurrent: conflictProof?.currentCheck() ?? { true }))
         }
 
         #if DEBUG
@@ -2271,6 +2304,53 @@ enum BearyBackup {
             report.collections = applied.total
             report.missingMedia += applied.missingCommentImages
             if applied.booksSaveFailed { report.failed += 1 }
+        }
+
+        // Opt-in conflict text is an independent local-only list. Verify the
+        // source parent and re-read the actual current owner AFTER remapping
+        // and publishing diaries. The current backup preserves entry IDs;
+        // do not infer a remap by text, filenames or dates alone.
+        if let incoming = payload.conflictSnapshots, !incoming.isEmpty {
+            report.skippedConflictCount = incoming.count
+            guard BearyBackupPackage.validConflictTexts(incoming) else {
+                report.failed += 1
+                return (report, [])
+            }
+            let sources = Dictionary(grouping: payload.diaries, by: { $0.id ?? "" })
+            let trashed = Set(payload.trash.map(\.id))
+            let groups = Dictionary(grouping: incoming, by: \.entryId)
+            var added = 0
+            var duplicates = 0
+            var failedGroups = 0
+            let authorized = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                BearyLocalClearDurableState.withLocalMutation(draftTicket) {
+                    guard admitted(), let scope = BearyOrdinaryExportScope.forConflictRestore(
+                        accountId: accountId, admitted: admitted),
+                          let live = scope.projection(), scope.current() else { return false }
+                    let targets = Dictionary(grouping: live.entries, by: { $0.id ?? "" })
+                    for (id, rows) in groups {
+                        guard scope.current() else { return false }
+                        guard !trashed.contains(id), sources[id]?.count == 1,
+                              let source = sources[id]?.first,
+                              targets[id]?.count == 1, let target = targets[id]?.first,
+                              BearyBackupPackage.conflictParentMatches(id: id, source: source, target: target,
+                                restored: restoredEntryIds.contains(id), ordinaryAllows: BearyDiaryBookStore.ordinaryExportAllows)
+                        else { continue }
+                        guard let count = BearySyncConflictSnapshotStore.restoreBackupConflictTexts(
+                            rows, accountId: accountId, entryId: id, current: scope.current) else {
+                            failedGroups += 1
+                            continue
+                        }
+                        added += count.added
+                        duplicates += count.duplicates
+                    }
+                    return scope.current()
+                } == true
+            }
+            report.restoredConflictCount = added
+            report.existingConflictCount = duplicates
+            report.skippedConflictCount = incoming.count - added - duplicates
+            report.failed += failedGroups + (authorized ? 0 : 1)
         }
 
         // 设置最后应用（主线程副作用：主题／语言／提醒重排）：

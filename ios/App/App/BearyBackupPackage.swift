@@ -183,6 +183,103 @@ enum BearyBackupPackage {
         return conflicts
     }
 
+    /// Opt-in local conflict text, deliberately separate from normal snapshots.
+    /// The decoder admits only the four known scalar fields, never arbitrary
+    /// file paths, audio, image arrays, metadata or nested diary objects.
+    struct ConflictText: Codable, Equatable {
+        let entryId: String
+        let title: String?
+        let content: String
+        let createdAt: Int
+
+        init(entryId: String, title: String?, content: String, createdAt: Int) {
+            self.entryId = entryId; self.title = title; self.content = content; self.createdAt = createdAt
+        }
+
+        private enum CodingKeys: String, CodingKey { case entryId, title, content, createdAt }
+        private struct Marker: Decodable { init(from decoder: Decoder) {} }
+
+        init(from decoder: Decoder) throws {
+            let literals = try decoder.singleValueContainer().decode([String: Marker].self)
+            var names = Set<String>()
+            for key in literals.keys {
+                let name: String
+                switch key {
+                case "entryId", "entry_id": name = "entryId"
+                case "createdAt", "created_at": name = "createdAt"
+                case "title", "content": name = key
+                default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                    debugDescription: "Unknown conflict text key"))
+                }
+                guard names.insert(name).inserted else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                        debugDescription: "Ambiguous conflict text key"))
+                }
+            }
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            entryId = try box.decode(String.self, forKey: .entryId)
+            title = try box.decodeIfPresent(String.self, forKey: .title)
+            content = try box.decode(String.self, forKey: .content)
+            createdAt = try box.decode(Int.self, forKey: .createdAt)
+            guard BearyBackupPackage.validConflictTexts([self]) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                    debugDescription: "Invalid conflict text"))
+            }
+        }
+    }
+
+    static let maxConflictTexts = 10_000
+    static let maxConflictBytes = 32 * 1024 * 1024
+    static let maxConflictRecordBytes = 1024 * 1024
+    static let maxConflictsPerEntry = 10
+
+    static func validConflictTexts(_ rows: [ConflictText]) -> Bool {
+        guard rows.count <= maxConflictTexts else { return false }
+        var bytes = 0
+        var counts: [String: Int] = [:]
+        for row in rows {
+            let size = row.entryId.utf8.count + (row.title?.utf8.count ?? 0) + row.content.utf8.count
+            guard !row.entryId.isEmpty, row.entryId.utf8.count <= 512,
+                  row.entryId.trimmingCharacters(in: .whitespacesAndNewlines) == row.entryId,
+                  row.createdAt > 0, row.createdAt <= 4_102_444_800_000,
+                  size <= maxConflictRecordBytes, size <= maxConflictBytes - bytes else { return false }
+            bytes += size
+            counts[row.entryId, default: 0] += 1
+            guard counts[row.entryId, default: 0] <= maxConflictsPerEntry else { return false }
+        }
+        return true
+    }
+
+    static func conflictParentMatches(id: String, source: Entry, target: Entry,
+                                      restored: Bool, ordinaryAllows: (Entry) -> Bool) -> Bool {
+        guard source.id == id, target.id == id, ordinaryAllows(source), ordinaryAllows(target),
+              !source.isSample, !source.isPlaceholder, !target.isSample, !target.isPlaceholder,
+              let created = source.createdAt, created > 0,
+              target.createdAt == created, target.tzName == source.tzName else { return false }
+        return restored || target.authorId == source.authorId
+    }
+
+    // Existing conflict semantics deduplicate only within the SAME parent.
+    // Never evict current conflicts to make room for an older backup.
+    static func mergeConflictTexts(_ incoming: [ConflictText], existing: [ConflictText],
+                                   entryId: String) -> (added: [ConflictText], duplicates: Int)? {
+        guard validConflictTexts(incoming), validConflictTexts(existing),
+              incoming.allSatisfy({ $0.entryId == entryId }),
+              existing.allSatisfy({ $0.entryId == entryId }) else { return nil }
+        var known = existing
+        var added: [ConflictText] = []
+        var duplicates = 0
+        for row in incoming.sorted(by: { $0.createdAt > $1.createdAt }) {
+            if known.contains(where: { $0.title == row.title && $0.content == row.content }) {
+                duplicates += 1
+                continue
+            }
+            guard known.count < maxConflictsPerEntry else { continue }
+            known.append(row); added.append(row)
+        }
+        return (added, duplicates)
+    }
+
     /// data.json 全文。Entry／TrashItem 走 snake_case 口径
     /// （BearyJSON），其余集合与各自落盘口径往返一致。
     struct Payload: Codable {
@@ -216,16 +313,20 @@ enum BearyBackupPackage {
         /// 同口径排除，收集层过滤。
         var songs: [BearySongBackupRecord]? = nil
         var draftSongs: [BearyDraftSongBackupRecord]? = nil
+        var conflictSnapshots: [ConflictText]? = nil
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case diaries, collections, drafts, trash, templates, settings, media
             case attachments, voice, draftFiles, attachmentTombstones, avatar, transcriptSidecars
-            case songs, draftSongs, stickerLibrary
+            case songs, draftSongs, stickerLibrary, conflictSnapshots
         }
 
         /// The stream uses the same exhaustive key list as synthesized v1
         /// Codable. Only nil optional top-level values are omitted.
         func writeMetadata(to writer: MetadataJSONWriter) throws {
+            guard conflictSnapshots.map(BearyBackupPackage.validConflictTexts) != false else {
+                throw MetadataStreamError.capacityExceeded
+            }
             let keys = CodingKeys.allCases.filter { key in
                 switch key {
                 case .stickerLibrary: return stickerLibrary != nil
@@ -233,6 +334,7 @@ enum BearyBackupPackage {
                 case .transcriptSidecars: return transcriptSidecars != nil
                 case .songs: return songs != nil
                 case .draftSongs: return draftSongs != nil
+                case .conflictSnapshots: return conflictSnapshots != nil
                 default: return true
                 }
             }
@@ -254,6 +356,7 @@ enum BearyBackupPackage {
                 case .transcriptSidecars: try writer.array(transcriptSidecars ?? [])
                 case .songs: try writer.array(songs ?? [])
                 case .draftSongs: try writer.array(draftSongs ?? [])
+                case .conflictSnapshots: try writer.array(conflictSnapshots ?? [])
                 }
             }
         }
@@ -279,7 +382,18 @@ enum BearyBackupPackage {
                 }
                 seenDraftSongs = true
             }
+            let conflictKeys = keys.filter { $0.filter { $0 != "_" }.lowercased() == "conflictsnapshots" }
+            guard conflictKeys.count <= 1, conflictKeys.allSatisfy({
+                $0 == "conflict_snapshots" || $0 == "conflictSnapshots"
+            }) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                    debugDescription: "Ambiguous conflict text section"))
+            }
             value = try Payload(from: decoder)
+            guard value.conflictSnapshots.map(BearyBackupPackage.validConflictTexts) != false else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                    debugDescription: "Oversize conflict text section"))
+            }
         }
     }
 
