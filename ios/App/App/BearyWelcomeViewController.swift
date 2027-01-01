@@ -518,8 +518,8 @@ final class BearyWelcomeViewController: UIViewController {
                 return true
             }
         }
-        vc.onLoggedIn = { [weak self] text in
-            guard let strongSelf = self else { return }
+        vc.onLoggedIn = { [weak self, weak vc] text in
+            guard let strongSelf = self, let vc else { return }
             strongSelf.isEmailLoginConcluding = true
             strongSelf.loggedInIsNew = vc.loggedInIsNew
             // 邮箱页是欢迎页 present 出来的：容器对欢迎页直接 dismiss 只会
