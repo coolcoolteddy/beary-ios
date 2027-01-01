@@ -5775,6 +5775,59 @@ enum BearyEntrySyncStore {
         return false
     }
 
+    /// User pin intent: compare the last visible pin, preserve the actual
+    /// primary row, and publish only that row's two pin fields. A missing or
+    /// changed row is not permission to recreate it from a stale card.
+    static func commitPinIntent(accountId: Int, expected: Entry, pinning: Bool, maxPinned: Int?,
+                                admits: () -> Bool) -> Entry? {
+        guard admits(), let source = RowSnapshot.capture(), let id = expected.id, !id.isEmpty,
+              let dir = accountDir(accountId: accountId),
+              BearyTombstoneStore.publicationTombstonesAreClear(entryIds: [id],
+                    accountId: accountId, allowRestored: true),
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+              !trash.contains(where: { $0.id == id }) else { return nil }
+        var target: (String, [Entry], Data)?
+        var pinned = Set<String>()
+        let trashIDs = Set(trash.map(\.id))
+        guard let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let matches = strictReceiptEntries(in: dir, matching: [id], allowMissing: false,
+             inspect: { day, rows, digest in
+                 if rows.contains(where: { $0.id == id }) { target = (day, rows, digest) }
+                 for row in rows where row.isPinned && !row.isArchived && !row.isSample && !row.isPlaceholder {
+                     if let other = row.id, !other.isEmpty, other != id,
+                        !blocked.contains(other), !trashIDs.contains(other) { pinned.insert(other) }
+                 }
+             }), matches.count == 1, let (day, rows, digest) = target,
+              let index = rows.firstIndex(where: { $0.id == id }),
+              !pinning || maxPinned.map({ pinned.count < $0 }) != false else { return nil }
+        let current = rows[index]
+        guard !current.isSample, !current.isPlaceholder,
+              current.authorId == expected.authorId,
+              current.isArchived == expected.isArchived,
+              current.isDeviceOnly == expected.isDeviceOnly,
+              current.isFaceLocked == expected.isFaceLocked,
+              current.isPinned == expected.isPinned,
+              current.pinnedAt == expected.pinnedAt,
+              current.isPinned != pinning else { return nil }
+        var updated = rows
+        updated[index].pinned = pinning ? 1 : 0
+        updated[index].pinnedAt = pinning ? Date.nowMs : nil
+        let oldStamp = current.updatedAt ?? 0
+        guard oldStamp < Int.max else { return nil }
+        updated[index].updatedAt = max(Date.nowMs, oldStamp + 1)
+        var committed: Entry?
+        guard saveDay(accountId: accountId, dayKey: day, entries: updated, admitsDay: { url in
+            guard admits(), let bytes = primaryDayBytes(at: url),
+                  Data(SHA256.hash(data: bytes)) == digest else { return false }
+            return BearyTombstoneStore.publicationTombstonesAreClear(entryIds: [id],
+                       accountId: accountId, allowRestored: true)
+        }, admitsEditBeforePublication: { admits() && source.current() }, primaryVerifiedRows: { rows in
+            committed = rows.first { $0.id == id }
+        }), let committed, committed.isPinned == pinning,
+            committed.pinnedAt == updated[index].pinnedAt else { return nil }
+        return committed
+    }
+
     /// Interim local admission only. There is no durable cross-day
     /// recording transaction yet. With no item and no explicit removal,
     /// ordinary known-absent recording edits can use the established date

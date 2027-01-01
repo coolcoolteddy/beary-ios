@@ -457,90 +457,20 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     /// 置顶执行（时间线 performPinToggle 同款：乐观更新＋离线排队＋
     /// 失败回滚复核；只改本页模型与可见行）。
     private func performPinToggle(entry: Entry, pinning: Bool) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 发起时捕获账号，回包先复核仍是同一账号——切号后旧号的置顶回包
-        // 不得改新号页面的列表与置顶记忆（时间线同款口径）。
-        let requestAccountId = SessionManager.shared.currentUser?.id
-        pinBusyIds.insert(entryId)
-        let originalTarget = entry
-        var optimistic = entry
-        optimistic.pinned = pinning ? 1 : 0
-        optimistic.pinnedAt = pinning ? Date.nowMs : nil
-        updatePinLocally(entry: optimistic)
-        if !BearyDiaryPin.needsServer(entry) {
-            pinBusyIds.remove(entryId)
-            BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
-            // 置顶/取消落地 selection（与收藏同档，时间线同口径）：四路终态
-            // 各震一次，失败回滚不震。
-            BearyHaptics.selection()
-            didChangeEntries = true
-            return
-        }
-        if BearyConnectivity.isOffline {
-            // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-            pinBusyIds.remove(entryId)
-            BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
-            BearyHaptics.selection()
-            BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-            return
-        }
-        let completion: (Result<BearyAPI.PinResponse, APIError>) -> Void = { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.pinBusyIds.remove(entryId)
-                guard SessionManager.shared.currentUser?.id == requestAccountId else { return }
-                switch result {
-                case .success(let resp):
-                    var updated = optimistic
-                    if let pinned = resp.pinned { updated.pinned = pinned ? 1 : 0 }
-                    if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
-                    self.updatePinLocally(entry: updated)
-                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
-                    BearyHaptics.selection()
-                    self.didChangeEntries = true
-                case .failure(let err):
-                    if case .network = err {
-                        // 在途中断网：意图落盘排队，不回滚，先行态保留；
-                        // 联网后补发最后一次。
-                        BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
-                        BearyHaptics.selection()
-                        BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                    } else {
-                        self.updatePinLocally(entry: originalTarget)
-                        if case .unauthorized = err {
-                            // 401：全局 onUnauthorized 已清态并走统一登录门，
-                            // 只回滚，不弹 toast、不摇头。
-                        } else {
-                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
-                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
-                            // 原失败反馈（时间线同款口径）。
-                            BearyRollbackRefetch.refetch(
-                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
-                                matches: { $0.isPinned == pinning }
-                            ) { [weak self] server in
-                                guard let self = self, SessionManager.shared.currentUser?.id == requestAccountId else { return }
-                                if let server = server {
-                                    var updated = optimistic
-                                    updated.pinned = server.isPinned ? 1 : 0
-                                    updated.pinnedAt = server.pinnedAt
-                                    self.updatePinLocally(entry: updated)
-                                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
-                                    BearyHaptics.selection()
-                                    self.didChangeEntries = true
-                                } else {
-                                    self.updatePinLocally(entry: originalTarget)
-                                    BearyToast.show(in: self.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
-                                }
-                            }
-                        }
-                    }
-                }
+        guard let entryID = entry.id, !entryID.isEmpty else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        pinBusyIds.insert(entryID)
+        BearyCommittedPin.perform(entry: entry, pinning: pinning) { [weak self] saved, _ in
+            guard let self else { return }
+            self.pinBusyIds.remove(entryID)
+            guard owner == BearyBookmarkStore.currentOwner(), !BearyAppLockManager.shared.isLocked else { return }
+            guard let saved else {
+                BearyToast.show(in: self.view, message: NSLocalizedString("diary.pin.failed", comment: ""))
+                return
             }
-        }
-        if pinning {
-            BearyAPI.shared.pinEntry(id: entryId, completion: completion)
-        } else {
-            BearyAPI.shared.unpinEntry(id: entryId, completion: completion)
+            self.updatePinLocally(entry: saved)
+            self.didChangeEntries = true
+            BearyHaptics.selection()
         }
     }
 
@@ -553,15 +483,6 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         for index in entries.indices where entries[index].id == entryId {
             entries[index].pinned = entry.pinned
             entries[index].pinnedAt = entry.pinnedAt
-        }
-        // 置顶本地先行落盘（2026-12-13）：只改 pinned 两字段补丁，
-        // 盘上无此篇回落整篇 upsert；乐观／成功／回滚三路都经本函数，
-        // 落盘态与内存态恒一致，重启不丢、本地读侧看得到。
-        let pinAccount = BearyDiaryPin.pinAccountId(for: entry)
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) {
-            if !BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: entryId, pinned: entry.pinned, pinnedAt: entry.pinnedAt) {
-                _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
-            }
         }
         guard let oldIndex = oldIndex else { return }
         entries = pinnedFirstOrder(entries)
