@@ -254,6 +254,10 @@ final class BearySettingsViewController: UIViewController {
         refreshRecovery()
         loadAll()
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
+        if MCPDevicePilot.enabled {
+            NotificationCenter.default.addObserver(self, selector: #selector(devicePresentationChanged),
+                                                   name: BearyMCPDeviceConnection.changed, object: nil)
+        }
         auxObservation = BearySettingsAuxObservation { [weak self] in self?.auxAuthorityChanged() }
         NotificationCenter.default.addObserver(self, selector: #selector(handleSettingsIconReceipt(_:)),
                                                name: BearySettingsIconChange.didFinishNotification, object: nil)
@@ -261,6 +265,10 @@ final class BearySettingsViewController: UIViewController {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func devicePresentationChanged() {
+        refreshAccountCard()
     }
 
     private func auxAuthorityChanged() {

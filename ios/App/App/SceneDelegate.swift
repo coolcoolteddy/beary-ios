@@ -486,6 +486,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     func sceneDidBecomeActive(_ scene: UIScene) {
         BearyBackup.resumeInterruptedRestore()
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
+        if MCPDevicePilot.enabled { _ = BearyMCPDeviceConnection.shared }
         applyPendingLanguageRefresh()
         if let window {
             BearyAppLockManager.shared.activate(on: window) { [generation = sceneObservationGeneration] in
