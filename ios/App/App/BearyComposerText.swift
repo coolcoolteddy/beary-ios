@@ -831,7 +831,7 @@ extension BearyComposerViewController {
         // 没有传入同次输入快照时，仍按需读取已落字正文。
         lazy var body = committedBody ?? self.committedContent()
         let editDirty = !isEditMode || isEditDirtyVsOriginal(committedBody: body)
-        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editOriginFrozen && hasPublishableContent(committedBody: body) && editDirty
+        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && attachmentImportBatch == nil && !uploadGate && !editOriginFrozen && hasPublishableContent(committedBody: body) && editDirty
         refreshPublishAppearance()
         refreshPublishBusyState()
         refreshPublishingInputFreeze()
@@ -865,7 +865,7 @@ extension BearyComposerViewController {
         headlineField.isEditable = !frozen
         // P1-14：冻结清单补齐全部入口——草稿 pill、引用钮、已选 Chip（写给）、
         // @ 清除、引用卡 ×（含已删行“移除”）；其余入口见下。
-        draftPillButton.isEnabled = !frozen
+        draftPillButton.isEnabled = !frozen && attachmentImportBatch == nil
         // 窄屏 5 项之 3：独立行重试钮同属发布冻结清单——在途点重试会与
         // 发布流程并发写同一篇草稿，冻结与工具栏其他入口同口径恢复。
         draftStatusRetryButton.isEnabled = !frozen
@@ -882,7 +882,7 @@ extension BearyComposerViewController {
         imageUndoButton.isEnabled = !frozen
         imageToolButton.isEnabled = !frozen
         templateToolButton.isEnabled = !frozen
-        fileToolButton.isEnabled = !frozen
+        fileToolButton.isEnabled = !frozen && attachmentImportBatch == nil
         // 附件行整体随冻结禁点按（行在 refreshAttachmentRow 里重建，容器级
         // 禁用不受重建时序影响；编辑器行内只有移除钮，预览只在详情页）。
         attachmentRowView.isUserInteractionEnabled = !frozen

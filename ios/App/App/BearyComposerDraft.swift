@@ -1045,6 +1045,7 @@ extension BearyComposerViewController {
 
 
     @objc func didTapDraftBox() {
+        guard attachmentImportBatch == nil else { showToast(message: BearyRepeatedCopy.saving); return }
         // 编辑态 pill 已隐藏（与日记本钮同口径），此处只作防御守卫：
         // 其他路径误调也不开箱、不 toast。
         if isEditMode { return }
@@ -1071,6 +1072,7 @@ extension BearyComposerViewController {
                 self.showToast(message: BearyRepeatedCopy.publishing)
                 return
             }
+            guard self.attachmentImportBatch == nil else { return }
             if self.presentedViewController != nil || self.isDraftBoxPresenting { return }
             // A page sheet need not call viewWillDisappear. No remote
             // edit may land between the exit save and the user's selection.
@@ -1233,6 +1235,7 @@ extension BearyComposerViewController {
         retireRealtimeEditor()
         invalidateHandoffDonation(clearProof: true)
         draftDocumentIdentity.replace()
+        attachmentImportBatch = nil
         editorEditVersion += 1
         draftTimer?.invalidate()
         draftTimer = nil
@@ -1385,6 +1388,7 @@ extension BearyComposerViewController {
 
     func loadDraftFromBox(_ draft: BearyDraft) {
         if isEditMode { return }
+        guard attachmentImportBatch == nil else { showToast(message: BearyRepeatedCopy.saving); return }
         // P0-2：发布在途不切篇，等回包后再切——在途发布成功后只清提交的那篇，
         // 切篇本身须等回包，否则清理与新篇状态交错。
         if isPublishing {

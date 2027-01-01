@@ -512,7 +512,7 @@ extension BearyComposerViewController {
         if toolbarEditor != nil { return false }
         // B2：关闭已在途时不启动第二段边缘关闭（与 didTapCancel 的守卫同口径）。
         if isClosing { return false }
-        if isPublishing { return false }
+        if isPublishing || attachmentImportBatch != nil { return false }
         // R14 P1-6：退出保存进行中不另起一条边缘退出——第一笔退出已在等
         // 写盘回包，新手势进来只会与它抢同一篇快照；返回 false 让手势
         // 把视图滑回原位，第一笔退出照常走完。
@@ -560,6 +560,10 @@ extension BearyComposerViewController {
         // 不重复调 onCancelled。成功关闭随编辑器消失，不复位；失败或
         // 留页时由 performCloseSave 复位，之后再点关闭可重走流程。
         if isClosing { return false }
+        if attachmentImportBatch != nil {
+            showToast(message: BearyRepeatedCopy.saving)
+            return false
+        }
         // P1-7：发布/保存进行中时取消键不走取消流程，给进行中提示（与 didTapPublish
         // 首行 isPublishing 守卫同口径；真取消在途请求属结构改动，本批不做）。
         // 发布后台化：isPublishing 在交接给发布中心瞬间即置，随后编辑器
@@ -768,6 +772,7 @@ extension BearyComposerViewController {
         defer { BearyPerf.end(saveInterval) }
         if !editDocumentClearIsCurrent { retireClearedEditDocument(); return }
         cancelImageReorderPreview()
+        if attachmentImportBatch != nil { showToast(message: BearyRepeatedCopy.saving); return }
         if isPublishing {
             return
         }
@@ -1243,6 +1248,7 @@ extension BearyComposerViewController {
         let copyRequested = editConflictCopyRequested
         editConflictCopyRequested = false
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
+        guard attachmentImportBatch == nil else { showToast(message: BearyRepeatedCopy.saving); return }
         guard currentEditVideoIntent() != .unresolved else {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return

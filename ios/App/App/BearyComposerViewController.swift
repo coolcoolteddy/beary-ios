@@ -511,6 +511,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             editAttachmentRemovalReceipt = nil
             publishGeneration &+= 1
             draftDocumentIdentity.replace()
+            attachmentImportBatch = nil
             videoPickGeneration &+= 1
             voiceSuccessToken &+= 1
             transcriptRowView.clear()
@@ -820,6 +821,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let wasOriginal: Bool
     }
     var pendingRemovedAttachment: PendingRemovedAttachment?
+    // Only one admitted picker import can own this editor document.
+    var attachmentImportBatch: UUID?
+    let attachmentImportQueue = DispatchQueue(label: "beary.composer.filePrep", qos: .userInitiated)
     var pendingUndoTimer: Timer?
     /// C11：撤销保留时长（秒）。到期未撤销即彻底删除：本地文件删除、key 丢弃（不调
     /// 服务端，与旧直接删除同款孤 key 口径），撤销入口随之消失。
@@ -2028,6 +2032,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         if isBeingDismissed || isMovingFromParent || parent?.isBeingDismissed == true
             || navigationController?.isBeingDismissed == true {
+            attachmentImportBatch = nil
             retireCheckpointPrompt()
         }
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
