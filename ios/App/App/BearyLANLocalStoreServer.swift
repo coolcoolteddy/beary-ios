@@ -73,7 +73,10 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 return (entry.id ?? "") < (beforeId ?? "")
             }
         }
-        let page = Array(entries.prefix(max(limit, 1)))
+        guard let page = BearyEntrySyncStore.songSyncRows(Array(entries.prefix(max(limit, 1))), accountId: accountId) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 2, userInfo: nil))))
+            return
+        }
         guard let dicts = BearyLANJSON.array(from: page),
               let list = BearyLANJSON.decode(EntryList.self, from: ["entries": dicts]) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "local entries do not re-decode")))))

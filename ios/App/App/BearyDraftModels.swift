@@ -407,6 +407,45 @@ struct BearySong: Codable, Equatable {
     var appleMusicURL: String?
 }
 
+/// A song is metadata, never an audio asset. Absent envelope is legacy
+/// ignorance; an envelope with a required null song is explicit removal.
+struct BearyDiarySongSync: Codable, Equatable {
+    let counter: UInt64
+    let operation: UUID
+    let song: BearySong?
+
+    private enum CodingKeys: String, CodingKey { case counter, operation, song }
+    init(counter: UInt64, operation: UUID = UUID(), song: BearySong?) {
+        self.counter = counter
+        self.operation = operation
+        self.song = song
+    }
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        counter = try box.decode(UInt64.self, forKey: .counter)
+        operation = try box.decode(UUID.self, forKey: .operation)
+        song = try box.decode(BearySong?.self, forKey: .song)
+    }
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(counter, forKey: .counter)
+        try box.encode(operation, forKey: .operation)
+        try box.encode(song, forKey: .song)
+    }
+    var isValid: Bool {
+        counter > 0 && counter < UInt64(Int64.max) && (song?.isWellFormedForImport ?? true)
+    }
+    func outranks(_ other: Self) -> Bool {
+        counter > other.counter || (counter == other.counter && operation.uuidString > other.operation.uuidString)
+    }
+    static func admits(_ entry: Entry, accountId: Int) -> Bool {
+        guard entry.id?.isEmpty == false, let created = entry.createdAt, created > 0,
+              entry.isSyncable, entry.isContentExposable,
+              entry.authorId == accountId, entry.isMine == true else { return false }
+        return accountId > 0 || accountId == -1
+    }
+}
+
 /// The v2 envelope is the only current published-song authority. The
 /// version combines a clear epoch with a monotonically increasing revision.
 struct BearySongVersion: Codable, Equatable {
@@ -607,23 +646,32 @@ enum BearyPublishedSongStore {
         let song: BearySong?
         let revision: UInt64
         let operationID: String?
-        private enum CodingKeys: String, CodingKey { case song, revision, operationID }
-        init(song: BearySong?, revision: UInt64, operationID: String?) {
+        var sync: BearyDiarySongSync?
+        var syncOwner: Int?
+        private enum CodingKeys: String, CodingKey { case song, revision, operationID, sync, syncOwner }
+        init(song: BearySong?, revision: UInt64, operationID: String?,
+             sync: BearyDiarySongSync? = nil, syncOwner: Int? = nil) {
             self.song = song
             self.revision = revision
             self.operationID = operationID
+            self.sync = sync
+            self.syncOwner = syncOwner
         }
         init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             song = try box.decode(BearySong?.self, forKey: .song)
             revision = try box.decode(UInt64.self, forKey: .revision)
             operationID = try box.decode(String?.self, forKey: .operationID)
+            sync = try box.decodeIfPresent(BearyDiarySongSync.self, forKey: .sync)
+            syncOwner = try box.decodeIfPresent(Int.self, forKey: .syncOwner)
         }
         func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(song, forKey: .song)
             try box.encode(revision, forKey: .revision)
             try box.encode(operationID, forKey: .operationID)
+            try box.encodeIfPresent(sync, forKey: .sync)
+            try box.encodeIfPresent(syncOwner, forKey: .syncOwner)
         }
     }
     private struct State: Codable, Equatable {
@@ -635,7 +683,11 @@ enum BearyPublishedSongStore {
             guard epoch == "legacy-v1" || UUID(uuidString: epoch) != nil else { return false }
             var usedRevisions = Set<UInt64>()
             for (id, record) in records {
-                guard !id.isEmpty, record.revision <= sequence else { return false }
+                guard !id.isEmpty, record.revision <= sequence,
+                      record.sync.map({ $0.isValid && $0.song == record.song }) != false,
+                      record.syncOwner == nil || record.sync != nil,
+                      record.operationID?.hasPrefix("terminal-purge:") != true ||
+                        (record.song == nil && record.sync == nil && record.syncOwner == nil) else { return false }
                 if record.revision == 0 {
                     guard epoch == "legacy-v1", record.operationID == nil,
                           record.song != nil else { return false }
@@ -652,11 +704,28 @@ enum BearyPublishedSongStore {
                 version: BearySongVersion(epoch: epoch, revision: record?.revision ?? 0),
                 operationID: record?.operationID)
         }
-        mutating func apply(_ song: BearySong?, operation: String, to id: String) -> Bool {
+        mutating func apply(_ song: BearySong?, operation: String, to id: String,
+                            received: BearyDiarySongSync? = nil, owner: Int? = nil) -> Bool {
             guard sequence < UInt64.max else { return false }
+            let previous = records[id]
+            let sync: BearyDiarySongSync?
+            if operation.hasPrefix("terminal-purge:") { sync = nil }
+            else if let received { sync = received }
+            else if (song != nil || operation.hasPrefix("edit:") &&
+                        (previous?.song != nil || previous?.sync != nil)),
+                    song?.isWellFormedForImport != false {
+                let counter = previous?.sync?.counter ?? 0
+                // Clock exhaustion must never veto the ordinary local edit.
+                sync = counter < UInt64(Int64.max) - 1
+                    ? BearyDiarySongSync(counter: counter + 1, song: song) : nil
+            } else {
+                // Keep existing local songs that cannot pass import validation.
+                // Never export their metadata as a valid remote operation.
+                sync = nil
+            }
             sequence += 1
-            // Keep tombstones with revision even after an explicit removal.
-            records[id] = Record(song: song, revision: sequence, operationID: operation)
+            records[id] = Record(song: song, revision: sequence, operationID: operation,
+                                 sync: sync, syncOwner: sync == nil ? nil : (owner ?? previous?.syncOwner))
             return true
         }
         var legacyProjection: [String: BearySong] {
@@ -809,6 +878,93 @@ enum BearyPublishedSongStore {
               let decoded = try? JSONDecoder().decode([String: BearySong].self, from: mirrored),
               decoded == value.legacyProjection else { return false }
         return isCurrent()
+    }
+
+    // A legacy publish:nil exists even on diaries where no song was ever
+    // selected. Only an actual edit tombstone is evidence of old cancellation.
+    private static func hasSyncIntent(_ record: Record) -> Bool {
+        record.sync != nil || record.song != nil || record.operationID?.hasPrefix("edit:") == true
+    }
+
+    static func syncRecordIDs() -> Set<String>? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = state(.standard) else { return nil }
+        return Set(value.records.compactMap { id, record in
+            !value.hasTerminalPurge(id) && hasSyncIntent(record) ? id : nil
+        })
+    }
+
+    /// Only pre-admitted physical ordinary rows. Do not run row/peer/trash
+    /// checks while holding the song lock; the outer scope rechecks them.
+    static func syncRows(_ entries: [Entry], accountId: Int,
+                         allowLegacyBinding: Bool, ownerCurrent: () -> Bool) -> [Entry]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard ownerCurrent(), var value = state(.standard) else { return nil }
+        var changed = false
+        let rows = entries.map { source -> Entry in
+            var row = source
+            row.songMetadata = nil
+            guard BearyDiarySongSync.admits(row, accountId: accountId),
+                  let id = row.id, !value.hasTerminalPurge(id), var record = value.records[id],
+                  hasSyncIntent(record),
+                  record.syncOwner == accountId || (record.syncOwner == nil && allowLegacyBinding),
+                  record.song?.isWellFormedForImport != false else { return row }
+            if record.sync == nil {
+                record.sync = BearyDiarySongSync(counter: 1, song: record.song)
+                changed = true
+            }
+            if record.syncOwner == nil {
+                record.syncOwner = accountId
+                changed = true
+            }
+            value.records[id] = record
+            row.songMetadata = record.sync
+            return row
+        }
+        guard ownerCurrent(), !changed || persist(value, defaults: .standard) else { return nil }
+        return rows
+    }
+
+    /// Called after exact day primary receipt and strict ordinary source check.
+    /// The old v2 editor authority remains independent of peer versions.
+    static func mergeSync(_ entries: [Entry], accountId: Int,
+                          allowLegacyBinding: Bool, ownerCurrent: () -> Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard ownerCurrent(), var value = state(.standard) else { return false }
+        var changed = false
+        for entry in entries {
+            guard BearyDiarySongSync.admits(entry, accountId: accountId),
+                  let id = entry.id, !value.hasTerminalPurge(id),
+                  let incoming = entry.songMetadata, incoming.isValid else { continue }
+            if var local = value.records[id] {
+                guard local.syncOwner == accountId || (local.syncOwner == nil && allowLegacyBinding) else { continue }
+                if let stamp = local.sync {
+                    if stamp.counter == incoming.counter && stamp.operation == incoming.operation {
+                        guard stamp.song == incoming.song else { return false }
+                        continue
+                    }
+                    guard incoming.outranks(stamp) else { continue }
+                } else if hasSyncIntent(local) {
+                    // A provable old song/edit has no comparable peer clock.
+                    // Keep it and bind a real successor once. Ordinary nil
+                    // publications carry no such evidence, so accept incoming.
+                    guard local.song?.isWellFormedForImport != false,
+                          incoming.counter < UInt64(Int64.max) - 1 else { continue }
+                    local.sync = BearyDiarySongSync(counter: incoming.counter + 1, song: local.song)
+                    local.syncOwner = accountId
+                    value.records[id] = local
+                    changed = true
+                    continue
+                }
+            }
+            guard value.apply(incoming.song, operation: "sync:" + incoming.operation.uuidString,
+                              to: id, received: incoming, owner: accountId) else { return false }
+            changed = true
+        }
+        return ownerCurrent() && (!changed || persist(value, defaults: .standard))
     }
 
     /// 备份收集：只收已含篇（含回收站篇）的记录，墓碑一并带回；
