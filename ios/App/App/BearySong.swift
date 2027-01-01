@@ -9,18 +9,6 @@ enum BearySongStore {
         BearyPublishedSongStore.read(entryID: entryId)?.song
     }
 
-    /// Existing success callback semantics, with only the original explicit
-    /// local-clear admission. A late callback after actual clear cannot
-    /// recreate a song; no new owner/route/primary gate is added here.
-    static func set(_ song: BearySong?, entryId: String,
-                    clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) {
-        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
-            BearyPublishedSongStore.setPublished(song, entryID: entryId, isCurrent: {
-                BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
-            })
-        }
-    }
-
     private static let recentKey = "beary.song.recent.v1"
 
     static func recent() -> [BearySong] {

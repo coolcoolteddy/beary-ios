@@ -37,7 +37,7 @@ assert 'try values.encode(desired, forKey: .desired)' in model
 assert 'receipt.version == expectedVersion && receipt.song == original' in model
 assert 'receipt.operationID == operationID && receipt.song == desired' in model
 assert 'receipt.version.revision > expectedVersion.revision' in model
-assert 'guard isCurrent(), var value = state(defaults), intent.admits(value.receipt(entryID))' in model
+assert 'guard isCurrent(), var value = state(defaults), !value.hasTerminalPurge(entryID),\n              intent.admits(value.receipt(entryID))' in model
 assert 'if !intent.isCompleted(by: value.receipt(entryID))' in model
 assert 'guard state(defaults) == value else { return false }' in model
 assert 'guard isCurrent(), persist(value, defaults: defaults)' in model
@@ -52,20 +52,27 @@ assert commit.index('guard committed else { return false }') < commit.index('Bea
 assert 'guard attemptIsCurrent() else { return false }\n                    savedSong = BearyPublishedSongStore.commit' in commit
 assert commit.index('BearyPublishedSongStore.commit') < commit.index('guard complete, attemptIsCurrent()')
 assert commit.index('guard complete, attemptIsCurrent()') < commit.index('self.editSongIntent = nil')
-assert commit.index('guard complete, attemptIsCurrent()') < commit.index('BearyDraftStore.clearEditCheckpoint')
+assert commit.index('guard complete, attemptIsCurrent()') < commit.index('if let checkpointReceipt {') < commit.index('BearyDraftStore.discardReadCheckpoint(checkpointReceipt)')
 
-# Legacy new-publication route is unchanged except versioned writes and
-# original actual-clear admission. Exact source receipt is a separate HOLD.
+# New publications commit the exact song in the diary writer, not UI completion.
 center=read('BearyPublishCenter.swift')
 settings=read('BearySettingsViewControllerDelete.swift')
 assert 'songClearTicket: editDocumentClearTicket' in vc
 handover=pub.split('func handOverToPublishCenter(',1)[1].split('func hasFailedImage',1)[0]
-assert 'let publishSong = selectedSong' in handover
-assert 'let songClearTicket = snapshot.songClearTicket' in handover
-assert 'BearySongStore.set(publishSong, entryId: entryId, clearTicket: songClearTicket)' in handover
-assert handover.index('BearySongStore.set(publishSong') < handover.index('original(entryId, token)')
-assert 'withLocalMutation(clearTicket)' in song and 'BearyPublishedSongStore.setPublished(song' in song
-assert 'BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)' in song
+assert 'publicationSong: selectedSong' in vc
+assert 'onPublished: onPublished' in handover and 'BearySongStore.set(' not in handover
+assert 'BearyPublishedSongStore.setPublished(song' not in song
+publish = center.split('private func succeed(', 1)[1].split('private func finishCommittedPublish', 1)[0]
+assert publish.index('publicationTombstonesAreClear(') < publish.index('guard success else') < publish.index('BearyPublishedSongStore.completeNewPublication(') < publish.index('BearyDraftStore.delete(')
+assert 'BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket,' in publish
+assert 'existing.operationID == operation, existing.song == song' in model
+assert 'existing.syncOwner == nil || existing.syncOwner == owner' in model
+assert 'if retryReceipt != nil || requireExistingPrimary || snapshot.publicationSong != nil {' in publish
+assert 'BearyDraftSongStore.matchesPublication(failed.job.snapshot.publicationSong' in center
+assert publish.count('BearyDraftSongStore.matchesPublication(snapshot.publicationSong') == 3
+assert 'job.snapshot.publicationSong != nil && job.snapshot.visibility == "private" && job.snapshot.draftId != nil' in center
+assert 'snapshot.publicationSong != nil, !snapshot.deviceOnly, !snapshot.localBucket' in center
+assert 'BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket)' in publish.split('func ownsSong()',1)[1].split('guard ownsSong()',1)[0]
 assert 'value.apply(song, operation: "publish:" + UUID().uuidString' in model
 assert 'guard isCurrent(), var value = state(defaults)' in model
 assert 'withLocalMutation(snapshot.songClearTicket)' in center
