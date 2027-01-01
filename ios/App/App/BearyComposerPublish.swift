@@ -871,6 +871,7 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapPublish() {
+        guard !stampBoard.isDraggingStamp else { return }
         // 编辑器保存量测：点保存到交接发布中心前的同步段（校验+
         // 快照+落盘发起）；异步落盘/发布不在此区间内。拦截早退
         // 同样收尾，区间时长即拦截点位置。
