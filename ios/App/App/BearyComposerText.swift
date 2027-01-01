@@ -827,7 +827,7 @@ extension BearyComposerViewController {
         // 切到另一账号时冻结（editOriginFrozen，第三轮审计第 5 项），切回原账号即解冻。
         // 编辑态脏门（2026-11-18 Li 定）：内容与原文一致时保存钮置灰不可点，
         // 任一改动即恢复可点；新建态不受此门限制。
-        let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
+        let uploadGate = hasPendingVideoSelection || (isEditMode && (hasUploadingImage() || hasVideoUploading()))
         // 没有传入同次输入快照时，仍按需读取已落字正文。
         lazy var body = committedBody ?? self.committedContent()
         let editDirty = !isEditMode || isEditDirtyVsOriginal(committedBody: body)

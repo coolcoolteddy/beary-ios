@@ -1311,6 +1311,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 选视频代次：后台落盘回来时凭代次认领，期间重选/移除/退出
     /// 的旧任务结果丢弃并删已落盘文件，不把旧视频复活。
     var videoPickGeneration = 0
+    var pendingVideoPick: BearyVideoPickScope?
     var videoPickerBinding = BearyVideoPickerBinding()
     /// 编辑态用户已移除原篇视频（setupEditContent 二次回填时不再把原视频加回来）。
     var editVideoRemoved = false
