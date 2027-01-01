@@ -903,11 +903,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         super.viewDidLayoutSubviews()
         if DiaryStamp.enabled { stampBoard.layout() }
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
-        // 仅 iPad 且栏宽 ≥632 用 600 居中，其余用安全区宽−32；切换时重算一次。
+        // 仅 iPad 且窗宽 ≥821、栏宽 ≥632 用 600 居中，其余用安全区宽−32；切换时重算一次。
         // 宽窄切换排在轮播同步之前：切换这一遍条框还是旧宽，轮播
         // 同步跳过一遍，下一遍布局按新条宽（600 列）算槽宽与
         // 统一高，不先按屏宽撑满一帧再收回。
-        let wantWide = BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: view.bounds.width)
+        let wantWide = BearyDesktop.centerDiary(in: view, paneWidth: view.bounds.width)
         let columnSwitched = wantWide != columnIsWide
         if columnSwitched {
             columnIsWide = wantWide
