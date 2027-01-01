@@ -1275,6 +1275,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             },
             bookId: selectedBookId,
             songClearTicket: editDocumentClearTicket,
+            publicationSong: selectedSong,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
             videoDuration: duration,

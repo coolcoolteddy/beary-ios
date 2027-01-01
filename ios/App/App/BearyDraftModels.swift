@@ -832,6 +832,25 @@ enum BearyPublishedSongStore {
         return isCurrent() && persist(value, defaults: defaults)
     }
 
+    /// A publication retry may repair its own rollback mirror, never
+    /// replace a later selection, removal, or another entry's record.
+    static func completeNewPublication(_ song: BearySong, entryID: String, clientRequest: String,
+                                       owner: Int, defaults: UserDefaults = .standard,
+                                       isCurrent: () -> Bool) -> Bool {
+        guard !entryID.isEmpty, !clientRequest.isEmpty else { return false }
+        let operation = "publish-entry:" + clientRequest
+        lock.lock()
+        defer { lock.unlock() }
+        guard isCurrent(), var value = state(defaults), !value.hasTerminalPurge(entryID) else { return false }
+        if let existing = value.records[entryID] {
+            guard existing.operationID == operation, existing.song == song,
+                  existing.syncOwner == nil || existing.syncOwner == owner else { return false }
+        } else {
+            guard value.apply(song, operation: operation, to: entryID, owner: owner) else { return false }
+        }
+        return isCurrent() && persist(value, defaults: defaults) && isCurrent()
+    }
+
     enum PurgeRecordEvidence { case absent, present, unreadable }
 
     static func purgeRecordEvidence(entryID: String, defaults: UserDefaults = .standard) -> PurgeRecordEvidence {
@@ -1111,6 +1130,16 @@ enum BearyDraftSongStore {
     private static let prefix = "beary.song.draft.v1."
     private static let lock = NSLock()
     private static func key(draftId: String) -> String { prefix + draftId }
+
+    /// Corrupt or unavailable bytes are not proof the user removed a song.
+    static func matchesPublication(_ expected: BearySong?, draftId: String,
+                                   defaults: UserDefaults = .standard) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let raw = defaults.object(forKey: key(draftId: draftId)) else { return expected == nil }
+        guard let data = raw as? Data, let song = try? JSONDecoder().decode(BearySong.self, from: data) else { return false }
+        return song == expected
+    }
 
     static func song(draftId: String, defaults: UserDefaults = .standard) -> BearySong? {
         lock.lock()

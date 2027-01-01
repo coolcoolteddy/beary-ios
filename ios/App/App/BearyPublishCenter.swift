@@ -76,6 +76,7 @@ struct PublishSnapshot {
     let bookAdmission = BearyDiaryBookStore.editorAdmission()
     /// Original editor clear generation for book and song sidecars.
     var songClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil
+    var publicationSong: BearySong? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
     var deviceOnly: Bool = false
@@ -361,7 +362,12 @@ final class BearyPublishCenter {
         // 防御分流：只留本机／游客本地桶快照误入 start()（如
         // 一键重试旧路）时改走本地发布，绝不把本地篇发上
         // 服务端、也不让游客撞 401。
-        if committedReceipt(job.snapshot) != nil || BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: job.snapshot.deviceOnly, localBucket: job.snapshot.localBucket) {
+        // Commit a private diary with its song through the same local writer
+        // used for pending sync. A transport ACK may precede the local row.
+        // No change to visibility or deviceOnly, and existing receipts win.
+        if committedReceipt(job.snapshot) != nil ||
+            (job.snapshot.publicationSong != nil && job.snapshot.visibility == "private" && job.snapshot.draftId != nil) ||
+            BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: job.snapshot.deviceOnly, localBucket: job.snapshot.localBucket) {
             return publishLocalOnly(job: job)
         }
         // 片3：选路只定一次并冻结进 RunningJob。无可用同步路
@@ -920,6 +926,7 @@ final class BearyPublishCenter {
             draftFingerprint: runningJob.draftFingerprint, expectedEntry: expectedEntry)
         receipts[receiptKey(snapshot)] = receipt
         BearyDraftStore.ioQueue.async {
+            var songChangedAfterCommit = false
             // Use the primary diary serialization boundary. A receipt retry
             // never reconstructs, reinserts or changes the primary entry.
             let completed = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
@@ -930,6 +937,8 @@ final class BearyPublishCenter {
                           BearyDraftStore.completeExportDrafts(forAccount: accountId)?.first(where: { $0.draftId == draftId })?.publicationFingerprint == expected
                     else { return false }
                 }
+                if let draftId = snapshot.draftId,
+                   !BearyDraftSongStore.matchesPublication(snapshot.publicationSong, draftId: draftId) { return false }
                 if let expectedAccount = snapshot.originAccountId,
                    BearyAPI.shared.authAccountId != expectedAccount { return false }
                 guard let currentTrash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
@@ -937,7 +946,9 @@ final class BearyPublishCenter {
                       BearyTombstoneStore.publicationTombstonesAreClear(
                         entryIds: [entryId, receipt.entryId], accountId: accountId, allowRestored: true)
                 else { return false }
-                if retryReceipt != nil || requireExistingPrimary {
+                // A transport acknowledgement alone is not a local diary.
+                // Keep the source draft on a missing or mismatched receipt.
+                if retryReceipt != nil || requireExistingPrimary || snapshot.publicationSong != nil {
                     guard let entries = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [entryId]),
                           entries.count == 1,
                           receipt.permitsSidecarRetry(accountId: accountId, clientReq: snapshot.clientReq,
@@ -971,8 +982,36 @@ final class BearyPublishCenter {
                     }
                 ])
                 guard success else { return false }
+                // Check the exact draft again before writing any song. No
+                // replacement draft may be consumed by a previous callback.
+                BearyDraftStore.writeLock.lock()
+                defer { BearyDraftStore.writeLock.unlock() }
+                if let draftId = snapshot.draftId {
+                    guard BearyDraftSongStore.matchesPublication(snapshot.publicationSong, draftId: draftId) else { return false }
+                    if retryReceipt != nil,
+                       let prior = BearyPublishedSongStore.read(entryID: entryId),
+                       prior.operationID == "publish-entry:" + snapshot.clientReq,
+                       prior.song != snapshot.publicationSong {
+                        songChangedAfterCommit = true
+                        return false
+                    }
+                }
+                // The diary writer still owns this row and has excluded trash
+                // and permanent deletion. Never write a song from a UI callback.
+                if let song = snapshot.publicationSong {
+                    func ownsSong() -> Bool {
+                        snapshot.bookOwner.accountId == accountId &&
+                            snapshot.bookOwner == BearyBookmarkStore.currentOwner() &&
+                            BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket)
+                    }
+                    guard ownsSong(), BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket, {
+                        BearyPublishedSongStore.completeNewPublication(song, entryID: entryId,
+                            clientRequest: snapshot.clientReq, owner: accountId, isCurrent: ownsSong)
+                    }) == true else { return false }
+                }
                 if let draftId = snapshot.draftId {
                     guard let fingerprint = receipt.draftFingerprint,
+                          BearyDraftSongStore.matchesPublication(snapshot.publicationSong, draftId: draftId),
                           BearyDraftStore.delete(draftId: draftId, forAccount: accountId, matchingFingerprint: fingerprint)
                     else { return false }
                     _ = BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket) {
@@ -981,9 +1020,11 @@ final class BearyPublishCenter {
                 }
                 return true
             }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [songChangedAfterCommit] in
                 if completed {
                     self.finishCommittedPublish(runningJob, entryId: entryId)
+                } else if songChangedAfterCommit {
+                    self.fail(runningJob, message: NSLocalizedString("composer.edit.conflict_kept", comment: ""))
                 } else {
                     self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
                 }
@@ -1060,6 +1101,11 @@ final class BearyPublishCenter {
                     BearyEntrySync.shared.kickForCurrentUser()
                 }
             }
+        }
+        if snapshot.publicationSong != nil, !snapshot.deviceOnly, !snapshot.localBucket,
+           snapshot.bookOwner == BearyBookmarkStore.currentOwner(),
+           BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket) {
+            BearyEntrySync.shared.kickForCurrentUser()
         }
         runningJob.job.onPublished?(entryId, runningJob.job.publishToken)
         // 两阶段上传：发布已成功，原图档的图在后台补传、换 key（静默）。
@@ -1407,7 +1453,8 @@ final class BearyPublishCenter {
             }
             guard case .success(let allDrafts) = result,
                   let draft = allDrafts.first(where: { $0.draftId == draftIdValue }),
-                  failed.matches(draft: draft) else {
+                  failed.matches(draft: draft),
+                  BearyDraftSongStore.matchesPublication(failed.job.snapshot.publicationSong, draftId: draftIdValue) else {
                 completion(.needsEditor)
                 return
             }
@@ -1894,6 +1941,10 @@ extension BearyPublishCenter {
                 // A retry after the write uses only sidecars of this version. An old
                 // unreceipted primary, or a missing primary with a receipt, is ambiguous.
                 guard let draftId = snapshot.draftId,
+                      snapshot.publicationSong == nil || (snapshot.bookOwner.accountId == diskAccountId &&
+                        snapshot.bookOwner == BearyBookmarkStore.currentOwner() &&
+                        BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket) &&
+                        BearyDraftSongStore.matchesPublication(snapshot.publicationSong, draftId: draftId)),
                       receipt.permitsInitialLocalWrite(accountId: diskAccountId, clientReq: snapshot.clientReq,
                         draftFingerprint: runningJob.draftFingerprint, entry: entry, existingRemainderIsClear: safeToCreate),
                       BearyDraftStore.commitLocalPublicationIntent(draftId: draftId, receipt: receipt,

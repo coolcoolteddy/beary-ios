@@ -1177,27 +1177,12 @@ extension BearyComposerViewController {
         }
         // onPublished/onRequireLogin 只取闭包值、不持有编辑器本身：
         // 编辑器退出后析构，发布中心仍能经闭包值调容器接线。
-        // 日记本：发布成功后按选本落本地映射（只写本地，不动服务端与 Entry）；
-        // 包一层只取选本 id 与快照账号，不持有编辑器本身；未选本不写映射。
-        // Keep the original success callback and selected song capture.
-        // Only an actual local-clear generation retires the song write;
-        // the underlying publication timing/receipt path is unchanged.
-        let publishSong = selectedSong
-        let songClearTicket = snapshot.songClearTicket
-        let original = onPublished
-        let wrappedOnPublished: ((String, UUID) -> Void)? = { entryId, token in
-            if let publishSong {
-                BearySongStore.set(publishSong, entryId: entryId, clearTicket: songClearTicket)
-            }
-            guard let original else { return }
-            original(entryId, token)
-        }
         let job = BearyPublishJob(
             snapshot: snapshot,
             images: images,
             publishToken: publishToken,
             hostView: presentingViewController?.view,
-            onPublished: wrappedOnPublished,
+            onPublished: onPublished,
             onRequireLogin: onRequireLogin,
             onOpenDraft: onOpenDraft)
         // 只留本机篇／游客本地桶篇不走三条路：本地-only 发布
