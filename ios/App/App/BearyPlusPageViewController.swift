@@ -98,8 +98,12 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         return true
     }
 
-    func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+    private var allowsPageDismissal: Bool {
         !isPurchasing && !isRestoring && presentedViewController == nil
+    }
+
+    func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+        allowsPageDismissal
     }
 
     private let opening = BearyTwilightOpening()
@@ -371,6 +375,20 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Compact iPad uses the custom edge pan. Recheck on release in case
+        // a child appeared or the page became busy during the gesture.
+        if let edge = transitioningDelegate as? BearyEdgeDismissController,
+           edge.shouldAllowInteractiveDismiss == nil, edge.onEdgeSwipeCompleted == nil {
+            edge.shouldAllowInteractiveDismiss = { [weak self] in
+                self?.allowsPageDismissal == true
+            }
+            edge.onEdgeSwipeCompleted = { [weak self] in
+                guard let self, self.allowsPageDismissal else { return false }
+                BearySoundPlayer.suppressNavigationSounds()
+                self.backButtonTapped()
+                return true
+            }
+        }
         reconcileOwner()
         // 每次露面刷一次快照：从系统订阅设置取消续费回来时
         // 页面不重建，到期行靠这里跟上 willRenew 变化。
