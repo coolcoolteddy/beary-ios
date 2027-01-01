@@ -95,7 +95,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         case .uncategorized:
             return NSLocalizedString("books.uncategorized", comment: "")
         case .book(let book):
-            return book.name.nonBlank ?? NSLocalizedString("books.title", comment: "")
+            return book.bearyCoverDisplayName.nonBlank ?? NSLocalizedString("books.title", comment: "")
         }
     }
 
@@ -265,7 +265,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             headerCountLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -BearySpace.lg),
         ])
         if case .book(let book) = filter {
-            headerNameLabel.text = book.name.nonBlank ?? NSLocalizedString("books.title", comment: "")
+            headerNameLabel.text = book.bearyCoverDisplayName.nonBlank ?? NSLocalizedString("books.title", comment: "")
             headerCoverView.configure(book: book, accountId: SessionManager.shared.currentUser?.id ?? -1)
             headerView.isHidden = false
             collapsed.isActive = false

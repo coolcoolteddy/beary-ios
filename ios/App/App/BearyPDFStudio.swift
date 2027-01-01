@@ -1045,6 +1045,7 @@ private struct Studio62: View {
                 guard share === lease else { return }
                 deliveryFailed = true
             })
+                .presentationDragIndicator(.hidden)
                 .onDisappear { lease.finish() }
         }
         .fileExporter(isPresented: $fileExportPresented, document: fileDocument,

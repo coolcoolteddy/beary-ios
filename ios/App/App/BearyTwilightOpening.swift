@@ -71,7 +71,10 @@ import UIKit
             }
             let index = Self.keys.firstIndex { $0.t >= t } ?? (Self.keys.count - 1)
             let a = Self.keys[max(0, index - 1)], b = Self.keys[max(1, index)]
-            let u = UnitCurve.easeInOut.value(at: fraction(a.t, b.t))
+            // WAAPI specifies CSS ease-in-out independently at each crown key.
+            let crownEase = UnitCurve.bezier(startControlPoint: .init(x: 0.42, y: 0),
+                                             endControlPoint: .init(x: 0.58, y: 1))
+            let u = crownEase.value(at: fraction(a.t, b.t))
             func mix(_ first: Double, _ last: Double) -> Double { first + (last - first) * u }
             let k = width / 390 * (compact ? 0.68 : 1)
             x = CGFloat(mix(a.x, b.x)) * k

@@ -15,6 +15,21 @@ import Foundation
 enum BearyProfileStatsCache {
     private static let store = BearySnapshotCacheStore(filePrefix: "beary_profile_stats_cache_", queueLabel: "beary.profileStatsCache.io")
 
+    /// The three time-dependent numbers use the latest countable diary's
+    /// calendar, not the viewer or Beijing calendar. Keep an exact day stamp.
+    struct ReviewClock {
+        let date: Date
+        let calendar: Calendar
+
+        func isCurrent(at now: Date) -> Bool {
+            calendar.isDate(date, inSameDayAs: now)
+        }
+
+        func nextMidnight(after now: Date) -> Date? {
+            calendar.dateInterval(of: .day, for: now)?.end
+        }
+    }
+
     struct Snapshot: Codable {
         var savedAt: TimeInterval
         var accountId: Int
@@ -52,6 +67,13 @@ enum BearyProfileStatsCache {
         var earliestMs: Int? = nil
         /// 快照热力「今天」口径时区（回顾日历）；旧快照缺键为 nil。
         var reviewTimeZoneId: String? = nil
+
+        var reviewClock: ReviewClock? {
+            guard savedAt.isFinite, let id = reviewTimeZoneId,
+                  let zone = TimeZone(identifier: id) else { return nil }
+            return ReviewClock(date: Date(timeIntervalSince1970: savedAt),
+                               calendar: BearyBeijingDay.calendar(timeZone: zone))
+        }
     }
 
     /// 读取：账号 id 与会话代次双重校验——任一不符即弃用，不递出旧号/旧会话快照。

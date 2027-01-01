@@ -742,9 +742,34 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private var filterDays: Set<String>?
     private let narrowFilterRow = UIStackView()
     private lazy var toggleWidth = toggleButton.widthAnchor.constraint(equalToConstant: 28)
+    private lazy var filterMinimumHeight = filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
 
     func fitFilter(width: CGFloat) {
-        let separate = !filterButton.isHidden && (width < 375 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+        // The table header and the calendar card each inset their column by lg.
+        // Use the actual available width, not just the device-width breakpoint.
+        let available = max(1, width - 4 * BearySpace.lg)
+        let title = filterButton.title(for: .normal) ?? ""
+        let font = filterButton.titleLabel?.font ?? BearyDynamicType.captionFont()
+        let naturalWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        let dateWidth = titleTextStack.arrangedSubviews.reduce(CGFloat.zero) {
+            $0 + max(0, $1.intrinsicContentSize.width)
+        } + titleTextStack.spacing * CGFloat(max(0, titleTextStack.arrangedSubviews.count - 1))
+        let otherWidth = BearySpace.xs * 2 + dateWidth + toggleWidth.constant
+            + max(0, todayButton.intrinsicContentSize.width) + BearySpace.sm + 44
+        let separate = !filterButton.isHidden && (width < 375
+            || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            || max(44, naturalWidth) > available - otherWidth)
+        // The existing separate row may itself need multiple lines on a small
+        // device. Measure at its real width before UITableView fits the header.
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byCharWrapping
+        let labelWidth = max(1, available - filterButton.contentEdgeInsets.left
+            - filterButton.contentEdgeInsets.right - 2)
+        let labelHeight = (title as NSString).boundingRect(
+            with: CGSize(width: labelWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: paragraph], context: nil).height
+        filterMinimumHeight.constant = separate ? max(44, ceil(labelHeight) + 2 * BearySpace.sm) : 44
         guard separate != (filterButton.superview === narrowFilterRow) else { return }
         filterButton.removeFromSuperview()
         narrowFilterRow.isHidden = !separate
@@ -981,7 +1006,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         filterButton.accessibilityHint = NSLocalizedString("common.clear", comment: "")
         filterButton.titleLabel?.font = BearyDynamicType.captionFont()
         filterButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        filterButton.titleLabel?.lineBreakMode = .byTruncatingMiddle
+        filterButton.titleLabel?.numberOfLines = 0
+        filterButton.titleLabel?.lineBreakMode = .byCharWrapping
         filterButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         filterButton.backgroundColor = BearyColors.orange.withAlphaComponent(0.18)
         filterButton.layer.cornerRadius = BearyCorners.single
@@ -989,7 +1015,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         let minimumWidth = filterButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
         minimumWidth.priority = UILayoutPriority(999)
         minimumWidth.isActive = true
-        filterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        filterMinimumHeight.isActive = true
         narrowFilterRow.isHidden = true
         let trailingSpace = UIView()
         trailingSpace.setContentHuggingPriority(.init(1), for: .horizontal)

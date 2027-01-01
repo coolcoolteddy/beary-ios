@@ -35,7 +35,7 @@ class SheetModality(unittest.TestCase):
 
     def test_dismiss_and_keyboard_chrome_survive(self):
         for required in ("spc.prefersScrollingExpandsWhenScrolledToEdge = false",
-                         "spc.prefersGrabberVisible = dismissable",
+                         "spc.prefersGrabberVisible = false",
                          "spc.widthFollowsPreferredContentSizeWhenEdgeAttached = true",
                          ".containerConcentric(minimum: BearySheetChrome.cornerRadius)",
                          "spc.detents = detents(for: sheet)", "setKeyboardRaised",

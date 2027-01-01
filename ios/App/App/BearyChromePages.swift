@@ -55,27 +55,50 @@ import UIKit
     private var began: CFTimeInterval = 0
     private var inkStart: CGFloat = 0
     private var prepare: (() -> Bool)?
+    private var checkDeparture: (() -> Void)?
     private var valid: (() -> Bool)?
     private var completion: (() -> Void)?
     private(set) var hostSize = CGSize.zero
     private static let duration: CFTimeInterval = 0.265
     private weak var departingPage: UIView?
     private weak var arrivingPage: UIView?
+    func holdPages(in host: UIView, from old: UIView, to new: UIView) {
+        hostSize = host.bounds.size
+        departingPage = old
+        arrivingPage = new
+    }
+
     func holds(_ page: UIView?) -> Bool {
         guard let page else { return false }
         return departingPage === page || arrivingPage === page
     }
 
-    func carry() -> Carry? { valid?() == true ? last : nil }
+    func carry() -> Carry? {
+        guard valid?() == true, let last else { return nil }
+        // Core Animation may have advanced during a busy main-thread frame.
+        // Carry the actually presented circle rather than an old display-link sample.
+        guard let box = drop.presentation()?.path?.boundingBox,
+              !box.isEmpty else { return last }
+        let pose = Pose(center: CGPoint(x: box.midX, y: box.midY), size: box.width)
+        var digits = last.digits
+        if let primary = tracks.first, let glyph = primary.glyph.layer.presentation() {
+            let scale = abs(glyph.transform.m11)
+            if scale > 0 { digits[primary.key] = Pose(center: glyph.position, size: 32 * scale) }
+        }
+        return Carry(key: last.key, drop: pose, digits: digits, reviewWeight: last.reviewWeight)
+    }
 
     func releaseInk() {
         valid = nil
         last = nil
         slot = -1
+        drop.removeAllAnimations()
         drop.removeFromSuperlayer()
+        stamp.layer.removeAllAnimations()
         stamp.image = nil
         stamp.removeFromSuperview()
         for item in tracks {
+            item.glyph.layer.removeAllAnimations()
             item.glyph.removeFromSuperview()
             if item.label.flight === self {
                 item.label.flight = nil
@@ -101,6 +124,7 @@ import UIKit
         link?.invalidate()
         link = nil
         prepare = nil
+        checkDeparture = nil
         releaseInk()
         departingPage = nil
         arrivingPage = nil
@@ -121,12 +145,15 @@ import UIKit
         guard elapsed < 1, superview?.window != nil, superview?.bounds.size == hostSize,
               !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
               UIApplication.shared.applicationState == .active else { finish(); return }
+        checkDeparture?()
         if valid?() == false { releaseInk() }
         // A cold review may attach its rail after pageDidReturn. Do not draw
         // placeholder data or start a second animation after the reveal.
         if elapsed < 0.5, prepare?() == true {
             prepare = nil
             inkStart = elapsed
+            render(0)
+            installInkGeometryAnimations(start: clock.targetTimestamp, duration: Self.duration * Double(1 - elapsed))
         }
         if valid != nil { render((elapsed - inkStart) / (1 - inkStart)) }
     }
@@ -134,15 +161,16 @@ import UIKit
     func reveal(in host: UIView, from old: UIView, to new: UIView, direction: CGFloat,
                 tabDistance: CGFloat, top: UIView?, previousTopAlpha: CGFloat,
                 fab: UIView?, previousFabAlpha: CGFloat,
-                carry: Carry?, prepare: @escaping () -> Bool, done: @escaping () -> Void) {
+                carry: Carry?, checkDeparture: (() -> Void)? = nil,
+                prepare: @escaping () -> Bool, done: @escaping () -> Void) {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         frame = host.bounds
         hostSize = host.bounds.size
         host.addSubview(self)
-        departingPage = old
-        arrivingPage = new
+        holdPages(in: host, from: old, to: new)
         prior = carry
+        self.checkDeparture = checkDeparture
         let events = BearyProfilePhotoSource.invalidations + [
             .bearyPeopleExposureDidChange, UIApplication.willResignActiveNotification,
             UIAccessibility.reduceMotionStatusDidChangeNotification,
@@ -152,16 +180,21 @@ import UIKit
             NotificationCenter.default.addObserver(self, selector: #selector(revokeInk(_:)),
                                                    name: event, object: nil)
         }
-        if prepare() { render(0) } else { self.prepare = prepare }
+        let inkReady = prepare()
+        if inkReady { render(0) } else { self.prepare = prepare }
         // Drawer rounded masks remain owned by the drawer, not this flight.
         // Incoming opacity and a subtle 10pt shift reproduce Beary-Tabs.
         let key = "beary.paper.reveal"
+        // One host clock for page reveal and shared-circle geometry. Start only
+        // after target layout and privacy admission have completed.
+        began = CACurrentMediaTime()
         func animate(_ layer: CALayer, property: String, from a: CGFloat, to b: CGFloat,
                      additive: Bool = false, suffix: String) {
             let animation = CABasicAnimation(keyPath: property)
             animation.fromValue = a
             animation.toValue = b
             animation.duration = Self.duration
+            animation.beginTime = layer.convertTime(began, from: nil)
             // Exact cubic-out: x=t, y=1-(1-t)^3.
             animation.timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
             animation.isAdditive = additive
@@ -190,10 +223,51 @@ import UIKit
             }
             done()
         }
-        began = CACurrentMediaTime()
+        if inkReady { installInkGeometryAnimations(start: began, duration: Self.duration) }
         let clock = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link = clock
         clock.add(to: .main, forMode: .common)
+    }
+
+    /// The render server owns the continuous geometry so it cannot stand
+    /// still when first-load UIKit layout drops a main-thread display-link
+    /// frame. The date/lookup proof and the choice of private-derived stamp
+    /// remain gated on the main display link, exactly as before.
+    private func installInkGeometryAnimations(start: CFTimeInterval, duration: CFTimeInterval) {
+        guard duration > 0, let primary = tracks.first else { return }
+        func add(_ layer: CALayer, keyPath: String, from a: Any, to b: Any) {
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.fromValue = a
+            animation.toValue = b
+            animation.duration = duration
+            animation.beginTime = layer.convertTime(start, from: nil)
+            animation.timingFunction = CAMediaTimingFunction(controlPoints: 1.0 / 3.0, 1, 2.0 / 3.0, 1)
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: "beary.sharedInk." + keyPath)
+        }
+        func path(_ pose: Pose) -> CGPath {
+            UIBezierPath(ovalIn: CGRect(x: pose.center.x - pose.size / 2,
+                y: pose.center.y - pose.size / 2, width: pose.size, height: pose.size)).cgPath
+        }
+        add(drop, keyPath: "path", from: path(startDrop), to: path(endDrop))
+        for marker in [primary.glyph as UIView, stamp as UIView] {
+            add(marker.layer, keyPath: "position", from: NSValue(cgPoint: startDrop.center),
+                to: NSValue(cgPoint: endDrop.center))
+        }
+        add(stamp.layer, keyPath: "transform.scale", from: startDrop.size / 39, to: endDrop.size / 39)
+        let fromHeight: CGFloat
+        let toHeight: CGFloat
+        if rail != nil {
+            let numberPose = toRail ? primary.from : primary.to
+            let numberCircle = toRail ? startDrop : endDrop
+            fromHeight = numberPose.size * startDrop.size / max(1, numberCircle.size)
+            toHeight = numberPose.size * endDrop.size / max(1, numberCircle.size)
+        } else {
+            fromHeight = primary.from.size
+            toHeight = primary.to.size
+        }
+        add(primary.glyph.layer, keyPath: "transform.scale", from: fromHeight / 32, to: toHeight / 32)
     }
 
     private func render(_ t: CGFloat) {
@@ -685,7 +759,6 @@ extension BearyChromeViewController {
         weekFlight?.finish()
         let previousPage = currentPage
         searchPull?.interrupt()
-        if previousPage == .today { todayVC?.leave() }
         if previousPage != page { BearyDiaryLock.cancelPendingOpen() }
         // P1-7：切离时间线先藏右栏保活（不销毁），免得交叉淡入
         // 期间右栏详情还压在入场页上；回时间线在下方
@@ -796,6 +869,7 @@ extension BearyChromeViewController {
         // their own navigation; this adds no horizontal paging gesture.
         let order: [ContainerPage] = [.timeline, .today, .me]
         if UIAccessibility.isReduceMotionEnabled || outgoingView == nil || page == .search || previousPage == .search {
+            if previousPage == .today { todayVC?.leave() }
             outgoingView?.isHidden = true
             outgoingView?.alpha = 1
             outgoingView?.transform = .identity
@@ -809,26 +883,37 @@ extension BearyChromeViewController {
                   traitCollection.userInterfaceIdiom == .phone, old.superview === view,
                   incomingView.superview === view {
             old.isUserInteractionEnabled = false
+            if previousPage == .today { todayVC?.beginTabDeparture() }
             old.isHidden = false
             old.alpha = 1
             incomingView.alpha = 1
             if page == .me { BearyMotion.markPageSwitch() }
             view.insertSubview(incomingView, aboveSubview: old)
-            incomingView.layoutIfNeeded()
             let previousTopAlpha = topGlass.layer.presentation().map { CGFloat($0.opacity) } ?? topGlass.alpha
             let previousFabAlpha = composeFabButton?.layer.presentation().map { CGFloat($0.opacity) } ?? composeFabButton?.alpha ?? 0
-            // Restore geometry once; the flight fades the pinned header.
-            setBarsVisible(true, animated: false)
             let flight = WeekInkFlight()
+            flight.holdPages(in: view, from: old, to: incomingView)
             weekFlight = flight
-            // Lazy target layout may have applied normal hidden-column policy.
-            // Keep the departing page visible only until this flight finishes.
-            old.isHidden = false
+            // This used to run after reveal() started its 265ms clock. On a
+            // first tab visit (especially a lazy review), layout could consume
+            // that clock before the first composited frame. Settle the actual
+            // column/selection/safe-area geometry first. No delayed navigation
+            // or extra data admission, and no second transition.
+            UIView.performWithoutAnimation {
+                updateTabSelection()
+                updateDesktopLayout()
+                restoreSplitPaneOnTimelineReturn()
+                setBarsVisible(true, animated: false)
+                view.layoutIfNeeded()
+                incomingView.layoutIfNeeded()
+                old.isHidden = false
+            }
             let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
             let direction: CGFloat = ((to > from) != rtl) ? 1 : -1
             flight.reveal(in: view, from: old, to: incomingView, direction: direction,
                           tabDistance: CGFloat(abs(to - from)), top: topGlass, previousTopAlpha: previousTopAlpha,
                           fab: composeFabButton, previousFabAlpha: previousFabAlpha, carry: carry,
+                          checkDeparture: previousPage == .today ? { [weak self] () -> Void in self?.todayVC?.checkTabDeparture() } : nil,
                           prepare: { [weak self, weak flight] in
                 guard let self, let flight else { return false }
                 switch (previousPage, page) {
@@ -848,11 +933,14 @@ extension BearyChromeViewController {
                 self.weekFlight = nil
                 if self.currentPage != previousPage {
                     old?.isHidden = true
+                    if previousPage == .today { self.todayVC?.finishTabDeparture() }
                     self.stopCoverMotionForLeavingPage(previousPage)
                 }
             })
             bringChromeToFront()
+            return // geometry and selection were applied before the flight's clock
         } else if let outgoing = outgoingView, outgoing !== incomingView {
+            if previousPage == .today { todayVC?.leave() }
             if incomingWasHidden { incomingView.alpha = 0 }
             outgoing.isUserInteractionEnabled = false
             if page == .me { BearyMotion.markPageSwitch() }

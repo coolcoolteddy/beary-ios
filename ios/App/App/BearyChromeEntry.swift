@@ -481,6 +481,9 @@ extension BearyChromeViewController {
         // 过渡，不再按页开开关。
         let detailEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: detail)
         self.detailEdgeDismiss = detailEdgeDismiss
+        // Ordinary paper-card taps use the Detail-R2 paper/settled fade route.
+        // Deep links and other non-card entry points retain their original motion.
+        detailEdgeDismiss.paperCardRoute = todaySource != nil || source == .timeline
         // 顶栏日期标题绑打开进度（2026-12-20 Li 定 B 幅度 10pt、
         // 升起配下沉）：无条件接线，不依赖共享飞行（深链同走
         // presentDetail）；两栏内嵌不走 modal、控制器不触发，
@@ -772,6 +775,21 @@ extension BearyChromeViewController {
         c.publishToken = publishToken
         let originOwner = BearyBookmarkStore.currentOwner()
         let originTicket = BearyLocalClearDurableState.captureLocalMutation()
+        if todayOrigin, currentPage == .today, presentedViewController == nil {
+            todayVC?.beginFirstComposeReturn(token: publishToken, sheetActive: { [weak c] in
+                guard let c else { return false }
+                return c.presentingViewController != nil || c.isBeingPresented || c.isBeingDismissed
+            })
+            // The same editor's actual dismissal, not keyboard dismissal or
+            // a picker covering the sheet, supplies the second visual gate.
+            c.onTodayFirstPaperSheetClosed = { [weak self, weak page = self.todayVC] handedOff in
+                // Independent of first-entry eligibility: a day change invalidates
+                // that receipt but must not strand the landscape behind the sheet.
+                page?.writingSheetClosed(token: publishToken)
+                guard let self, self.latestPublishToken == publishToken, self.currentPage == .today else { return }
+                self.todayVC?.firstComposeSheetClosed(token: publishToken, handedOff: handedOff)
+            }
+        }
         c.onPublished = { [weak self] entryId, token in
             guard let self = self else { return }
             if todayOrigin {
@@ -817,6 +835,7 @@ extension BearyChromeViewController {
             }
             if todayOrigin {
                 guard token == self.latestPublishToken, self.currentPage == .today else { return }
+                self.todayVC?.firstComposePublished(token: token, entryID: entryId)
                 self.todayVC?.refreshAfterWriting()
                 if self.presentedViewController == nil {
                     BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: self)
@@ -844,6 +863,7 @@ extension BearyChromeViewController {
         }
         // 第 25 轮 18 项：发布失败“打开草稿重试”入口——编辑器已退场时由容器打开草稿箱。
         c.onOpenDraft = { [weak self] in
+            if todayOrigin { self?.todayVC?.retireFirstComposeReturn(token: publishToken) }
             self?.presentDraftBoxFromChrome()
         }
         if todayOrigin {
@@ -890,6 +910,11 @@ extension BearyChromeViewController {
             if let captureAction = captureAction {
                 c?.performCaptureAction(captureAction)
             }
+        }
+        // UIKit sets the presenting relationship synchronously on acceptance.
+        // A rejected presentation must not freeze the scene.
+        if todayOrigin, c.onTodayFirstPaperSheetClosed != nil, c.presentingViewController != nil {
+            todayVC?.writingSheetBegan(token: publishToken)
         }
         // 临时诊断（81 包，定根因后删除）：present 调用已返回（动画是异步的，返回只证明调用本身没堵住）。
         DiagFile.mark("present-returned")
@@ -941,7 +966,7 @@ extension BearyChromeViewController {
         composer.modalPresentationStyle = .pageSheet
         composer.isModalInPresentation = true
         composer.sheetPresentationController?.detents = [.large()]
-        composer.sheetPresentationController?.prefersGrabberVisible = true
+        composer.sheetPresentationController?.prefersGrabberVisible = false
         composer.sheetPresentationController?.preferredCornerRadius = 19
         composer.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
         composer.presentationController?.delegate = composer

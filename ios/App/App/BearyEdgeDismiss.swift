@@ -61,6 +61,15 @@ final class BearyWeakViewBox {
     }
 }
 
+/// The actual visible source sheet. Geometry only; the original binding
+/// owns content visibility and no diary pixels are copied.
+struct BearyPaperTransitionOrigin {
+    let entryId: String
+    let frameInWindow: CGRect
+    let currentFrame: () -> CGRect?
+    let matchesDetail: (Entry) -> Bool
+}
+
 /// 一个共享元素的源：key 配对、window 坐标 frame、要藏起的真元素、
 /// 飞层内容工厂（快照／文字克隆／图片，捕获时定格）。
 struct BearySharedHeroSource {
@@ -72,6 +81,7 @@ struct BearySharedHeroSource {
     let isStillValid: () -> Bool
     /// 图片元素专用：详情真图未到时垫源图。
     var image: UIImage? = nil
+    var paperOrigin: BearyPaperTransitionOrigin? = nil
 }
 
 /// 一个共享元素的目标：详情坐标 frame、要藏起的真元素、目标排版飞层
@@ -480,15 +490,18 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 全程底层不加视差位移与压暗，画面上只有前页一段运动。只给
     /// 设置页从抽屉进时置真，其余页恒假、行为不变。
     var freezeUnderlying = false
+    private var paperWasPresented = false
+    var paperCardRoute = false
+    private var paperGestureRejected = false
 
     /// 底层视差位移（冻结时 0）。
     private func underlyingShift(for width: CGFloat) -> CGFloat {
-        freezeUnderlying ? 0 : parallaxShift(for: width)
+        (freezeUnderlying || paperWasPresented) ? 0 : parallaxShift(for: width)
     }
 
     /// 底层压暗终值（冻结时 0）。
     private var underlyingDimAlpha: CGFloat {
-        freezeUnderlying ? 0 : BearyParallax.dimAlpha
+        (freezeUnderlying || paperWasPresented) ? 0 : BearyParallax.dimAlpha
     }
 
     var onEdgeSwipeCompleted: (() -> Bool)?
@@ -554,7 +567,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     func animationController(forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
         let coverFlight = pendingCoverFlight
         pendingCoverFlight = nil
-        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying)
+        paperWasPresented = false
+        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying, paperCardRoute: paperCardRoute, onPaperPresented: { [weak self] in self?.paperWasPresented = true })
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
@@ -571,7 +585,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         activeFlight = nil
         let gesture = pendingGestureDismiss
         pendingGestureDismiss = nil
-        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying)
+        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying || paperWasPresented, allowsPaperReturn: paperWasPresented, paperCardRoute: paperCardRoute, originalPaper: sharedHeroCandidates.compactMap { $0.paperOrigin }.first)
     }
 
     func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
@@ -657,6 +671,11 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 
     @objc private func handleEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let presented = presentedVC, let view = pan.view else { return }
+        if pan.state == .began { paperGestureRejected = view.layer.mask?.name == "beary.detail.paperClip" }
+        if paperGestureRejected {
+            if pan.state == .ended || pan.state == .failed || pan.state == .cancelled { paperGestureRejected = false }
+            return
+        }
         // P1-6（2026-12-20 iPad 分栏审计）：本控制器只接全屏 modal
         // （见文件头）。两栏右栏内嵌的详情／编辑器是容器 child、
         // presentingViewController 为 nil，其左缘手势与容器负一屏
@@ -953,6 +972,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 /// easeOut 的时间反向 easeIn（同为一进一出的镜像手感）；手势松手退场
 /// 保留弹簧带松手速度接管，时长按剩余距离折算。复位弹簧同档 0.23s。
 private enum BearyParallax {
+    static let paperDuration: TimeInterval = 0.41
+    static let paperHalfDuration: TimeInterval = paperDuration / 2
     /// 进／退场统一时长（进页 0.23s 不动，退场 0.17s→0.23s 对齐）。
     static let duration: TimeInterval = 0.23
     /// 手势退场按剩余距离折算的时长下限，防拖满松手被下限拉长爬行。
@@ -1031,8 +1052,12 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     private let onApplyTitleProgress: ((CGFloat) -> Void)?
     /// 冻结底层（负一屏进设置）：视差位移与压暗全程为 0，只动前页。
     private let freezeUnderlying: Bool
+    private let allowsPaperReturn: Bool
+    private let paperCardRoute: Bool
+    private let originalPaper: BearyPaperTransitionOrigin?
+    private let onPaperPresented: (() -> Void)?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil, onApplyTitleProgress: ((CGFloat) -> Void)? = nil, freezeUnderlying: Bool = false) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil, onApplyTitleProgress: ((CGFloat) -> Void)? = nil, freezeUnderlying: Bool = false, allowsPaperReturn: Bool = false, paperCardRoute: Bool = false, originalPaper: BearyPaperTransitionOrigin? = nil, onPaperPresented: (() -> Void)? = nil) {
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
         // 封面飞入与全元素飞入同场互斥：封面载荷在场时 hero 候选作废，
@@ -1045,11 +1070,17 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         self.gestureDismiss = gestureDismiss
         self.onApplyTitleProgress = onApplyTitleProgress
         self.freezeUnderlying = freezeUnderlying
+        self.allowsPaperReturn = allowsPaperReturn
+        self.paperCardRoute = paperCardRoute
+        self.originalPaper = originalPaper
+        self.onPaperPresented = onPaperPresented
         super.init()
     }
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         if UIAccessibility.isReduceMotionEnabled { return 0 }
+        if handedFlight == nil, gestureDismiss == nil,
+           (paperCardRoute || (isPresenting ? heroCandidates.contains(where: { $0.paperOrigin != nil }) : allowsPaperReturn)) { return BearyParallax.paperDuration }
         // 共享模式与纯视差同走统一档（0.23s，总时长压回 0.3s 内，
         // 元数据同钟淡入不另加错峰）；手势交接按剩余进度折算
         //（下限 0.05s，防拖满松手时长被下限拉长爬行）。
@@ -1068,6 +1099,134 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         } else {
             animateDismiss(using: transitionContext)
         }
+    }
+
+    // Detail-R2: the real detail surface expands from the measured source paper.
+    // The existing hero flight is reused with pageWidth=0, so its local
+    // coordinates become world-aligned. There is no second horizontal motion.
+    private func animatePaper(using context: UIViewControllerContextTransitioning, root: UIView,
+                              sources: [BearySharedHeroSource], targets: [BearySharedHeroTarget],
+                              opening: Bool, duration: TimeInterval = BearyParallax.paperDuration,
+                              paperOrigin: BearyPaperTransitionOrigin? = nil) -> Bool {
+        guard !context.isInteractive, coverFlight == nil, handedFlight == nil, gestureDismiss == nil,
+              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
+              UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+              root.transform.isIdentity, root.layer.mask == nil, root.bounds.origin == .zero,
+              root.window != nil, root.traitCollection.userInterfaceIdiom == .phone,
+              !root.traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+              let origin = paperOrigin ?? sources.compactMap({ $0.paperOrigin }).first,
+              let current = origin.currentFrame(), Self.samePaperRect(current, origin.frameInWindow),
+              let detail = context.viewController(forKey: opening ? .to : .from) as? BearyDetailViewController,
+              let id = detail.entry.id, id == origin.entryId, origin.matchesDetail(detail.entry),
+              detail.entry.isContentExposable, !detail.entry.isFaceLocked,
+              !detail.entry.isArchived, detail.entry.placeholder != true,
+              sources.allSatisfy({ $0.entryId == id && $0.isStillValid() }) else {
+            #if DEBUG
+            NSLog("[PaperTransition] admission-precondition")
+            #endif
+            return false
+        }
+        let revision = detail.entry.updatedAt
+        let paper = root.convert(current, from: nil)
+        let full = root.bounds
+        guard paper.width > 1, paper.height > 1, full.insetBy(dx: -1, dy: -1).contains(paper) else {
+            #if DEBUG
+            NSLog("[PaperTransition] invalid-paper-geometry")
+            #endif
+            return false
+        }
+        var frames: [String: CGRect] = [:]
+        for source in sources { frames[source.key] = context.containerView.convert(source.frameInWindow, from: nil) }
+        let rootOrigin = root.convert(CGPoint.zero, to: context.containerView)
+        let flight = bearyMakeSharedFlight(sources: sources, targets: targets,
+              sourceRestFrames: frames, detailOrigin: rootOrigin, pageWidth: 0)
+        // A real, current paper can expand even if its title/body/photo has no
+        // matching eligible element. The geometry is authoritative; no
+        // synthetic source or stale snapshot is added.
+        if let flight {
+            flight.begin(in: root, at: opening ? 1 : 0)
+            guard !flight.elements.isEmpty else { return false }
+        }
+        guard sources.allSatisfy({ $0.isStillValid() }),
+              let latest = origin.currentFrame(), Self.samePaperRect(latest, current) else {
+            flight?.cleanup()
+            return false
+        }
+        // This is a mask on the actual destination, not a snapshot/overlay of
+        // journal contents. Title/body remain the existing native label heroes.
+        let mask = CAShapeLayer()
+        mask.name = "beary.detail.paperClip"
+        mask.frame = full
+        root.layer.mask = mask
+        let targetMeta = BearyMetaTransition.targetItems(targets)
+        if opening { BearyMetaTransition.prepareIn(targetMeta) }
+        let draw: (CGFloat) -> Void = { [weak root, weak flight] p in
+            guard let root, root.layer.mask === mask else { return }
+            let r = CGRect(x: full.minX + (paper.minX - full.minX) * p,
+                           y: full.minY + (paper.minY - full.minY) * p,
+                           width: full.width + (paper.width - full.width) * p,
+                           height: full.height + (paper.height - full.height) * p)
+            mask.path = UIBezierPath(roundedRect: r, cornerRadius: BearyCorners.small * p).cgPath
+            flight?.apply(progress: p)
+            for item in targetMeta where item.isStillValid() {
+                item.view?.alpha = item.alpha * max(0, 1 - 2 * p)
+            }
+            self.onApplyTitleProgress?(p)
+        }
+        let finish: (Bool) -> Void = { completedPaper in
+            let complete = !context.transitionWasCancelled
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            UIView.performWithoutAnimation {
+                // The contracted detail is leaving the container. Hide its
+                // actual surface before dropping the clip, so the full page
+                // cannot flash for a frame even on an early abort.
+                if !opening && complete { root.alpha = 0 }
+                flight?.cleanup()
+                BearyMetaTransition.restore(targetMeta)
+                if root.layer.mask === mask { root.layer.mask = nil }
+                self.onApplyTitleProgress?(0)
+            }
+            CATransaction.commit()
+            if opening && complete && completedPaper { self.onPaperPresented?() }
+            // Let UIKit appearance/cancellation callbacks execute normally;
+            // only the temporary clip and hero cleanup were nonanimated.
+            context.completeTransition(complete)
+        }
+        BearyPaperClipDriver(opening: opening, duration: duration, valid: {
+            guard root.layer.mask === mask, root.bounds == full else {
+                #if DEBUG
+                NSLog("[PaperTransition] target-geometry-changed")
+                #endif
+                return false
+            }
+            guard let frame = origin.currentFrame(), Self.samePaperRect(frame, current) else {
+                #if DEBUG
+                NSLog("[PaperTransition] source-geometry-or-binding-changed")
+                #endif
+                return false
+            }
+            guard !context.transitionWasCancelled, detail.entry.id == origin.entryId,
+                  detail.entry.updatedAt == revision, detail.entry.isContentExposable,
+                  !detail.entry.isFaceLocked, !detail.entry.isArchived, detail.entry.placeholder != true
+            else { return false }
+            let valid = sources.allSatisfy { $0.isStillValid() }
+            #if DEBUG
+            if !valid { NSLog("[PaperTransition] shared-source-invalid") }
+            #endif
+            return valid
+        }, draw: draw, finish: finish).start()
+        return true
+    }
+
+    private var stationaryDuration: TimeInterval {
+        UIApplication.shared.applicationState == .active && !BearyAppLockManager.shared.isLocked
+            && !UIAccessibility.isReduceMotionEnabled && !UIAccessibility.isVoiceOverRunning ? 0.18 : 0
+    }
+
+    private static func samePaperRect(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1
+            && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
     }
 
     // MARK: - 开场
@@ -1141,6 +1300,22 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             restFrames[source.key] = container.convert(source.frameInWindow, from: nil)
         }
         let targets = heroTargetProvider?() ?? []
+        if transitionContext.viewController(forKey: .to) is BearyDetailViewController {
+            let anchor = paperCardRoute ? heroCandidates.compactMap({ $0.paperOrigin }).first : nil
+            if animatePaper(using: transitionContext, root: toView, sources: freshSources, targets: targets,
+                            opening: true, paperOrigin: anchor) { return }
+            if paperCardRoute && coverSnapshot == nil && !transitionContext.isInteractive {
+                // There is no longer a verified paper, so do not fake a flight
+                // or introduce the retired right-to-left page motion.
+                onApplyTitleProgress?(0)
+                toView.alpha = 0
+                UIView.animate(withDuration: stationaryDuration, animations: { toView.alpha = 1 }, completion: { _ in
+                    toView.alpha = 1
+                    transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+                })
+                return
+            }
+        }
         let flight = bearyMakeSharedFlight(sources: freshSources, targets: targets, sourceRestFrames: restFrames, detailOrigin: toView.frame.origin, pageWidth: width)
         // 元数据不飞：卡片端提前淡出，详情端藏起待与主体同钟淡入。
         let metaSourceItems = BearyMetaTransition.sourceItems(freshSources)
@@ -1251,6 +1426,83 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             })
             return
         }
+        // BUTTON return only: edge-pan remains 1:1 and uses its existing path.
+        if paperCardRoute, handedFlight == nil, gestureDismiss == nil, !transitionContext.isInteractive,
+           let detail = transitionContext.viewController(forKey: .from) as? BearyDetailViewController {
+            @MainActor func fadeWithoutPaper() {
+                #if DEBUG
+                NSLog("[PaperTransition] stationary-return-fallback")
+                #endif
+                self.onApplyTitleProgress?(0)
+                UIView.animate(withDuration: self.stationaryDuration, animations: {
+                    fromView.alpha = 0
+                }, completion: { _ in
+                    let cancelled = transitionContext.transitionWasCancelled
+                    if cancelled {
+                        fromView.alpha = 1
+                    } else {
+                        toView.subviews.first(where: { $0 is BearyParallaxDimView })?.removeFromSuperview()
+                    }
+                    transitionContext.completeTransition(!cancelled)
+                })
+            }
+            @MainActor func returnToPaper(duration: TimeInterval) {
+                guard !transitionContext.transitionWasCancelled else {
+                    transitionContext.completeTransition(false)
+                    return
+                }
+                // Original binding must survive. The timeline provider can
+                // find a replacement by ID, but that must not authorize this
+                // paper flight. Re-measure only the original live paper.
+                guard let original = self.originalPaper, original.matchesDetail(detail.entry),
+                      let frame = original.currentFrame() else {
+                    fadeWithoutPaper()
+                    return
+                }
+                let current = BearyPaperTransitionOrigin(entryId: original.entryId, frameInWindow: frame,
+                                                         currentFrame: original.currentFrame, matchesDetail: original.matchesDetail)
+                let sources = (self.heroSourceProvider?() ?? []).filter { source in
+                    guard let live = source.paperOrigin?.currentFrame() else { return false }
+                    return Self.samePaperRect(live, frame)
+                }
+                let targets = self.heroTargetProvider?() ?? []
+                if !self.animatePaper(using: transitionContext, root: fromView, sources: sources,
+                                      targets: targets, opening: false, duration: duration, paperOrigin: current) {
+                    fadeWithoutPaper()
+                }
+            }
+            let livePaper = originalPaper?.matchesDetail(detail.entry) == true &&
+                originalPaper?.currentFrame() != nil
+            let scroll = detail.scrollView
+            let top = -scroll.adjustedContentInset.top
+            let offset = scroll.contentOffset
+            // Detail-R2: a scrolled reading first returns its original text to
+            // the top, then contracts the paper in the second half of 410 ms.
+            if livePaper, offset.y > top + 1, !UIAccessibility.isVoiceOverRunning,
+               UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked {
+                UIView.animate(withDuration: BearyParallax.paperHalfDuration, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: {
+                    scroll.contentOffset = CGPoint(x: offset.x, y: top)
+                    scroll.layoutIfNeeded()
+                }, completion: { _ in
+                    MainActor.assumeIsolated {
+                        if transitionContext.transitionWasCancelled { scroll.contentOffset = offset }
+                        returnToPaper(duration: BearyParallax.paperHalfDuration)
+                    }
+                })
+            } else {
+                returnToPaper(duration: BearyParallax.paperDuration)
+            }
+            return
+        }
+        if allowsPaperReturn, handedFlight == nil, gestureDismiss == nil,
+           transitionContext.viewController(forKey: .from) is BearyDetailViewController,
+           let sources = heroSourceProvider?(), let targets = heroTargetProvider?(),
+           animatePaper(using: transitionContext, root: fromView, sources: sources, targets: targets, opening: false) { return }
+        #if DEBUG
+        if transitionContext.viewController(forKey: .from) is BearyDetailViewController, gestureDismiss == nil {
+            NSLog("[PaperTransition] return-fallback admitted=%d", allowsPaperReturn ? 1 : 0)
+        }
+        #endif
         // 共享转场：拖动交接的飞行直接接管；非手势退场在锚点恢复后、
         // 后页仍静止（transform 未恢复 startOffset）时现查源卡组装，
         // 原卡滚出屏／复用、详情不在顶部即降级纯视差。
@@ -1402,4 +1654,100 @@ func bearyAttachFullscreenEdgeDismiss(
     vc.transitioningDelegate = edgeDismiss
     objc_setAssociatedObject(vc, &bearyEdgeDismissRetainKey, edgeDismiss, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return edgeDismiss
+}
+
+
+// One display clock drives both the real-surface clip and the already existing
+// hero flight. A source withdrawal, lock, accessibility change or scene
+// retirement terminates the optional visual work immediately. UIKit owns the
+// actual transition result; no save, navigation intent or permission is added.
+@MainActor private final class BearyPaperClipDriver: NSObject {
+    private let opening: Bool
+    private let valid: () -> Bool
+    private let draw: (CGFloat) -> Void
+    private var finish: ((Bool) -> Void)?
+    private let duration: TimeInterval
+    private var link: CADisplayLink?
+    private var observers: [NSObjectProtocol] = []
+    private var began: CFTimeInterval = 0
+
+    init(opening: Bool, duration: TimeInterval, valid: @escaping () -> Bool, draw: @escaping (CGFloat) -> Void,
+         finish: @escaping (Bool) -> Void) {
+        self.opening = opening
+        self.duration = duration
+        self.valid = valid
+        self.draw = draw
+        self.finish = finish
+        super.init()
+    }
+
+    func start() {
+        let events: [Notification.Name] = [
+            UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+            UIScene.willDeactivateNotification, .bearyUserDidChange, BearyAPI.authEpochDidChange,
+            BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+            BearyDiaryLock.revealClearedNotification, .bearyPeoplePrivacySourcesDidChange,
+            BearyAppLockManager.privateReadsRetired,
+            .bearyLocalEntriesDidChange, .bearySyncDidComplete,
+            UIContentSizeCategory.didChangeNotification,
+            UIAccessibility.reduceMotionStatusDidChangeNotification,
+            UIAccessibility.voiceOverStatusDidChangeNotification
+        ]
+        observers = events.map { event in
+            NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    #if DEBUG
+                    NSLog("[PaperTransition] abort-event %@", event.rawValue)
+                    #endif
+                    self?.end()
+                }
+            }
+        }
+        render(opening ? 1 : 0)
+        began = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        self.link = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    private func render(_ p: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation { draw(p) }
+        CATransaction.commit()
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard finish != nil else { return }
+        guard valid(), UIApplication.shared.applicationState == .active,
+              !BearyAppLockManager.shared.isLocked, !UIAccessibility.isReduceMotionEnabled,
+              !UIAccessibility.isVoiceOverRunning else {
+            #if DEBUG
+            NSLog("[PaperTransition] abort-invalid-or-inactive")
+            #endif
+            end()
+            return
+        }
+        let t = CGFloat(min(1, max(0, (CACurrentMediaTime() - began) / duration)))
+        // Detail-R2: cubic ease-out on opening, smoothstep on return.
+        let u = 1 - t
+        let k = opening ? u * u * u : t * t * (3 - 2 * t)
+        render(k)
+        if t >= 1 {
+            #if DEBUG
+            NSLog("[PaperTransition] completed")
+            #endif
+            end(completed: true)
+        }
+    }
+
+    private func end(completed: Bool = false) {
+        guard let finish else { return }
+        self.finish = nil
+        link?.invalidate()
+        link = nil
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        finish(completed)
+    }
 }

@@ -2,7 +2,7 @@ import StoreKit
 import SwiftUI
 import UIKit
 
-final class BearyPlusPageViewController: UIViewController {
+final class BearyPlusPageViewController: UIViewController, UISheetPresentationControllerDelegate {
 
     private var isPlusValue: Bool
     /// 会员来源三态（2026-12-29 专家 G 组 N20-2）：商店订阅在期／
@@ -32,8 +32,8 @@ final class BearyPlusPageViewController: UIViewController {
         membershipState == .storeSubscription || membershipState == .serverGrant
     }
     /// 永久档已开通（服务端 plusUntil 达永久阈值，或 RevenueCat 权益
-    /// 商品为永久档，viewDidLoad 异步核回）：不显购买付费墙，CTA 只
-    /// 报已开通永久、续费行只写一次付清；管理订阅链接保留（永久与订阅并存时
+    /// 商品为永久档，viewDidLoad 异步核回）：只报一次开通状态，不显套餐、
+    /// 省钱说明或购买按钮。管理订阅链接保留（永久与订阅并存时
     /// 仍须能去系统侧取消订阅）。永久入口同撤（showsLifetimeEntry 已含此门）。
     private var isLifetimeValue = false
     /// 子页（Plus 权益明细／法律文字）的 EdgeDismiss 强持有
@@ -75,6 +75,33 @@ final class BearyPlusPageViewController: UIViewController {
         return nil
     }
 
+    // All iPhone entry points use the same actual sheet, never a fullscreen
+    // view painted to look like one. Keep iPad's existing presentation policy.
+    private var usesPhoneSheet = false
+
+    @discardableResult
+    func configurePhoneSheet(from presenter: UIViewController) -> Bool {
+        guard presenter.traitCollection.userInterfaceIdiom == .phone else { return false }
+        usesPhoneSheet = true
+        modalPresentationStyle = .pageSheet
+        transitioningDelegate = nil
+        modalPresentationCapturesStatusBarAppearance = false
+        definesPresentationContext = true
+        if let sheet = sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.selectedDetentIdentifier = .large
+            sheet.prefersGrabberVisible = false
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            sheet.prefersEdgeAttachedInCompactHeight = true
+            sheet.delegate = self
+        }
+        return true
+    }
+
+    func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+        !isPurchasing && !isRestoring && presentedViewController == nil
+    }
+
     private let opening = BearyTwilightOpening()
     private var hosting: BearyTwilightHost<BearyPlusProduct>?
     private var loadingProducts = true
@@ -85,7 +112,15 @@ final class BearyPlusPageViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
+        // The intro deliberately lets the artwork overflow the inner scroll.
+        // The outer sheet is the actual viewport and must remain clipped.
+        if usesPhoneSheet { view.clipsToBounds = true }
         opening.allowsIdle = BearyMotion.allowsPersistentAnimation
+        // Show already verified permanent access on the first frame, even offline.
+        // Do not turn an unresolved subscriber into a purchase offer.
+        if pageOwner == .current, hasLifetimeAccess(plan: BearyRevenueCat.shared.entitlementSnapshot?.plan) {
+            updateMembership()
+        }
         let child = BearyTwilightHost(rootView: makeWall())
         hosting = child
         addChild(child)
@@ -148,11 +183,13 @@ final class BearyPlusPageViewController: UIViewController {
             BearyTwilightPaywall.Quote(id: plan, title: BearyTwilightCopy.planTitle(plan),
                                       price: effectivePrice(for: plan)?.display)
         }
-        let benefits = BearyPlusBenefitsStore.shared.visibleBenefits
+        let store = BearyPlusBenefitsStore.shared
+        let benefits = store.currentBenefits
         let upgrade = membershipState == .storeSubscription && !isConfirmingEntitlement
             ? ownedSubscriptionPlan.flatMap { BearyRevenueCat.shared.upgradeIntent(from: $0) } : nil
         let state = BearyTwilightPaywall.Snapshot(
             visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
+            hasPlannedBenefits: !store.plannedBenefits.isEmpty,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
             busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
             comparisonLines: comparisonLines(),
@@ -161,11 +198,12 @@ final class BearyPlusPageViewController: UIViewController {
             // member 只表商店会员（订阅／永久）：服务端授予态按非商店
             // 会员渲染，恢复购买入口与价格未到提示才显；渲染层不动。
             member: membershipState == .storeSubscription || membershipState == .lifetime,
+            lifetimeActive: membershipState == .lifetime,
             lifetimeEntry: showsLifetimeEntry && !isConfirmingEntitlement
                 && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
             title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
             disclosure: renewalDisclosure())
-        return BearyTwilightPaywall(s: state, opening: opening) { [weak self] action in
+        return BearyTwilightPaywall(s: state, opening: opening, fillsPresentedSheetTop: usesPhoneSheet) { [weak self] action in
             guard let self else { return }
             guard owner == self.pageOwner, owner == .current else { self.reconcileOwner(); return }
             switch action {
@@ -247,6 +285,13 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func renewalDisclosure() -> (text: String, definite: Bool, note: String?) {
+        if membershipState == .lifetime {
+            // A lifetime purchase does not cancel an existing App Store subscription.
+            let snapshot = BearyRevenueCat.shared.entitlementSnapshot
+            let renewing = snapshot?.hasRenewingPlusPlan == true
+            let warn = renewing || keepCancelHintAfterLifetime
+            return (warn ? NSLocalizedString("plus.lifetime_cancel_hint", comment: "") : "", false, nil)
+        }
         guard !isPlusValue else {
             // 到期行粗体墨色（预览定版）；判定不出（快照未到、
             // 扣款问题让位系统 sheet 等）回落原取消提示灰字，
@@ -350,11 +395,16 @@ final class BearyPlusPageViewController: UIViewController {
         updateMembership()
     }
 
+    private func hasLifetimeAccess(plan: BearyPlusProduct?) -> Bool {
+        let session = SessionManager.shared
+        let permanent = (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
+        return session.isLoggedIn && (permanent || plan == .lifetime)
+    }
+
     private func updateMembership() {
         let session = SessionManager.shared
         let plan = BearyRevenueCat.shared.entitlementSnapshot?.plan
-        let permanent = (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
-        isLifetimeValue = session.isLoggedIn && (permanent || plan == .lifetime)
+        isLifetimeValue = hasLifetimeAccess(plan: plan)
         isPlusValue = supplementalGrant || session.isPlus || isLifetimeValue
         ownedSubscriptionPlan = isPlusValue && !isLifetimeValue
             && (plan == .monthly || plan == .yearly) ? plan : nil
@@ -474,12 +524,11 @@ final class BearyPlusPageViewController: UIViewController {
     @objc private func benefitsEntryTapped() {
         guard presentedViewController == nil else { return }
         let vc = BearyPlusBenefitsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss。
-        let subpageEdgeDismiss = BearyEdgeDismissController()
-        subpageEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = subpageEdgeDismiss
-        self.subpageEdgeDismiss = subpageEdgeDismiss
+        // The approved catalog slides over the current paywall canvas, not
+        // over the phone's status bar or a second vertically stacked sheet.
+        vc.modalPresentationStyle = usesPhoneSheet ? .overCurrentContext : .fullScreen
+        if usesPhoneSheet { vc.modalPresentationCapturesStatusBarAppearance = false }
+        vc.transitioningDelegate = vc
         present(vc, animated: BearyMotion.animated(true))
     }
 

@@ -39,6 +39,12 @@ private struct QuietArt {
 final class QuietLandscape: UIView {
     private var art: QuietArt?
     private var requested = ""
+    private var fading = false
+    var displayedScene: String? { !fading && art?.id == requested ? art?.id : nil }
+    var onSceneChanged: (() -> Void)?
+    var postcardProgress: CGFloat = 0 {
+        didSet { if oldValue != postcardProgress { setNeedsDisplay() } }
+    }
     private var generation = 0
     private let motion = CMMotionManager()
     private var baseline: CGPoint?
@@ -50,7 +56,30 @@ final class QuietLandscape: UIView {
     private var last: CFTimeInterval = 0
     private var direction: CGFloat = 0
     private var armed = true
-    var visible = false { didSet { if visible != oldValue { refresh() } } }
+    private var fadeRequested = false
+    private static let sceneFadeKey = "beary.landscape.fade"
+    var visible = false {
+        didSet {
+            guard visible != oldValue else { return }
+            if !visible { settleScene() }
+            refresh()
+        }
+    }
+
+    private func settleScene() {
+        fadeRequested = false
+        guard fading else { return }
+        fading = false
+        layer.removeAnimation(forKey: Self.sceneFadeKey)
+        onSceneChanged?()
+    }
+
+    func holdCurrentArt() {
+        // Invalidate a decode queued just before the editor appeared.
+        generation += 1
+        requested = art?.id ?? ""
+        settleScene()
+    }
     #if DEBUG && targetEnvironment(simulator)
     var loaded: ((String, [String]) -> Void)?
     #endif
@@ -67,12 +96,16 @@ final class QuietLandscape: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ id: String) {
+    func show(_ id: String, animated: Bool = true) {
+        if !animated { settleScene() }
         if requested == id {
             if art?.id == id { report() }
             return
         }
+        settleScene()
+        fadeRequested = animated && visible && window?.windowScene?.activationState == .foregroundActive
         requested = id
+        onSceneChanged?()
         generation += 1
         if art?.id == id { report(); return }
         let stamp = generation
@@ -83,12 +116,14 @@ final class QuietLandscape: UIView {
                 guard let result else {
                     self.requested = ""
                     self.art = nil
+                    self.onSceneChanged?()
                     self.isAccessibilityElement = false
                     self.refresh()
                     return
                 }
                 let change = {
                     self.art = result
+                    self.onSceneChanged?()
                     self.accessibilityLabel = BearyProfileViewController.FestivalTheme(rawValue: id)?.title
                         ?? BearyFestival(rawValue: id).map { NSLocalizedString($0.titleKey, comment: "") }
                         ?? ["lisbon": "PT", "iceland": "IS", "morocco": "MA"][id].flatMap {
@@ -98,8 +133,27 @@ final class QuietLandscape: UIView {
                     self.refresh()
                     self.layer.displayIfNeeded()
                 }
-                if self.visible && self.art != nil && BearyMotion.allowsPersistentAnimation && !UIAccessibility.isReduceMotionEnabled {
-                    BearyMotion.crossfade(self, duration: BearyMotion.screen, changes: change)
+                // Only a continuously visible, foreground request may fade.
+                // Visibility at decode completion alone is not sufficient.
+                if self.fadeRequested && self.visible && self.art != nil,
+                   self.window?.windowScene?.activationState == .foregroundActive,
+                   BearyMotion.allowsPersistentAnimation, !UIAccessibility.isReduceMotionEnabled {
+                    self.fading = true
+                    let transition = CATransition()
+                    transition.type = .fade
+                    transition.duration = 0.5
+                    transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    CATransaction.begin()
+                    CATransaction.setCompletionBlock { [weak self] in
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.generation == stamp, self.fading else { return }
+                            self.fading = false
+                            self.onSceneChanged?()
+                        }
+                    }
+                    self.layer.add(transition, forKey: Self.sceneFadeKey)
+                    change()
+                    CATransaction.commit()
                 } else { change() }
                 self.report()
             }
@@ -130,7 +184,10 @@ final class QuietLandscape: UIView {
         setNeedsDisplay()
     }
 
-    @objc private func motionPolicyChanged(_ notification: Notification) { refresh() }
+    @objc private func motionPolicyChanged(_ notification: Notification) {
+        if !BearyMotion.allowsPersistentAnimation || UIAccessibility.isReduceMotionEnabled { settleScene() }
+        refresh()
+    }
 
     private func refresh() {
         motion.stopDeviceMotionUpdates()
@@ -201,7 +258,9 @@ final class QuietLandscape: UIView {
         for (part, cg) in art.pieces {
             g.saveGState()
             defer { g.restoreGState() }
-            g.translateBy(x: part.dx * offset.x, y: part.dy * offset.y)
+            let pull = UIAccessibility.isReduceMotionEnabled ? 0 : postcardProgress * 0.18
+            let x = min(1, max(-1, offset.x + pull))
+            g.translateBy(x: part.dx * x, y: part.dy * offset.y)
             let image = UIImage(cgImage: cg)
             switch part.file {
             case "15_15-veranda.png" where pulse < 1.6:

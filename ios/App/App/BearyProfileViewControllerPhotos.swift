@@ -304,7 +304,8 @@ extension BearyProfileViewController {
                 refreshFooter()
                 return
             }
-        } else if liveReviewPrint(button, id: id), let index = pages.index(of: id) {
+        } else if liveReviewPrint(button, id: id), button.isUserInteractionEnabled,
+                  (button.superview as? UIImageView)?.image != nil, let index = pages.index(of: id) {
             button.tag = index
         } else {
             guard let footer = cachedPhotosFooterView, !footer.isHidden, button.isDescendant(of: footer),
@@ -358,7 +359,7 @@ extension BearyProfileViewController {
                    self.currentReviewExposure() != nil, self.reviewMoment.photos.ids.contains(id) {
                     stack.append(self.reviewMoment.photos)
                 }
-                for print in [self.pastPrint, self.memoryPrint] where self.liveReviewPrint(print, id: id) {
+                for print in [self.pastPrint, self.memoryPrint, self.memorySecondPrint] where self.liveReviewPrint(print, id: id) {
                     stack.append(print)
                 }
                 while let view = stack.popLast() {

@@ -5,10 +5,12 @@ enum BearyIllustration: String, CaseIterable {
     case search, leaf, clipnote, foldmap, seed
     case notice, upgrade, reminder, backup, calendar
     case mcpRobot = "mcp_robot"
+    case theme
 
     var side: CGFloat {
         switch self {
         case .mcpRobot: return 76
+        case .theme: return 88
         case .leaf: return 52
         case .clipnote, .foldmap, .seed: return 48
         case .calendar, .search, .notice, .upgrade, .reminder, .backup: return 72

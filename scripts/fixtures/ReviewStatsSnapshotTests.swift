@@ -132,6 +132,26 @@ final class ReviewStatsSnapshotTests: XCTestCase {
         return e
     }
 
+    func testReviewMonthRolloverWhileBeijingAndViewerStayOnSameDay() throws {
+        let parse = ISO8601DateFormatter()
+        let before = try XCTUnwrap(parse.date(from: "2026-12-31T09:59:59Z"))
+        let after = try XCTUnwrap(parse.date(from: "2026-12-31T10:00:00Z"))
+        let rows = [row("older", "2026-12-31T08:00:00Z", "UTC"),
+                    row("latest", "2026-12-31T09:00:00Z", "Pacific/Kiritimati")]
+        let review = BearyProfilePersonalLogic.reviewCalendar(entries: rows)
+        let viewer = BearyBeijingDay.calendar(tzName: "America/Los_Angeles")
+        XCTAssertTrue(viewer.isDate(before, inSameDayAs: after))
+        XCTAssertTrue(BearyBeijingDay.calendar.isDate(before, inSameDayAs: after))
+        let clock = Cache.ReviewClock(date: before, calendar: review)
+        XCTAssertTrue(clock.isCurrent(at: before))
+        XCTAssertFalse(clock.isCurrent(at: after))
+        XCTAssertEqual(clock.nextMidnight(after: before), after)
+        XCTAssertEqual(BearyProfilePersonalLogic.writingStats(entries: rows, now: before,
+                                                                calendar: review).thisMonthCount, 2)
+        XCTAssertEqual(BearyProfilePersonalLogic.writingStats(entries: rows, now: after,
+                                                                calendar: review).thisMonthCount, 0)
+    }
+
     @MainActor func testLargeMergeColdWarmAndEqualRefresh() async throws {
         XCTAssertTrue(Thread.isMainThread)
         let p = Profile()

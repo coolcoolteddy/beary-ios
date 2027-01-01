@@ -618,7 +618,12 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
 
     /// 撞门落点：非 Plus 态的真实 Plus 页（与各门 fallback 同一页）。
     private func triggerPlusGate() {
-        presentFullScreen(BearyPlusPageViewController(isPlus: false))
+        let page = BearyPlusPageViewController(isPlus: false)
+        if page.configurePhoneSheet(from: self) {
+            present(page, animated: BearyMotion.animated(true))
+        } else {
+            presentFullScreen(page)
+        }
     }
 
     private func presentDataStatus() {

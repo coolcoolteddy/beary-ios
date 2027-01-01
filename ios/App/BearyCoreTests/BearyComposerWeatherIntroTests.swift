@@ -249,15 +249,21 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
     func testWrappedHintOnlyUsesFreeSpace() {
         let editor = Editor()
         editor.body.frame.size.width = 288
-        for bottom: CGFloat in [30, 40, 41, 80] {
+        for (height, bottom, fits) in [(340.0, 30.0, true), (340.0, 40.0, true),
+                                       (340.0, 41.0, true), (340.0, 80.0, true), (340.0, 120.0, true),
+                                       (120.0, 41.0, false), (140.0, 80.0, false)] {
+            editor.body.frame.size.height = CGFloat(height)
             editor.intro.request("wind", offscreen: false)
             editor.intro.playFixture(in: editor.stack, below: editor.body, frame: editor.body.frame,
-                              hintWidth: 280, hintBottom: bottom, empty: true, today: true,
+                              hintWidth: 280, hintBottom: CGFloat(bottom), empty: true, today: true,
                               active: true, reduceMotion: false, constrained: false, rightToLeft: false, dark: false)
-            XCTAssertEqual(editor.intro.scene != nil, bottom <= 40)
-            if let paper = editor.intro.scene?.sublayers?.first {
-                XCTAssertGreaterThanOrEqual(paper.frame.minY, bottom + 4)
+            XCTAssertEqual(editor.intro.scene != nil, fits)
+            if let scene = editor.intro.scene, let paper = scene.sublayers?.first {
+                XCTAssertGreaterThanOrEqual(paper.frame.minY, CGFloat(bottom) + 4)
                 XCTAssertEqual(paper.frame.maxX, 288)
+                XCTAssertEqual(paper.frame.size, CGSize(width: 88, height: 76))
+                XCTAssertEqual(scene.frame.height, max(120, paper.frame.maxY))
+                XCTAssertLessThanOrEqual(scene.frame.height, editor.body.frame.height)
             }
         }
     }
@@ -511,7 +517,7 @@ final class BearyComposerWeatherIntroTests: XCTestCase {
 // 仅同步测试夹具直接读取资源。生产由 Loader 在后台准备。
 private extension BearyComposerWeatherIntro {
     func playFixture(in stack: CALayer, below body: CALayer, frame: CGRect, hintWidth: CGFloat,
-                     hintBottom: CGFloat = 120, empty: Bool, today: Bool, active: Bool,
+                     hintBottom: CGFloat = .infinity, empty: Bool, today: Bool, active: Bool,
                      reduceMotion: Bool, constrained: Bool, rightToLeft: Bool, dark: Bool) {
         guard let key = pending else { return }
         guard let prepared = Prepared.read(key) else { return XCTFail("Missing weather resources") }

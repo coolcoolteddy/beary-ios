@@ -4,6 +4,25 @@ import UIKit
 /// Explicit keys for the separate BearyTwilight strings table.
 enum BearyTwilightCopy {
     private static let keys: [String: String] = [
+        "catalog.all": "plus.catalog.all",
+        "catalog.count": "plus.catalog.count",
+        "catalog.planned": "plus.catalog.planned",
+        "catalog.back": "plus.catalog.back",
+        "catalog.benefit": "plus.catalog.benefit",
+        "catalog.video": "plus.catalog.video",
+        "catalog.videoNote": "plus.catalog.videoNote",
+        "catalog.attachment": "plus.catalog.attachment",
+        "catalog.image": "plus.catalog.image",
+        "catalog.books": "plus.catalog.books",
+        "catalog.tags": "plus.catalog.tags",
+        "catalog.trash": "plus.catalog.trash",
+        "catalog.record": "plus.catalog.record",
+        "catalog.star": "plus.catalog.star",
+        "catalog.ordinary": "plus.catalog.ordinary",
+        "catalog.snapshotFree": "plus.catalog.snapshotFree",
+        "catalog.privacy": "plus.catalog.privacy",
+        "catalog.mcp": "plus.catalog.mcp",
+        "catalog.widget": "plus.catalog.widget",
         "crown": "plus.twilight.crown",
         "more": "plus.twilight.more",
         "free": "plus.twilight.free",
@@ -21,6 +40,7 @@ enum BearyTwilightCopy {
         "monthly": "plus.twilight.monthly",
         "yearly": "plus.twilight.yearly",
         "lifetime": "plus.twilight.lifetime",
+        "lifetimeActive": "plus.twilight.lifetimeActive",
         "unitUnlimited": "plus.twilight.unitUnlimited",
         "videoLimit": "plus.twilight.videoLimit",
         "imageDefault": "plus.twilight.imageDefault",
@@ -44,6 +64,50 @@ enum BearyTwilightCopy {
     }
 }
 
+/// Bridge the two Twilight navigation controls to the same interactive
+/// native glass circle used by the rest of Beary. It retains the system
+/// material fallback on iOS 17–25 and keeps the visual and hit size at 44pt.
+@MainActor struct BearyTwilightNavGlassButton: UIViewRepresentable {
+    // The app supplies its real glass control; this bridge also builds in the hostless renderer.
+    let makeButton: @MainActor () -> UIButton
+    let accessibilityName: String
+    let foreground: UIColor
+    let onSky: Bool
+    var enabled = true
+    let action: () -> Void
+
+    @MainActor final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func tapped() { action() }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = makeButton()
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.action = action
+        button.accessibilityLabel = accessibilityName
+        if button.isEnabled != enabled { button.isEnabled = enabled }
+        // The sky is always dark enough for the white opening glyph. Match
+        // the fallback material to that context too (including Reduce Transparency).
+        let style: UIUserInterfaceStyle = onSky ? .dark : .unspecified
+        if button.overrideUserInterfaceStyle != style { button.overrideUserInterfaceStyle = style }
+        if button.tintColor != foreground { button.tintColor = foreground }
+    }
+}
+
 /// A value projection of the existing host. No SDK, account or transaction objects.
 @MainActor struct BearyTwilightSurface<Plan: Hashable>: View {
     enum Intent {
@@ -61,6 +125,7 @@ enum BearyTwilightCopy {
     struct Snapshot {
         let visible: [Entry]
         let benefitCount: Int
+        var hasPlannedBenefits: Bool = false
         let quotes: [Quote]
         let selection: Plan
         let loading, busy, confirming, guest: Bool
@@ -68,6 +133,8 @@ enum BearyTwilightCopy {
         // A second empty restore must scroll back even if the result is still visible.
         let restoreEmptyAt: Date?
         let member: Bool
+        // Confirmed access, never the currently selected purchase option.
+        var lifetimeActive: Bool = false
         let lifetimeEntry: String?
         let title: String
         let enabled: Bool
@@ -80,7 +147,7 @@ enum BearyTwilightCopy {
             return missingPriceKey
         }
         var summary: (lead: String, emphasized: Bool, rest: String)? {
-            guard let lead = comparisonLines.lines.first else { return nil }
+            guard !lifetimeActive, let lead = comparisonLines.lines.first else { return nil }
             return (lead, comparisonLines.trialLead, comparisonLines.lines.dropFirst().map { " · " + $0 }.joined())
         }
     }
@@ -92,16 +159,25 @@ enum BearyTwilightCopy {
         let title, free, plus: String
         var description: String? = nil
         var usesTick = false
+        var note: String? = nil
+        var freeNote: String? = nil
+        var plusNote: String? = nil
     }
     let s: Snapshot
     @ObservedObject var opening: BearyTwilightOpening
+    let fillsPresentedSheetTop: Bool
+    let makeCloseButton: @MainActor () -> UIButton
     let columnLimit: @MainActor (CGFloat) -> CGFloat
     let send: @MainActor (Intent) -> Void
 
-    init(s: Snapshot, opening: BearyTwilightOpening, columnLimit: @escaping @MainActor (CGFloat) -> CGFloat,
+    init(s: Snapshot, opening: BearyTwilightOpening, fillsPresentedSheetTop: Bool = false,
+         makeCloseButton: @escaping @MainActor () -> UIButton,
+         columnLimit: @escaping @MainActor (CGFloat) -> CGFloat,
          send: @escaping @MainActor (Intent) -> Void) {
         self.s = s
         self.opening = opening
+        self.fillsPresentedSheetTop = fillsPresentedSheetTop
+        self.makeCloseButton = makeCloseButton
         self.columnLimit = columnLimit
         self.send = send
     }
@@ -137,7 +213,11 @@ enum BearyTwilightCopy {
             let drift = CAKeyframeAnimation(keyPath: "transform.translation.y")
             drift.values = [0, -4, -4, 0]
             drift.keyTimes = [0, 0.4, 0.52, 1]
-            drift.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
+            // The HTML applies ease-in-out to the full 5.7s iteration, not to
+            // its three individual segments. Preserve the .40-.52 hold.
+            drift.calculationMode = .linear
+            drift.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .linear), count: 3)
+            drift.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
             drift.duration = 5.7
             drift.repeatCount = .infinity
             uiView.layer.add(drift, forKey: key)
@@ -159,6 +239,35 @@ enum BearyTwilightCopy {
     @ScaledMetric(relativeTo: .title2) private var rowPriceSize: CGFloat = 22
     @ScaledMetric(relativeTo: .title3) private var longPriceSize: CGFloat = 20
     @State private var bounce = 0
+    // Measure real, localized views. The same dimensions are reported in either
+    // placement so moving the purchase options into the article cannot oscillate.
+    private enum PaywallPart: Hashable { case introduction, plans, action, disclosure }
+    private struct PaywallHeights: PreferenceKey {
+        static var defaultValue: [PaywallPart: CGFloat] { [:] }
+        static func reduce(value: inout [PaywallPart: CGFloat], nextValue: () -> [PaywallPart: CGFloat]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+        }
+    }
+    @State private var paywallHeights: [PaywallPart: CGFloat] = [:]
+
+    private func measured<V: View>(_ part: PaywallPart, _ content: V) -> some View {
+        content.background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: PaywallHeights.self, value: [part: geometry.size.height])
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func needsInlinePurchases(height: CGFloat, heroHeight: CGFloat) -> Bool {
+        guard let introduction = paywallHeights[.introduction],
+              let plans = paywallHeights[.plans],
+              let action = paywallHeights[.action],
+              let disclosure = paywallHeights[.disclosure] else { return false }
+        // The approved HTML moves plans/legal into the scroll article if the
+        // entire benefits entry cannot appear above the fixed purchase panel.
+        return heroHeight + introduction + plans + action + disclosure + 8 > height
+    }
     private var paper: Color { scheme == .dark ? Color(red: 0.082, green: 0.102, blue: 0.153) : Color.white }
     private var ink: Color { scheme == .dark ? Color.white : Color(red: 0.188, green: 0.153, blue: 0.216) }
     private var accent: Color { scheme == .dark ? Color(red: 1, green: 0.74, blue: 0.56) : Color(red: 0.565, green: 0.25, blue: 0.114) }
@@ -271,13 +380,13 @@ enum BearyTwilightCopy {
 
     struct Layout {
         let narrow, stacked, long, rows, inline, scrollCTA: Bool
-        init(width: CGFloat, height: CGFloat, size: DynamicTypeSize, quotes: [Quote]) {
+        init(width: CGFloat, height: CGFloat, size: DynamicTypeSize, quotes: [Quote], needsInline: Bool = false) {
             narrow = width < 350
             stacked = size >= .xxLarge || width < 310
             long = quotes.contains { ($0.price?.count ?? 0) > 7 }
             rows = narrow || stacked || long
             scrollCTA = size.isAccessibilitySize || height < 420
-            inline = rows || height < 620
+            inline = rows || height <= 700 || needsInline
         }
     }
 
@@ -293,7 +402,7 @@ enum BearyTwilightCopy {
         let em = layout.long ? longPriceSize : (layout.rows ? rowPriceSize : priceSize)
         return BearyInkNumerals(quote.price ?? "—", height: em, emphasized: on)
             .font(.system(size: em, weight: on ? .bold : .medium)).monospacedDigit()
-            .foregroundStyle(on ? accent : muted)
+            .foregroundStyle(on ? accent : (scheme == .dark ? tint(0, 0xf5f3fa) : ink))
             .frame(minHeight: 32)
     }
 
@@ -351,12 +460,16 @@ enum BearyTwilightCopy {
                 Text(verbatim: note).font(.footnote).foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
             }
-            let links = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            links {
-                if !s.member { link("plus.restore", .restore).disabled(s.busy).frame(maxWidth: .infinity) }
-                link("plus.paywall.terms", .terms).frame(maxWidth: .infinity)
-                link("plus.legal_privacy", .privacy).frame(maxWidth: .infinity)
-            }
+            legalLinks(stacked: stacked)
+        }
+    }
+
+    private func legalLinks(stacked: Bool) -> some View {
+        let links = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return links {
+            if !s.member { link("plus.restore", .restore).disabled(s.busy).frame(maxWidth: .infinity) }
+            link("plus.paywall.terms", .terms).frame(maxWidth: .infinity).layoutPriority(stacked ? 0 : 1)
+            link("plus.legal_privacy", .privacy).frame(maxWidth: .infinity)
         }
     }
 
@@ -369,13 +482,13 @@ enum BearyTwilightCopy {
         }.buttonStyle(.plain).disabled(!s.enabled).padding(.vertical, 4)
     }
 
-    private func footer(_ layout: Layout, columnMax: CGFloat) -> some View {
+    private func footer(_ layout: Layout, compact: Bool, columnMax: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if !layout.inline { planSection(layout) }
-            cta
-            if !layout.inline { details(stacked: false) }
+            if !layout.inline { measured(.plans, planSection(layout)) }
+            measured(.action, cta)
+            if !layout.inline { measured(.disclosure, details(stacked: false)) }
         }.padding(.top, layout.inline ? 0 : 8)
-            .padding(.horizontal, 25).frame(maxWidth: columnMax).frame(maxWidth: .infinity).background(paper)
+            .padding(.horizontal, compact ? 16 : 25).frame(maxWidth: columnMax).frame(maxWidth: .infinity).background(paper)
     }
 
     @ViewBuilder private var status: some View {
@@ -395,45 +508,85 @@ enum BearyTwilightCopy {
         }
     }
 
+    private func managementLinks(_ layout: Layout) -> some View {
+        let links = layout.stacked || layout.narrow ? AnyLayout(VStackLayout(spacing: 0))
+                                                   : AnyLayout(HStackLayout(spacing: Metrics.gap))
+        return links {
+            link("plus.manage_subscription", .manage)
+            link("plus.refund.title", .refund)
+        }.disabled(s.busy)
+    }
+
+    private var lifetimeStatus: some View {
+        VStack(spacing: Metrics.gap) {
+            HStack(spacing: Metrics.gap) {
+                Image(systemName: "checkmark").foregroundStyle(accent).accessibilityHidden(true)
+                Text(verbatim: l("lifetimeActive")).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.headline).accessibilityElement(children: .combine)
+            .accessibilityIdentifier("plus.lifetime.active")
+            if !s.disclosure.text.isEmpty {
+                Text(verbatim: s.disclosure.text).font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.top, BearySpace.md).padding(.bottom, BearySpace.xs)
+    }
+
     private func content(_ layout: Layout, compact: Bool) -> some View {
         VStack(spacing: 0) {
-            Text(l("settings.credits.brand_line")).font(.title2.bold())
-                .padding(.top, compact ? 4 : 12).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
-            if !s.visible.isEmpty {
-                comparison(stacked: layout.stacked, narrow: layout.narrow)
-                link("moreCount", .benefits, title: String(format: l("moreCount"), s.benefitCount))
-                    .padding(.top, layout.rows ? 0 : 14)
+            measured(.introduction, VStack(spacing: 0) {
+                Text(l("settings.credits.brand_line")).font(.title2.bold())
+                    .padding(.top, compact ? BearySpace.xs : BearySpace.md).padding(.bottom, BearySpace.compactInset).accessibilityAddTraits(.isHeader)
+                if !s.visible.isEmpty {
+                    comparison(stacked: layout.stacked, narrow: layout.narrow)
+                }
+                if s.benefitCount > 0 {
+                    link("plus.benefits.current_count_link", .benefits, title: String.localizedStringWithFormat(l("plus.benefits.current_count_link"), s.benefitCount))
+                        .padding(.top, layout.rows ? 0 : 14)
+                } else if s.hasPlannedBenefits {
+                    link("plus.benefits.planned_title", .benefits)
+                        .padding(.top, layout.rows ? 0 : 14)
+                }
+            })
+            if s.lifetimeActive {
+                lifetimeStatus
+            } else {
+                status
             }
-            status
-            if layout.inline {
-                planSection(layout)
-                if layout.scrollCTA { cta }
-                details(stacked: layout.stacked || layout.narrow)
+            if !s.lifetimeActive && layout.inline {
+                measured(.plans, planSection(layout))
+                if layout.scrollCTA { measured(.action, cta) }
+                measured(.disclosure, details(stacked: layout.stacked || layout.narrow))
             }
-            let links = layout.stacked || layout.narrow ? AnyLayout(VStackLayout(spacing: 0))
-                                                       : AnyLayout(HStackLayout(spacing: Metrics.gap))
-            links {
-                link("plus.manage_subscription", .manage)
-                link("plus.refund.title", .refund)
-            }.disabled(s.busy)
+            managementLinks(layout)
+            if s.lifetimeActive {
+                legalLinks(stacked: layout.stacked || layout.narrow)
+            }
         }.padding(.horizontal, compact ? 16 : 25).padding(.bottom, 6).background(paper)
     }
 
     private func page(_ bounds: CGSize, progress: Double) -> some View {
         let columnMax = columnLimit(bounds.width)
         let width = min(columnMax, bounds.width)
-        let layout = Layout(width: width, height: bounds.height, size: size, quotes: s.quotes)
-        let compact = bounds.height < 700 || layout.stacked || layout.narrow
+        let baseLayout = Layout(width: width, height: bounds.height, size: size, quotes: s.quotes)
+        let compact = bounds.height < 700 || baseLayout.stacked || baseLayout.narrow
+        let heroHeight: CGFloat = compact ? 142 : min(231, bounds.height * 0.32)
+        let layout = Layout(width: width, height: bounds.height, size: size, quotes: s.quotes,
+                            needsInline: needsInlinePurchases(height: bounds.height, heroHeight: heroHeight))
         let frame = BearyTwilightOpening.Frame(progress, width: width, compact: compact, viewport: bounds.height)
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    hero(compact ? 142 : min(231, bounds.height * 0.32), frame: frame)
+                    hero(heroHeight, frame: frame)
                     content(layout, compact: compact)
                         .offset(y: frame.rise)
                         .allowsHitTesting(progress == 1).accessibilityHidden(progress < 1)
                 }.frame(maxWidth: columnMax).frame(maxWidth: .infinity)
             }
+            // The approved intro sets article overflow:visible. Keep the sky
+            // and crown visible through the reserved footer area while the body
+            // rises, then return to the normal scrolling clip at the final frame.
+            .scrollClipDisabled(progress < 1)
             .scrollDisabled(progress < 1)
             .onChange(of: s.restoreEmptyAt) { _, resultDate in
                 guard resultDate != nil else { return }
@@ -446,19 +599,25 @@ enum BearyTwilightCopy {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !layout.scrollCTA {
-                footer(layout, columnMax: columnMax)
+            if !s.lifetimeActive && !layout.scrollCTA {
+                footer(layout, compact: compact, columnMax: columnMax)
                     .offset(y: frame.rise)
                     .allowsHitTesting(progress == 1).accessibilityHidden(progress < 1)
             }
         }
+        .onPreferenceChange(PaywallHeights.self) { heights in
+            // Offsets don't change intrinsic sizes. A stable first measurement
+            // may never be delivered again when the introduction ends.
+            guard heights.count == 4, heights != paywallHeights else { return }
+            paywallHeights = heights
+        }
         .overlay(alignment: .topTrailing) {
-            Button { opening.settle(); send(.close) } label: {
-                Image(decorative: "icon_close").renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: 24, height: 24).frame(width: 44, height: 44)
-                    .foregroundStyle(.white).shadow(color: .black.opacity(0.65), radius: 1)
-                    .background(.black.opacity(compact ? 0.33 : 0.18), in: Circle()).contentShape(Rectangle())
-            }.padding(6).accessibilityLabel(l("common.close")).disabled(s.busy)
+            BearyTwilightNavGlassButton(makeButton: makeCloseButton, accessibilityName: l("common.close"),
+                                        foreground: .white, onSky: true, enabled: !s.busy) {
+                opening.settle()
+                send(.close)
+            }
+            .frame(width: 44, height: 44).padding(BearySpace.tightGap)
         }
     }
 
@@ -472,7 +631,15 @@ enum BearyTwilightCopy {
                     }
             }
         }
-        .onChange(of: scene) { _, phase in if phase != .active { opening.settle() } }
+        // On the phone the sheet already starts below the status bar. Its
+        // own top edge must show the actual sky image, not the host's paper
+        // background or a second safe-area band. Preserve iPad/fullscreen.
+        .ignoresSafeArea(.container, edges: fillsPresentedSheetTop ? .top : [])
+        .onChange(of: scene) { _, phase in
+            // Mounting the host can deliver an inactive scene value before
+            // UIKit finishes presenting it. Never consume a waiting opener.
+            if phase != .active && opening.visible { opening.settle() }
+        }
         .onChange(of: s.busy, initial: true) { _, busy in if busy { opening.settle() } }
         .multilineTextAlignment(.center).foregroundStyle(ink).background(paper.ignoresSafeArea())
     }

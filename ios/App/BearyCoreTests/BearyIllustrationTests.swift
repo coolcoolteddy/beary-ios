@@ -5,7 +5,7 @@ import XCTest
 final class BearyIllustrationTests: XCTestCase {
     private let sizes: [BearyIllustration: CGFloat] = [
         .leaf: 52, .clipnote: 48, .foldmap: 48, .seed: 48, .search: 72,
-        .notice: 72, .upgrade: 72, .reminder: 72, .backup: 72, .calendar: 72, .mcpRobot: 76,
+        .notice: 72, .upgrade: 72, .reminder: 72, .backup: 72, .calendar: 72, .mcpRobot: 76, .theme: 88,
     ]
 
     @MainActor
@@ -114,6 +114,12 @@ final class BearyIllustrationTests: XCTestCase {
                 AppearancePoint(x: 39, y: 44, metric: .invertedRGBSum,
                                 light: [[46, 84, 145], [38, 77, 139], [30, 68, 132]],
                                 dark: [[54, 97, 155], [46, 90, 149], [38, 81, 142]]),
+            ]
+        case .theme:
+            return [
+                AppearancePoint(x: 30, y: 61, metric: .rgbSum,
+                                light: [[252, 241, 209], [252, 240, 209], [253, 241, 208]],
+                                dark: [[140, 130, 125], [140, 130, 124], [140, 130, 124]]),
             ]
         case .calendar:
             return [

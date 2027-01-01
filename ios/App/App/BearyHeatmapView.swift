@@ -1938,7 +1938,7 @@ final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewD
         table.register(UITableViewCell.self, forCellReuseIdentifier: "writing-day")
         BearyReviewPaper.keepTopClear(table)
         view.addSubview(table)
-        let close = BearyHit44Button(type: .system)
+        let close = BearyGlassButton.navCircle(type: .system)
         close.translatesAutoresizingMaskIntoConstraints = false
         close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         close.tintColor = BearyColors.ink

@@ -3537,9 +3537,10 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
             contentsOf: appDir.appendingPathComponent("BearyProfileViewControllerLayout.swift"),
             encoding: .utf8)
             .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
-        let profileSource = try String(
+        let profileText = try String(
             contentsOf: appDir.appendingPathComponent("BearyProfileViewController.swift"),
             encoding: .utf8)
+        let profileSource = profileText
             .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
 
         XCTAssertTrue(peopleSource.contains(
@@ -3628,7 +3629,15 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         let activation = try section(profileSource, "funcreviewDidBecomeActive()", "funcstartPeopleRecognitionIfNeeded()")
         XCTAssertTrue(activation.contains("guardUIApplication.shared.applicationState==.active,!reviewActivationHandledelse{return}"))
         XCTAssertTrue(activation.contains("reviewActivationHandled=truereviewInactiveSource=nilletdeferred=reviewForegroundLayoutDeferredreviewForegroundLayoutDeferred=false"))
-        XCTAssertTrue(activation.contains("reconcileReviewLeaves(layout:!deferred)refreshReviewWeek()refreshRandomPersonMemory()ifdeferred{refreshFooter()}startPeopleRecognitionIfNeeded()"))
+        // A transient inactive interval may cross midnight without sending
+        // willEnterForeground. Preserve the exact call order including the
+        // visible-page rollover check, without making comments part of the contract.
+        let activationCode = try section(profileText, "func reviewDidBecomeActive()", "func startPeopleRecognitionIfNeeded()")
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined()
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        XCTAssertTrue(activationCode.contains("reconcileReviewLeaves(layout:!deferred)refreshReviewWeek()ifyearReviewPageActive{checkBeijingDayRollover()}refreshRandomPersonMemory()ifdeferred{refreshFooter()}startPeopleRecognitionIfNeeded()"))
         XCTAssertTrue(leaves.contains("defer{iflayout{refreshFooter()}}guardletlive=liveLeafExposureelse{withdrawReviewLeaves()return}"))
         XCTAssertFalse(leaves.contains(".bearyPeopleExposureDidChange"))
         XCTAssertTrue(profileSource.contains("source.isCurrent,source.proof!=nil,yearReviewCurrentSourceOwner()==source.owner"))

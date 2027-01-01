@@ -656,43 +656,46 @@ enum BearyBatchOperations {
     private static func setBookmarked(entries: [Entry], bookmarked: Bool, host: UIViewController,
                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         guard exit.isCurrent else { return }
+        guard let owner = exit.mutationOwner, exit.allowsMutation() else { done(false); return }
         exit.begin()
-        // MCP 止血：批量收藏同样强制先落本地——逐篇把显示版落成
-        // 本地副本（落盘队列串行，与同步收尾互斥）后才记收藏，
-        // 任一篇落本地失败整批不记、报失败不谎报。取消收藏不落。
-        let account = accountId
-        let seedStep: Step = { entry, completion in
-            guard bookmarked else { completion(true); return }
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-                let ok = BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: account, entry: entry)
-                DispatchQueue.main.async { completion(ok) }
-            }
-        }
-        runSequential(entries: entries, step: seedStep, rollback: { _, completion in completion(true) }) { seeded in
-            guard seeded else {
-                finish(ok: false, host: host, reload: reload, done: done, exit: exit,
-                       successMessage: countMessage("batch.bookmarked_format", entries.count))
-                return
-            }
-            for entry in entries {
-                guard let entryId = entry.id, !entryId.isEmpty else { continue }
-                if BearyBookmarkStore.isBookmarked(entryId: entryId) != bookmarked {
-                    _ = BearyBookmarkStore.toggle(entryId: entryId)
+        let admission = BearyBookmarkSyncStore.remoteAdmission()
+        typealias Receipt = BearyBookmarkSyncStore.BatchReceipt
+        // Seed on the diary disk queue, under the same owner / clear
+        // admission as the final bookmark transaction. Never write any
+        // bookmark if one of the selected source copies fails to save.
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId, work: { () -> [Receipt]? in
+            guard exit.allowsMutation() else { return nil }
+            return exit.withMutation {
+                let ids = entries.compactMap(\.id)
+                guard ids.count == entries.count, ids.allSatisfy({ !$0.isEmpty }) else { return nil as [Receipt]? }
+                if bookmarked {
+                    for entry in entries {
+                        guard exit.allowsMutation(), BearyEntrySyncStore.seedLocalCopyIfAbsent(
+                            accountId: owner.accountId, entry: entry) else { return nil as [Receipt]? }
+                    }
                 }
+                return BearyBookmarkSyncStore.setBatchBookmarked(entryIds: ids, accountId: owner.accountId,
+                    bookmarked: bookmarked, admission: admission, mayCommit: { exit.allowsMutation() })
+            } ?? nil
+        }, completion: { result in
+            DispatchQueue.main.async {
+                let receipts = exit.allowsMutation() ? (result ?? nil) : nil
+                let undo: ((@escaping (Bool) -> Void) -> Void)? = receipts.flatMap { saved in
+                    guard !saved.isEmpty else { return nil }
+                    return { completion in
+                        let restored = exit.withMutation {
+                            BearyBookmarkSyncStore.undoBatchBookmarks(saved, accountId: owner.accountId,
+                                admission: admission, mayCommit: { exit.allowsMutation() })
+                        } ?? false
+                        completion(restored)
+                    }
+                }
+                finish(ok: receipts != nil, host: host, reload: reload, done: done, exit: exit,
+                       successMessage: countMessage(bookmarked ? "batch.bookmarked_format" : "batch.unbookmarked_format",
+                                                    receipts?.count ?? 0),
+                       undo: undo)
             }
-            finish(ok: true, host: host, reload: reload, done: done, exit: exit,
-               successMessage: countMessage(bookmarked ? "batch.bookmarked_format" : "batch.unbookmarked_format",
-                                            entries.count),
-               undo: { completion in
-                   for entry in entries {
-                       guard let entryId = entry.id, !entryId.isEmpty else { continue }
-                       if BearyBookmarkStore.isBookmarked(entryId: entryId) == bookmarked {
-                           _ = BearyBookmarkStore.toggle(entryId: entryId)
-                       }
-                   }
-                   completion(true)
-               })
-        }
+        })
     }
 
     // MARK: - 置顶（免费 3 篇，超名额只置顶到满）

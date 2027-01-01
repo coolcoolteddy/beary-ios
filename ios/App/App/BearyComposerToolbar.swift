@@ -112,35 +112,40 @@ final class BearyComposerMetaFlowView: UIView {
         }
     }
 
-    /// 44 热区：视觉高 32，上下扩区落在既有上下间距内；横滚区内
-    /// 项的扩区按当前滚动偏移换算到容器坐标。
+    /// 44 热区：横滚内容必须先有实际可见部分，热区横向不得越过
+    /// scrollView 的可见边界；纵向仍允许扩到原有上下间距。
+    private func hitRect(for item: UIView, expanded: Bool) -> CGRect? {
+        guard !item.isHidden, let parent = item.superview,
+              parent === self || (parent === scrollView && !scrollView.isHidden) else { return nil }
+        let rect = item.convert(item.bounds, to: self)
+        let hit = expanded ? BearyHit44.expandedRect(for: rect) : rect
+        if parent === self { return hit }
+        let viewport = scrollView.convert(scrollView.bounds, to: self)
+        let visible = rect.intersection(viewport)
+        guard !visible.isNull, !visible.isEmpty else { return nil }
+        let left = max(hit.minX, viewport.minX)
+        let right = min(hit.maxX, viewport.maxX)
+        guard right > left else { return nil }
+        return CGRect(x: left, y: hit.minY, width: right - left, height: hit.height)
+    }
+
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if super.point(inside: point, with: event) { return true }
-        return items.contains { item in
-            guard !item.isHidden else { return false }
-            let rectInSelf = item.superview === scrollView
-                ? CGRect(x: scrollView.frame.minX + item.frame.minX - scrollView.contentOffset.x,
-                         y: item.frame.minY, width: item.frame.width, height: item.frame.height)
-                : item.frame
-            return BearyHit44.expandedRect(for: rectInSelf).contains(point)
-        }
+        return items.contains { hitRect(for: $0, expanded: true)?.contains(point) == true }
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
-        for item in items.reversed() where !item.isHidden {
+        for item in items.reversed() {
+            guard hitRect(for: item, expanded: false)?.contains(point) == true else { continue }
             let itemPoint = convert(point, to: item)
             if item.bounds.contains(itemPoint) {
                 return item.hitTest(itemPoint, with: event) ?? item
             }
         }
-        // 上下扩区（44 热区）：横向仍须落在项实宽内，防抢横滚手势区。
-        for item in items.reversed() where !item.isHidden {
-            let rectInSelf = item.superview === scrollView
-                ? CGRect(x: scrollView.frame.minX + item.frame.minX - scrollView.contentOffset.x,
-                         y: item.frame.minY, width: item.frame.width, height: item.frame.height)
-                : item.frame
-            if BearyHit44.expandedRect(for: rectInSelf).contains(point) {
+        // 扩大的 44 热区也走同一个可见边界，不能抢日期或横滚区外的触点。
+        for item in items.reversed() {
+            if hitRect(for: item, expanded: true)?.contains(point) == true {
                 return item
             }
         }
@@ -1051,7 +1056,8 @@ extension BearyComposerViewController {
         return TimeZone.current
     }
 
-    private var clearSkyArtwork: String {
+    // Shared with the paper intro: the stored clear-sky key stays "sun".
+    var clearSkyArtwork: String {
         let ms: Int?
         if let entry = editingEntry {
             if let selectedDiaryDate {

@@ -2950,6 +2950,36 @@ extension BearyScreenshotTests {
         }
     }
 
+    // Manual, disposable simulator only. The external recorder covers this
+    // test continuously; screenshots cannot establish follow-through.
+    func testParity161PaperArrival() throws {
+        try parity161Device()
+        let app = launch(page: "timeline", seeded: true,
+                         extraArgs: ["-BearyPile32", "-BearyParity161", "-BearyPileToday", "-BearyArrivalProbe"])
+        let tab = app.tabBars.firstMatch.buttons["今天"]
+        waitForHittable(app, tab, name: "arrival-tab", timeout: 30)
+        if !tab.isSelected { parity161Tap(app, tab, "arrival-today") }
+        XCTAssertTrue(tab.isSelected)
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "(elementType == %@ OR elementType == %@) AND label CONTAINS %@",
+                        NSNumber(value: XCUIElement.ElementType.button.rawValue),
+                        NSNumber(value: XCUIElement.ElementType.staticText.rawValue), "Paper fixture")
+        ).firstMatch
+        waitForHittable(app, row, name: "arrival-first", timeout: 30)
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.76))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.31))
+        let firstY = row.frame.midY
+        let firstLabel = row.label
+        low.press(forDuration: 0.06, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(!row.exists || row.label != firstLabel || abs(row.frame.midY - firstY) > 30,
+                      "The first slow drag did not move the papers")
+        low.press(forDuration: 0.06, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.2)
+        high.press(forDuration: 0.06, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0.2)
+        app.swipeUp(velocity: .fast)
+        XCTAssertTrue(tab.isSelected)
+        XCTAssertFalse(app.buttons["batch.count"].exists)
+    }
+
     func testParity161Batch() throws {
         try parity161Device()
         for today in [false, true] {

@@ -1,284 +1,372 @@
 import UIKit
+import SwiftUI
 
-// ===== 全部权益（Plus 页展开态，卡片宫格）=====
-// 标题是动态计数（全部 N 项权益，N＝可见权益数，随服务端配置变）。
-// A 方向重做（2026-11-29，按修正预览 B2 一比一）：三组（写日记／封面与外观／
-// 回顾与保障），每组下面是两列卡片；每张卡片图标＋名＋
-// 一句说明（说明文案见预览 B2；规范里有定版的按定版——私信长期保存那句是
-// Li 2026-11-25 定版；其余是 agent／
-// dsh 拟稿，非 Li 定版，见 PR 正文）。清单读服务端配置（store 内置默认 15 项
-// 兜底），隐藏项不列。
-// 卡片样式照 dsh 原版 screen_expand("card")：surface1 底、圆角 12、内边距 12、
-// 图标 22＋名 14 半粗在上行、说明 11 灰在下行；组头组名 14 加粗＋“N 项”13 灰。
-// 组内标题与说明来自本地 xcstrings；服务端只决定顺序与显隐。
-
-final class BearyPlusBenefitsViewController: UIViewController {
-
-    private struct BenefitItem {
-        let icon: String
-        let name: String
-        let desc: String
-    }
-
-    private struct BenefitGroup {
-        let nameKey: String
-        let items: [BenefitItem]
-    }
-
-    /// 展开页分组：顺序／显隐读服务端配置（store 内置默认兜底）；组名与组内文案走本地化。
-    private var groups: [BenefitGroup] {
-        BearyPlusBenefitsStore.shared.groupedBenefits.map { entry in
-            BenefitGroup(nameKey: entry.group.nameKey, items: entry.items.map {
-                BenefitItem(icon: $0.icon, name: $0.title, desc: $0.desc)
-            })
-        }
-    }
-
-    private lazy var topBarView: BearyTopBar = {
-        let bar = BearyTopBar(title: NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String, titleTrailingInset: 52, adaptiveHeight: true) { [weak self] in self?.backButtonTapped() }
-        bar.titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-        return bar
-    }()
-
-    private let scrollView: UIScrollView = {
-        let scrollValue = UIScrollView()
-        scrollValue.translatesAutoresizingMaskIntoConstraints = false
-        scrollValue.delaysContentTouches = false
-        return scrollValue
-    }()
-
-    private let contentStack: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .vertical
-        stackValue.spacing = 0
-        stackValue.alignment = .fill
-        return stackValue
-    }()
-
-    private var emptyStateView: BearyStateView?
+// The full catalog is a separate screen, not another purchase flow. Keep the
+// presenting wall (including its selection and scroll position) alive.
+final class BearyPlusBenefitsViewController: UIViewController, UIViewControllerTransitioningDelegate, UIGestureRecognizerDelegate {
+    private var driver: UIPercentDrivenInteractiveTransition?
+    private var started: CFTimeInterval = 0
+    private let edge = UIPanGestureRecognizer()
+    private var host: UIHostingController<TwilightCatalog>?
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
-        view.addSubview(topBarView)
-        view.addSubview(scrollView)
-        scrollView.addSubview(contentStack)
-
-        rebuildContent()
-        NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
-        let bottomSpacer = UIView()
-        bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            bottomSpacer.heightAnchor.constraint(equalToConstant: BearySpace.xxxl),
-        ])
-        contentStack.addArrangedSubview(bottomSpacer)
-
-        NSLayoutConstraint.activate([
-            topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentNarrowLeading,
-            contentNarrowTrailing,
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            contentNarrowWidth,
-        ])
+        let child = UIHostingController(rootView: catalog())
+        child.view.backgroundColor = .clear
+        addChild(child)
+        child.view.frame = view.bounds
+        child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(child.view)
+        child.didMove(toParent: self)
+        host = child
+        edge.maximumNumberOfTouches = 1
+        edge.delegate = self
+        edge.addTarget(self, action: #selector(track(_:)))
+        view.addGestureRecognizer(edge)
+        NotificationCenter.default.addObserver(self, selector: #selector(reload),
+            name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelPan),
+            name: UIApplication.willResignActiveNotification, object: nil)
     }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        rebuildContent()
-    }
-
-    @objc private func benefitsConfigDidUpdate() { rebuildContent() }
-
-    /// 按当前配置重建标题计数与清单（polish-p3-18）；无可见权益显空态不留白。
-    private func rebuildContent() {
-        topBarView.titleLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.all_count", comment: "") as NSString, BearyPlusBenefitsStore.shared.visibleBenefits.count) as String
-        // 末尾 spacer 在 viewDidLoad 后追加，重建时保留它、只换它之前的行。
-        let spacer = contentStack.arrangedSubviews.last
-        for arranged in contentStack.arrangedSubviews where arranged !== spacer {
-            contentStack.removeArrangedSubview(arranged)
-            arranged.removeFromSuperview()
-        }
-        emptyStateView?.removeFromSuperview()
-        emptyStateView = nil
-        if groups.isEmpty {
-            let empty = BearyStateView()
-            empty.translatesAutoresizingMaskIntoConstraints = false
-            empty.configure(kind: .empty, title: NSLocalizedString("plus.benefits.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
-            emptyStateView = empty
-            // 空态进滚动栈 wrap（与时间线同口径）：wrap 高＝视口高－
-            // 底 spacer，中心坐 wrap 上三分之一，下拉同拍；重建时
-            // wrap 随 arranged 行一并摘除（spacer 保留逻辑不变）。
-            let wrap = UIView()
-            wrap.translatesAutoresizingMaskIntoConstraints = false
-            contentStack.insertArrangedSubview(wrap, at: 0)
-            let wrapHeight = wrap.heightAnchor.constraint(
-                equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -BearySpace.xxxl)
-            wrapHeight.priority = UILayoutPriority(999)
-            wrapHeight.isActive = true
-            wrap.addSubview(empty)
-            NSLayoutConstraint.activate([
-                empty.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-                BearyStateView.upperThirdCenterYConstraint(for: empty, in: wrap),
-                empty.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: BearySpace.lg),
-                empty.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -BearySpace.lg),
-                empty.topAnchor.constraint(greaterThanOrEqualTo: wrap.topAnchor),
-                empty.bottomAnchor.constraint(lessThanOrEqualTo: wrap.bottomAnchor),
-            ])
-            return
-        }
-        var index = 0
-        for group in groups {
-            contentStack.insertArrangedSubview(groupHeader(group: group), at: index); index += 1
-            contentStack.insertArrangedSubview(groupGrid(group: group), at: index); index += 1
+    private func catalog() -> TwilightCatalog {
+        let store = BearyPlusBenefitsStore.shared
+        return TwilightCatalog(current: store.currentBenefits, planned: store.plannedBenefits) { [weak self] in
+            self?.close()
         }
     }
 
-    // MARK: - 内容列（Plus 页同款两分支互斥）
-    /// 宽 ≤820：全宽；宽 ≥821：600 居中。两组只激活一组，
-    /// 切换在 viewDidLayoutSubviews 里整组开关，状态不变不开关，避免布局循环。
-    private lazy var contentNarrowLeading: NSLayoutConstraint = contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor)
-    private lazy var contentNarrowTrailing: NSLayoutConstraint = contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor)
-    private lazy var contentNarrowWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
-    private lazy var contentWideWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
-    private lazy var contentWideCenterX: NSLayoutConstraint = contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
-    private var contentIsWide = false
+    @objc private func reload() { host?.rootView = catalog() }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // 仅 iPad 且宽 ≥821 用 600 居中，其余用全宽；切换时重算一次。
-        let wantWide = BearyDesktop.isWide(view.bounds.width)
-        if wantWide != contentIsWide {
-            contentIsWide = wantWide
-            contentNarrowLeading.isActive = !wantWide
-            contentNarrowTrailing.isActive = !wantWide
-            contentNarrowWidth.isActive = !wantWide
-            contentWideWidth.isActive = wantWide
-            contentWideCenterX.isActive = wantWide
+    private func close() {
+        guard !isBeingDismissed, !isBeingPresented, driver == nil else { return }
+        dismiss(animated: BearyMotion.animated(true))
+    }
+
+    override func accessibilityPerformEscape() -> Bool { close(); return true }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let x = touch.location(in: view).x
+        return x >= 0 && x <= 24 && !isBeingPresented && !isBeingDismissed && driver == nil
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let v = edge.velocity(in: view)
+        return v.x > abs(v.y) && transitionCoordinator == nil && presentingViewController != nil
+    }
+
+    @objc private func cancelPan() {
+        driver?.cancel()
+        driver = nil
+    }
+
+    @objc private func track(_ pan: UIPanGestureRecognizer) {
+        let distance = max(0, pan.translation(in: view).x)
+        let progress = min(1, distance / max(1, view.bounds.width))
+        switch pan.state {
+        case .began:
+            started = CACurrentMediaTime()
+            guard BearyMotion.animated(true), !UIAccessibility.isReduceMotionEnabled else { return }
+            let interaction = UIPercentDrivenInteractiveTransition()
+            interaction.completionCurve = .easeOut
+            driver = interaction
+            dismiss(animated: true)
+        case .changed: driver?.update(progress)
+        case .ended:
+            let elapsed = max(0.001, CACurrentMediaTime() - started)
+            let finish = progress > 0.36 || (progress > 0.08 && Double(distance) / elapsed > 480)
+            guard let interaction = driver else { if finish { close() }; return }
+            let remaining = Double(finish ? 1 - progress : progress)
+            interaction.completionSpeed = CGFloat(max(0.01, min(1, 0.34 * remaining / 0.145)))
+            if finish { interaction.finish() } else { interaction.cancel() }
+            driver = nil
+        case .failed, .cancelled: cancelPan()
+        default: break
         }
     }
 
-    // MARK: - 组头与卡片宫格
-
-    /// 组头：组名 14 加粗＋“N 项”13 灰（左右 16、顶 18、底 8）。
-    private func groupHeader(group: BenefitGroup) -> UIView {
-        let header = UIView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.sectionTitleFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
-        nameLabel.text = NSLocalizedString(group.nameKey, comment: "")
-        let countLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
-        countLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("plus.benefits.group_count", comment: "") as NSString, group.items.count) as String
-        header.addSubview(nameLabel)
-        header.addSubview(countLabel)
-        NSLayoutConstraint.activate([
-            nameLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 18),
-            nameLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: BearySpace.lg),
-            nameLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -BearySpace.sm),
-            countLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            countLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: BearySpace.sm),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -BearySpace.lg),
-        ])
-        return header
+    func animationController(forPresented presented: UIViewController, presenting: UIViewController,
+                             source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        CatalogTransition(entering: true)
     }
 
-    /// 两列卡片宫格：每行两张，奇数组最后一行只留左卡（右位留空）。
-    private func groupGrid(group: BenefitGroup) -> UIView {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        let grid = UIStackView()
-        grid.translatesAutoresizingMaskIntoConstraints = false
-        grid.axis = .vertical
-        grid.spacing = BearySpace.sm
-        grid.alignment = .fill
-        var index = 0
-        while index < group.items.count {
-            let row = UIStackView()
-            row.translatesAutoresizingMaskIntoConstraints = false
-            row.axis = .horizontal
-            row.spacing = BearySpace.sm
-            row.alignment = .fill
-            row.distribution = .fillEqually
-            row.addArrangedSubview(benefitCard(item: group.items[index]))
-            if index + 1 < group.items.count {
-                row.addArrangedSubview(benefitCard(item: group.items[index + 1]))
+    func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        CatalogTransition(entering: false)
+    }
+
+    func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning)
+        -> UIViewControllerInteractiveTransitioning? { driver }
+}
+
+@MainActor private final class CatalogTransition: NSObject, UIViewControllerAnimatedTransitioning {
+    let entering: Bool
+    init(entering: Bool) { self.entering = entering }
+
+    func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
+        UIAccessibility.isReduceMotionEnabled ? 0 : 0.34
+    }
+
+    private var active: UIViewPropertyAnimator?
+
+    func animateTransition(using context: UIViewControllerContextTransitioning) {
+        interruptibleAnimator(using: context).startAnimation()
+    }
+
+    func interruptibleAnimator(using context: UIViewControllerContextTransitioning) -> UIViewImplicitlyAnimating {
+        if let active { return active }
+        guard let source = context.viewController(forKey: .from),
+              let destination = context.viewController(forKey: .to),
+              let from = context.view(forKey: .from) ?? source.viewIfLoaded,
+              let to = context.view(forKey: .to) ?? destination.viewIfLoaded else {
+            let cancelled = UIViewPropertyAnimator(duration: 0, curve: .linear, animations: {})
+            cancelled.addCompletion { _ in context.completeTransition(false) }
+            active = cancelled
+            return cancelled
+        }
+        let container = context.containerView
+        let page = entering ? to : from
+        let base = entering ? from : to
+        let contextual = (entering ? destination : source).modalPresentationStyle == .overCurrentContext
+        // A contextual presentation retains the paywall in its sheet. Do not
+        // reparent, resize or remove that existing view on a cancelled return.
+        let ownsDestination = entering || !contextual || to.superview == nil
+        if ownsDestination {
+            to.frame = context.finalFrame(for: destination)
+            if entering { container.addSubview(to) }
+            else { container.insertSubview(to, belowSubview: from) }
+        } else if to.superview === container {
+            container.insertSubview(to, belowSubview: from)
+        }
+        let shade = UIView(frame: contextual ? page.frame : container.bounds)
+        shade.isUserInteractionEnabled = false
+        shade.backgroundColor = UIColor(red: 16/255, green: 13/255, blue: 32/255, alpha: 1)
+        container.insertSubview(shade, belowSubview: page)
+        let width = contextual ? page.bounds.width : container.bounds.width
+        let duration = transitionDuration(using: context)
+        func draw(_ p: CGFloat) {
+            page.transform = CGAffineTransform(translationX: p * width, y: 0)
+            base.transform = CGAffineTransform(translationX: (p - 1) * 0.24 * width, y: 0)
+            shade.alpha = (1 - p) * 0.12
+        }
+        draw(entering ? 1 : 0)
+        let end: CGFloat = entering ? 0 : 1
+        let animator = UIViewPropertyAnimator(duration: duration,
+            controlPoint1: CGPoint(x: 0.2, y: 0.83), controlPoint2: CGPoint(x: 0.23, y: 1)) { draw(end) }
+        animator.addCompletion { [weak self] _ in
+            self?.active = nil
+            let complete = !context.transitionWasCancelled
+            shade.removeFromSuperview()
+            if !complete && ownsDestination { to.removeFromSuperview() }
+            context.completeTransition(complete)
+            from.transform = .identity
+            to.transform = .identity
+        }
+        active = animator
+        return animator
+    }
+}
+
+private struct CatalogPosition: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct CatalogBounds: PreferenceKey {
+    static var defaultValue: CGRect { .zero }
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+// Twilight's optical spacing follows the approved catalog artwork.
+private enum CatalogSpace {
+    static let columnGap: CGFloat = 3
+    static let captionGap: CGFloat = 5
+    static let groupTop: CGFloat = 7
+    static let tableRowInset: CGFloat = 11
+    static let sectionBottom: CGFloat = 17
+    static let plannedGap: CGFloat = 18
+    static let bottomInset: CGFloat = 21
+}
+
+@MainActor private struct TwilightCatalog: View {
+    let current: [PlusBenefit]
+    let planned: [PlusBenefit]
+    let close: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var crownTap = 0
+    @State private var offset: CGFloat = 0
+    @State private var tableBounds = CGRect.zero
+
+    private var paper: Color { dark ? tint(0x151a27) : .white }
+    private var ink: Color { dark ? tint(0xfaf7fc) : tint(0x302737) }
+    private var muted: Color { dark ? tint(0xbdbcc9) : tint(0x686271) }
+    private var warm: Color { dark ? tint(0xffc398) : tint(0x95481e) }
+    private var wash: Color { dark ? tint(0x202532) : tint(0xfff8f1) }
+    private var dark: Bool { scheme == .dark }
+
+    private func tint(_ rgb: Int) -> Color {
+        Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+
+    private func l(_ key: String) -> String {
+        BearyTwilightCopy.localized("catalog." + key)
+    }
+
+    private func art(safe: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            Image(decorative: dark ? "TwilightNight" : "TwilightDawn").resizable()
+            VStack(spacing: CatalogSpace.captionGap) {
+                Image("TwilightMark").resizable().scaledToFit().frame(width: 113)
+                    .accessibilityLabel("Beary Plus")
+                Button {
+                    if !still { crownTap += 1 }
+                } label: {
+                    Image("TwilightCrown").resizable().scaledToFit().frame(width: 56, height: 52)
+                        .rotationEffect(.degrees(3))
+                        .keyframeAnimator(initialValue: 0.0, trigger: crownTap) { content, value in
+                            content.rotationEffect(.degrees(-9 * value)).offset(y: CGFloat(-4 * value))
+                        } keyframes: { _ in
+                            LinearKeyframe(1.0, duration: 0.24)
+                            LinearKeyframe(0.0, duration: 0.24)
+                        }
+                }.buttonStyle(.plain).accessibilityLabel(BearyTwilightCopy.localized("crown"))
+            }.padding(.top, safe).padding(.bottom, CatalogSpace.bottomInset)
+        }.frame(height: height + safe).clipped()
+    }
+
+    private func heading(_ width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Text(l("benefit")).frame(maxWidth: .infinity, alignment: .leading)
+            Text(BearyTwilightCopy.localized("free")).frame(width: width * 0.31)
+            Image("TwilightPlus").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 33, height: 21).foregroundStyle(warm)
+                .frame(width: width * 0.25).frame(minHeight: 44)
+                .background(wash, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26))
+        }.font(.footnote).foregroundStyle(muted).background(paper).accessibilityHidden(true)
+    }
+
+    private func words(_ text: String, sub: String?, first: Bool, compact: Bool) -> some View {
+        VStack(alignment: first ? .leading : .center, spacing: CatalogSpace.columnGap) {
+            Text(verbatim: text).font(type >= .xxLarge ? .body : .system(size: first ? (compact ? 14 : 15) : (compact ? 13 : 14)))
+            if let sub { Text(verbatim: sub).font(.caption).foregroundStyle(muted) }
+        }.multilineTextAlignment(first ? .leading : .center).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func row(_ item: PlusBenefit, width: CGFloat, compact: Bool, large: Bool,
+                     last: Bool, pause: Bool) -> some View {
+        let value = BearyTwilightPaywall.entry(item).row
+        let feature = words(value.title, sub: value.note, first: true, compact: compact)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        let free = words(value.free, sub: value.freeNote, first: false, compact: compact)
+        let badge = Group {
+            if value.usesTick {
+                Image("TwilightTick").renderingMode(.template).resizable().frame(width: 17, height: 17)
+            } else { words(value.plus, sub: value.plusNote, first: false, compact: compact) }
+        }.foregroundStyle(warm).fontWeight(.medium)
+        let freeTitle = BearyTwilightCopy.localized("free")
+        let plusTitle = "Plus"
+        let summary = [value.title, value.note, freeTitle, value.usesTick ? BearyTwilightCopy.localized("no") : value.free, value.freeNote,
+                       plusTitle, value.plus, value.plusNote].compactMap { $0 }.joined(separator: ", ")
+        return Group {
+            if large {
+                VStack(alignment: .leading, spacing: BearySpace.tightGap) {
+                    feature.bold()
+                    HStack(alignment: .top, spacing: BearySpace.xs) {
+                        VStack { Text(freeTitle).font(.caption); free }.frame(maxWidth: .infinity).foregroundStyle(muted)
+                        VStack { Text(plusTitle).font(.caption); badge }.padding(BearySpace.sm)
+                            .frame(maxWidth: .infinity).background(wash, in: RoundedRectangle(cornerRadius: BearyCorners.groupedCard))
+                    }
+                }.padding(.vertical, BearySpace.compactInset)
             } else {
-                // 奇数最后一行：右位留空卡，保持左卡宽度与上行一致。
-                let spacer = UIView()
-                spacer.translatesAutoresizingMaskIntoConstraints = false
-                spacer.backgroundColor = .clear
-                row.addArrangedSubview(spacer)
+                HStack(spacing: 0) {
+                    feature.padding(.trailing, CatalogSpace.columnGap)
+                    free.padding(.horizontal, CatalogSpace.columnGap).frame(width: width * 0.31).foregroundStyle(muted)
+                    badge.padding(.horizontal, CatalogSpace.columnGap).frame(width: width * 0.25)
+                }.padding(.vertical, CatalogSpace.tableRowInset).frame(minHeight: 56)
+                    .background(alignment: .trailing) {
+                        let radius: CGFloat = last ? 26 : 0
+                        UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+                            .fill(wash).frame(width: width * 0.25)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if pause { ink.opacity(0.09).frame(width: max(0, width * 0.75 - 12), height: 1) }
+                    }
             }
-            grid.addArrangedSubview(row)
-            index += 2
+        }.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: summary))
+    }
+
+    private func caption(_ item: PlusBenefit, future: Bool) -> some View {
+        VStack(alignment: .leading, spacing: BearySpace.tightGap) {
+            if future { Divider().padding(.bottom, CatalogSpace.plannedGap); Text(l("planned")).font(.footnote).foregroundStyle(muted) }
+            Text(verbatim: item.title).font(.subheadline.weight(.semibold))
+            Text(verbatim: item.desc).font(.callout).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, future ? 10 : 24)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let safe = proxy.safeAreaInsets.top
+            let top = safe + 52
+            let column = BearyDesktop.isWide(proxy.size.width) ? min(proxy.size.width, BearyDesktop.columnWidth) : proxy.size.width
+            let compact = column < 350 || proxy.size.height + safe + proxy.safeAreaInsets.bottom <= 700
+            let hero: CGFloat = compact ? 130 : 153
+            let width = max(1, column - (compact ? 32 : 50))
+            let large = type >= .xxLarge || width < 265
+            let rows = current.filter { $0.id != "support" }
+            let condensed = offset >= hero + 7 - 52 - 2
+            ZStack(alignment: .top) {
+                paper
+                ScrollView {
+                    VStack(spacing: 0) {
+                        art(safe: safe, height: hero)
+                        Text(l("all")).font(compact ? .title3.bold() : .title2.bold())
+                            .padding(.top, CatalogSpace.groupTop).padding(.bottom, BearySpace.xs).accessibilityAddTraits(.isHeader)
+                        Text(String(format: l("count"), current.count)).font(.footnote)
+                            .foregroundStyle(muted).padding(.bottom, CatalogSpace.sectionBottom)
+                        VStack(spacing: 0) {
+                            if !large && !rows.isEmpty {
+                                heading(width).frame(minHeight: 44)
+                                    .offset(y: min(max(0, top - tableBounds.minY), max(0, tableBounds.height - 44)))
+                                    .zIndex(1)
+                            }
+                            Group {
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                                    row(item, width: width, compact: compact, large: large,
+                                        last: index == rows.count - 1, pause: [3, 6, 9, 11].contains(index))
+                                }
+                            }
+                        }.frame(width: width)
+                            .background(GeometryReader { g in
+                                Color.clear.preference(key: CatalogBounds.self, value: g.frame(in: .named("catalog")))
+                            })
+                        VStack(spacing: 0) {
+                            ForEach(current.filter { $0.id == "support" }, id: \.id) { caption($0, future: false) }
+                            ForEach(planned, id: \.id) { caption($0, future: true) }
+                            if current.isEmpty && planned.isEmpty {
+                                Text(NSLocalizedString("plus.benefits.empty", comment: "")).foregroundStyle(muted)
+                            }
+                        }.frame(width: width).padding(.bottom, 50 + proxy.safeAreaInsets.bottom)
+                    }.frame(width: column)
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: CatalogPosition.self, value: -g.frame(in: .named("catalog")).minY)
+                        })
+                }.coordinateSpace(name: "catalog")
+                    .onPreferenceChange(CatalogBounds.self) { tableBounds = $0 }
+                    .onPreferenceChange(CatalogPosition.self) { offset = $0 }
+                if condensed {
+                    Text(l("all")).font(.headline).padding(.top, safe)
+                        .frame(maxWidth: .infinity).frame(height: top).background(paper).accessibilityHidden(true)
+                }
+                let onSky = !(condensed || offset > hero + safe - 85)
+                BearyTwilightNavGlassButton(makeButton: { BearyTwilightNavGlassButton.makeNavigationButton(.back) },
+                                            accessibilityName: l("back"),
+                                            foreground: onSky ? .white : UIColor(ink), onSky: onSky,
+                                            action: close)
+                    .frame(width: 44, height: 44)
+                    .padding(.top, safe + BearySpace.xs).padding(.leading, BearySpace.tightGap)
+                    .frame(width: column, alignment: .leading)
+            }.foregroundStyle(ink).ignoresSafeArea()
         }
-        wrap.addSubview(grid)
-        NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: wrap.topAnchor),
-            grid.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
-            grid.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
-            grid.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-        ])
-        return wrap
-    }
-
-    /// 单张卡：surface1 底、圆角 12、内边距 12；图标 22＋名 14 半粗在上行、
-    /// 说明 11 灰在下行（说明可换行）。
-    private func benefitCard(item: BenefitItem) -> UIView {
-        // surface1／single／clips 与 makeCardView 等值，走工厂。
-        let card = BearySettingsUI.makeCardView()
-        let row = UIStackView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.spacing = BearySpace.sm
-        row.alignment = .top
-        // 图标取不到（admin 填错名）时退到 icon_star，不留空位。
-        let iconView = UIImageView(image: BearyIconImages.image(named: item.icon, pointSize: 22) ?? BearyIconImages.image(named: "icon_star", pointSize: 22))
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.tintColor = BearyColors.ink
-        iconView.contentMode = .scaleAspectFit
-        NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 22),
-            iconView.heightAnchor.constraint(equalToConstant: 22),
-        ])
-        let textColumn = UIStackView()
-        textColumn.translatesAutoresizingMaskIntoConstraints = false
-        textColumn.axis = .vertical
-        textColumn.spacing = 0
-        textColumn.alignment = .fill
-        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonCompactFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
-        nameLabel.text = item.name
-        let descLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.plusNoteFont(), color: BearyColors.gray, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
-        descLabel.text = item.desc
-        textColumn.addArrangedSubview(nameLabel)
-        textColumn.addArrangedSubview(descLabel)
-        row.addArrangedSubview(iconView)
-        row.addArrangedSubview(textColumn)
-        // polish-p3-19：整卡合并为一个读屏停靠（名＋说明），图标不单独停靠。
-        card.isAccessibilityElement = true
-        card.accessibilityLabel = item.name
-        card.accessibilityValue = item.desc
-        card.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
-        ])
-        return card
-    }
-
-    // MARK: - 动作
-
-    @objc private func backButtonTapped() {
-        dismiss(animated: BearyMotion.animated(true), completion: nil)
     }
 }

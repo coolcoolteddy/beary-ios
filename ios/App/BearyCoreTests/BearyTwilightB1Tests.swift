@@ -66,6 +66,12 @@ final class BearyTwilightB1Tests: XCTestCase {
         XCTAssertEqual(frame(0.58).sky, 3.6, accuracy: 0.001)
         XCTAssertEqual(frame(0.65).mark, 0, accuracy: 0.001)
         XCTAssertEqual(frame(0.72).y, -17, accuracy: 0.001)
+        // .4575 is 25% through the approved .37-.72 crown segment.
+        XCTAssertEqual(frame(0.4575).y, 205.064, accuracy: 0.02)
+        XCTAssertEqual(frame(0.4575).x, -26.704, accuracy: 0.02)
+        XCTAssertEqual(frame(0.51).overflow, 900, accuracy: 0.001)
+        XCTAssertEqual(frame(0.76).overflow, 450, accuracy: 0.001)
+        XCTAssertEqual(frame(0.94).overflow, 0, accuracy: 0.001)
         XCTAssertEqual(frame(0.9).rise, -6, accuracy: 0.001)
         XCTAssertEqual(frame(1).rise, 0, accuracy: 0.001)
         XCTAssertEqual(frame(1).sky, 1, accuracy: 0.001)
@@ -104,9 +110,23 @@ final class BearyTwilightB1Tests: XCTestCase {
             comparisonLines: (price == nil ? [] : lines, trial), restoreEmptyAt: restored,
             member: member, lifetimeEntry: member ? "Upgrade" : nil, title: member ? "Manage" : "Subscribe",
             enabled: !busy && !confirming, disclosure: ("Terms", false, trial ? "Retention" : nil))
-        return Wall(s: snapshot, opening: opening, columnLimit: { $0 >= 821 ? 600 : .infinity }) { intent in
+        return Wall(s: snapshot, opening: opening, makeCloseButton: { UIButton(type: .system) },
+                    columnLimit: { $0 >= 821 ? 600 : .infinity }) { intent in
             if case .anchor(let image) = intent { anchor(image) }
         }
+    }
+
+    @MainActor func testLifetimeOwnershipIsNotPlanSelection() {
+        let opening = BearyTwilightOpening()
+        let choice = wall(opening, selection: 2).s
+        XCTAssertFalse(choice.lifetimeActive)
+        XCTAssertNotNil(choice.summary)
+        var member = wall(opening, member: true, selection: 1).s
+        XCTAssertFalse(member.lifetimeActive)
+        XCTAssertNotNil(member.summary)
+        member.lifetimeActive = true
+        XCTAssertNil(member.summary)
+        XCTAssertNil(member.priceStatus)
     }
 
     /// Observe the parent independently of the hosting controller. Only UIKit drives both.

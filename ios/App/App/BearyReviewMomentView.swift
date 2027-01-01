@@ -320,7 +320,7 @@ final class BearyReviewMomentView: UIStackView {
     func render(_ week: BearyReviewWeek, at slot: Int, entry: Entry?, owner: BearyProfileViewController, animate: Bool) {
         fit(width: bounds.width)
         let selected = week.days[slot]
-        rail.set(week.days, selected: slot)
+        rail.set(week.days, selected: slot, animate: animate)
         let crossYear = week.days.first.map { selected.calendar.component(.year, from: $0.date) } !=
             week.days.last.map { selected.calendar.component(.year, from: $0.date) }
         day.text = BearyLocalizedDate.formatter(template: crossYear ? "yMMMdEEE" : "MMMdEEE",
@@ -376,4 +376,3 @@ final class BearyReviewMomentView: UIStackView {
         }
     }
 }
-

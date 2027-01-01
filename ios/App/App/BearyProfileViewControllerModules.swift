@@ -225,14 +225,14 @@ extension BearyProfileViewController {
         reviewFragment.alignment = .center
         randomBodyLabel.numberOfLines = 5
         reviewFragment.addArrangedSubview(randomContentStack)
-        reviewFragment.addArrangedSubview(randomThumbView)
-        let thumbHeight = randomThumbView.heightAnchor.constraint(
+        reviewFragment.addArrangedSubview(memoryPrintsHost)
+        let thumbHeight = memoryPrintsHost.heightAnchor.constraint(
             equalToConstant: BearyMemoryPhotoLayout.placeholderHeight).bearyPriority998()
         randomThumbHeightConstraint = thumbHeight
-        NSLayoutConstraint.activate([
-            randomThumbView.widthAnchor.constraint(equalTo: reviewFragment.widthAnchor, multiplier: 0.30).bearyPriority998(),
-            thumbHeight,
-        ])
+        memoryPrintsCompactWidth = memoryPrintsHost.widthAnchor.constraint(equalTo: reviewFragment.widthAnchor, multiplier: 0.30).bearyPriority998()
+        memoryPrintsWideWidth = memoryPrintsHost.widthAnchor.constraint(equalTo: reviewFragment.widthAnchor).bearyPriority998()
+        memoryPrintsCompactWidth?.isActive = true
+        thumbHeight.isActive = true
         randomThumbView.backgroundColor = .clear
         randomCard.contentStack.addArrangedSubview(reviewFragment)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)

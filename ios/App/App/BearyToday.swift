@@ -33,6 +33,7 @@ final class BearyToday: UITableViewController {
     private var valid: (() -> Bool)?
     private var generation = 0
     private var selected = false
+    private var departing = false
     // A page visit owns one arrangement. Reuse, refresh and returning from
     // selection never roll new positions under the reader's finger.
     private var paperSalt = UInt32.random(in: 0...UInt32.max)
@@ -54,6 +55,92 @@ final class BearyToday: UITableViewController {
     private var foreground = true
     private var pending = false
     private var firstPaperPending = false
+    private struct EmptyOrigin {
+        let frame: CGRect
+        let window: ObjectIdentifier
+        let viewport: CGSize
+        let offset: CGFloat
+    }
+    private var firstPaperOrigin: EmptyOrigin?
+    private struct EmptyComposeReturn {
+        let token: UUID
+        let owner: BearyBookmarkProjection.Owner
+        let day: String
+        let clear: BearyLocalClearDurableState.LocalMutationTicket
+        let origin: EmptyOrigin
+        let sheetActive: () -> Bool
+        var sheetClosed = false
+        var entryID: String?
+    }
+    private var emptyCompose: EmptyComposeReturn?
+
+    private var currentEmptyCompose: EmptyComposeReturn? {
+        guard let intent = emptyCompose, selected, foreground, !BearyAppLockManager.shared.isLocked,
+              intent.owner == lastOwner, intent.owner == BearyBookmarkStore.currentOwner(),
+              intent.day == lastDay, intent.day == BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar),
+              BearyLocalClearDurableState.acceptsLocalMutation(intent.clear) else { return nil }
+        return intent
+    }
+
+    // Bind the visual receipt to the actual composer before it is presented.
+    // A sync notification by itself can never identify a completed write.
+    func beginFirstComposeReturn(token: UUID, sheetActive: @escaping () -> Bool) {
+        cancelEmptyReturn()
+        guard selected, foreground, rows.isEmpty, paper.isConfirmedEmpty, valid?() == true,
+              batchSelect?.isActive != true, !BearyAppLockManager.shared.isLocked,
+              let owner = lastOwner, owner == BearyBookmarkStore.currentOwner(),
+              let day = lastDay, day == BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar),
+              let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              let origin = captureEmptyOrigin() else { return }
+        emptyCompose = EmptyComposeReturn(token: token, owner: owner, day: day, clear: clear, origin: origin, sheetActive: sheetActive)
+    }
+
+    func firstComposePublished(token: UUID, entryID: String) {
+        guard let intent = currentEmptyCompose, intent.token == token, !entryID.isEmpty else { return }
+        emptyCompose?.entryID = entryID
+    }
+
+    func firstComposeSheetClosed(token: UUID, handedOff: Bool) {
+        guard let intent = currentEmptyCompose, intent.token == token else { return }
+        if handedOff { emptyCompose?.sheetClosed = true }
+        else { cancelEmptyReturn() }
+        // A pre-dismissal projection may have completed behind the sheet.
+        // Re-read on this real terminal event, rather than retaining row copies.
+        refreshAfterWriting()
+    }
+
+    func retireFirstComposeReturn(token: UUID) {
+        guard emptyCompose?.token == token else { return }
+        cancelEmptyReturn()
+        refreshAfterWriting()
+    }
+
+    private func captureEmptyOrigin() -> EmptyOrigin? {
+        guard !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
+              !tableView.isDragging, !tableView.isDecelerating,
+              let window = tableView.window, let frame = paper.confirmedEmptyFrameInWindow(),
+              tableView.convert(tableView.bounds, to: nil).contains(frame) else { return nil }
+        return EmptyOrigin(frame: frame, window: ObjectIdentifier(window),
+                           viewport: tableView.bounds.size, offset: tableView.contentOffset.y)
+    }
+
+    private func currentEmptyOrigin() -> EmptyOrigin? {
+        guard let origin = firstPaperOrigin, let window = tableView.window,
+              ObjectIdentifier(window) == origin.window, tableView.bounds.size == origin.viewport,
+              abs(tableView.contentOffset.y - origin.offset) <= 1,
+              !tableView.isDragging, !tableView.isDecelerating else { return nil }
+        return origin
+    }
+
+    private func cancelEmptyReturn() {
+        emptyCompose = nil
+        firstPaperPending = false
+        firstPaperOrigin = nil
+        if paper.isHoldingEmptyAppearance {
+            paper.showEntries(nil)
+            fit()
+        }
+    }
     private var lastWidth: CGFloat = 0
     private var lastViewportHeight: CGFloat = 0
     private var lastDay: String?
@@ -96,7 +183,7 @@ final class BearyToday: UITableViewController {
         }
         for notification in [UIAccessibility.reduceMotionStatusDidChangeNotification,
                              UIAccessibility.voiceOverStatusDidChangeNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(stopArrival), name: notification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: notification, object: nil)
         }
         paper.onWindowChange = { [weak self] in
             self?.retirePortrait()
@@ -125,24 +212,53 @@ final class BearyToday: UITableViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let viewportHeight = view.window?.bounds.height ?? tableView.bounds.height
-        if lastWidth != tableView.bounds.width || lastViewportHeight != viewportHeight { stopArrival(); fit() }
+        if lastWidth != tableView.bounds.width || lastViewportHeight != viewportHeight {
+            if departing { leave() }
+            emptyCompose = nil
+            firstPaperPending = false
+            firstPaperOrigin = nil
+            if paper.isHoldingEmptyAppearance { paper.showEntries(nil) }
+            stopArrival()
+            fit()
+        }
     }
 
     private lazy var arrival = PaperArrival(tableView)
+    private lazy var firstWrite = TodayFirstWriteArrival(tableView)
     var sharedDate: TimelineInkNumber { paper.date }
+    @objc private func reduceMotionChanged() {
+        cancelEmptyReturn()
+        stopArrival()
+    }
+
     @objc private func stopArrival() {
+        firstPaperOrigin = nil
+        firstWrite.cancelFirstWrite()
         arrival.stop()
         for case let cell as BearyTimelineCell in tableView.visibleCells { cell.stopPaperPin() }
     }
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        firstWrite.clearFirstWritten(cell)
         batchSelect?.installAccessibilityEntry(on: cell, entryID: (cell as? BearyTimelineCell)?.displayedEntryId)
         if batchSelect?.isActive != true { arrival.begin(cell) }
     }
     override func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        firstWrite.clearFirstWritten(cell)
         arrival.end(cell)
     }
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if selected && foreground && batchSelect?.isActive != true { arrival.beginDrag() }
+    }
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { arrival.endDrag() }
+    }
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { arrival.endDrag() }
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateSceneVisibility()
+        if scrollView.isDragging || scrollView.isDecelerating {
+            cancelEmptyReturn()
+            firstWrite.cancelFirstWrite()
+        }
         if selected && foreground && batchSelect?.isActive != true { arrival.scroll(scrollView) }
     }
 
@@ -161,12 +277,27 @@ final class BearyToday: UITableViewController {
         updateSceneVisibility()
     }
 
+    // The sheet lifetime is not the lifetime of a draft or of the keyboard.
+    private var landscapeSheet: UUID?
+
+    func writingSheetBegan(token: UUID) {
+        landscapeSheet = token
+        paper.holdScenery()
+    }
+
+    func writingSheetClosed(token: UUID) {
+        guard landscapeSheet == token else { return }
+        landscapeSheet = nil
+        paper.releaseScenery(animated: selected && foreground && !BearyAppLockManager.shared.isLocked)
+    }
+
     private func updateSceneVisibility() {
-        paper.setSceneVisible(selected && foreground && !BearyAppLockManager.shared.isLocked
+        paper.setSceneVisible(selected && !departing && foreground && !BearyAppLockManager.shared.isLocked
             && tableView.bounds.intersects(paper.frame))
     }
 
     func enter() {
+        if departing { leave() }
         if !selected { resetArrangement() }
         selected = true
         tableView.scrollsToTop = true
@@ -176,7 +307,38 @@ final class BearyToday: UITableViewController {
         refresh()
     }
 
+    // Only the active phone crossfade may keep already authorized rows on
+    // screen briefly. No background read can publish during this visual hold.
+    func beginTabDeparture() {
+        guard selected, foreground, valid?() == true,
+              !BearyAppLockManager.shared.isLocked, batchSelect?.isActive != true else {
+            leave()
+            return
+        }
+        departing = true
+        readEpoch &+= 1
+        paper.setSceneVisible(false)
+        tableView.scrollsToTop = false
+        stopArrival()
+        responsePicker.leave()
+        lockMenu.leave()
+        // Private portrait permits are not the journal row proof.
+        retirePortrait()
+    }
+
+    func checkTabDeparture() {
+        guard departing else { return }
+        if valid?() != true || !foreground || BearyAppLockManager.shared.isLocked {
+            leave()
+        }
+    }
+
+    func finishTabDeparture() {
+        if departing { leave() }
+    }
+
     func leave() {
+        departing = false
         batchSelect?.leavePapers()
         selected = false
         paper.setSceneVisible(false)
@@ -200,7 +362,7 @@ final class BearyToday: UITableViewController {
     private var portraitRevision = 0
 
     func refreshProfilePresentation() {
-        guard selected, foreground else { return }
+        guard selected, foreground, !departing else { return }
         refreshPortrait()
     }
 
@@ -219,7 +381,7 @@ final class BearyToday: UITableViewController {
     private func refreshPortrait() {
         let session = SessionManager.shared
         let manager = BearyAppLockManager.shared
-        guard selected, foreground, !manager.isLocked, let window = paper.window,
+        guard selected, foreground, !departing, !manager.isLocked, let window = paper.window,
               let account = session.handoffLocalOwner(),
               let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
             retirePortrait()
@@ -268,10 +430,18 @@ final class BearyToday: UITableViewController {
     }
 
     private func receive(_ name: Notification.Name) {
+        if departing {
+            // All ordinary invalidation notifications must retire the
+            // departing projection immediately, including lock and focus.
+            leave()
+            return
+        }
         guard selected else { return }
+        firstWrite.cancelFirstWrite()
         if name == BearyAppLockManager.privateReadsRetired {
-            firstPaperPending = false
+            cancelEmptyReturn()
             stopArrival()
+            paper.dismissPostcard()
             retirePortrait()
             return
         }
@@ -292,7 +462,7 @@ final class BearyToday: UITableViewController {
         if name == UIApplication.willResignActiveNotification { foreground = false }
         if name == UIApplication.didBecomeActiveNotification {
             foreground = true
-            paper.update(Date())
+            paper.update(Date(), animateScene: false)
         }
         updateSceneVisibility()
         if name == UIApplication.didBecomeActiveNotification, valid?() == true {
@@ -305,14 +475,22 @@ final class BearyToday: UITableViewController {
             && lastDay == BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar)
         // The preview replaces the confirmed empty paper with the first
         // committed entry. Capture only the state, never previously drawn pixels.
-        let revealFirst = ordinary && (firstPaperPending ||
-            (rows.isEmpty && paper.isConfirmedEmpty))
+        let observed = ordinary ? currentEmptyCompose : nil
+        let intent = observed.flatMap { $0.sheetClosed || $0.sheetActive() ? $0 : nil }
+        if observed != nil && intent == nil { emptyCompose = nil }
+        let revealFirst = intent != nil && rows.isEmpty &&
+            (firstPaperPending || paper.isConfirmedEmpty || paper.isHoldingEmptyAppearance)
+        let emptyOrigin = revealFirst ? intent?.origin : nil
+        if !ordinary { emptyCompose = nil }
         if ordinary && valid?() == true {
             readEpoch += 1
         } else {
-            withdraw(keepingShell: ordinary && (name == .bearyLocalEntriesDidChange || pinScope?() == true))
+            withdraw(keepingShell: ordinary && (revealFirst || name == .bearyLocalEntriesDidChange || pinScope?() == true))
         }
         firstPaperPending = revealFirst
+        firstPaperOrigin = emptyOrigin
+        if revealFirst { paper.holdEmptyAppearance() }
+        else if paper.isHoldingEmptyAppearance { cancelEmptyReturn() }
         guard foreground, !pending else { return }
         pending = true
         DispatchQueue.main.async { [weak self] in
@@ -357,7 +535,9 @@ final class BearyToday: UITableViewController {
     }
 
     private func withdraw(keepingShell: Bool = false) {
+        if !keepingShell { emptyCompose = nil }
         firstPaperPending = false
+        firstPaperOrigin = nil
         retirePortrait()
         readEpoch += 1
         if !keepingShell {
@@ -389,29 +569,39 @@ final class BearyToday: UITableViewController {
     }
 
     private func refresh() {
-        guard selected, foreground else { return }
+        guard selected, foreground, !departing else { return }
         refreshPortrait()
         let now = Date()
         let day = BearyBeijingDay.dayKey(for: now, calendar: BearyBeijingDay.deviceCalendar)
         let owner = BearyBookmarkStore.currentOwner()
         if lastOwner != owner || lastDay != day {
             resetArrangement()
-            firstPaperPending = false
+            cancelEmptyReturn()
             batchSelect?.leavePapers()
             anchor = nil
             offset = nil
-            tableView.contentOffset.y = -tableView.adjustedContentInset.top
+            if paper.isReadingPostcard && lastOwner == owner {
+                paper.onPostcardDayChange = { [weak self] in
+                    guard let self, self.selected, self.foreground else { return }
+                    self.fit()
+                    self.tableView.contentOffset.y = -self.tableView.adjustedContentInset.top
+                }
+            } else {
+                paper.dismissPostcard()
+                tableView.contentOffset.y = -tableView.adjustedContentInset.top
+            }
         }
         responsePicker = responsePicker.bound(to: owner)
         lockMenu = lockMenu.bound(to: owner)
         lastOwner = owner
         lastDay = day
-        if rows.isEmpty && shells.isEmpty { paper.showEntries(nil) }
+        if rows.isEmpty && shells.isEmpty && !firstPaperPending { paper.showEntries(nil) }
         paper.update(now)
         fit()
         guard let day, let ticket = BearyLocalClearDurableState.captureLocalMutation(),
               let proof = BearyEntrySyncStore.RowSnapshot.capture() else {
             if !shells.isEmpty && pinReady != nil { withdraw() }
+            else if firstPaperPending { cancelEmptyReturn() }
             return
         }
         readEpoch += 1
@@ -428,7 +618,11 @@ final class BearyToday: UITableViewController {
         queue.async { [weak self] in
             guard let source = BearyTagStats.strictProjection(accountId: account, proof: proof) else {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.readEpoch == epoch, proof.current() else { return }
+                    guard let self, self.readEpoch == epoch else { return }
+                    guard proof.current() else {
+                        if self.firstPaperPending { self.cancelEmptyReturn() }
+                        return
+                    }
                     self.withdraw()
                 }
                 return
@@ -452,6 +646,29 @@ final class BearyToday: UITableViewController {
                         self.anchor = (id, self.tableView.rectForRow(at: path).minY - self.tableView.contentOffset.y)
                     }
                 }
+                let observed = self.currentEmptyCompose
+                let intent = observed.flatMap { $0.sheetClosed || $0.sheetActive() ? $0 : nil }
+                if observed != nil && intent == nil { self.emptyCompose = nil }
+                // The composer still owns the screen. Never consume the empty
+                // paper or animate behind its sheet. The real sheet-close
+                // callback requests another guarded projection; retain no rows.
+                if let intent, !intent.sheetClosed, self.rows.isEmpty {
+                    self.valid = nil
+                    self.firstPaperPending = true
+                    self.firstPaperOrigin = intent.origin
+                    self.paper.holdEmptyAppearance()
+                    self.fit()
+                    return
+                }
+                let exactFirst = source.complete && entries.count == 1 &&
+                    intent?.sheetClosed == true && intent?.entryID != nil &&
+                    entries.first?.id == intent?.entryID && self.rows.isEmpty
+                let emptyOrigin = exactFirst ? self.currentEmptyOrigin() : nil
+                // If a different/concurrent entry reached Today first, or
+                // there was no complete projection, do not fly a later entry
+                // from a stale paper. An empty complete read can still await
+                // the bound job's eventual receipt without blocking writing.
+                if !entries.isEmpty || !source.complete { self.emptyCompose = nil }
                 self.shells.removeAll()
                 self.valid = current
                 self.rows = entries
@@ -471,14 +688,31 @@ final class BearyToday: UITableViewController {
                     self.tableView.contentOffset.y = max(-self.tableView.adjustedContentInset.top, min(bottom, target))
                     self.offset = nil
                 }
-                let reveal = self.firstPaperPending
                 self.firstPaperPending = false
-                if reveal, source.complete, !entries.isEmpty, self.batchSelect?.isActive != true,
-                   self.valid?() == true {
+                self.firstPaperOrigin = nil
+                if let emptyOrigin, self.batchSelect?.isActive != true, self.valid?() == true,
+                   self.selected, self.foreground, !BearyAppLockManager.shared.isLocked,
+                   !self.tableView.isDragging, !self.tableView.isDecelerating,
+                   let window = self.tableView.window, ObjectIdentifier(window) == emptyOrigin.window,
+                   self.tableView.bounds.size == emptyOrigin.viewport {
                     self.tableView.layoutIfNeeded()
+                    let top = -self.tableView.adjustedContentInset.top
+                    let bottom = max(top, self.tableView.contentSize.height - self.tableView.bounds.height
+                                     + self.tableView.adjustedContentInset.bottom)
+                    // Header collapse must not pull an anchored first paper
+                    // away from the reader while the local projection settles.
+                    let target = min(bottom, max(top, emptyOrigin.offset))
+                    if abs(self.tableView.contentOffset.y - target) > 1 {
+                        self.tableView.setContentOffset(CGPoint(x: self.tableView.contentOffset.x, y: target), animated: false)
+                        self.tableView.layoutIfNeeded()
+                    }
                     let first = IndexPath(row: 0, section: 0)
-                    if let cell = self.tableView.cellForRow(at: first) {
-                        self.arrival.firstWritten(cell)
+                    if let cell = self.tableView.cellForRow(at: first) as? BearyTimelineCell,
+                       let entry = entries.first, let id = entry.id, cell.displayedEntryId == id,
+                       entry.isContentExposable, !entry.isDeviceOnly, !entry.isArchived, !entry.isFaceLocked,
+                       !cell.isLockFoamActive, self.tableView.indexPath(for: cell) == first,
+                       self.valid?() == true {
+                        self.firstWrite.firstWritten(cell, from: emptyOrigin.frame)
                     }
                 }
                 self.settlePin(complete: source.complete)
@@ -528,22 +762,25 @@ final class BearyToday: UITableViewController {
                   self.rows.indices.contains(indexPath.row) else { return false }
             return BearyEntrySyncStore.sameDisplayedRow(self.rows[indexPath.row], entry)
         }
-        cell.onQuoteEntry = { [weak self] id in if current() { self?.quote?(id) } }
-        cell.onTagTapped = { [weak self] tag in if current() { self?.tag?(tag) } }
+        cell.onQuoteEntry = { [weak self] id in if current() { self?.firstWrite.cancelFirstWrite(); self?.quote?(id) } }
+        cell.onTagTapped = { [weak self] tag in if current() { self?.firstWrite.cancelFirstWrite(); self?.tag?(tag) } }
         cell.onMoreEntry = { [weak self, weak cell] source, _ in
             guard let self, current(), let cell, cell.lockBlurView.consumeMenuPress() == true,
                   BearyEntrySyncStore.sameDisplayedRow(source, entry) else { return }
+            self.firstWrite.cancelFirstWrite()
             self.more(entry, cell: cell, current: current)
         }
         cell.responsePicker = responsePicker
         cell.onResponseTapped = { [weak self] intent in
             guard let self, current(), intent.matches(entry), self.presentedViewController == nil else { return }
+            self.firstWrite.cancelFirstWrite()
             self.responsePicker.present(intent, from: self, matches: {
                 current() && intent.matches(entry)
             }, apply: { [weak self] _ in self?.refreshAfterWriting() })
         }
         cell.onTapImages = { [weak self, weak cell] keys, index, frame, thumbnail, radius in
             guard current(), let cell else { return }
+            self?.firstWrite.cancelFirstWrite()
             BearyDiaryLock.openAfterVerification(entry: entry, sourceView: cell.lockBlurView) { [weak self, weak cell] in
                 guard current(), let cell else { return }
                 self?.presentTimelineImageViewer(entry: entry, cell: cell, keys: keys, index: index,
@@ -614,6 +851,7 @@ final class BearyToday: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        firstWrite.cancelFirstWrite()
         tableView.deselectRow(at: indexPath, animated: false)
         guard shells.isEmpty, batchSelect?.isActive != true, valid?() == true, rows.indices.contains(indexPath.row) else { return }
         guard let valid, let cell = tableView.cellForRow(at: indexPath) as? BearyTimelineCell else { return }
@@ -673,7 +911,13 @@ final class BearyToday: UITableViewController {
                                       hideViews: item.hideViews, makeFlyView: item.makeFlyView,
                                       isStillValid: { [weak source] in
                                           source != nil && self.flightCurrent() && item.isStillValid()
-                                      }, image: item.image)
+                                      }, image: item.image, paperOrigin: item.paperOrigin.map { origin in
+                    BearyPaperTransitionOrigin(entryId: origin.entryId, frameInWindow: origin.frameInWindow,
+                                               currentFrame: { [weak source] in
+                        guard source != nil, self.flightCurrent() else { return nil }
+                        return origin.currentFrame()
+                    }, matchesDetail: origin.matchesDetail)
+                })
             }
         }
     }
@@ -683,94 +927,100 @@ final class BearyToday: UITableViewController {
     private unowned let tableView: UITableView
     init(_ table: UITableView) { tableView = table }
     private let arrivalKey = "beary.paper.arrival"
-    private let writtenMaskName = "beary.paper.firstWritten"
     private var waiting = Set<ObjectIdentifier>()
     private var rushing = false
     private var previousY: CGFloat = 0
     private var lastTick: CFTimeInterval = 0
 
-    func stop() {
-        waiting.removeAll()
-        lastTick = 0
-        rushing = false
-        for cell in tableView.visibleCells {
-            (cell as? BearyTimelineCell)?.releasePaper()
-            cell.layer.removeAnimation(forKey: arrivalKey)
-            clearFirstWritten(cell)
-        }
+    private var enabled: Bool {
+        tableView.window != nil && !BearyBatchSelectController.isAnyActive &&
+        !UIAccessibility.isReduceMotionEnabled && !UIAccessibility.isVoiceOverRunning
     }
 
-    func begin(_ cell: UITableViewCell) {
-        clearFirstWritten(cell)
-        cell.layer.removeAnimation(forKey: arrivalKey)
-        if tableView.isDragging || tableView.isDecelerating {
-            if lastTick == 0 { previousY = tableView.contentOffset.y; lastTick = CACurrentMediaTime() }
+    private func visibleEdges() -> (top: CGFloat, bottom: CGFloat) {
+        (tableView.bounds.minY + tableView.adjustedContentInset.top,
+         tableView.bounds.maxY - BearyPhoneDock.button - BearySpace.xxxl)
+    }
+
+    private func reveal(_ cell: UITableViewCell, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        max(0, min(bottom, cell.frame.maxY) - max(top, cell.frame.minY))
+    }
+
+    private func threshold(_ cell: UITableViewCell) -> CGFloat {
+        min(72, cell.bounds.height * 0.15)
+    }
+
+    // willDisplay alone misses papers just peeking out of the viewport before
+    // the user's finger moves. Seed only those edge papers, once per gesture.
+    func beginDrag() {
+        endDrag()
+        guard enabled else { return }
+        previousY = tableView.contentOffset.y
+        lastTick = CACurrentMediaTime()
+        let edges = visibleEdges()
+        for case let cell as BearyTimelineCell in tableView.visibleCells
+        where !cell.isHidden && cell.layer.animation(forKey: arrivalKey) == nil {
+            guard cell.frame.minY < edges.top || cell.frame.maxY > edges.bottom,
+                  reveal(cell, top: edges.top, bottom: edges.bottom) < threshold(cell) else { continue }
             waiting.insert(ObjectIdentifier(cell))
         }
     }
 
+    // Completed in-flight rises are allowed to settle at their model position;
+    // only pending arrivals are discarded on lift or the end of deceleration.
+    func endDrag() {
+        waiting.removeAll()
+        lastTick = 0
+        rushing = false
+    }
+
+    func stop() {
+        endDrag()
+        for cell in tableView.visibleCells {
+            (cell as? BearyTimelineCell)?.releasePaper()
+            cell.layer.removeAnimation(forKey: arrivalKey)
+        }
+    }
+
+    func begin(_ cell: UITableViewCell) {
+        cell.layer.removeAnimation(forKey: arrivalKey)
+        guard enabled, cell is BearyTimelineCell,
+              tableView.isDragging || tableView.isDecelerating else { return }
+        if lastTick == 0 { previousY = tableView.contentOffset.y; lastTick = CACurrentMediaTime() }
+        waiting.insert(ObjectIdentifier(cell))
+    }
+
     func end(_ cell: UITableViewCell) {
-        clearFirstWritten(cell)
         (cell as? BearyTimelineCell)?.releasePaper()
         waiting.remove(ObjectIdentifier(cell))
         cell.layer.removeAnimation(forKey: arrivalKey)
     }
 
-    private func clearFirstWritten(_ cell: UITableViewCell) {
-        if cell.layer.mask?.name == writtenMaskName { cell.layer.mask = nil }
-    }
-
-    func firstWritten(_ cell: UITableViewCell) {
-        guard tableView.window != nil, !UIAccessibility.isReduceMotionEnabled,
-              !UIAccessibility.isVoiceOverRunning, cell.layer.mask == nil,
-              cell.bounds.width > 0, cell.bounds.height > 0 else { return }
-        let mask = CAShapeLayer()
-        mask.name = writtenMaskName
-        mask.frame = cell.bounds
-        let full = cell.bounds.insetBy(dx: -12, dy: -12)
-        let start = CGRect(x: full.minX, y: full.minY, width: full.width,
-                           height: max(3, full.height * 0.06))
-        mask.path = UIBezierPath(rect: full).cgPath
-        cell.layer.mask = mask
-        let animation = CABasicAnimation(keyPath: "path")
-        animation.fromValue = UIBezierPath(rect: start).cgPath
-        animation.toValue = mask.path
-        animation.duration = 0.245
-        animation.beginTime = mask.convertTime(CACurrentMediaTime(), from: nil) + 0.115
-        animation.fillMode = .backwards
-        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 0.73, 0.24, 1)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak cell, weak mask] in
-            guard let cell, let mask, cell.layer.mask === mask else { return }
-            cell.layer.mask = nil
-        }
-        mask.add(animation, forKey: writtenMaskName)
-        CATransaction.commit()
-    }
-
     func scroll(_ scrollView: UIScrollView) {
+        guard enabled, scrollView.isDragging || scrollView.isDecelerating else {
+            endDrag()
+            return
+        }
         let now = CACurrentMediaTime()
         let y = scrollView.contentOffset.y
         let delta = y - previousY
         let elapsed = now - lastTick
         previousY = y
         lastTick = now
-        guard tableView.window != nil, scrollView.isDragging || scrollView.isDecelerating,
-              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning else {
-            waiting.removeAll()
-            return
-        }
         guard delta != 0 else { return }
-        let speed = abs(delta) / CGFloat(max(0.008, elapsed))
+        let panSpeed = scrollView.isDragging ? abs(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
+        let speed = max(panSpeed, abs(delta) / CGFloat(max(0.008, elapsed)))
         rushing = speed > (rushing ? 620 : 1050)
+        // Do not queue a missed animation during a fast swipe and replay it
+        // after deceleration slows. Future newly visible papers can enter normally.
+        if rushing || elapsed >= 0.15 { waiting.removeAll(); return }
         guard !waiting.isEmpty else { return }
-        let edge = scrollView.bounds.maxY - BearyPhoneDock.button - BearySpace.xxxl
+        let edges = visibleEdges()
         var batch = 0
         for cell in tableView.visibleCells where waiting.contains(ObjectIdentifier(cell)) {
-            let reveal = min(72, cell.bounds.height * 0.15)
-            guard min(edge, cell.frame.maxY) - max(y + scrollView.adjustedContentInset.top, cell.frame.minY) >= reveal else { continue }
+            guard reveal(cell, top: edges.top, bottom: edges.bottom) >= threshold(cell) else { continue }
             waiting.remove(ObjectIdentifier(cell))
-            guard !rushing, elapsed < 0.15, !cell.isHidden else { continue }
+            guard !cell.isHidden, cell.layer.animation(forKey: arrivalKey) == nil else { continue }
             let rise = CABasicAnimation(keyPath: "transform.translation.y")
             rise.isAdditive = true
             rise.fromValue = delta > 0 ? 22 : -22
@@ -780,7 +1030,135 @@ final class BearyToday: UITableViewController {
             rise.beginTime = cell.layer.convertTime(now, from: nil) + Double(min(batch, 2)) * 0.038
             rise.fillMode = .backwards
             cell.layer.add(rise, forKey: arrivalKey)
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-BearyArrivalProbe") {
+                NSLog("[PaperArrival] direction=%d", delta > 0 ? 1 : -1)
+            }
+            #endif
             batch += 1
         }
     }
+}
+
+
+@MainActor private final class TodayFirstWriteArrival {
+    private unowned let tableView: UITableView
+    init(_ table: UITableView) { tableView = table }
+    private let writtenMaskName = "beary.today.firstWritten"
+    @MainActor private final class FirstWriteMotion {
+        let token = UUID()
+        weak var cell: BearyTimelineCell?
+        weak var host: UIView?
+        weak var leaf: BearyDiaryLeaf?
+        let mask: CAShapeLayer
+        let cellClips: Bool
+        let contentClips: Bool
+        let hostClips: Bool
+
+        init(cell: BearyTimelineCell, host: UIView, leaf: BearyDiaryLeaf, mask: CAShapeLayer) {
+            self.cell = cell
+            self.host = host
+            self.leaf = leaf
+            self.mask = mask
+            cellClips = cell.clipsToBounds
+            contentClips = cell.contentView.clipsToBounds
+            hostClips = host.clipsToBounds
+        }
+    }
+    private var firstWriteMotion: FirstWriteMotion?
+    func cancelFirstWrite() { clearActiveFirstWrite() }
+
+    private func clearActiveFirstWrite() {
+        guard let motion = firstWriteMotion else { return }
+        firstWriteMotion = nil
+        motion.leaf?.layer.removeAnimation(forKey: writtenMaskName)
+        motion.mask.removeAnimation(forKey: writtenMaskName)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let cell = motion.cell {
+            if cell.layer.mask === motion.mask { cell.layer.mask = nil }
+            if !cell.clipsToBounds { cell.clipsToBounds = motion.cellClips }
+            if !cell.contentView.clipsToBounds { cell.contentView.clipsToBounds = motion.contentClips }
+        }
+        if let host = motion.host, !host.clipsToBounds { host.clipsToBounds = motion.hostClips }
+        CATransaction.commit()
+    }
+
+    func clearFirstWritten(_ cell: UITableViewCell) {
+        // Only remove the mask instance owned by this exact motion. A later
+        // lock, selection or another transition may have installed its own.
+        if firstWriteMotion?.cell === cell { clearActiveFirstWrite() }
+    }
+
+    // MetaFinishPaper's first paper changes height/position from the old blank
+    // paper to the real committed row. Only the existing paper face changes
+    // geometry; the real ink stays at its native font size and is clipped with
+    // the leaf. No duplicate text, image, or detached snapshot is created.
+    func firstWritten(_ cell: BearyTimelineCell, from frameInWindow: CGRect) {
+        clearActiveFirstWrite()
+        guard let window = tableView.window, cell.window === window,
+              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
+              !BearyAppLockManager.shared.isLocked, !tableView.isDragging, !tableView.isDecelerating,
+              cell.layer.mask == nil, cell.bounds.width > 0, cell.bounds.height > 0,
+              let host = cell.batchShiftViews.first,
+              let leaf = host.subviews.first(where: { $0 is BearyDiaryLeaf }) as? BearyDiaryLeaf,
+              !leaf.isHidden, leaf.alpha > 0, leaf.bounds.width > 0, leaf.bounds.height > 0,
+              leaf.layer.animationKeys()?.isEmpty != false else { return }
+
+        let source = host.convert(frameInWindow, from: nil)
+        let destination = leaf.convert(leaf.bounds, to: host)
+        let sx = source.width / destination.width
+        let sy = source.height / destination.height
+        // Very long papers and radically different sizes retain their natural
+        // layout instead of stretching a grain texture or moving offscreen.
+        guard sx.isFinite, sy.isFinite, sx >= 0.5, sx <= 2, sy >= 0.4, sy <= 2.5 else { return }
+
+        let start = cell.convert(frameInWindow, from: nil).insetBy(dx: -6, dy: -6)
+        let full = cell.bounds.insetBy(dx: -12, dy: -12)
+        let extent = start.union(full)
+        guard !extent.isEmpty, !extent.isInfinite else { return }
+        let mask = CAShapeLayer()
+        mask.name = writtenMaskName
+        mask.frame = extent
+        let localStart = start.offsetBy(dx: -extent.minX, dy: -extent.minY)
+        let localFull = full.offsetBy(dx: -extent.minX, dy: -extent.minY)
+        mask.path = UIBezierPath(rect: localFull).cgPath
+        let motion = FirstWriteMotion(cell: cell, host: host, leaf: leaf, mask: mask)
+        firstWriteMotion = motion
+        let duration: CFTimeInterval = 0.235
+        let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.75, 0.3, 1)
+        let clip = CABasicAnimation(keyPath: "path")
+        clip.fromValue = UIBezierPath(rect: localStart).cgPath
+        clip.toValue = mask.path
+        clip.duration = duration
+        clip.timingFunction = timing
+
+        let position = CABasicAnimation(keyPath: "position")
+        position.fromValue = NSValue(cgPoint: CGPoint(x: source.midX, y: source.midY))
+        position.toValue = NSValue(cgPoint: leaf.layer.position)
+        position.duration = duration
+        let size = CABasicAnimation(keyPath: "transform")
+        size.fromValue = NSValue(caTransform3D: CATransform3DScale(leaf.layer.transform, sx, sy, 1))
+        size.toValue = NSValue(caTransform3D: leaf.layer.transform)
+        size.duration = duration
+        let group = CAAnimationGroup()
+        group.animations = [position, size]
+        group.duration = duration
+        group.timingFunction = timing
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cell.clipsToBounds = false
+        cell.contentView.clipsToBounds = false
+        host.clipsToBounds = false
+        cell.layer.mask = mask
+        let token = motion.token
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, self.firstWriteMotion?.token == token else { return }
+            self.clearActiveFirstWrite()
+        }
+        mask.add(clip, forKey: writtenMaskName)
+        leaf.layer.add(group, forKey: writtenMaskName)
+        CATransaction.commit()
+    }
+
 }
