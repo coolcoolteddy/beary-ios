@@ -2776,7 +2776,7 @@ enum BearyEntrySyncStore {
                         primaryVerifiedRows: (([Entry]) -> Void)? = nil,
                         primaryPreparedRows: (([Entry]) -> Bool)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
-                        inboxDay: MCPInboxDay? = nil) -> Bool {
+                        inboxDay: MCPInboxDay? = nil, resumedMoveID: String? = nil) -> Bool {
         guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
         // D23：该日文件是高版本写的只读不写（未知字段不剥、不覆盖）。
         guard BearyStoreSchema.mayWrite(to: targetURL) else { return false }
@@ -2930,7 +2930,10 @@ enum BearyEntrySyncStore {
         }
         // Ordinary callers retain their existing full publication path. MCP
         // uses the same fence's exact file CAS, after the same model resolution.
-        guard admitsEditBeforePublication() else { return false }
+        let resumedDay = resumedMoveID.flatMap { _ in
+            accountDir(accountId: accountId).flatMap { MoveDay($0, dayKey) }
+        }
+        guard admitsEditBeforePublication(), resumedMoveID == nil || resumedDay != nil else { return false }
         if let primaryPreparedRows {
             guard primaryPreparedRows(resolved), admitsEditBeforePublication() else { return false }
         }
@@ -2938,6 +2941,16 @@ enum BearyEntrySyncStore {
         defer { if inboxDay == nil { BearyPeoplePublicationFence.shared.end() } }
         if let inboxDay {
             guard inboxDay.url == targetURL, inboxDay.install(resolved) else { return false }
+        } else if let id = resumedMoveID {
+            // A retry may include a new text or media edit. Preserve every
+            // other raw JSON element when replacing the destination row.
+            guard let day = resumedDay, day.url == targetURL,
+                  let replacement = resolved.first(where: { $0.id == id }),
+                  let data = day.editing(id, replacement: replacement),
+                  admitsDay(targetURL), day.unchanged else { return false }
+            primaryWriteAttempt?()
+            do { try data.writeAtomically(to: targetURL) } catch { return false }
+            guard primaryDayBytes(at: targetURL) == data else { return false }
         } else {
             // The receipt proves the exact resolved primary bytes, not a cached
             // or backup projection with the same IDs.
@@ -3263,6 +3276,243 @@ enum BearyEntrySyncStore {
         canonical.isMine = true
         canonical.placeholder = nil
         return editSourceStamp(canonical)
+    }
+
+    // Bind the two persisted rows. A fresh editor receipt is needed to
+    // finish the move, but discarding an editor does not discard its proof.
+    struct EditDayMove: Codable, Equatable {
+        let account: Int
+        let id, from, to, oldStamp, newStamp, oldRow, newRow: String
+        let nonce: UUID
+    }
+
+    private struct MoveDay {
+        let url: URL
+        let node: SampleNode
+        let bytes: Data?
+        let rows: [Entry]
+
+        init?(_ dir: URL, _ day: String) {
+            guard isDayKey(day) else { return nil }
+            let path = dir.appendingPathComponent(day + ".json")
+            guard let before = SampleNode.read(path), BearyStoreSchema.mayWrite(to: path) else { return nil }
+            url = path
+            node = before
+            if before == .absent { bytes = nil; rows = []; return }
+            guard case .file = before, let raw = primaryDayBytes(at: path),
+                  let decoded = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: raw, decoder: BearyJSON.decoder),
+                  SampleNode.read(path) == before else { return nil }
+            bytes = raw
+            rows = decoded
+        }
+
+        // Locate the single raw array element. Ignore commas in strings and
+        // nested objects. Validate the decoded survivors before publication.
+        func editing(_ id: String, replacement: Entry? = nil) -> Data? {
+            guard let bytes, let index = rows.firstIndex(where: { $0.id == id }),
+                  rows.filter({ $0.id == id }).count == 1,
+                  let start = bytes.firstIndex(of: 91) else { return nil }
+            var depth = 1, quoted = false, escaped = false
+            var cuts = [start]
+            for i in (start + 1)..<bytes.endIndex {
+                let byte = bytes[i]
+                if escaped { escaped = false; continue }
+                if quoted && byte == 92 { escaped = true; continue }
+                if byte == 34 { quoted.toggle(); continue }
+                if quoted { continue }
+                if byte == 91 || byte == 123 { depth += 1 }
+                if depth == 1 && byte == 44 { cuts.append(i) }
+                if byte == 93 || byte == 125 { depth -= 1 }
+                if depth == 0 { cuts.append(i); break }
+            }
+            guard depth == 0, cuts.count == rows.count + 1 else { return nil }
+            let lower = cuts[index] + (index == 0 ? 1 : 0)
+            let upper = cuts[index + 1] + (index == 0 && rows.count > 1 ? 1 : 0)
+            var result = bytes
+            var expected = rows
+            if let replacement {
+                guard replacement.id == id, let encoded = try? BearyJSON.encoder.encode(replacement) else { return nil }
+                result.replaceSubrange((cuts[index] + 1)..<cuts[index + 1], with: encoded)
+                expected[index] = replacement
+            } else {
+                result.removeSubrange(lower..<upper)
+                expected.remove(at: index)
+            }
+            guard let decoded = BearyStoreSchema.decodeArrayForCompleteExport(
+                Entry.self, from: result, decoder: BearyJSON.decoder),
+                sameModels(decoded, expected) else { return nil }
+            return result
+        }
+
+        static func rowDigest(_ data: Data, id: String) -> String? {
+            guard let root = try? JSONSerialization.jsonObject(with: data),
+                  let items = (root as? [[String: Any]]) ?? (root as? [String: Any])?["items"] as? [[String: Any]]
+            else { return nil }
+            let matches = items.filter { ($0["id"] as? String) == id }
+            guard matches.count == 1,
+                  let canonical = try? JSONSerialization.data(withJSONObject: matches[0], options: [.sortedKeys])
+            else { return nil }
+            return BearyCrypto.sha256Hex(canonical)
+        }
+
+        var unchanged: Bool {
+            SampleNode.read(url) == node && (node == .absent || primaryDayBytes(at: url) == bytes)
+        }
+    }
+
+    private static func moveDayKey(_ entry: Entry) -> String? {
+        guard let ms = entry.createdAt else { return nil }
+        return BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName)
+    }
+
+    private static func moveOwner(_ row: Entry, id: String, account: Int, day: String) -> Bool {
+        (account > 0 || account == localBucketAccountId) && !id.isEmpty && row.id == id &&
+            (row.authorId == nil || row.authorId == account) && row.isMine != false &&
+            !row.isSample && !row.isPlaceholder && moveDayKey(row) == day
+    }
+
+    private static func moveInventory(_ dir: URL, account: Int, id: String, count: Int) -> Bool {
+        guard let staging = stagingDir(accountId: account), SampleNode.read(staging) == .absent,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+              !names.contains(where: { $0.contains(".json.bad-") }),
+              let hits = strictReceiptEntries(in: dir, matching: [id], allowMissing: false)
+        else { return false }
+        return hits.count == count
+    }
+
+    // SampleDestination's companion slot pins the OTHER live day under
+    // the same publication lock as the rename, including absent -> created.
+    private static func installMoveDay(_ day: MoveDay, paired: MoveDay, data: Data,
+                                       move: EditDayMove, receipt: BearyDraftStore.EditCheckpointReadReceipt,
+                                       source: RowSnapshot, authorized: () -> Bool) -> Bool {
+        let dir = day.url.deletingLastPathComponent()
+        let revision = dir.appendingPathComponent(revisionMarkerName)
+        guard let identity = SampleNode.read(dir), let directory = SampleDirectory(dir, matching: identity),
+              let revisionNode = SampleNode.read(revision), BearyStoreSchema.mayWrite(to: revision),
+              let value = TagMarkerIdentity.capture(revision)?.verifiedRevision(revision),
+              value < Int.max - 1, let staging = stagingDir(accountId: move.account)
+        else { return false }
+        let target = SampleDestination(directory: directory, previous: day.node, backup: paired.url,
+            prior: paired.node, revision: revision, revisionNode: revisionNode, staging: staging)
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        do { try data.writeAtomically(to: staged) } catch { return false }
+        let fence = BearyPeoplePublicationFence.shared
+        let checked = fence.beforeRowCheck
+        guard primaryDayBytes(at: staged) == data, day.unchanged, paired.unchanged,
+              source.current(), authorized() else { return false }
+        var installed: Int?
+        guard BearyDraftStore.withCurrentMoveReceipt(receipt, move: move, install: {
+            guard authorized(), source.current() else { return false }
+            _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+                installed = fence.installRow(staged: staged, primary: day.url, publication: source.publication,
+                    checked: checked, createOnly: day.node == .absent, target: target)
+            }
+            return installed != nil
+        }), let generation = installed else { return false }
+        // The first rename is provisional. Do not broadcast a completed
+        // edit while both rows are live.
+        return source.current(at: generation) && primaryDayBytes(at: day.url) == data &&
+            paired.unchanged && authorized()
+    }
+
+    // Read-only for the recovery prompt. Only a Save on the serialized diary
+    // writer may retire the old row. Re-capture both files after unrelated edits.
+    static func checkedMoveDestination(account: Int, original: Entry,
+                                       receipt: BearyDraftStore.EditCheckpointReadReceipt,
+                                       finish: Bool, expected: EditDayMove? = nil,
+                                       keepOriginal: Bool = false, authorized: () -> Bool) -> Entry? {
+        guard !Thread.isMainThread, let move = BearyDraftStore.pendingMove(receipt),
+              expected == nil || expected == move,
+              move.account == account, move.id == original.id, move.from != move.to,
+              let source = RowSnapshot.capture(),
+              let dir = admittedDirectory(accountId: account, original: original, source: source, authorized: authorized),
+              moveInventory(dir, account: account, id: move.id, count: 2),
+              let old = MoveDay(dir, move.from), let new = MoveDay(dir, move.to),
+              let before = old.bytes, let after = new.bytes,
+              MoveDay.rowDigest(before, id: move.id) == move.oldRow,
+              MoveDay.rowDigest(after, id: move.id) == move.newRow,
+              let prior = old.rows.first(where: { $0.id == move.id }),
+              let next = new.rows.first(where: { $0.id == move.id }),
+              moveOwner(prior, id: move.id, account: account, day: move.from),
+              moveOwner(next, id: move.id, account: account, day: move.to),
+              editSourceStamp(prior) == move.oldStamp, editPrimaryReceiptStamp(next) == move.newStamp,
+              prior.authorId == next.authorId, original.authorId == prior.authorId,
+              original.isMine != false, !original.isPlaceholder, !original.isSample,
+              prior.deviceOnly == next.deviceOnly, prior.archived == next.archived,
+              prior.archivedAt == next.archivedAt, prior.faceLocked == next.faceLocked,
+              prior.faceLockedAt == next.faceLockedAt, prior.isLocked == next.isLocked,
+              let display = editPrimaryReceiptStamp(original),
+              display == editPrimaryReceiptStamp(prior) || display == move.newStamp,
+              let stamp = next.updatedAt, stamp > (prior.updatedAt ?? prior.createdAt ?? 0),
+              prior.tzName == next.tzName, old.unchanged, new.unchanged, source.current(), authorized(),
+              BearyDraftStore.editCheckpointReceiptIsCurrent(receipt) else { return nil }
+        if keepOriginal {
+            guard expected == move, display == editPrimaryReceiptStamp(prior),
+                  let draft = BearyDraftStore.ownedMoveCheckpoint(receipt),
+                  draft.pendingMoveNonce == move.nonce, draft.pendingPrimaryStamp == move.newStamp,
+                  draft.diaryDate == nil, draft.originalEntryStamp == editSourceStamp(original),
+                  draft.originalEntryStamp != nil else { return nil }
+        }
+        let retained = keepOriginal ? original : next
+        if !finish { return retained }
+        let removeDay = keepOriginal ? new : old
+        let retainDay = keepOriginal ? old : new
+        guard let kept = removeDay.editing(move.id),
+              installMoveDay(removeDay, paired: retainDay, data: kept, move: move, receipt: receipt,
+                             source: source, authorized: authorized),
+              let proof = RowSnapshot.capture(),
+              let unique = currentEditSource(accountId: account, original: retained, source: proof, authorized: authorized),
+              editPrimaryReceiptStamp(unique) == (keepOriginal ? display : move.newStamp) else { return nil }
+        healLocalBucketCompletion(accountId: account)
+        bumpRevision(accountId: account)
+        BearyPeoplePublicationFence.shared.notifyInstalledRow()
+        BearyDraftStore.retireMove(receipt, move: move)
+        return unique
+    }
+
+    static func commitDayMove(account: Int, current: Entry, proposal: Entry, source: RowSnapshot,
+                              willWrite: () -> Void, verified: ([Entry]) -> Void,
+                              record: (EditDayMove) -> BearyDraftStore.EditCheckpointReadReceipt?,
+                              authorized: () -> Bool) -> Bool {
+        var next = BearyClockClamp.entry(proposal)
+        next.placeholder = nil
+        next.songMetadata = nil
+        guard !Thread.isMainThread, let id = current.id,
+              let from = moveDayKey(current), let to = moveDayKey(next), from != to, to == moveDayKey(proposal),
+              moveOwner(current, id: id, account: account, day: from),
+              moveOwner(next, id: id, account: account, day: to),
+              current.tzName == next.tzName, let stamp = next.updatedAt,
+              stamp > (current.updatedAt ?? current.createdAt ?? 0),
+              let dir = admittedDirectory(accountId: account, original: current, source: source, authorized: authorized),
+              moveInventory(dir, account: account, id: id, count: 1),
+              let old = MoveDay(dir, from), let new = MoveDay(dir, to),
+              let prior = old.rows.first(where: { $0.id == id }),
+              moveOwner(prior, id: id, account: account, day: from),
+              prior.authorId == current.authorId, current.authorId == next.authorId,
+              let originalStamp = editPrimaryReceiptStamp(prior), originalStamp == editPrimaryReceiptStamp(current),
+              prior.deviceOnly == next.deviceOnly, prior.archived == next.archived,
+              prior.archivedAt == next.archivedAt, prior.faceLocked == next.faceLocked,
+              prior.faceLockedAt == next.faceLockedAt, prior.isLocked == next.isLocked,
+              let before = old.bytes, let backup = backupDir(accountId: account),
+              new.node != .absent || SampleNode.read(backup.appendingPathComponent(to + ".json")) == .absent,
+              old.editing(id) != nil,
+              let after = addingSample(next, to: new.bytes),
+              let persisted = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: after,
+                    decoder: BearyJSON.decoder)?.first(where: { $0.id == id }),
+              sameModels([next], [persisted]),
+              let oldStamp = editSourceStamp(prior), let newStamp = editPrimaryReceiptStamp(persisted),
+              let oldRow = MoveDay.rowDigest(before, id: id), let newRow = MoveDay.rowDigest(after, id: id),
+              old.unchanged, new.unchanged, source.current(), authorized() else { return false }
+        let move = EditDayMove(account: account, id: id, from: from, to: to, oldStamp: oldStamp,
+            newStamp: newStamp, oldRow: oldRow, newRow: newRow, nonce: UUID())
+        guard let receipt = record(move) else { return false }
+        willWrite()
+        guard installMoveDay(new, paired: old, data: after, move: move, receipt: receipt,
+                             source: source, authorized: authorized) else { return false }
+        verified([persisted])
+        return checkedMoveDestination(account: account, original: current, receipt: receipt,
+                                      finish: true, authorized: authorized) != nil
     }
 
     // Three-way merge of editor-owned fields. Any conflicting field rejects
@@ -6251,7 +6501,8 @@ enum BearyEntrySyncStore {
     /// transaction or a duplicate-source admission requirement here.
     static func commitLocalVoicePreservation(accountId: Int, proposal: Entry,
                                              admitsEdit: () -> Bool = { true },
-                                             primaryPreparedRows: (([Entry]) -> Bool)? = nil) -> Entry? {
+                                             primaryPreparedRows: (([Entry]) -> Bool)? = nil,
+                                             resumedMoveID: String? = nil) -> Entry? {
         guard let id = proposal.id, let created = proposal.createdAt,
               let day = BearyBeijingDay.dayKey(ofMs: created, tzName: proposal.tzName),
               let before = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
@@ -6262,7 +6513,7 @@ enum BearyEntrySyncStore {
         guard let committedMs = clamped.createdAt,
               BearyBeijingDay.dayKey(ofMs: committedMs, tzName: clamped.tzName) == day,
               upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation, admitsEdit: admitsEdit,
-                          primaryPreparedRows: primaryPreparedRows),
+                          primaryPreparedRows: primaryPreparedRows, resumedMoveID: resumedMoveID),
               let rows = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
               rows.count == 1, preservation.matches(rows[0]) else { return nil }
         // The actual resolved primary includes other existing overlay policy.
@@ -6282,7 +6533,7 @@ enum BearyEntrySyncStore {
                              primaryVerifiedRows: (([Entry]) -> Void)? = nil,
                              primaryPreparedRows: (([Entry]) -> Bool)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
-                        restoreDay: MCPInboxDay? = nil) -> Bool {
+                        restoreDay: MCPInboxDay? = nil, resumedMoveID: String? = nil) -> Bool {
         // D24：单篇入库前钳未来时间戳，落钳后日期文件。
         let entry = BearyClockClamp.entry(entry)
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
@@ -6307,7 +6558,8 @@ enum BearyEntrySyncStore {
         }
         guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation,
                       admitsEditBeforePublication: admitsEdit, primaryWriteAttempt: primaryWriteAttempt, primaryVerifiedRows: primaryVerifiedRows,
-                      primaryPreparedRows: primaryPreparedRows, editorVoiceReplacement: editorVoiceReplacement, inboxDay: restoreDay) else { return false }
+                      primaryPreparedRows: primaryPreparedRows, editorVoiceReplacement: editorVoiceReplacement, inboxDay: restoreDay,
+                      resumedMoveID: resumedMoveID) else { return false }
         // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
         // （removeFromOtherDays），批量导入／同步补拉等同日
         // upsert 不付这个价。

@@ -271,6 +271,25 @@ final class BearyEditorPreparedFile {
         return plan
     }
 
+    // Stage outside the entry directory so preparation cannot change its stamp.
+    // The new manifest itself is the swap slot. finishRestore owns its lifetime.
+    static func prepareEditIndex(_ data: Data, target: URL, prior: Stamp) -> BearyEditorPreparedFile? {
+        let slot = BearyPaths.temporary.appendingPathComponent("beary-editor-" + UUID().uuidString)
+        guard safeRestorePath(target), safeRestorePath(slot), stamp(slot) == .absent,
+              stamp(target) == prior else { return nil }
+        if case .present(_, _, let mode, _, _, _, _, _) = prior,
+           mode & UInt16(S_IFMT) != UInt16(S_IFREG) { return nil }
+        do { try data.writeAtomically(to: slot) } catch { return nil }
+        guard let staged = stamp(slot), staged != .absent,
+              slot.isFileURL, FileManager.default.contents(atPath: slot.path) == data else {
+            try? FileManager.default.removeItem(at: slot)
+            return nil
+        }
+        return BearyEditorPreparedFile(source: slot, sourceStamp: staged, target: target,
+            targetStamp: prior, hash: BearyCrypto.sha256Hex(data), bytes: Int64(data.count),
+            temporary: slot, temporaryStamp: staged)
+    }
+
     private var installedPair: (Stamp, Stamp)?
 
     func installRestore(isCurrent: () -> Bool) -> Bool {
@@ -1420,6 +1439,7 @@ enum BearyDiaryAttachmentStore {
         let effects: EditAttachmentEffects
         let effectSnapshot: EditAttachmentEffects.Snapshot
         let restoredIds: Set<String>
+        var replacementIndex: BearyEditorPreparedFile? = nil
     }
 
     /// Strict, read-only preparation. Never invoke entryAttachments here:
@@ -1595,9 +1615,18 @@ enum BearyDiaryAttachmentStore {
         }
         guard isCurrent(), stamps.allSatisfy({ BearyEditorPreparedFile.stamp($0.key) == $0.value }),
               copies.allSatisfy({ $0.isUnchanged() }) else { return nil }
+        var index: BearyEditorPreparedFile?
+        if !copies.isEmpty && !removed.isEmpty {
+            guard BearyStoreSchema.mayWrite(to: meta), let prior = stamps[meta],
+                  let data = BearyStoreSchema.encodeArray(expected, encoder: JSONEncoder()),
+                  decodeMetaItems(data, beside: nil) == expected,
+                  let staged = BearyEditorPreparedFile.prepareEditIndex(data, target: meta, prior: prior),
+                  isCurrent() else { return nil }
+            index = staged
+        }
         return PreparedEditAttachments(entryId: entryId, accountId: accountId, expected: expected,
             removed: removed, stamps: stamps, files: copies, hasChanges: true,
-            effects: effects, effectSnapshot: effectSnapshot, restoredIds: restoredIds)
+            effects: effects, effectSnapshot: effectSnapshot, restoredIds: restoredIds, replacementIndex: index)
     }
 
     /// Hold the existing metadata lock across primary admission and the
@@ -1609,7 +1638,76 @@ enum BearyDiaryAttachmentStore {
         guard plan.effects.matches(plan.effectSnapshot),
               plan.stamps.allSatisfy({ BearyEditorPreparedFile.stamp($0.key) == $0.value }),
               plan.files.allSatisfy({ $0.isUnchanged() }) else { return nil }
+        if let index = plan.replacementIndex {
+            guard index.isUnchanged(), BearyStoreSchema.mayWrite(to: index.target),
+                  plan.files.allSatisfy({ file in
+                      BearyEditorPreparedFile.safeRestorePath(file.source)
+                          && BearyEditorPreparedFile.safeRestorePath(file.target)
+                          && plan.expected.contains(where: {
+                              $0.storedName == file.target.lastPathComponent && $0.contentHash?.lowercased() == file.hash
+                          })
+                  }) else { return nil }
+            tombstoneLock.lock()
+            let ready = replacementTombstonesLocked(plan) != nil
+            tombstoneLock.unlock()
+            guard ready else { return nil }
+        }
         return commit()
+    }
+
+    // Caller holds metaLock, then tombstoneLock. Rebuild against the live ledger
+    // at publication, never write the pre-primary preview over concurrent changes.
+    private static func replacementTombstonesLocked(_ plan: PreparedEditAttachments) -> [BearyAttachmentSyncRecord]? {
+        guard !BearyPaths.restoreAdmission.blocked, isValidSyncId(plan.entryId),
+              BearyStoreSchema.mayWrite(defaultsData: UserDefaults.standard.data(forKey: tombstoneKey)),
+              var rows = completeExportTombstonesLocked(),
+              !rows.contains(where: { plan.restoredIds.contains($0.attachmentId) }) else { return nil }
+        for item in plan.removed {
+            guard isValidSyncId(item.id) else { return nil }
+            rows = mergingRemoval(item, entryId: plan.entryId, into: rows)
+        }
+        guard BearyStoreSchema.encodeArray(rows, encoder: JSONEncoder()) != nil else { return nil }
+        return rows
+    }
+
+    private static func publishReplacement(_ plan: PreparedEditAttachments,
+                                           index: BearyEditorPreparedFile, dir: URL) -> Bool {
+        tombstoneLock.lock()
+        defer { tombstoneLock.unlock() }
+        guard let rows = replacementTombstonesLocked(plan),
+              plan.removed.allSatisfy({ item in
+                  let url = dir.appendingPathComponent(item.storedName)
+                  guard let prior = plan.stamps[url] else { return false }
+                  return BearyEditorPreparedFile.stamp(url) == prior
+              }) else { return false }
+
+        var committed = false
+        var installed: [(BearyEditorPreparedFile, BearyDiaryAttachment)] = []
+        defer {
+            // Never remove installed bytes if the manifest rollback is uncertain.
+            let restored = index.finishRestore(commit: committed)
+            for (file, _) in installed.reversed() {
+                file.finishRestore(commit: committed || !restored)
+            }
+        }
+        for file in plan.files {
+            guard let item = plan.expected.first(where: { $0.storedName == file.target.lastPathComponent }),
+                  item.contentHash?.lowercased() == file.hash,
+                  file.installRestore(isCurrent: { true }) else { return false }
+            installed.append((file, item))
+        }
+        guard installed.allSatisfy({ $0.0.restoreIntact }),
+              index.installRestore(isCurrent: { true }),
+              index.target.isFileURL, let bytes = FileManager.default.contents(atPath: index.target.path),
+              decodeMetaItems(bytes, beside: nil) == plan.expected, index.restoreIntact,
+              saveAttachmentTombstonesLocked(rows) else { return false }
+        committed = true
+        BearyAuxStoreGuard.saveLastGood(bytes, for: index.target)
+        bumpSyncCacheGeneration()
+        for (_, item) in installed {
+            plan.effects.record(item, added: true, from: plan.effectSnapshot)
+        }
+        return true
     }
 
     static func commitPreparedEditAttachments(_ plan: PreparedEditAttachments) -> Bool {
@@ -1622,29 +1720,33 @@ enum BearyDiaryAttachmentStore {
             guard let existing = completeExportAttachments(entryId: plan.entryId,accountId: account),
                   retainedBeforeRemoval(existing,removing: Set(plan.removed.map(\.id)),entry: plan.entryId,account: account) else { return false }
         }
-        for file in plan.files {
-            guard file.install(),
-                  let item = plan.expected.first(where: { $0.storedName == file.target.lastPathComponent }),
-                  item.contentHash?.lowercased() == file.hash else { return false }
-            plan.effects.record(item, added: true, from: plan.effectSnapshot)
-        }
-        let manifestWritten: Bool
-        if plan.restoredIds.isEmpty {
-            manifestWritten = writeMeta(plan.expected, entryId: plan.entryId, accountId: plan.accountId)
+        if let index = plan.replacementIndex {
+            guard index.target == metaURL, publishReplacement(plan, index: index, dir: dir) else { return false }
         } else {
-            // The existing lock order is metaLock -> tombstoneLock. Refuse
-            // restoring a row if a real deletion won; these local proofs
-            // never revoke a remote/local tombstone or guess its absence.
-            tombstoneLock.lock()
-            if let tombstones = completeExportTombstonesLocked(),
-               !tombstones.contains(where: { plan.restoredIds.contains($0.attachmentId) }) {
+            for file in plan.files {
+                guard file.install(),
+                      let item = plan.expected.first(where: { $0.storedName == file.target.lastPathComponent }),
+                      item.contentHash?.lowercased() == file.hash else { return false }
+                plan.effects.record(item, added: true, from: plan.effectSnapshot)
+            }
+            let manifestWritten: Bool
+            if plan.restoredIds.isEmpty {
                 manifestWritten = writeMeta(plan.expected, entryId: plan.entryId, accountId: plan.accountId)
             } else {
-                manifestWritten = false
+                // The existing lock order is metaLock -> tombstoneLock. Refuse
+                // restoring a row if a real deletion won; these local proofs
+                // never revoke a remote/local tombstone or guess its absence.
+                tombstoneLock.lock()
+                if let tombstones = completeExportTombstonesLocked(),
+                   !tombstones.contains(where: { plan.restoredIds.contains($0.attachmentId) }) {
+                    manifestWritten = writeMeta(plan.expected, entryId: plan.entryId, accountId: plan.accountId)
+                } else {
+                    manifestWritten = false
+                }
+                tombstoneLock.unlock()
             }
-            tombstoneLock.unlock()
+            guard manifestWritten else { return false }
         }
-        guard manifestWritten else { return false }
         if DiaryStamp.enabled, let account = plan.accountId, plan.expected.contains(where: { $0.diaryStamp != nil }) {
             _ = retainStickers(plan.expected,entry: plan.entryId,account: account)
         }
@@ -1653,7 +1755,7 @@ enum BearyDiaryAttachmentStore {
         }
         for item in plan.removed {
             guard isAllowedStoredName(item.storedName, in: dir),
-                  recordAttachmentTombstone(item, entryId: plan.entryId) else { return false }
+                  plan.replacementIndex != nil || recordAttachmentTombstone(item, entryId: plan.entryId) else { return false }
             let url = dir.appendingPathComponent(item.storedName)
             guard let stamp = plan.stamps[url], BearyEditorPreparedFile.stamp(url) == stamp else { return false }
             if stamp != .absent {
@@ -1987,6 +2089,11 @@ enum BearyDiaryAttachmentStore {
         tombstoneLock.lock()
         defer { tombstoneLock.unlock() }
         let existing = attachmentTombstonesLocked()
+        return saveAttachmentTombstonesLocked(mergingRemoval(item, entryId: entryId, into: existing))
+    }
+
+    private static func mergingRemoval(_ item: BearyDiaryAttachment, entryId: String,
+                                       into existing: [BearyAttachmentSyncRecord]) -> [BearyAttachmentSyncRecord] {
         // 空哈希（旧 meta 删文件后补不回）不覆盖已记的
         // 真哈希：同 id 墓碑的哈希是内容身份，已知不丢。
         let hash = item.contentHash.flatMap {
@@ -2003,8 +2110,7 @@ enum BearyDiaryAttachmentStore {
             deleted: 1)
         let merged = BearyAttachmentSyncRecord.merge(
             local: existing, remote: [tombstone])
-        return saveAttachmentTombstonesLocked(
-            merged.filter { $0.deleted != 0 })
+        return merged.filter { $0.deleted != 0 }
     }
 
     /// 本机同步全集：各篇 meta 活项（播种哈希/时间并写回）
