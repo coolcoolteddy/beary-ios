@@ -1,8 +1,8 @@
 import UIKit
 
-// SDK_CHECK compiles the real symbols for offline type checking only. No flag
-// below is set by this project. A separate signed and reviewed change is required.
-#if os(iOS) && !targetEnvironment(macCatalyst) && canImport(DeclaredAgeRange) && BEARY_DAR_SDK_CHECK
+// The lab compiles independently. Only a build signed with the Declared Age
+// Range entitlement may opt in to live requests.
+#if os(iOS) && !targetEnvironment(macCatalyst) && canImport(DeclaredAgeRange) && (BEARY_DAR_SDK_CHECK || BEARY_DAR_SIGNED)
 import DeclaredAgeRange
 
 @available(iOS 26.4, *)
@@ -36,8 +36,25 @@ struct BearyDeclaredAgeAdapter: BearyAgeService {
 @MainActor
 enum BearyAgeServiceFactory {
     static func make() -> BearyAgeService? {
-        // No host SDK calls, including Debug. Only the independent manual lab
-        // can instantiate the adapter in this candidate.
+        // Ordinary launch never requests age information.
         nil
+    }
+
+    static var showsManualPreview: Bool {
+        #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(DeclaredAgeRange) && BEARY_DAR_SIGNED && !targetEnvironment(simulator)
+        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current)
+            && BearyDistributionChannel.isCurrentTestFlight
+        #else
+        return false
+        #endif
+    }
+
+    static func manualPreview() -> BearyAgeService? {
+        #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(DeclaredAgeRange) && BEARY_DAR_SIGNED && !targetEnvironment(simulator)
+        if #available(iOS 26.4, *), showsManualPreview {
+            return BearyDeclaredAgeAdapter()
+        }
+        #endif
+        return nil
     }
 }
