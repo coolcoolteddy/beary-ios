@@ -536,7 +536,7 @@ enum BearyTwilightCopy {
         VStack(spacing: 0) {
             measured(.introduction, VStack(spacing: 0) {
                 Text(l("settings.credits.brand_line")).font(.title2.bold())
-                    .padding(.top, compact ? 4 : 12).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
+                    .padding(.top, compact ? BearySpace.xs : BearySpace.md).padding(.bottom, BearySpace.compactInset).accessibilityAddTraits(.isHeader)
                 if !s.visible.isEmpty {
                     comparison(stacked: layout.stacked, narrow: layout.narrow)
                 }

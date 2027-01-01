@@ -972,6 +972,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 /// easeOut 的时间反向 easeIn（同为一进一出的镜像手感）；手势松手退场
 /// 保留弹簧带松手速度接管，时长按剩余距离折算。复位弹簧同档 0.23s。
 private enum BearyParallax {
+    static let paperDuration: TimeInterval = 0.41
+    static let paperHalfDuration: TimeInterval = paperDuration / 2
     /// 进／退场统一时长（进页 0.23s 不动，退场 0.17s→0.23s 对齐）。
     static let duration: TimeInterval = 0.23
     /// 手势退场按剩余距离折算的时长下限，防拖满松手被下限拉长爬行。
@@ -1078,7 +1080,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         if UIAccessibility.isReduceMotionEnabled { return 0 }
         if handedFlight == nil, gestureDismiss == nil,
-           (paperCardRoute || (isPresenting ? heroCandidates.contains(where: { $0.paperOrigin != nil }) : allowsPaperReturn)) { return 0.41 }
+           (paperCardRoute || (isPresenting ? heroCandidates.contains(where: { $0.paperOrigin != nil }) : allowsPaperReturn)) { return BearyParallax.paperDuration }
         // 共享模式与纯视差同走统一档（0.23s，总时长压回 0.3s 内，
         // 元数据同钟淡入不另加错峰）；手势交接按剩余进度折算
         //（下限 0.05s，防拖满松手时长被下限拉长爬行）。
@@ -1104,7 +1106,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     // coordinates become world-aligned. There is no second horizontal motion.
     private func animatePaper(using context: UIViewControllerContextTransitioning, root: UIView,
                               sources: [BearySharedHeroSource], targets: [BearySharedHeroTarget],
-                              opening: Bool, duration: TimeInterval = 0.41,
+                              opening: Bool, duration: TimeInterval = BearyParallax.paperDuration,
                               paperOrigin: BearyPaperTransitionOrigin? = nil) -> Bool {
         guard !context.isInteractive, coverFlight == nil, handedFlight == nil, gestureDismiss == nil,
               !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
@@ -1164,7 +1166,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
                            y: full.minY + (paper.minY - full.minY) * p,
                            width: full.width + (paper.width - full.width) * p,
                            height: full.height + (paper.height - full.height) * p)
-            mask.path = UIBezierPath(roundedRect: r, cornerRadius: 8 * p).cgPath
+            mask.path = UIBezierPath(roundedRect: r, cornerRadius: BearyCorners.small * p).cgPath
             flight?.apply(progress: p)
             for item in targetMeta where item.isStillValid() {
                 item.view?.alpha = item.alpha * max(0, 1 - 2 * p)
@@ -1478,17 +1480,17 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             // the top, then contracts the paper in the second half of 410 ms.
             if livePaper, offset.y > top + 1, !UIAccessibility.isVoiceOverRunning,
                UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked {
-                UIView.animate(withDuration: 0.205, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: {
+                UIView.animate(withDuration: BearyParallax.paperHalfDuration, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: {
                     scroll.contentOffset = CGPoint(x: offset.x, y: top)
                     scroll.layoutIfNeeded()
                 }, completion: { _ in
                     MainActor.assumeIsolated {
                         if transitionContext.transitionWasCancelled { scroll.contentOffset = offset }
-                        returnToPaper(duration: 0.205)
+                        returnToPaper(duration: BearyParallax.paperHalfDuration)
                     }
                 })
             } else {
-                returnToPaper(duration: 0.41)
+                returnToPaper(duration: BearyParallax.paperDuration)
             }
             return
         }

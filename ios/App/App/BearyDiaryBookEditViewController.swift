@@ -164,7 +164,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private func maintainScrollTravel() {
         guard !nameField.isFirstResponder, !updatingCoverScroll, scrollView.bounds.height > 0 else { return }
         let extra = max(0, 80 - (scrollView.contentSize.height - scrollView.bounds.height))
-        guard abs(scrollView.contentInset.bottom - extra) > 0.5 else { return }
+        let insetTolerance: CGFloat = 0.5
+        guard abs(scrollView.contentInset.bottom - extra) > insetTolerance else { return }
         updatingCoverScroll = true
         var inset = scrollView.contentInset
         inset.bottom = extra

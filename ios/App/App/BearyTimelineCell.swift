@@ -692,7 +692,8 @@ final class BearyTimelineCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [timelineLocationLineRow])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
-        st.spacing = BearySpace.xs / 2
+        let labelGap = BearySpace.xs / 2
+        st.spacing = labelGap
         st.isHidden = true
         return st
     }()

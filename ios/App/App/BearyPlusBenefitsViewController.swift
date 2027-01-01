@@ -176,6 +176,17 @@ private struct CatalogBounds: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
+// Twilight's optical spacing follows the approved catalog artwork.
+private enum CatalogSpace {
+    static let columnGap: CGFloat = 3
+    static let captionGap: CGFloat = 5
+    static let groupTop: CGFloat = 7
+    static let tableRowInset: CGFloat = 11
+    static let sectionBottom: CGFloat = 17
+    static let plannedGap: CGFloat = 18
+    static let bottomInset: CGFloat = 21
+}
+
 @MainActor private struct TwilightCatalog: View {
     let current: [PlusBenefit]
     let planned: [PlusBenefit]
@@ -205,7 +216,7 @@ private struct CatalogBounds: PreferenceKey {
     private func art(safe: CGFloat, height: CGFloat) -> some View {
         ZStack {
             Image(decorative: dark ? "TwilightNight" : "TwilightDawn").resizable()
-            VStack(spacing: 5) {
+            VStack(spacing: CatalogSpace.captionGap) {
                 Image("TwilightMark").resizable().scaledToFit().frame(width: 113)
                     .accessibilityLabel("Beary Plus")
                 Button {
@@ -220,7 +231,7 @@ private struct CatalogBounds: PreferenceKey {
                             LinearKeyframe(0.0, duration: 0.24)
                         }
                 }.buttonStyle(.plain).accessibilityLabel(BearyTwilightCopy.localized("crown"))
-            }.padding(.top, safe).padding(.bottom, 21)
+            }.padding(.top, safe).padding(.bottom, CatalogSpace.bottomInset)
         }.frame(height: height + safe).clipped()
     }
 
@@ -236,7 +247,7 @@ private struct CatalogBounds: PreferenceKey {
     }
 
     private func words(_ text: String, sub: String?, first: Bool, compact: Bool) -> some View {
-        VStack(alignment: first ? .leading : .center, spacing: 3) {
+        VStack(alignment: first ? .leading : .center, spacing: CatalogSpace.columnGap) {
             Text(verbatim: text).font(type >= .xxLarge ? .body : .system(size: first ? (compact ? 14 : 15) : (compact ? 13 : 14)))
             if let sub { Text(verbatim: sub).font(.caption).foregroundStyle(muted) }
         }.multilineTextAlignment(first ? .leading : .center).fixedSize(horizontal: false, vertical: true)
@@ -259,20 +270,20 @@ private struct CatalogBounds: PreferenceKey {
                        plusTitle, value.plus, value.plusNote].compactMap { $0 }.joined(separator: ", ")
         return Group {
             if large {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: BearySpace.tightGap) {
                     feature.bold()
-                    HStack(alignment: .top, spacing: 4) {
+                    HStack(alignment: .top, spacing: BearySpace.xs) {
                         VStack { Text(freeTitle).font(.caption); free }.frame(maxWidth: .infinity).foregroundStyle(muted)
-                        VStack { Text(plusTitle).font(.caption); badge }.padding(8)
+                        VStack { Text(plusTitle).font(.caption); badge }.padding(BearySpace.sm)
                             .frame(maxWidth: .infinity).background(wash, in: RoundedRectangle(cornerRadius: BearyCorners.groupedCard))
                     }
-                }.padding(.vertical, 10)
+                }.padding(.vertical, BearySpace.compactInset)
             } else {
                 HStack(spacing: 0) {
-                    feature.padding(.trailing, 3)
-                    free.padding(.horizontal, 3).frame(width: width * 0.31).foregroundStyle(muted)
-                    badge.padding(.horizontal, 3).frame(width: width * 0.25)
-                }.padding(.vertical, 11).frame(minHeight: 56)
+                    feature.padding(.trailing, CatalogSpace.columnGap)
+                    free.padding(.horizontal, CatalogSpace.columnGap).frame(width: width * 0.31).foregroundStyle(muted)
+                    badge.padding(.horizontal, CatalogSpace.columnGap).frame(width: width * 0.25)
+                }.padding(.vertical, CatalogSpace.tableRowInset).frame(minHeight: 56)
                     .background(alignment: .trailing) {
                         let radius: CGFloat = last ? 26 : 0
                         UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
@@ -286,8 +297,8 @@ private struct CatalogBounds: PreferenceKey {
     }
 
     private func caption(_ item: PlusBenefit, future: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if future { Divider().padding(.bottom, 18); Text(l("planned")).font(.footnote).foregroundStyle(muted) }
+        VStack(alignment: .leading, spacing: BearySpace.tightGap) {
+            if future { Divider().padding(.bottom, CatalogSpace.plannedGap); Text(l("planned")).font(.footnote).foregroundStyle(muted) }
             Text(verbatim: item.title).font(.subheadline.weight(.semibold))
             Text(verbatim: item.desc).font(.callout).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, future ? 10 : 24)
@@ -310,9 +321,9 @@ private struct CatalogBounds: PreferenceKey {
                     VStack(spacing: 0) {
                         art(safe: safe, height: hero)
                         Text(l("all")).font(compact ? .title3.bold() : .title2.bold())
-                            .padding(.top, 7).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                            .padding(.top, CatalogSpace.groupTop).padding(.bottom, BearySpace.xs).accessibilityAddTraits(.isHeader)
                         Text(String(format: l("count"), current.count)).font(.footnote)
-                            .foregroundStyle(muted).padding(.bottom, 17)
+                            .foregroundStyle(muted).padding(.bottom, CatalogSpace.sectionBottom)
                         VStack(spacing: 0) {
                             if !large && !rows.isEmpty {
                                 heading(width).frame(minHeight: 44)
@@ -353,7 +364,7 @@ private struct CatalogBounds: PreferenceKey {
                                             foreground: onSky ? .white : UIColor(ink), onSky: onSky,
                                             action: close)
                     .frame(width: 44, height: 44)
-                    .padding(.top, safe + 4).padding(.leading, 6)
+                    .padding(.top, safe + BearySpace.xs).padding(.leading, BearySpace.tightGap)
                     .frame(width: column, alignment: .leading)
             }.foregroundStyle(ink).ignoresSafeArea()
         }
