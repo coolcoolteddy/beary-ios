@@ -2802,6 +2802,9 @@ enum BearyEntrySyncStore {
             seenResolvedIds.insert(entryId)
             return true
         }
+        // Song synchronization is a transport envelope, never a second
+        // durable copy in a day file. Only the exact sync receipt installs it.
+        for index in resolved.indices { resolved[index].songMetadata = nil }
         var voiceFilesToDelete: [String] = []
         if let old = oldEntries {
             var oldById: [String: Entry] = [:]
@@ -4032,6 +4035,7 @@ enum BearyEntrySyncStore {
                 if let id = entry.id { backupById[id] = entry }
             }
             for index in entries.indices {
+                entries[index].songMetadata = nil
                 guard let id = entries[index].id else { continue }
                 if let old = oldById[id] {
                     entries[index] = preservingLocalQuoteProjection(entries[index], local: old)
@@ -4349,20 +4353,100 @@ enum BearyEntrySyncStore {
     /// false（已并入的日照常保留，下次重跑再对齐）；返回 true 不代表本轮
     /// 已同步（收尾与完整性校验在编排层另做）。
     @discardableResult
-    static func mergeDayPage(accountId: Int, grouped: [String: [Entry]]) -> Bool {
+    /// Identical physical owner and created-time, not just an ID shared
+    /// with an ineligible display row. The metadata remains on the sidecar.
+    private static func sameSongParent(_ row: Entry, _ primary: Entry, accountId: Int) -> Bool {
+        BearyDiarySongSync.admits(row, accountId: accountId)
+            && BearyDiarySongSync.admits(primary, accountId: accountId)
+            && row.id == primary.id && row.createdAt == primary.createdAt
+            && row.authorId == primary.authorId
+    }
+
+    static func songSyncRows(_ entries: [Entry], accountId: Int) -> [Entry]? {
+        let manager = SessionManager.shared
+        let session = manager.currentSessionGeneration
+        let auth = manager.currentAuthEpoch
+        let ownerGeneration = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let lanEpoch = BearySyncRouter.lanEpoch
+        let stripped = entries.map { row -> Entry in var value = row; value.songMetadata = nil; return value }
+        guard let recordIDs = BearyPublishedSongStore.syncRecordIDs() else { return nil }
+        let counts = Dictionary(grouping: stripped.compactMap { $0.id }, by: { $0 })
+        let candidates = stripped.filter {
+            BearyDiarySongSync.admits($0, accountId: accountId)
+                && recordIDs.contains($0.id ?? "") && counts[$0.id ?? ""]?.count == 1
+        }
+        guard !candidates.isEmpty else { return stripped }
+        guard let owner = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport),
+              let source = RowSnapshot.capture(),
+              let live = strictSyncOwners(accountId: accountId),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                    expectedSequence: source.trash, expectedPublication: source.publication) else { return nil }
+        let ticket = owner.ticket
+        let byID = Dictionary(grouping: live.compactMap { row -> (String, Entry)? in
+            guard let id = row.id else { return nil }; return (id, row)
+        }, by: { $0.0 })
+        let admitted = candidates.compactMap { row -> Entry? in
+            guard let id = row.id, !blocked.contains(id), !trash.contains(id),
+                  let matches = byID[id], matches.count == 1,
+                  sameSongParent(row, matches[0].1, accountId: accountId) else { return nil }
+            return matches[0].1
+        }
+        guard !admitted.isEmpty else { return stripped }
+        let legacy = songPurgeNamespaceEvidence() == .verified
+        let ownerCurrent = {
+            BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && session == manager.currentSessionGeneration
+                && auth == manager.currentAuthEpoch
+                && ownerGeneration == BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                && lanEpoch == BearySyncRouter.lanEpoch
+        }
+        guard owner.valid(accountId), ownerCurrent(), source.current(),
+              let accepted = BearyLocalClearDurableState.withLocalMutation(ticket, {
+                  BearyPublishedSongStore.syncRows(admitted, accountId: accountId,
+                      allowLegacyBinding: legacy, ownerCurrent: ownerCurrent)
+              }) ?? nil,
+              owner.valid(accountId), ownerCurrent(), source.current() else { return nil }
+        let acceptedByID = Dictionary(grouping: accepted.compactMap { row -> (String, Entry)? in
+            guard let id = row.id, row.songMetadata != nil else { return nil }; return (id, row)
+        }, by: { $0.0 })
+        return stripped.map { row in
+            var copy = row
+            if let id = row.id, counts[id]?.count == 1,
+               let matches = acceptedByID[id], matches.count == 1,
+               sameSongParent(row, matches[0].1, accountId: accountId) {
+                copy.songMetadata = matches[0].1.songMetadata
+            }
+            return copy
+        }
+    }
+
+    static func mergeDayPage(accountId: Int, grouped: [String: [Entry]],
+                             songAdmission: (() -> Bool)? = nil) -> Bool {
         // 本地墓碑拦复活（批1止血支3）：已删进本地回收站／已彻底
         // 删除的篇，远端旧副本拉回时整篇跳过——删除先写本地墓碑、
         // 传播在后，窗口期内任何一路拉取都不能把篇带回来。恢复
         // 先清桶再落盘，恢复篇不在墓碑集合里，照常合并。
         let tombstonedIds = Set((BearyTrashSyncStore.loadAll(accountId: accountId) ?? []).map { $0.id })
             .union(BearyTombstoneStore.ids(.purge, accountId: accountId))
+        let songCounts = songAdmission == nil ? [:] : Dictionary(
+            grouping: grouped.values.flatMap { $0.compactMap(\.id) }, by: { $0 })
+        var committedSongs: [Entry] = []
         for (dayKey, entries) in grouped {
             let existing = loadDay(accountId: accountId, dayKey: dayKey) ?? []
             var byId: [String: Entry] = [:]
             for entry in existing { if let id = entry.id { byId[id] = entry } }
-            for entry in entries {
+            var incomingSongs: [String: Entry] = [:]
+            for raw in entries {
+                var entry = raw
+                entry.songMetadata = nil
                 guard let id = entry.id else { continue }
                 if tombstonedIds.contains(id) { continue }
+                if songAdmission != nil, songCounts[id]?.count == 1,
+                   BearyDiarySongSync.admits(raw, accountId: accountId),
+                   let metadata = raw.songMetadata, metadata.isValid {
+                    incomingSongs[id] = raw
+                }
                 if let local = byId[id] {
                     if entry.authorId == accountId, let prior = local.authorId, prior != accountId { return false }
                     // LWW（140 照片全加载失败止血）：本地版严格更新时
@@ -4406,7 +4490,56 @@ enum BearyEntrySyncStore {
                 if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
                 return (a.id ?? "") > (b.id ?? "")
             }
-            if !saveDay(accountId: accountId, dayKey: dayKey, entries: merged) { return false }
+            if !saveDay(accountId: accountId, dayKey: dayKey, entries: merged,
+                        primaryVerifiedRows: { rows in
+                committedSongs.append(contentsOf: rows.compactMap { row in
+                    guard let id = row.id, let incoming = incomingSongs[id],
+                          sameSongParent(incoming, row, accountId: accountId) else { return nil }
+                    var admitted = row
+                    admitted.songMetadata = incoming.songMetadata
+                    return admitted
+                })
+            }) { return false }
+        }
+        // One strict primary census for this page, after day receipts; a
+        // duplicate on another day cannot inherit a song from the wire.
+        if let songAdmission, !committedSongs.isEmpty {
+            guard songAdmission(),
+                  let owner = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport),
+                  let source = RowSnapshot.capture(),
+                  let live = strictReceiptEntries(accountId: accountId,
+                      matching: Set(committedSongs.compactMap(\.id))),
+                  let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+                  let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                        expectedSequence: source.trash, expectedPublication: source.publication) else { return false }
+            let ticket = owner.ticket
+            let byID = Dictionary(grouping: live.compactMap { row -> (String, Entry)? in
+                guard let id = row.id else { return nil }; return (id, row)
+            }, by: { $0.0 })
+            let admitted = committedSongs.filter { row in
+                guard let id = row.id, !blocked.contains(id), !trash.contains(id),
+                      let matches = byID[id], matches.count == 1 else { return false }
+                return sameSongParent(row, matches[0].1, accountId: accountId)
+            }
+            if !admitted.isEmpty {
+                let manager = SessionManager.shared
+                let session = manager.currentSessionGeneration
+                let auth = manager.currentAuthEpoch
+                let ownerGeneration = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                let lanEpoch = BearySyncRouter.lanEpoch
+                let legacy = songPurgeNamespaceEvidence() == .verified
+                let ownerCurrent = {
+                    BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                        && session == manager.currentSessionGeneration && auth == manager.currentAuthEpoch
+                        && ownerGeneration == BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                        && lanEpoch == BearySyncRouter.lanEpoch
+                }
+                guard songAdmission(), owner.valid(accountId), source.current(), ownerCurrent(),
+                      BearyLocalClearDurableState.withLocalMutation(ticket, {
+                          BearyPublishedSongStore.mergeSync(admitted, accountId: accountId,
+                              allowLegacyBinding: legacy, ownerCurrent: ownerCurrent)
+                      }) == true, songAdmission(), owner.valid(accountId), source.current(), ownerCurrent() else { return false }
+            }
         }
         return true
     }

@@ -489,6 +489,9 @@ struct Entry: Codable {
     /// 可编辑、进本地搜索；字数统计只算 content，不算本字段。
     /// 同步落盘时入盘版为 nil 沿用旧盘（见 BearyEntrySyncStore.saveDay）。
     var transcriptText: String? = nil
+    /// Transport-only song envelope. The published-song sidecar remains the
+    /// local edit authority; sync strips this value before writing day rows.
+    var songMetadata: BearyDiarySongSync? = nil
     /// 语音日记哈希引用（本地化批4支16）：voiceKey = 音频字节 sha256
     /// 内容哈希（与图片／视频同口径，进媒体缓存、三路同步按哈希搬字节）；
     /// voiceDuration 秒数；voiceFileExtension 源扩展名（m4a/mp3/…，

@@ -80,7 +80,16 @@ extension BearyEntrySync {
                         self.abandonDiaryRun(run, failed: false)
                         return
                     }
-                    guard BearyEntrySyncStore.mergeDayPage(accountId: run.accountId, grouped: grouped.grouped) else {
+                    let songAdmission: (() -> Bool)? = (run.transportKind == .lan) ? {
+                        self.diaryRuns[run.accountId] === run
+                            && self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport)
+                            && self.purgeGeneration(forAccountId: run.accountId) == run.purgeGeneration
+                            && session == SessionManager.shared.currentSessionGeneration
+                            && auth == SessionManager.shared.currentAuthEpoch
+                            && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                    } : nil
+                    guard BearyEntrySyncStore.mergeDayPage(accountId: run.accountId, grouped: grouped.grouped,
+                                                            songAdmission: songAdmission) else {
                         self.abandonDiaryRun(run, failed: true)
                         return
                     }
