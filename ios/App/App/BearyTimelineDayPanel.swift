@@ -939,7 +939,10 @@ extension BearyTimelineViewController {
         if !includeWeekday || weekdayText.isEmpty {
             suffix = NSString.localizedStringWithFormat(NSLocalizedString("timeline.day_panel.count_suffix", comment: "") as NSString, dayEntries.count) as String
         } else {
-            suffix = String(format: NSLocalizedString("timeline.day_panel.weekday_count_suffix", comment: ""), weekdayText, dayEntries.count)
+            let format = dayEntries.count == 1
+                ? NSLocalizedString("timeline.day_panel.weekday_count_suffix_one", comment: "")
+                : NSLocalizedString("timeline.day_panel.weekday_count_suffix", comment: "")
+            suffix = String(format: format, weekdayText, dayEntries.count)
         }
         // 第三批体验检查第 1 项：该日有已发布但未落盘的待补拉篇——篇数是
         // 落盘前的旧数，不按“空日/已齐”显示，缀“同步中”表明还有篇在路上。

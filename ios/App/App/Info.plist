@@ -113,19 +113,19 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Beary 可使用面容 ID 或触控 ID 解锁 App、打开暗格、查看上锁日记，以及在导出 JSON 或手动备份前验证身份。也可使用设备密码。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Beary 需要使用相机，以便为日记拍摄图片和扫描配对码。</string>
+	<string>用来给日记拍照，或扫描设备配对码。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Beary 需要使用语音识别，以便在手机上把语音日记转成文字。</string>
+	<string>在这台设备上把语音日记转成文字。</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Beary 需要访问 Apple Music，以便为日记选一首这一天的歌。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Beary 需要使用麦克风，以便录制语音日记。只有你主动选择云端精修并同意后，录音才会发送到 Beary 服务器转成文字。</string>
+	<string>用来录制语音日记。只有你选择「云端精修」并同意后，录音才会发到 Beary 服务器转成文字。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Beary 需要把日记保存为图片，并存入相册。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Beary 需要使用位置，以便为新日记自动添加地点和天气。</string>
+	<string>根据你的设置，自动为新日记添加地点或天气。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Beary 需要访问本地网络，以便在附近的两台设备之间直接同步日记，不走云服务器，数据不会离开本地网络。</string>
+	<string>让附近两台设备直接同步日记。此次同步的数据只在本地网络传输，不经过云服务器。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_beary-sync._tcp</string>
