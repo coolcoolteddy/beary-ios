@@ -7,6 +7,10 @@
 2026-12-20 专家审计 22 N4：本清单与 schema.ckdb 入仓（docs/cloudkit/），
 生产部署后在此登记日期／变更／回读验证，仓外副本不再作事实源。
 
+## 2027-01-01 配乐元数据
+
+项目负责人确认 Development 与 Production 原均无此字段。本次唯一的 schema 差异为 `DiaryEntry.songMetadata`；已部署并回读两个环境：Bytes，可选，无索引。App 复用已有的日记同步范围和版本判断，不传音频，不新增权限。本记录只说明字段就绪，不代表设备同步已验收。
+
 ## 通用口径
 
 - `encPayload BYTES`：12 个类型都有。Mapping:45 定义字段名，Mapping:61 起 `writeFields`
@@ -50,7 +54,7 @@
 | archived / archivedAt / faceLocked / faceLockedAt / originalPending | INT64 | Mapping:264-269 |
 | pinned / pinnedAt | INT64 | 2026-12-22 补，置顶随篇同步 |
 | emotes / transcriptText | STRING | 2026-12-22 补，EmoteCount JSON／语音转录 |
-| songMetadata | BYTES | B062 待部署。可选 JSON 编码 BearyDiarySongSync，缺字段保留，明确取消用带版本的 null song。仅在 Development 验证、Production 部署并回读确认 DiaryEntry.songMetadata 为 BYTES 后，才可将 BearyCloudKitRecord.songSchemaVerified 改为 true 发版。 |
+| songMetadata | BYTES | 可选、无索引，JSON 编码 BearyDiarySongSync。缺字段不改变本地记录；明确取消用带版本的 null song。 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 | image0…image11 | ASSET | Sync:2040 清理 0..<12、2052 挂 CKAsset |
 | live0…live11 | ASSET | Sync:2041、2052 |

@@ -44,8 +44,8 @@ enum BearyCloudKitRecord {
 
     /// 加密载荷字段名（Data 容器）。
     static let encryptedPayloadField = "encPayload"
-    // Enable only after Production schema readback (docs/cloudkit/SCHEMA.md).
-    static let songSchemaVerified = false
+    // DiaryEntry.songMetadata is deployed in both environments (docs/cloudkit/SCHEMA.md).
+    static let songSchemaVerified = true
 
     // A malformed or future payload has no comparable clock. Preserve both
     // copies until the mirror changes or a newer client can decode it.
