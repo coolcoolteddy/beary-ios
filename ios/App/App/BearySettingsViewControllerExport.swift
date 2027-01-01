@@ -505,8 +505,15 @@ extension BearySettingsViewController {
                         activity, from: presenter, sourceView: presenter.view,
                         sourceRect: CGRect(
                             x: presenter.view.bounds.midX, y: presenter.view.bounds.midY,
-                            width: 1, height: 1)) { _, _, _, _ in
+                            width: 1, height: 1)) { _, completed, _, error in
                         try? FileManager.default.removeItem(at: report.zipURL)
+                        guard completed, error == nil, report.missingMedia == 0, scope.current(),
+                              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+                        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                            _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                                scope.current() && BearyDiaryBackupMarkers.rememberExported(report.diaryReceiptHashes, owner: accountId)
+                            }
+                        }
                     }
                 }
                 // A copy can be removed while the confirmation is open. The
@@ -541,6 +548,9 @@ extension BearySettingsViewController {
                 // 拼一行缺数，不静默丢也不静默分享。弹窗在途时
                 // ConfirmSheet 从最上层呈现（main 口径），不中止。
                 var message = NSLocalizedString("settings.backup.unencrypted_notice", comment: "")
+                if report.hasDiaryMarkers {
+                    message += "\n" + NSLocalizedString("settings.backup.v3_notice", comment: "")
+                }
                 if includeConflicts {
                     message += "\n" + (NSString.localizedStringWithFormat(
                         NSLocalizedString("settings.backup.conflicts.included", comment: "") as NSString,
@@ -1361,6 +1371,7 @@ struct BearyOrdinaryExportScope {
         let trash: [TrashItem]
         let reserved: Set<String>
         let unverifiedRemote: Bool
+        let presentIDs: Set<String>
     }
 
     func projection(server: [Entry]? = nil, includeTrash: Bool = false) -> Projection? {
@@ -1437,7 +1448,7 @@ struct BearyOrdinaryExportScope {
         return Projection(entries: live.map(clean).sorted {
             ($0.createdAt ?? 0, $0.id ?? "") > ($1.createdAt ?? 0, $1.id ?? "")
         }, trash: trash, reserved: Set(counts.keys).union(marks.keys.map(Self.stem)),
-           unverifiedRemote: unresolvedOverlap || remote.contains { !allowed.contains($0.id ?? "") })
+           unverifiedRemote: unresolvedOverlap || remote.contains { !allowed.contains($0.id ?? "") }, presentIDs: local)
     }
 }
 

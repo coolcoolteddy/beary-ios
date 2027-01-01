@@ -18,6 +18,7 @@ payload_fields = {
     "diaries", "collections", "drafts", "trash", "templates", "settings", "media",
     "attachments", "voice", "draftFiles", "attachmentTombstones", "avatar",
     "transcriptSidecars", "songs", "draftSongs", "stickerLibrary",
+    "conflictSnapshots", "templateBackupTombstones", "diaryBackupRetiredHashes",
 }
 collection_fields = {
     "comments", "commentImageData", "snapshots", "books", "bookCoverImageData",
@@ -93,6 +94,9 @@ assert "decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).v
 envelope = pkg.split("struct RestorePayload: Decodable {", 1)[1].split("\n    }", 1)[0]
 assert "value = try Payload(from: decoder)" in envelope and "JSONDecoder(" not in envelope
 assert "static let formatVersion = 2" in pkg
+assert "static let markedVersion = 3" in pkg
+assert "let exportVersion = payload.writeVersion()" in finish
+assert "payload.permitsVersion(manifest.formatVersion)" in backup
 
 # Synthetic model only: large records and literal dictionary keys go into one
 # JSON object, one item at a time, and the actual persisted bytes are hashed.

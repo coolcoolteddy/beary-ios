@@ -115,21 +115,29 @@ enum BearyConfirmSheet {
         }
     }
 
+    /// Optional inline scroll content for a confirmation, never a second sheet.
+    final class InlineContent {
+        let view: UIView
+        var layoutDidChange: (() -> Void)?
+        init(view: UIView) { self.view = view }
+    }
+
     /// 从 presenter 弹出确认底 sheet（presenter 即原 alert 的 present 方）。
     /// - Parameter onDismissWithoutAction: 未点任何按钮就关闭（遮罩/下滑，无 ×）
     ///   时调一次；点过按钮后关闭不调；不传则关闭时什么都不做。
-    static func show(from presenter: UIViewController, title: String, message: String?, actions: [Action], toggle: Toggle? = nil, illustration: BearyIllustration? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
+    static func show(from presenter: UIViewController, title: String, message: String?, actions: [Action], toggle: Toggle? = nil, illustration: BearyIllustration? = nil, inlineContent: InlineContent? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
         // 有在途弹窗时不叠弹：presenter 已 present 另一弹窗时再 present 会被
         // 系统静默丢弃、点按无反应（草稿箱 exitWithUndoGuard 同款口径）；
         // 先到的弹窗为准，只跳过本次弹出，不动已有弹窗的关闭行为。
         let presenter = BearyPlusGate.topPresenter(from: presenter)
         guard presenter.presentedViewController == nil else {
             presenter.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
-                show(from: presenter, title: title, message: message, actions: actions, toggle: toggle, illustration: illustration, onDismissWithoutAction: onDismissWithoutAction)
+                show(from: presenter, title: title, message: message, actions: actions, toggle: toggle, illustration: illustration, inlineContent: inlineContent, onDismissWithoutAction: onDismissWithoutAction)
             }
             return
         }
         let sheet = BearyConfirmSheetViewController(title: title, message: message, actions: actions, toggle: toggle, illustration: illustration, onDismissWithoutAction: onDismissWithoutAction)
+        sheet.inlineContent = inlineContent
         BearySystemSheet.present(sheet, from: presenter)
     }
 
@@ -159,6 +167,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     /// 未分类）；旧入口单操作保持主按钮口径。
     private let forceGroupedCards: Bool
     private let sheetToggle: BearyConfirmSheet.Toggle?
+    fileprivate var inlineContent: BearyConfirmSheet.InlineContent?
     private let onDismissWithoutAction: (() -> Void)?
 
     /// 只解析一次：点按行 / 关闭入口任一先到即定局，后到的直接丢弃，
@@ -424,7 +433,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         let actionArea: UIView
         if !orderedActions.isEmpty {
             actionArea = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
-            if hasTitle || hasMessage || toggleCard != nil {
+            if hasTitle || hasMessage || toggleCard != nil || inlineContent != nil {
                 BearySettingsActionSizing.preferVisibleHeader(scrollView)
             }
         } else {
@@ -471,6 +480,21 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 toggleCard.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             ])
             aboveButtons = toggleCard
+        }
+        if let inlineContent {
+            let extra = inlineContent.view
+            extra.translatesAutoresizingMaskIntoConstraints = false
+            scrollContentView.addSubview(extra)
+            NSLayoutConstraint.activate([
+                extra.topAnchor.constraint(equalTo: aboveButtons?.bottomAnchor ?? scrollContentView.topAnchor, constant: aboveButtons == nil ? topInset : 16),
+                extra.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+                extra.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
+            ])
+            aboveButtons = extra
+            inlineContent.layoutDidChange = { [weak self] in
+                self?.heightCache.invalidate()
+                self?.view.setNeedsLayout()
+            }
         }
         if let aboveButtons {
             aboveButtons.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16).isActive = true

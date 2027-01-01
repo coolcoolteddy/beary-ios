@@ -1563,6 +1563,18 @@ enum BearyTombstoneStore {
         return result
     }
 
+    // Read-only proof for ordinary backups. Never synthesize missing stamps
+    // from a legacy or device-only purge, or from a healed display table.
+    static func backupPurgeStamps(_ account: Int) -> [String: String]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let table = originals(account) else { return nil }
+        return table.filter { _, raw in
+            guard let mark = parsePurge(raw) else { return false }
+            return !mark.localOnly && mark.purgedAt > 0 && !mark.deviceId.isEmpty
+        }
+    }
+
     static func pendingCleanup(_ account: Int) -> Set<String>? {
         lock.lock()
         defer { lock.unlock() }

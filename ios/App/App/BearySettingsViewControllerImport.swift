@@ -11,6 +11,196 @@ import UniformTypeIdentifiers
 // 切篇不可用时同样回落手动对字段页——手动页的角色对应的是行种类，
 // 日期行即分界。
 
+/// Explicit recovery choices are local metadata only. The ordinary restore
+/// still runs when no rows are chosen; the writer independently rechecks IDs.
+private final class BearyBackupRecoveryPicker: UIStackView, UITableViewDataSource, UITableViewDelegate {
+    struct Row {
+        let id: String
+        let title: String
+        let date: String
+    }
+
+    nonisolated static func makeRows(_ entries: [Entry]) -> [Row] {
+        var seen = Set<String>()
+        var formatters = [TimeZone: DateFormatter]()
+        return entries.compactMap { entry in
+            guard entry.isContentExposable, entry.isSyncable,
+                  let id = entry.id, !id.isEmpty, seen.insert(id).inserted else { return nil }
+            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Never carry body, attachments, or raw Entry into UIKit.
+            let date: String
+            if let ms = entry.createdAt, ms != 0, ms != 1 {
+                let zone = entry.diaryTimeZone
+                let formatter: DateFormatter
+                if let known = formatters[zone] {
+                    formatter = known
+                } else {
+                    formatter = DateFormatter()
+                    formatter.calendar = entry.diaryCalendar
+                    formatter.timeZone = zone
+                    formatter.dateStyle = .medium
+                    formatter.timeStyle = .short
+                    formatters[zone] = formatter
+                }
+                date = formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+            } else {
+                date = NSLocalizedString("profile.photos.unknown_date", comment: "")
+            }
+            return Row(id: id, title: title.isEmpty ? NSLocalizedString("entry.untitled", comment: "") : String(title.prefix(120)),
+                       date: date)
+        }
+    }
+
+    private var rows: [Row]
+    private let current: () -> Bool
+    private(set) var selectedIDs = Set<String>()
+    private var retired = false
+    var isValid: Bool { !retired && current() }
+
+    private let headerButton = UIButton(type: .system)
+    private let table = UITableView(frame: .zero, style: .plain)
+    private var tableHeight: NSLayoutConstraint?
+    private var expanded = false
+    private var observers = [NSObjectProtocol]()
+    weak var sheetContent: BearyConfirmSheet.InlineContent?
+
+    init(rows: [Row], current: @escaping () -> Bool) {
+        self.rows = rows
+        self.current = current
+        super.init(frame: .zero)
+        axis = .vertical
+        backgroundColor = BearyColors.sheetCard
+        layer.cornerRadius = BearyCorners.single
+        clipsToBounds = true
+        headerButton.tintColor = BearyColors.ink
+        headerButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        headerButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        headerButton.titleLabel?.numberOfLines = 0
+        headerButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize).isActive = true
+        headerButton.addTarget(self, action: #selector(toggle), for: .touchUpInside)
+        addArrangedSubview(headerButton)
+
+        table.backgroundColor = .clear
+        table.separatorColor = .separator
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = 56
+        table.showsVerticalScrollIndicator = true
+        // A bounded, reusable list, independent of the total number of backups.
+        let height = table.heightAnchor.constraint(equalToConstant: 0)
+        tableHeight = height
+        height.isActive = true
+        table.isHidden = true
+        addArrangedSubview(table)
+        updateHeader()
+        for name in [UIApplication.willResignActiveNotification,
+                     Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange,
+                     BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+                     .bearyPeoplePrivacySourcesDidChange, .bearyPeopleExposureDidChange,
+                     .bearyLocalEntriesDidChange] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.retire() }
+            })
+        }
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private func updateHeader() {
+        let title = retired ? NSLocalizedString("settings.backup.recover_retired", comment: "")
+            : String(format: NSLocalizedString("settings.backup.recover_deleted", comment: ""), rows.count)
+        var style = UIButton.Configuration.plain()
+        style.title = title
+        if !retired && !selectedIDs.isEmpty {
+            style.subtitle = String(format: NSLocalizedString("settings.backup.recover_selected", comment: ""), selectedIDs.count)
+        }
+        style.image = retired ? nil : UIImage(systemName: expanded ? "chevron.up" : "chevron.down")
+        style.imagePlacement = .trailing
+        style.imagePadding = BearySpace.sm
+        style.contentInsets = NSDirectionalEdgeInsets(top: BearySpace.sm, leading: BearySpace.lg, bottom: BearySpace.sm, trailing: BearySpace.lg)
+        style.baseForegroundColor = BearyColors.ink
+        headerButton.configuration = style
+        headerButton.contentHorizontalAlignment = .leading
+        headerButton.isEnabled = !retired
+        headerButton.accessibilityLabel = title
+        headerButton.accessibilityValue = retired ? nil
+            : NSLocalizedString(expanded ? "settings.backup.recover_expanded" : "settings.backup.recover_collapsed", comment: "")
+                + "，" + String(format: NSLocalizedString("settings.backup.recover_selected", comment: ""), selectedIDs.count)
+    }
+
+    @objc private func toggle() {
+        guard isValid else { retire(); return }
+        expanded.toggle()
+        tableHeight?.constant = expanded ? CGFloat(min(rows.count, 3)) * 60 : 0
+        table.isHidden = !expanded
+        if expanded { table.reloadData() }
+        updateHeader()
+        sheetContent?.layoutDidChange?()
+    }
+
+    private func retire() {
+        guard !retired else { return }
+        retired = true
+        expanded = false
+        rows.removeAll()
+        selectedIDs.removeAll()
+        tableHeight?.constant = 0
+        table.isHidden = true
+        table.reloadData()
+        updateHeader()
+        sheetContent?.layoutDidChange?()
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        isValid ? rows.count : 0
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let reuse = "backupRecoveryChoice"
+        let cell = tableView.dequeueReusableCell(withIdentifier: reuse)
+            ?? UITableViewCell(style: .subtitle, reuseIdentifier: reuse)
+        cell.backgroundColor = .clear
+        cell.textLabel?.font = .preferredFont(forTextStyle: .body)
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.textLabel?.numberOfLines = 2
+        cell.textLabel?.textColor = BearyColors.ink
+        cell.detailTextLabel?.font = .preferredFont(forTextStyle: .caption1)
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.textColor = BearyColors.gray
+        // Always erase a reused cell before evaluating admission.
+        cell.textLabel?.text = nil
+        cell.detailTextLabel?.text = nil
+        cell.accessoryType = .none
+        cell.accessibilityLabel = nil
+        cell.accessibilityTraits = [.button]
+        guard isValid, rows.indices.contains(indexPath.row) else { return cell }
+        let row = rows[indexPath.row]
+        cell.textLabel?.text = row.title
+        cell.detailTextLabel?.text = row.date
+        cell.accessibilityLabel = row.title + "，" + row.date
+        if selectedIDs.contains(row.id) {
+            cell.accessoryType = .checkmark
+            cell.accessibilityTraits.insert(.selected)
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: false)
+        guard isValid, rows.indices.contains(indexPath.row) else { retire(); return }
+        let id = rows[indexPath.row].id
+        if !selectedIDs.insert(id).inserted { selectedIDs.remove(id) }
+        tableView.reloadRows(at: [indexPath], with: .none)
+        updateHeader()
+        BearyHaptics.selection()
+    }
+}
+
 final class BearyDiaryImportCoordinator: NSObject {
 
     /// 在途协调器强持有：引导 sheet 收起后没人持有它，靠此处活到流程结束；
@@ -518,6 +708,61 @@ final class BearyDiaryImportCoordinator: NSObject {
             return
         }
         let originalFlow = flowGeneration
+        guard let scope = generalImportScope, scope.accountId == accountId, scope.isCurrent else {
+            result.cleanupTempFiles()
+            resetDiaryImportState()
+            return
+        }
+        // Fence the choice to the actual session and local library, not merely
+        // the account ID. The same guard is carried through the restore.
+        let owner = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        let current: () -> Bool = {
+            scope.isCurrent
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == owner
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge
+                && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak presenter] in
+            let rows = current()
+                ? BearyBackupRecoveryPicker.makeRows(package.recoverableDiaries(accountId: accountId))
+                : []
+            DispatchQueue.main.async {
+                guard let self, self.flowGeneration == originalFlow else {
+                    result.cleanupTempFiles()
+                    return
+                }
+                guard current(), self.admitsGeneralImport(accountId, generation: originalFlow),
+                      let presenter, self.presenter === presenter, presenter.presentedViewController == nil else {
+                    result.cleanupTempFiles()
+                    if self.flowGeneration == originalFlow { self.resetDiaryImportState() }
+                    return
+                }
+                self.showBackupRestoreConfirmation(result: result, package: package, accountId: accountId,
+                                                   rows: rows, current: current, originalFlow: originalFlow)
+            }
+        }
+    }
+
+    private func showBackupRestoreConfirmation(
+        result: BearyDiaryImport.ParseResult,
+        package: BearyBackup.RestorePackage,
+        accountId: Int,
+        rows: [BearyBackupRecoveryPicker.Row],
+        current: @escaping () -> Bool,
+        originalFlow: Int
+    ) {
+        guard let presenter, presenter.presentedViewController == nil else {
+            result.cleanupTempFiles()
+            if flowGeneration == originalFlow { resetDiaryImportState() }
+            return
+        }
+        let selection = rows.isEmpty ? nil : BearyBackupRecoveryPicker(rows: rows, current: current)
+        let inlineContent = selection.map { BearyConfirmSheet.InlineContent(view: $0) }
+        selection?.sheetContent = inlineContent
         let counts = package.manifest.counts
         var message = String(
             format: NSLocalizedString("settings.backup.restore_message", comment: ""),
@@ -525,6 +770,9 @@ final class BearyDiaryImportCoordinator: NSObject {
             backupCount("settings.backup.draft_count", counts.drafts),
             backupCount("settings.backup.trash_count", counts.trash),
             backupCount("settings.backup.media_count", counts.mediaFiles))
+        if let markers = package.payload.diaryBackupRetiredHashes, !markers.isEmpty {
+            message += "\n" + String(format: NSLocalizedString("settings.backup.v3_restore", comment: ""), markers.count)
+        }
         if package.conflictCount > 0 {
             message += "\n" + backupCount("settings.backup.conflicts.import", package.conflictCount)
         }
@@ -541,23 +789,28 @@ final class BearyDiaryImportCoordinator: NSObject {
                 BearyConfirmSheet.Action(
                     title: NSLocalizedString("settings.backup.restore_confirm", comment: ""),
                     style: .default, handler: { [weak self] in
-                        guard let self, self.admitsGeneralImport(accountId, generation: originalFlow) else {
+                        guard let self, self.admitsGeneralImport(accountId, generation: originalFlow),
+                              current(), selection?.isValid != false else {
                             result.cleanupTempFiles()
+                            if let self, self.flowGeneration == originalFlow { self.resetDiaryImportState() }
                             return
                         }
+                        var prepared = package
+                        prepared.recoverAsCopies = selection?.selectedIDs ?? []
                         self.runBackupRestore(
-                            result: result, package: package, accountId: accountId)
+                            result: result, package: prepared, accountId: accountId, originalScope: current)
                     }),
                 BearyConfirmSheet.Action(
                     title: NSLocalizedString("common.cancel", comment: ""),
                     style: .cancel, handler: { [weak self] in
                         result.cleanupTempFiles()
-                        self?.resetDiaryImportState()
+                        if let self, self.flowGeneration == originalFlow { self.resetDiaryImportState() }
                     }),
             ],
+            inlineContent: inlineContent,
             onDismissWithoutAction: { [weak self] in
                 result.cleanupTempFiles()
-                self?.resetDiaryImportState()
+                if let self, self.flowGeneration == originalFlow { self.resetDiaryImportState() }
             })
     }
 
@@ -653,6 +906,18 @@ final class BearyDiaryImportCoordinator: NSObject {
             if report.skippedRelatedRecords > 0 {
                 parts.append(String(format: NSLocalizedString("settings.backup.skipped_related", comment: ""),
                                     report.skippedRelatedRecords))
+            }
+            if report.skippedRetiredDiaries > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.skipped_retired", comment: ""),
+                                    report.skippedRetiredDiaries))
+            }
+            if report.acceptedDiaryMarkers > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.marker_saved", comment: ""),
+                                    report.acceptedDiaryMarkers))
+            }
+            if report.ignoredDiaryMarkers > 0 {
+                parts.append(String(format: NSLocalizedString("settings.backup.marker_ignored", comment: ""),
+                                    report.ignoredDiaryMarkers))
             }
             if report.protectedDiaries > 0 {
                 parts.append(String(format: NSLocalizedString("settings.backup.protected_diaries", comment: ""),
