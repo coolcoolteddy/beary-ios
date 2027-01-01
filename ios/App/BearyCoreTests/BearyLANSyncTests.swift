@@ -824,6 +824,67 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(page.items.count, 0)
     }
 
+    func testLocalStoreServerTrashQuotesUseSharedReferenceProof() throws {
+        let date = 1735689600000
+        let approvedID = "lan-quote-approved"
+        let privateID = "lan-quote-local-only"
+        let lockedID = "lan-quote-locked"
+        var approved = BearySyncTestHelpers.makeEntry(id: approvedID, createdAtMs: date)
+        approved.isMine = true
+        var restricted = BearySyncTestHelpers.makeEntry(id: privateID, createdAtMs: date)
+        restricted.isMine = true
+        restricted.deviceOnly = true
+        var locked = BearySyncTestHelpers.makeEntry(id: lockedID, createdAtMs: date)
+        locked.isMine = true
+        locked.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId,
+            grouped: ["2025-01-01": [approved, restricted, locked]]))
+        let refs = [approvedID, privateID, lockedID, "lan-quote-missing"]
+        let items = try refs.enumerated().map { index, source -> TrashItem in
+            let id = "lan-quote-trash-\(index)"
+            var outer = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+            outer.isMine = true
+            outer.quoteId = source
+            outer.quote = try JSONDecoder().decode(Quote.self, from: Data("""
+               {"content":"synthetic-canary","images":["synthetic-media-key"]}
+               """.utf8))
+            var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: date + index + 1)
+            item.entrySnapshot = outer
+            return item
+        }
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: items))
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        func served() throws -> TrashPage {
+            var result: Result<TrashPage, APIError>?
+            server.serveFetchTrash(before: nil, beforeId: nil) { result = $0 }
+            guard case .success(let page) = result else { throw URLError(.badServerResponse) }
+            return page
+        }
+        let page = try served()
+        XCTAssertEqual(page.items.count, 4)
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: testAccountId))
+        for (index, item) in items.enumerated() {
+            let projected = try XCTUnwrap(page.items.first { $0.id == item.id })
+            XCTAssertNil(projected.entrySnapshot?.quote)
+            XCTAssertEqual(projected.entrySnapshot?.quoteId, index == 0 ? approvedID : nil)
+            XCTAssertTrue(BearyCloudKitRecord.isTrashProjectionEcho(
+                BearyClockClamp.trashItem(projected), local: BearyClockClamp.trashItem(item), proof: proof))
+            var changed = projected
+            changed.entrySnapshot?.updatedAt = date + 10000
+            XCTAssertFalse(BearyCloudKitRecord.isTrashProjectionEcho(
+                changed, local: item, proof: proof))
+        }
+        approved.deviceOnly = true
+        approved.updatedAt = date + 1
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: approved))
+        let reread = try served()
+        XCTAssertTrue(reread.items.allSatisfy { $0.entrySnapshot?.quote == nil && $0.entrySnapshot?.quoteId == nil })
+        let old = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: testAccountId))
+        XCTAssertEqual(old.count, 4)
+        XCTAssertTrue(old.allSatisfy { $0.entrySnapshot?.quote?.content == "synthetic-canary" })
+        XCTAssertTrue(old.allSatisfy { $0.entrySnapshot?.quote?.images == ["synthetic-media-key"] })
+    }
+
     func testLocalStoreServerDeleteFailsClosedWhenTrashBucketCorrupt() throws {
         // A disk transaction, not a wall-clock latency assertion. Use the
         // same bounded queue fence and deadline as replica withdrawal.
@@ -2856,6 +2917,56 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         viewModel.join(code: "123456")
         XCTAssertEqual(viewModel.flow, .failed(.handshakeFailed))
         XCTAssertTrue(viewModel.pairedDevices.isEmpty)
+    }
+
+    func testCancelledJoinCannotCommitPairingOrCancelReplacement() {
+        let manager = makeManager(peerId: "cancelled-join")
+        let attempt = BearyLANJoinAttempt()
+        attempt.cancel()
+        var cancellationCount = 0
+        attempt.installCancellation { cancellationCount += 1 }
+        XCTAssertEqual(cancellationCount, 1)
+        XCTAssertFalse(attempt.commit {
+            XCTFail("cancelled attempt reached durable save")
+            return manager.savePairing(accountId: testAccountId, peerDeviceId: "old-peer",
+                peerDeviceName: nil, peerAccountId: testAccountId,
+                psk: BearyLANPairingManager.generatePSK())
+        })
+        XCTAssertFalse(manager.isPairingValid(accountId: testAccountId, peerDeviceId: "old-peer", peerAccountId: testAccountId))
+        let replacement = BearyLANJoinAttempt()
+        XCTAssertTrue(replacement.commit {
+            manager.savePairing(accountId: testAccountId, peerDeviceId: "new-peer",
+                peerDeviceName: nil, peerAccountId: testAccountId,
+                psk: BearyLANPairingManager.generatePSK())
+        })
+        replacement.cancel()
+        XCTAssertFalse(replacement.commit { XCTFail("committed twice"); return true })
+        XCTAssertTrue(manager.isPairingValid(accountId: testAccountId, peerDeviceId: "new-peer", peerAccountId: testAccountId))
+    }
+
+    func testLateCancelledJoinResultCannotReplaceNewFlow() {
+        let browser = BearyLANTestPairingBrowser()
+        let endpoint = BearyLANPairingEndpoint(endpoint: .service(
+            name: "Synthetic device", type: "_beary-pair._tcp", domain: "local.", interface: nil))
+        browser.cannedEndpoints = [endpoint]
+        var completions: [(Result<BearyLANPairingResult, BearyLANPairingError>) -> Void] = []
+        let viewModel = makeViewModel(manager: makeManager(peerId: "stale-flow"),
+            browser: browser, joinRunner: { _, _, _, completion in completions.append(completion) })
+        viewModel.startJoining()
+        viewModel.join(code: "123456")
+        XCTAssertEqual(completions.count, 1)
+        viewModel.cancelJoining()
+        completions[0](.failure(.timeout))
+        XCTAssertEqual(viewModel.flow, .idle)
+        viewModel.startJoining()
+        viewModel.join(code: "654321")
+        XCTAssertEqual(completions.count, 2)
+        completions[0](.success(BearyLANPairingResult(peerDeviceId: "old-peer",
+            peerDeviceName: "Old", peerAccountId: testAccountId)))
+        XCTAssertEqual(viewModel.flow, .joining(endpoint: endpoint))
+        completions[1](.success(BearyLANPairingResult(peerDeviceId: "new-peer",
+            peerDeviceName: "New", peerAccountId: testAccountId)))
+        XCTAssertEqual(viewModel.flow, .paired(deviceName: "New"))
     }
 
     func testJoinRetryAfterFailureInSameSheet() {

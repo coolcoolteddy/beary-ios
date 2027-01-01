@@ -72,24 +72,74 @@ enum BearyDiaryImportDesensitize {
         }
     }
 
-    /// 整篇脱敏：先逐行分类，正文行换占位；再把 structure 截到 ≤4000 字符。
+    private static let maxStructureCharacters = 4_000
+
+    private static func maskedLines(_ lines: [String]) -> [String] {
+        lines.map { line in
+            classify(line).map { maskedLine(line, kind: $0) } ?? ""
+        }
+    }
+
+    /// Automatic segmentation requires every line. Even empty strings take
+    /// two quotes and a comma in a JSON array. Reject a certainly oversized
+    /// input without classifying it; otherwise mask once and encode once.
+    /// A nil result is a local-only manual mapping, never a truncated request.
+    static func completeAutomaticInput(lines: [String]) -> Desensitized? {
+        guard !lines.isEmpty, lines.count <= (maxStructureCharacters + 1) / 3 else { return nil }
+        let out = maskedLines(lines)
+        guard structureJSONLength(lineCount: lines.count, lines: out) <= maxStructureCharacters else {
+            return nil
+        }
+        return Desensitized(desensitizedLines: out, sentLines: out,
+            lineCount: lines.count, wasTruncated: false, samples: sampleLines(from: out))
+    }
+
+    /// The compatibility helper still returns the maximal prefix for callers
+    /// inspecting masked data. Binary search avoids one full encode per line.
+    /// It is not used for submitting automatic segmentation.
     static func desensitize(lines: [String]) -> Desensitized {
-        var out: [String] = []
-        out.reserveCapacity(lines.count)
-        for line in lines {
-            guard let kind = classify(line) else {
-                out.append("")
-                continue
+        let out = maskedLines(lines)
+        var low = 0
+        var high = min(out.count, (maxStructureCharacters + 1) / 3)
+        while low < high {
+            let middle = low + (high - low + 1) / 2
+            if structureJSONLength(lineCount: lines.count, lines: Array(out.prefix(middle))) <= maxStructureCharacters {
+                low = middle
+            } else {
+                high = middle - 1
             }
-            out.append(maskedLine(line, kind: kind))
         }
-        var sent = out
-        while structureJSONLength(lineCount: lines.count, lines: sent) > 4000, !sent.isEmpty {
-            sent.removeLast()
-        }
+        let sent = Array(out.prefix(low))
         return Desensitized(
             desensitizedLines: out, sentLines: sent, lineCount: lines.count,
             wasTruncated: sent.count < out.count, samples: sampleLines(from: out))
+    }
+
+    /// Generic JSON accepts either epoch seconds or milliseconds. Preserve
+    /// every previously accepted seconds value; above the maximum valid
+    /// seconds value through 2100, the input can only be milliseconds.
+    /// Small unknown numbers still require an explicit civil date.
+    static func numericImportDate(_ number: Double) -> Date? {
+        let lastSecond = 4_102_444_800.0
+        guard number.isFinite, number >= 1_000_000_000, number <= lastSecond * 1000 else { return nil }
+        if number <= lastSecond {
+            return Date(timeIntervalSince1970: number)
+        }
+        return Date(timeIntervalSince1970: number / 1000)
+    }
+
+    static func numericImportDate(_ number: NSNumber) -> Date? {
+        guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return numericImportDate(number.doubleValue)
+    }
+
+    /// Use the same alias priority and valid-zone fallback for both generic
+    /// and manual JSON. Invalid preceding aliases do not hide a later one.
+    static func jsonTimeZoneName(_ item: [String: Any], fallback: TimeZone) -> String {
+        for key in ["timeZone", "timezone", "tz", "tzName", "tz_name"] {
+            if let value = item[key] as? String, TimeZone(identifier: value) != nil { return value }
+        }
+        return fallback.identifier
     }
 
     /// 单行脱敏：日期／时间是切篇必需的结构值，原样留；其余只保留

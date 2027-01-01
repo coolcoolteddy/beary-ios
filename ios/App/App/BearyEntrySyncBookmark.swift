@@ -104,7 +104,10 @@ extension BearyEntrySync {
     struct DiaryAdmission {
         enum Dependency { case bookmark, comment, assignment, attachment }
         private let trashOwners: Set<String>
+        private let quoteOwners: Set<String>
         func permitsTrash(_ id: String) -> Bool { trashOwners.contains(id) && current }
+        // Quote IDs reference only a proved, currently exposable live source.
+        func permitsQuoteReference(_ id: String) -> Bool { quoteOwners.contains(id) && current }
         private let allowed: Set<String>
         let excluded: Set<String>
         private let source: BearyEntrySyncStore.RowSnapshot
@@ -119,7 +122,7 @@ extension BearyEntrySync {
         }
 
         fileprivate init(source: BearyEntrySyncStore.RowSnapshot,
-                         entries: [Entry], trash: [TrashItem], purged: Set<String>) {
+                         entries: [Entry], trash: [TrashItem], purged: Set<String>, nonLiveQuoteIds: Set<String>) {
             self.source = source
             var deny = purged
             var owners = Set<String>()
@@ -133,6 +136,8 @@ extension BearyEntrySync {
                 else if !item.id.isEmpty { owners.insert(item.id) }
             }
             trashOwners = Set(trash.map { $0.id }).subtracting(deny)
+            quoteOwners = Set(entries.filter { $0.isSyncable && $0.isContentExposable && $0.isMine != false }.compactMap(\.id))
+                .subtracting(deny).subtracting(nonLiveQuoteIds).subtracting(trash.map(\.id))
             excluded = deny
             allowed = owners.subtracting(deny)
         }
@@ -149,7 +154,8 @@ extension BearyEntrySync {
               let table = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId)
         else { return nil }
         let proof = DiaryAdmission(source: source, entries: entries, trash: trash,
-                                   purged: Set(table.filter { $0.value == .purge }.keys))
+                                   purged: Set(table.filter { $0.value == .purge }.keys),
+                                   nonLiveQuoteIds: Set(table.filter { $0.value == .purge || $0.value == .delete }.keys))
         return proof.current ? proof : nil
     }
 

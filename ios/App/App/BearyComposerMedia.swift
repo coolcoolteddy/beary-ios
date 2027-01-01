@@ -146,7 +146,25 @@ extension BearyComposerViewController {
             nameLabel.isAccessibilityElement = false
             sizeLabel.isAccessibilityElement = false
             contentStack.addArrangedSubview(icon)
-            contentStack.addArrangedSubview(nameLabel)
+            // Ordinary draft reference may be present before local bytes are.
+            // Show that condition in place, not as an interrupting dialog.
+            if !isEditMode, item.diaryStamp == nil, attachmentPreviewURL(for: item) == nil {
+                let status = NSLocalizedString("attachment.preview_unavailable", comment: "")
+                let statusLabel = UILabel()
+                statusLabel.text = status
+                statusLabel.font = BearyDynamicType.captionFont()
+                statusLabel.textColor = BearyColors.gray
+                statusLabel.numberOfLines = 0
+                statusLabel.isAccessibilityElement = false
+                let labels = UIStackView(arrangedSubviews: [nameLabel, statusLabel])
+                labels.axis = .vertical
+                labels.spacing = 2
+                labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                contentStack.addArrangedSubview(labels)
+                contentStack.accessibilityLabel = [contentStack.accessibilityLabel, status].compactMap { $0 }.joined(separator: ", ")
+            } else {
+                contentStack.addArrangedSubview(nameLabel)
+            }
             contentStack.addArrangedSubview(sizeLabel)
             row.addArrangedSubview(contentStack)
             row.addArrangedSubview(removeButton)
@@ -369,27 +387,64 @@ extension BearyComposerViewController {
     /// 其余项（草稿期／编辑态新加）提交时删草稿目录文件，不留孤儿。
     @objc func removeAttachment(_ sender: UIButton) {
         let index = sender.tag
-        guard attachmentItems.indices.contains(index) else { return }
+        guard editDocumentClearIsCurrent, !isPublishOriginMismatch(), !isEditOriginMismatch(),
+              !isPublishing, !isClosing, !isDraftExitSaving, !editOriginFrozen,
+              attachmentItems.indices.contains(index) else { return }
         commitPendingRemoval()
         let item = attachmentItems.remove(at: index)
         pendingRemovedAttachment = PendingRemovedAttachment(
             item: item, index: index,
-            wasOriginal: originalAttachments.contains(where: { $0.id == item.id }))
+            wasOriginal: originalAttachments.contains(where: { $0.id == item.id }),
+            wasUnavailableOrdinaryDraftReference: !isEditMode && item.diaryStamp == nil
+                && BearyDiaryAttachmentStore.isValidStoredNameShape(item.storedName)
+                && attachmentPreviewURL(for: item) == nil,
+            owner: BearyBookmarkStore.currentOwner(), document: draftDocumentIdentity.generation,
+            accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
         startPendingUndoTimer()
         refreshImageUndoBar()
         refreshAttachmentRow()
+        updatePublishState()
         scheduleDraftSave()
     }
 
     /// 撤销删文件：按原位插回、重新落盘。
     func undoRemovedAttachment() {
-        guard let pending = pendingRemovedAttachment else { return }
+        guard let pending = pendingRemovedAttachment, !isPublishing, !isClosing, !isDraftExitSaving else { return }
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
+        guard pending.owner == BearyBookmarkStore.currentOwner(),
+              draftDocumentIdentity.matches(pending.document),
+              pending.accountId == (composerOriginAccountId ?? BearyDraftStore.currentAccountId),
+              !isPublishOriginMismatch(), !isEditOriginMismatch(), !editOriginFrozen else {
+            pendingUndoTimer?.invalidate()
+            pendingUndoTimer = nil
+            pendingRemovedAttachment = nil
+            refreshImageUndoBar()
+            return
+        }
+        // An already-unavailable ordinary draft reference can be restored as a
+        // reference (not a promise of recovered bytes). Otherwise preserve the
+        // existing verified-byte undo rule.
+        let canRestore: Bool
+        if let url = attachmentPreviewURL(for: pending.item) {
+            canRestore = BearyDiaryAttachmentStore.regularFileSize(at: url) == Int64(pending.item.size)
+        } else {
+            canRestore = pending.wasUnavailableOrdinaryDraftReference
+        }
+        guard canRestore else {
+            pendingUndoTimer?.invalidate()
+            pendingUndoTimer = nil
+            pendingRemovedAttachment = nil
+            refreshImageUndoBar()
+            showToast(message: NSLocalizedString("attachment.preview_unavailable", comment: ""))
+            return
+        }
         pendingUndoTimer?.invalidate()
         pendingUndoTimer = nil
         pendingRemovedAttachment = nil
         attachmentItems.insert(pending.item, at: min(pending.index, attachmentItems.count))
         refreshImageUndoBar()
         refreshAttachmentRow()
+        updatePublishState()
         scheduleDraftSave()
     }
 
@@ -397,8 +452,12 @@ extension BearyComposerViewController {
     func commitPendingAttachmentRemoval() {
         guard let pending = pendingRemovedAttachment else { return }
         pendingRemovedAttachment = nil
-        if !pending.wasOriginal {
-            BearyDiaryAttachmentStore.deleteDraftFile(pending.item, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        // Switching documents may commit the old slot but must not use a
+        // new owner/account or write beyond the local clear barrier.
+        guard !pending.wasOriginal, pending.owner == BearyBookmarkStore.currentOwner() else { return }
+        _ = BearyLocalClearDurableState.withLocalMutation(editDocumentClearTicket) {
+            guard pending.owner == BearyBookmarkStore.currentOwner() else { return }
+            BearyDiaryAttachmentStore.deleteDraftFile(pending.item, accountId: pending.accountId)
         }
     }
 

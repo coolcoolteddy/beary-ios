@@ -342,6 +342,12 @@ extension BearySettingsViewController {
             : NSLocalizedString("settings.upload_quality.compressed", comment: "") + " · " + NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: "")
     }
 
+    func refreshUploadQualityRowDetail() {
+        let value = uploadQualityDetailText()
+        uploadQualityDetailLabel?.text = value
+        uploadQualityRowButton?.accessibilityValue = value
+    }
+
     @objc func autoplaySwitchChanged(_ sender: UISwitch) {
         BearyLivePhotoAutoplay.setEnabled(sender.isOn)
     }
@@ -351,11 +357,11 @@ extension BearySettingsViewController {
         let actions: [BearyConfirmSheet.Action] = [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.original", comment: ""), subtitle: NSLocalizedString("settings.upload_quality.original_subtitle", comment: ""), style: .default, handler: { [weak self] in
                 BearyUploadQuality.setCurrent(.original)
-                self?.uploadQualityDetailLabel?.text = self?.uploadQualityDetailText()
+                self?.refreshUploadQualityRowDetail()
             }, isSelected: current == .original),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), subtitle: NSLocalizedString("settings.upload_quality.compressed_subtitle", comment: ""), style: .default, handler: { [weak self] in
                 BearyUploadQuality.setCurrent(.compressed)
-                self?.uploadQualityDetailLabel?.text = self?.uploadQualityDetailText()
+                self?.refreshUploadQualityRowDetail()
             }, isSelected: current == .compressed),
         ]
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
