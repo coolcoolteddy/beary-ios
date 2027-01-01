@@ -66,7 +66,7 @@ extension BearySettingsViewController {
     }
 
     /// 个性化卡——主题／桌面图标／图片排版／图片画质／自动播放
-    /// 实况／节日飘落（主题改底部选择框，桌面图标横排点击就换）。
+    /// 实况（主题改底部选择框，桌面图标横排点击就换）。
     func buildPersonalizeSection() {
         // 主题行：点开底部选择框（跟随系统／浅色／深色三档）。
         // 图标随档位切（跟随系统 theme_auto 半明半暗圆／浅色 sun／深色 moon），
@@ -115,20 +115,11 @@ extension BearySettingsViewController {
         uploadQualityRowButton = qualityButton
         rows.append(makeSettingsTappableRow(content: qualityContent, button: qualityButton))
         rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", paperStyle: true, target: self, action: #selector(autoplaySwitchChanged(_:))).row)
-        // 节日飘落开关（2026-12-15 Li 定版）：默认开，节日当天首次进
-        // 时间线飘一次；无现成图标不硬凑（图标须先与现有对过再定）。
-        let festivalFallSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, paperStyle: true, target: self, action: #selector(festivalFallSwitchChanged(_:)))
-        festivalFallToggle = festivalFallSwitch.toggle
-        rows.append(festivalFallSwitch.row)
         // 恢复默认（D9 增量）：个性化卡末行，也能搜到；只覆盖
         // 个性化／通用一组，确认后才动（见 restoreDefaultsTapped）。
         rows.append(makeRestoreDefaultsRow())
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows, paperStyle: true)
         personalizeWrap.addArrangedSubview(group.card)
-    }
-
-    @objc func festivalFallSwitchChanged(_ sender: UISwitch) {
-        BearyFestivalFallSettings.setEnabled(sender.isOn)
     }
 
     // MARK: - 恢复默认（D9 增量，只覆盖个性化／通用一组）
@@ -151,7 +142,7 @@ extension BearySettingsViewController {
     }
 
     /// 只动个性化／通用：主题跟随系统、桌面图标默认（圣诞期回戴帽
-    /// 默认）、图片排版横列、节日飘落开；通知三项回默认（写日记
+    /// 默认）、图片排版横列；通知三项回默认（写日记
     /// 提醒与回收站到期开、那年今日关，与设置同步默认值同口径）、
     /// 音效开、振动开、语言跟随系统。账号／同步／隐私／数据一律
     /// 不碰。原行开关与桌面图标选中态就地刷新，不重建卡；语言
@@ -161,8 +152,6 @@ extension BearySettingsViewController {
         applyWeekChoice(0)
         BearyTheme.apply(mode: "system", window: view.window)
         BearyImageLayout.setCurrent(.row)
-        BearyFestivalFallSettings.setEnabled(true)
-        festivalFallToggle?.setOn(true, animated: false)
         for kind in BearyLocalNotifications.Kind.allCases {
             BearyLocalNotifications.shared.setEnabled(kind.defaultEnabled, for: kind)
         }

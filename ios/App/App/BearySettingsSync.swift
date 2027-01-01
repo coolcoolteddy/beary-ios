@@ -123,7 +123,6 @@ final class BearySettingsSync {
     /// 纯本机显示／手感偏好，换机恢复应带过去，但不值得为它们
     /// 扩同步白名单（小组件摘录本就是纯本机口径）。
     private static let backupOnlyKeys: Set<String> = [
-        "beary_festival_fall_enabled",
         "beary_widget_show_excerpts",
         "beary.sync.pref.wifiOnly",
         "beary_app_icon_name",
@@ -149,9 +148,6 @@ final class BearySettingsSync {
                 return (key: entry.key, value: entry.value,
                         updatedAtMs: stamp > 0 ? stamp : nil)
             }
-        values.append(("beary_festival_fall_enabled",
-                       BearyFestivalFallSettings.isEnabled ? "true" : "false",
-                       collectedAt))
         values.append(("beary_widget_show_excerpts",
                        BearyWidgetExcerpts.isEnabled ? "true" : "false",
                        collectedAt))
@@ -174,10 +170,6 @@ final class BearySettingsSync {
     /// 远端同步永远带不进这些键）。未知值跳过回 false。
     private static func applyBackupOnly(_ entry: BearySettingsSyncEntry) -> Bool {
         switch entry.key {
-        case "beary_festival_fall_enabled":
-            guard let enabled = boolValue(entry.value) else { return false }
-            BearyFestivalFallSettings.setEnabled(enabled)
-            return true
         case "beary_widget_show_excerpts":
             // Only the device's explicit privacy switch may enable excerpts.
             guard entry.value == "false", BearyWidgetExcerpts.isEnabled else { return false }
@@ -196,7 +188,6 @@ final class BearySettingsSync {
 
     private static func backupValue(_ key: String) -> String? {
         switch key {
-        case "beary_festival_fall_enabled": return String(BearyFestivalFallSettings.isEnabled)
         case "beary_widget_show_excerpts": return String(BearyWidgetExcerpts.isEnabled)
         case "beary.sync.pref.wifiOnly": return String(BearySyncPreferences.wifiOnly)
         case "beary_app_icon_name":

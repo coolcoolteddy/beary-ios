@@ -126,7 +126,7 @@ parts = {
     'clear': section(clear, 'struct LocalMutationTicket:', '    /// One lifecycle event'),
     'visibility': section(timeline, 'var syncRefreshAppearanceSuspended = true', '    /// 置顶区分区标识'),
     'host': (method(timeline_entry, 'func setSyncRefreshPageVisible(')
-             + section(timeline, 'func presentSongButton(', '    /// 节日飘落挂载')
+             + section(timeline, 'func presentSongButton(', '    /// 独立圣诞飘雪入口')
              + method(timeline, 'func pageDidEnter()')
              + method(timeline, 'override func viewWillDisappear(')
              + method(timeline, 'override func viewDidAppear(')

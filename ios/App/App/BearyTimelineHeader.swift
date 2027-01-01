@@ -706,9 +706,7 @@ extension BearyTimelineViewController {
         guard !seamGeometry.applying else { return }
         if batchSelect?.isActive != true { paperArrival.scroll(scrollView) }
         BearySealedMotion.shared.scrolled(tableView)
-        // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
         if scrollView.isDragging {
-            festivalFallOverlay?.dismiss()
             christmasSnowOverlay?.dismiss()
         }
         updateCustomPullIndicator()

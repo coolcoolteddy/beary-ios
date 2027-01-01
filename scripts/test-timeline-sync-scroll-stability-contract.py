@@ -97,8 +97,9 @@ class TimelineScrollStabilityContract(unittest.TestCase):
         self.assertLess(columns.index("timelineVC?.view.isHidden = !wantSplit"), columns.index("timelineVC?.setSyncRefreshPageVisible"))
         self.assertNotIn("setSyncRefreshPageVisible", pages)
         leave = vc.split("func pageDidLeave()", 1)[1].split("\n    }", 1)[0]
-        for effect in ("responsePicker.leave()", "lockMenu.leave()", "festivalFallOverlay?.dismiss()"):
+        for effect in ("responsePicker.leave()", "lockMenu.leave()", "christmasSnowOverlay?.dismiss()"):
             self.assertIn(effect, leave)
+        self.assertNotIn("festivalFallOverlay", vc)
         self.assertIn("syncRefreshAppearanceSuspended = true", vc.split("func viewWillDisappear(", 1)[1].split("\n    }", 1)[0])
         self.assertIn("syncRefreshAppearanceSuspended = false", vc.split("func viewDidAppear(", 1)[1].split("\n    }", 1)[0])
 
