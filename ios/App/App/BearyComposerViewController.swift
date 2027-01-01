@@ -984,7 +984,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 (transitioningDelegate as? BearyEdgeDismissController)?.cancelPendingEditorExit(self)
             }
             if oldValue != isClosing { realtimeContextChanged() }
-            if isClosing && !oldValue { retireMetadataForBusyEditor() }
+            if isClosing && !oldValue {
+                stampBoard.cancel()
+                retireMetadataForBusyEditor()
+            }
             if isClosing && !oldValue { retireCheckpointPrompt() }
             if isClosing { invalidateHandoffDonation(clearProof: false) }
         }
@@ -1021,7 +1024,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var isDraftExitSaving = false {
         didSet {
             if oldValue != isDraftExitSaving { realtimeContextChanged() }
-            if isDraftExitSaving && !oldValue { retireMetadataForBusyEditor() }
+            if isDraftExitSaving && !oldValue {
+                stampBoard.cancel()
+                retireMetadataForBusyEditor()
+            }
             if isDraftExitSaving && !oldValue { retireCheckpointPrompt() }
             if isDraftExitSaving { invalidateHandoffDonation(clearProof: false) }
         }
@@ -2047,6 +2053,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        stampBoard.cancel()
         toolbarEditor?.abort()
         songMetaButton.composerVisible = false
         songMetaButton.stopPreview()

@@ -124,95 +124,222 @@ private enum StampVision {
         }
     }
 
-    // Three broad paint regions, with a changing hand direction and broken wax edges.
+    // Reference pixels supply the mask, region colors and brush samples only.
     static func crayon(_ cg: CGImage) -> StampArt? {
-        let w = cg.width, h = cg.height
-        var pixels = [UInt8](repeating: 0, count: w*h*4)
-        let ok = pixels.withUnsafeMutableBytes { bytes -> Bool in
+        let w = cg.width, h = cg.height, count = w*h
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let info = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        var source = [UInt8](repeating: 0, count: count*4)
+        let ok = source.withUnsafeMutableBytes { bytes -> Bool in
             guard let c = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                bytesPerRow: w*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { return false }
-            c.draw(cg, in: CGRect(x: 0,y: 0,width: w,height: h))
+                                    bytesPerRow: w*4, space: space, bitmapInfo: info) else { return false }
+            c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
         guard ok else { return nil }
         typealias Color = SIMD3<Float>
-        func color(_ offset: Int) -> Color {
-            let scale = 255 / Float(max(1,pixels[offset+3]))
-            return Color(Float(pixels[offset]),Float(pixels[offset+1]),Float(pixels[offset+2])) * scale
+        func sample(_ p: Int) -> Color {
+            let i = p*4
+            let scale = 255 / Float(max(1,source[i+3]))
+            return Color(Float(source[i]),Float(source[i+1]),Float(source[i+2])) * scale
         }
-        var samples = [Color]()
-        for i in stride(from: 0,to: pixels.count,by: 4*max(1,w*h/4096)) where pixels[i+3] > 150 {
-            samples.append(color(i))
+        let step = max(2,max(w,h)/92)
+        let directions = [(-1,0),(1,0),(0,-1),(0,1)]
+        var region = [Int32](repeating: -1, count: count)
+        var canvas = [UInt8](repeating: 0, count: count*4)
+        var detail = [UInt8](repeating: 0, count: count)
+        let paper = Color(255,252,244)
+        func light(_ color: Color) -> Float {
+            simd_dot(color, Color(0.299,0.587,0.114))
         }
-        guard let seed = samples.first else { return nil }
-        var centers = [seed]
-        func nearest(_ c: Color) -> Int {
-            var best = 0
-            for j in 1..<centers.count where simd_distance_squared(c,centers[j]) < simd_distance_squared(c,centers[best]) {
-                best = j
-            }
-            return best
+        func paint(_ p: Int, _ color: Color) {
+            for k in 0..<3 { canvas[p*4+k] = UInt8(clamping: Int(color[k].rounded())) }
         }
-        for _ in 1...2 {
-            var distance: Float = 0, next = seed
-            for c in samples {
-                let d = simd_distance_squared(c,centers[nearest(c)])
-                if d > distance { next = c; distance = d }
-            }
-            centers.append(next)
-        }
-        for _ in 0..<4 {
-            var sums = [Color](repeating: .zero,count: 3), counts = [Float](repeating: 0,count: 3)
-            for c in samples {
-                let j = nearest(c)
-                sums[j] += c
-                counts[j] += 1
-            }
-            for j in 0..<3 where counts[j] > 0 { centers[j] = sums[j] / counts[j] }
-        }
-        let palette = centers.map { c -> Color in
-            let gray = Color(repeating: (c.x+c.y+c.z)/3)
-            return simd_clamp(c + (c-gray)*0.32,Color(repeating: 0),Color(repeating: 255))
-        }
-        for i in stride(from: 0,to: pixels.count,by: 4) where pixels[i+3] > 0 {
-            let fill = palette[nearest(color(i))] * (Float(pixels[i+3])/255)
-            for k in 0..<3 { pixels[i+k] = UInt8(clamping: Int(fill[k])) }
-        }
-        var state: UInt64 = 91631
-        func jitter() -> CGFloat {
-            state = state &* 6364136223846793005 &+ 1
-            return CGFloat(state >> 48)/65535 - 0.5
-        }
-        pixels.withUnsafeMutableBytes { bytes in
-            guard let c = CGContext(data: bytes.baseAddress,width: w,height: h,bitsPerComponent: 8,
-                bytesPerRow: w*4,space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            c.setBlendMode(.sourceAtop)
-            c.setLineCap(.round)
-            let step = max(4,max(w,h)/32), r = CGFloat(step)
-            for y in stride(from: 0,to: h,by: step) {
-                for x in stride(from: 0,to: w,by: step) {
-                    c.saveGState()
-                    c.translateBy(x: CGFloat(x)+r*jitter(),y: CGFloat(y)+r*jitter())
-                    c.rotate(by: CGFloat(x/step/6 + y/step/5)*1.18 + jitter()*0.72)
-                    let light = jitter() > -0.14
-                    c.setStrokeColor(gray: light ? 1 : 0.08,alpha: light ? 0.115 : 0.065)
-                    let length = r*(2.1+jitter()), bend = r*jitter()
-                    for strand in 0...3 {
-                        let dy = strand == 0 ? 0 : jitter()*r
-                        c.setLineWidth(r*(strand == 0 ? 0.46+jitter()*0.32 : 0.055))
-                        c.move(to: CGPoint(x: -length+r*jitter(),y: dy))
-                        c.addQuadCurve(to: CGPoint(x: length+r*jitter(),y: dy+r*jitter()*0.35),
-                                       control: CGPoint(x: 0,y: dy+bend))
-                        c.strokePath()
+
+        // Four-connected growth. The seed bounds slow color drift while the
+        // neighbor test stops a fill at a crease. Weight fringe colors by alpha.
+        var queue = [Int32]()
+        for seed in 0..<count where region[seed] < 0 && source[seed*4+3] > 0 {
+            queue.removeAll(keepingCapacity: true)
+            queue.append(Int32(seed))
+            region[seed] = Int32(seed)
+            let key = sample(seed)
+            var sum = Color.zero
+            var mass: Float = 0
+            var head = 0
+            var join = -1
+            var best: Float = 1800
+            while head < queue.count {
+                let p = Int(queue[head])
+                head += 1
+                let x = p%w, y = p/w
+                let c = sample(p)
+                let weight = Float(source[p*4+3])/255
+                sum += c * weight
+                mass += weight
+                for (dx,dy) in directions {
+                    let u = x+dx, v = y+dy
+                    guard u >= 0, u < w, v >= 0, v < h else { continue }
+                    let q = v*w+u
+                    guard source[q*4+3] > 0, region[q] != Int32(seed) else { continue }
+                    let other = sample(q)
+                    let gap = simd_distance_squared(c,other)
+                    let shadow = min(light(c),light(other)) < 96
+                    let limit: Float = shadow ? 540 : 1800
+                    if region[q] >= 0 {
+                        if head <= step*step && gap < min(best,limit) && simd_distance_squared(key,other) < limit {
+                            let j = q*4
+                            let base = Color(Float(canvas[j]),Float(canvas[j+1]),Float(canvas[j+2]))
+                            if simd_distance_squared(key,base) < limit {
+                                join = q
+                                best = gap
+                            }
+                        }
+                    } else if gap < (shadow ? 900 : 2600) && simd_distance_squared(key,other) < (shadow ? 1600 : 5800) {
+                        region[q] = Int32(seed)
+                        queue.append(Int32(q))
                     }
-                    c.restoreGState()
+                }
+            }
+            let tiny = queue.count <= max(3,step*step/2)
+            let mean = sum / mass
+            let level = light(mean)
+            let merge = tiny && join >= 0 &&
+                simd_distance_squared(mean,sample(join)) < (level < 96 ? 540 : 1800)
+            let wash: Float = (tiny ? 0.045 : 0.18) * min(1,level/180)
+            let base = mean + (paper-mean)*wash
+            for index in queue {
+                let p = Int(index)
+                canvas[p*4+3] = source[p*4+3]
+                if merge {
+                    region[p] = region[join]
+                    for k in 0..<3 { canvas[p*4+k] = canvas[join*4+k] }
+                } else {
+                    paint(p,base)
+                    if tiny { detail[p] = 4 } // Filled, exempt from the general edge pass.
+                }
+            }
+            if tiny && !merge {
+                // Compact dots need no brush footprint. Larger accents take
+                // one or two dabs spread along the flood traversal.
+                let n = queue.count
+                if n == 1 {
+                    detail[seed] = 3
+                } else if n >= 12 {
+                    detail[Int(queue[n/4])] = 2
+                    detail[Int(queue[3*n/4])] = 2
+                } else if n >= 5 {
+                    detail[Int(queue[n/2])] = 2
                 }
             }
         }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+        queue.removeAll(keepingCapacity: false)
+
+        // Plan the fine pass before depositing any strokes. Only strong internal
+        // boundaries and the silhouette get accents; no uniform outline.
+        for p in 0..<count where region[p] >= 0 && detail[p] == 0 {
+            let x = p%w, y = p/w
+            for (dx,dy) in directions {
+                let u = x+dx, v = y+dy
+                guard u >= 0, u < w, v >= 0, v < h else { continue }
+                let q = v*w+u
+                if region[q] == region[p] { continue }
+                if region[q] < 0 || simd_distance_squared(sample(p),sample(q)) > 8500 {
+                    detail[p] = 1
+                    break
+                }
+            }
+        }
+
+        var state: UInt32 = 91631
+        func unit() -> Float {
+            state = state &* 1664525 &+ 1013904223
+            return Float(state >> 16)/65536
+        }
+        // A short chord inside the component gives the tangent. In a broad
+        // interior, nearby dabs share a slowly turning wrist direction.
+        let axes = [(1,0),(1,1),(0,1),(-1,1)]
+        func stroke(_ x: Int, _ y: Int, fine: Bool) {
+            let p = y*w+x, id = region[p]
+            guard id >= 0 else { return }
+            let radius = fine ? min(3,step) : step
+            var longest = -1, shortest = 2*radius
+            var axis = 0
+            var color = sample(p)*2
+            var samples: Float = 2
+            for (a,d) in axes.enumerated() {
+                var span = 0
+                for sign in [-1,1] {
+                    for t in 1...radius {
+                        let u = x+d.0*t*sign, v = y+d.1*t*sign
+                        guard u >= 0, u < w, v >= 0, v < h, region[v*w+u] == id else { break }
+                        span += 1
+                        if t == 1 || t == radius {
+                            color += sample(v*w+u)
+                            samples += 1
+                        }
+                    }
+                }
+                shortest = min(shortest,span)
+                if span > longest { axis = a; longest = span }
+            }
+            let scale = Float(step)
+            let flow = sinf(Float(x)/(scale*6)) + cosf(Float(y)/(scale*5))
+            let angle = (longest == shortest ? flow : Float(axis)*Float.pi/4) + (unit()-0.5)*0.36
+            let tx = cosf(angle), ty = sinf(angle)
+            let length: Float = fine ? 1.4 + unit()*2 : scale*(1.2 + unit()*0.95)
+            let width: Float = fine ? 0.8 + unit()*0.65 : scale*(0.38 + unit()*0.42)
+            let bend = (unit()-0.5)*width
+            let force: Float = fine ? 0.92 : 0.53 + 0.39*unit()
+            let tint: Float = fine ? 1 : 0.93 + 0.12*unit()
+            let dye = (color / samples) * tint
+            let bound = Int(ceilf(length+width*1.6))
+            for v in max(0,y-bound)...min(h-1,y+bound) {
+                for u in max(0,x-bound)...min(w-1,x+bound) {
+                    let q = v*w+u
+                    guard region[q] == id else { continue }
+                    let dx = Float(u-x), dy = Float(v-y)
+                    let t = (dx*tx + dy*ty)/length
+                    guard abs(t) < 1 else { continue }
+                    let side = abs(dy*tx - dx*ty - bend*t*t)/width
+                    let edge = (1 - 0.52*t*t)*(0.81 + 0.34*unit())
+                    guard side < edge else { continue }
+                    // Fixed paper tooth across passes. Pressure reaches into
+                    // more valleys near the center, leaving broken dry tips.
+                    var grain = UInt32(q) &* 0x9e3779b9
+                    grain = (grain ^ (grain >> 16)) &* 0x85ebca6b
+                    let tooth = Float(grain >> 24)/255
+                    let load = force * (1 - 0.36*t*t) * (1 - 0.35*side)
+                    let amount: Float = fine ? max(0.58,load - tooth*0.13) : min(1,max(0,(load-tooth*0.55)*1.65))
+                    let i = q*4
+                    let under = Color(Float(canvas[i]),Float(canvas[i+1]),Float(canvas[i+2]))
+                    paint(q,under + (dye-under)*amount)
+                }
+            }
+        }
+        for y in stride(from: 0,to: h,by: step) {
+            for x in stride(from: 0,to: w,by: step) {
+                let u = min(w-1,x+Int(unit()*Float(step)))
+                let v = min(h-1,y+Int(unit()*Float(step)))
+                stroke(u,v,fine: false)
+            }
+        }
+        for p in 0..<count where detail[p] != 0 && detail[p] != 4 {
+            if detail[p] == 3 {
+                // A one-pixel accent has no chord or neighbors to rasterize.
+                let pigment = sample(p)
+                paint(p,pigment + (paper-pigment)*(0.015 * min(1,light(pigment)/180)))
+            } else if detail[p] == 2 || unit() < 0.48 {
+                stroke(p%w,p/w,fine: true)
+            }
+        }
+        for i in stride(from: 0,to: canvas.count,by: 4) {
+            let alpha = Int(canvas[i+3])
+            for k in 0..<3 { canvas[i+k] = UInt8((Int(canvas[i+k])*alpha + 127)/255) }
+        }
+        guard let provider = CGDataProvider(data: Data(canvas) as CFData),
               let result = CGImage(width: w,height: h,bitsPerComponent: 8,bitsPerPixel: 32,bytesPerRow: w*4,
-                space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                space: space,bitmapInfo: CGBitmapInfo(rawValue: info),
                 provider: provider,decode: nil,shouldInterpolate: true,intent: .defaultIntent) else { return nil }
         return StampArt(result)
     }
@@ -273,45 +400,53 @@ private enum StampVision {
     }
     private var start = CGPoint.zero
     private var moved = false
+    private var transforming = false
     @objc func handleStickerGesture(_ g: UIGestureRecognizer) {
         guard let board, let text = board.text, let editor = board.editor else { return }
+        let point = g.location(in: editor.view)
         if g.state == .began && !held {
-            guard board.valid, text.markedTextRange == nil, board.active == nil else { return }
+            guard board.valid, text.markedTextRange == nil, board.active == nil,
+                  !editor.publishButton.isHidden, !editor.isClosing, !editor.isDraftExitSaving else { return }
             board.active = self
             held = true
             moved = false
+            transforming = false
             before = pose
-            start = g.location(in: text)
+            start = point
             board.begin(self)
         }
         guard held else { return }
+        guard board.valid, text.markedTextRange == nil else { board.cancel(); return }
+        if g.state == .began && !(g is UILongPressGestureRecognizer) {
+            transforming = true
+            board.target(nil)
+        }
+        if g.state == .cancelled || g.state == .failed {
+            if gestureRecognizers?.contains(where: { $0 !== g && ($0.state == .changed || $0.state == .began) }) != true { board.cancel() }
+            return
+        }
         if g.state == .changed {
-            let p = g.location(in: text)
             if let pinch = g as? UIPinchGestureRecognizer {
                 pose.width *= pinch.scale
                 pinch.scale = 1
             } else if let spin = g as? UIRotationGestureRecognizer {
                 pose.angle += spin.rotation
                 spin.rotation = 0
-            } else if g.numberOfTouches == 1 {
-                pose.x += (p.x-start.x)/board.width
-                pose.y += (p.y-start.y)/board.width
-                board.target(g.location(in: editor.view))
-            }
-            start = p
+            } else if g.numberOfTouches == 1 && !transforming {
+                board.move(from: start, to: point)
+                board.target(point)
+                start = point
+                moved = true
+                return
+            } else { return }
             moved = true
-            board.place(self)
-        }
-        if g.state == .cancelled || g.state == .failed {
-            if gestureRecognizers?.contains(where: { $0 !== g && ($0.state == .changed || $0.state == .began) }) != true { board.cancel() }
-            return
+            board.resize(self)
         }
         if g.state == .ended {
             if gestureRecognizers?.contains(where: { $0.state == .changed || $0.state == .began }) == true { return }
-            if moved {
-                if board.deleting { board.target(g.location(in: editor.view)) }
-                board.commit(self, remove: board.deleting)
-            } else { board.cancel() }
+            guard moved else { board.cancel(); return }
+            if !transforming { board.move(from: start, to: point) }
+            board.drop(self, at: transforming ? nil : point)
         }
     }
 }
@@ -337,9 +472,11 @@ private final class ShelfGate: @unchecked Sendable {
     private var lastFont: CGFloat = 0
     private var flow = StampReflow()
     private var minimum: NSLayoutConstraint?
-    private let bin = UIImageView(image: UIImage(systemName: "trash.circle.fill"))
+    private let bin = UIImageView(image: UIImage(systemName: "trash.fill"))
+    private let lift = UIImageView()
     fileprivate weak var active: StampView?
-    fileprivate var deleting = false
+    private var deleting = false
+    var isDraggingStamp: Bool { active != nil }
     var width: CGFloat { max(1, text?.bounds.width ?? 0) }
     var valid: Bool {
         guard let editor, !editor.editDocumentCloseRequested, editor.draftDocumentIdentity.matches(document), !editor.isPublishing,
@@ -472,6 +609,7 @@ private final class ShelfGate: @unchecked Sendable {
         }
     }
     func layout() {
+        if active != nil { positionBin() }
         guard width > 1, let text, !nodes.isEmpty || flow.pending else { return }
         let font = text.font?.pointSize ?? 17
         if width != lastWidth || font != lastFont { reflow() }
@@ -566,28 +704,93 @@ private final class ShelfGate: @unchecked Sendable {
 
     private var scroll = (true,true)
     fileprivate func begin(_ node: StampView) {
-        guard let editor else { return }
+        guard let editor, let text else { return }
         flow.suspended = true
+        // Keep the recognizers on the original view. Only its artwork travels
+        // above both scroll views, in the same space as the finger and the bin.
+        lift.image = node.art.image
+        lift.bounds = node.bounds
+        lift.center = text.convert(node.center, to: editor.view)
+        lift.transform = node.transform
+        lift.alpha = 1
+        node.image = nil
         scroll = (editor.scrollView.isScrollEnabled,editor.textView.isScrollEnabled)
         editor.scrollView.isScrollEnabled = false
         editor.textView.isScrollEnabled = false
-        bin.frame = CGRect(x: editor.view.bounds.width-66,y: editor.view.safeAreaInsets.top+6,width: 50,height: 50)
-        bin.tintColor = .secondaryLabel
-        bin.backgroundColor = .systemBackground
-        bin.layer.cornerRadius = bin.bounds.height / 2
-        bin.clipsToBounds = true
+        editor.publishButton.cancelTracking(with: nil)
+        editor.publishButton.isHidden = true
+        bin.contentMode = .center
+        bin.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+        bin.tintColor = .white
+        bin.backgroundColor = .systemRed
+        bin.layer.borderColor = UIColor.white.cgColor
+        bin.layer.borderWidth = 0
+        bin.isUserInteractionEnabled = true
+        bin.accessibilityLabel = NSLocalizedString("stamp.delete", comment: "")
+        bin.isAccessibilityElement = true
         editor.view.addSubview(bin)
-        UIView.animate(withDuration: BearyMotion.stickerPickup) { self.place(node); node.alpha = 0.91 }
+        positionBin()
+        editor.view.addSubview(lift)
+        place(node)
+        UIView.animate(withDuration: BearyMotion.stickerPickup, delay: 0, options: [.allowUserInteraction]) {
+            self.lift.transform = node.transform
+            self.lift.alpha = 0.91
+        }
         BearyHaptics.stickerImpact(style: .soft, intensity: 0.45)
     }
-    fileprivate func target(_ point: CGPoint) {
-        let over = bin.frame.insetBy(dx: -14,dy: -14).contains(point)
+
+    private func positionBin() {
+        guard let editor else { return }
+        let button = editor.publishButton
+        bin.frame = button.convert(button.bounds, to: editor.view)
+        bin.layer.cornerRadius = bin.bounds.height / 2
+    }
+
+    fileprivate func resize(_ node: StampView) {
+        place(node)
+        lift.bounds = node.bounds
+        lift.transform = node.transform
+    }
+
+    fileprivate func move(from start: CGPoint, to point: CGPoint) {
+        lift.center = CGPoint(x: lift.center.x + point.x - start.x, y: lift.center.y + point.y - start.y)
+        if let text, let editor { active?.center = text.convert(lift.center, from: editor.view) }
+    }
+
+    fileprivate func target(_ point: CGPoint?) {
+        positionBin()
+        let over = point.map { UIBezierPath(roundedRect: bin.frame, cornerRadius: bin.layer.cornerRadius).contains($0) } ?? false
         guard over != deleting else { return }
         deleting = over
-        bin.tintColor = over ? .systemRed : .secondaryLabel
+        bin.layer.borderWidth = over ? 2 : 0
+        bin.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: over ? 24 : 20, weight: .semibold)
+        lift.alpha = over ? 0.42 : 0.91
         BearyHaptics.selection()
     }
-    fileprivate func cancel() {
+
+    fileprivate func drop(_ node: StampView, at point: CGPoint?) {
+        guard valid, let editor, let text, let window = text.window else { cancel(); return }
+        let finger = point ?? lift.center
+        if let keyboard = editor.weatherKeyboardScreenFrame,
+           window.screen.coordinateSpace.convert(keyboard, to: window).contains(editor.view.convert(finger, to: window)) {
+            cancel()
+            return
+        }
+        target(point)
+        if deleting { commit(node, remove: true); return }
+        let viewport = editor.scrollView
+        guard editor.view.bounds.contains(finger),
+              viewport.bounds.contains(viewport.convert(finger, from: editor.view)),
+              text.bounds.contains(text.convert(finger, from: editor.view)) else { cancel(); return }
+        // Convert once, using both live scroll offsets. commit applies the
+        // original size and position limits before encoding the attachment.
+        let center = text.convert(lift.center, from: editor.view)
+        node.pose.x = center.x / width
+        node.pose.y = center.y / width
+        commit(node, remove: false)
+    }
+
+    func cancel() {
         guard active != nil else { return }
         release()
         flow.suspended = false
@@ -595,15 +798,22 @@ private final class ShelfGate: @unchecked Sendable {
     }
     private func release() {
         guard let node = active else { return }
-        editor?.scrollView.isScrollEnabled = scroll.0
-        editor?.textView.isScrollEnabled = scroll.1
-        bin.removeFromSuperview()
-        deleting = false
         active = nil
         node.held = false
         if let before = node.before { node.pose = before }
         node.before = nil
-        UIView.animate(withDuration: BearyMotion.stickerRelease) { self.place(node); node.alpha = 1 }
+        lift.layer.removeAllAnimations()
+        lift.removeFromSuperview()
+        lift.image = nil
+        bin.removeFromSuperview()
+        deleting = false
+        editor?.publishButton.isHidden = false
+        editor?.scrollView.isScrollEnabled = scroll.0
+        editor?.textView.isScrollEnabled = scroll.1
+        node.image = node.art.image
+        place(node)
+        node.alpha = 0.91
+        UIView.animate(withDuration: BearyMotion.stickerRelease) { node.alpha = 1 }
     }
     fileprivate func commit(_ node: StampView, remove: Bool) {
         guard valid, let editor, var item = editor.attachmentItems.first(where: { $0.id == node.id }) else {
