@@ -521,6 +521,8 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.text = text
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
         label.accessibilityTraits.insert(.header)
         label.translatesAutoresizingMaskIntoConstraints = false
         let wrapper = UIView()
@@ -1158,9 +1160,16 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
+        titleLabel.numberOfLines = 0
+        titleLabel.lineBreakMode = .byCharWrapping
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         let countLabel = makeCellLabel(
             text: NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String,
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        countLabel.numberOfLines = 0
+        countLabel.lineBreakMode = .byWordWrapping
+        countLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         countLabel.textAlignment = .right
         let wavy = makeWavyUnderline(seedText: title, isSelected: isSelected)
         // 建行不另播：已选行画入由 makeWavyUnderline 下一轮触发；
@@ -1186,15 +1195,20 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
             titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: BearySpace.md),
             titleLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.xs),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: countLabel.leadingAnchor, constant: -BearySpace.sm),
+            countLabel.widthAnchor.constraint(lessThanOrEqualTo: button.widthAnchor, multiplier: 0.35),
             countLabel.trailingAnchor.constraint(equalTo: indicator.leadingAnchor, constant: -BearySpace.md),
             countLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            countLabel.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.xs),
+            countLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.xs),
             indicator.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
             indicator.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             indicator.widthAnchor.constraint(equalToConstant: 16),
             indicator.heightAnchor.constraint(equalToConstant: 16),
-            // 波浪线叠在标题下缘（行高内，不撑高行）。
+            // Reserve the underline even when hidden, so selection never changes row height.
             wavy.topAnchor.constraint(equalTo: titleLabel.bottomAnchor),
+            wavy.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.xs),
             wavy.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             wavy.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
             wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
