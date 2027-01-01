@@ -33,6 +33,7 @@ final class BearyToday: UITableViewController {
     private var valid: (() -> Bool)?
     private var generation = 0
     private var selected = false
+    private var departing = false
     // A page visit owns one arrangement. Reuse, refresh and returning from
     // selection never roll new positions under the reader's finger.
     private var paperSalt = UInt32.random(in: 0...UInt32.max)
@@ -212,6 +213,7 @@ final class BearyToday: UITableViewController {
         super.viewDidLayoutSubviews()
         let viewportHeight = view.window?.bounds.height ?? tableView.bounds.height
         if lastWidth != tableView.bounds.width || lastViewportHeight != viewportHeight {
+            if departing { leave() }
             emptyCompose = nil
             firstPaperPending = false
             firstPaperOrigin = nil
@@ -244,6 +246,13 @@ final class BearyToday: UITableViewController {
         firstWrite.clearFirstWritten(cell)
         arrival.end(cell)
     }
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if selected && foreground && batchSelect?.isActive != true { arrival.beginDrag() }
+    }
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { arrival.endDrag() }
+    }
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { arrival.endDrag() }
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateSceneVisibility()
         if scrollView.isDragging || scrollView.isDecelerating {
@@ -283,11 +292,12 @@ final class BearyToday: UITableViewController {
     }
 
     private func updateSceneVisibility() {
-        paper.setSceneVisible(selected && foreground && !BearyAppLockManager.shared.isLocked
+        paper.setSceneVisible(selected && !departing && foreground && !BearyAppLockManager.shared.isLocked
             && tableView.bounds.intersects(paper.frame))
     }
 
     func enter() {
+        if departing { leave() }
         if !selected { resetArrangement() }
         selected = true
         tableView.scrollsToTop = true
@@ -297,7 +307,38 @@ final class BearyToday: UITableViewController {
         refresh()
     }
 
+    // Only the active phone crossfade may keep already authorized rows on
+    // screen briefly. No background read can publish during this visual hold.
+    func beginTabDeparture() {
+        guard selected, foreground, valid?() == true,
+              !BearyAppLockManager.shared.isLocked, batchSelect?.isActive != true else {
+            leave()
+            return
+        }
+        departing = true
+        readEpoch &+= 1
+        paper.setSceneVisible(false)
+        tableView.scrollsToTop = false
+        stopArrival()
+        responsePicker.leave()
+        lockMenu.leave()
+        // Private portrait permits are not the journal row proof.
+        retirePortrait()
+    }
+
+    func checkTabDeparture() {
+        guard departing else { return }
+        if valid?() != true || !foreground || BearyAppLockManager.shared.isLocked {
+            leave()
+        }
+    }
+
+    func finishTabDeparture() {
+        if departing { leave() }
+    }
+
     func leave() {
+        departing = false
         batchSelect?.leavePapers()
         selected = false
         paper.setSceneVisible(false)
@@ -321,7 +362,7 @@ final class BearyToday: UITableViewController {
     private var portraitRevision = 0
 
     func refreshProfilePresentation() {
-        guard selected, foreground else { return }
+        guard selected, foreground, !departing else { return }
         refreshPortrait()
     }
 
@@ -340,7 +381,7 @@ final class BearyToday: UITableViewController {
     private func refreshPortrait() {
         let session = SessionManager.shared
         let manager = BearyAppLockManager.shared
-        guard selected, foreground, !manager.isLocked, let window = paper.window,
+        guard selected, foreground, !departing, !manager.isLocked, let window = paper.window,
               let account = session.handoffLocalOwner(),
               let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
             retirePortrait()
@@ -389,6 +430,12 @@ final class BearyToday: UITableViewController {
     }
 
     private func receive(_ name: Notification.Name) {
+        if departing {
+            // All ordinary invalidation notifications must retire the
+            // departing projection immediately, including lock and focus.
+            leave()
+            return
+        }
         guard selected else { return }
         firstWrite.cancelFirstWrite()
         if name == BearyAppLockManager.privateReadsRetired {
@@ -522,7 +569,7 @@ final class BearyToday: UITableViewController {
     }
 
     private func refresh() {
-        guard selected, foreground else { return }
+        guard selected, foreground, !departing else { return }
         refreshPortrait()
         let now = Date()
         let day = BearyBeijingDay.dayKey(for: now, calendar: BearyBeijingDay.deviceCalendar)
@@ -884,10 +931,50 @@ final class BearyToday: UITableViewController {
     private var previousY: CGFloat = 0
     private var lastTick: CFTimeInterval = 0
 
-    func stop() {
+    private var enabled: Bool {
+        tableView.window != nil && !BearyBatchSelectController.isAnyActive &&
+        !UIAccessibility.isReduceMotionEnabled && !UIAccessibility.isVoiceOverRunning
+    }
+
+    private func visibleEdges() -> (top: CGFloat, bottom: CGFloat) {
+        (tableView.bounds.minY + tableView.adjustedContentInset.top,
+         tableView.bounds.maxY - BearyPhoneDock.button - BearySpace.xxxl)
+    }
+
+    private func reveal(_ cell: UITableViewCell, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        max(0, min(bottom, cell.frame.maxY) - max(top, cell.frame.minY))
+    }
+
+    private func threshold(_ cell: UITableViewCell) -> CGFloat {
+        min(72, cell.bounds.height * 0.15)
+    }
+
+    // willDisplay alone misses papers just peeking out of the viewport before
+    // the user's finger moves. Seed only those edge papers, once per gesture.
+    func beginDrag() {
+        endDrag()
+        guard enabled else { return }
+        previousY = tableView.contentOffset.y
+        lastTick = CACurrentMediaTime()
+        let edges = visibleEdges()
+        for case let cell as BearyTimelineCell in tableView.visibleCells
+        where !cell.isHidden && cell.layer.animation(forKey: arrivalKey) == nil {
+            guard cell.frame.minY < edges.top || cell.frame.maxY > edges.bottom,
+                  reveal(cell, top: edges.top, bottom: edges.bottom) < threshold(cell) else { continue }
+            waiting.insert(ObjectIdentifier(cell))
+        }
+    }
+
+    // Completed in-flight rises are allowed to settle at their model position;
+    // only pending arrivals are discarded on lift or the end of deceleration.
+    func endDrag() {
         waiting.removeAll()
         lastTick = 0
         rushing = false
+    }
+
+    func stop() {
+        endDrag()
         for cell in tableView.visibleCells {
             (cell as? BearyTimelineCell)?.releasePaper()
             cell.layer.removeAnimation(forKey: arrivalKey)
@@ -896,10 +983,10 @@ final class BearyToday: UITableViewController {
 
     func begin(_ cell: UITableViewCell) {
         cell.layer.removeAnimation(forKey: arrivalKey)
-        if tableView.isDragging || tableView.isDecelerating {
-            if lastTick == 0 { previousY = tableView.contentOffset.y; lastTick = CACurrentMediaTime() }
-            waiting.insert(ObjectIdentifier(cell))
-        }
+        guard enabled, cell is BearyTimelineCell,
+              tableView.isDragging || tableView.isDecelerating else { return }
+        if lastTick == 0 { previousY = tableView.contentOffset.y; lastTick = CACurrentMediaTime() }
+        waiting.insert(ObjectIdentifier(cell))
     }
 
     func end(_ cell: UITableViewCell) {
@@ -909,28 +996,30 @@ final class BearyToday: UITableViewController {
     }
 
     func scroll(_ scrollView: UIScrollView) {
+        guard enabled, scrollView.isDragging || scrollView.isDecelerating else {
+            endDrag()
+            return
+        }
         let now = CACurrentMediaTime()
         let y = scrollView.contentOffset.y
         let delta = y - previousY
         let elapsed = now - lastTick
         previousY = y
         lastTick = now
-        guard tableView.window != nil, scrollView.isDragging || scrollView.isDecelerating,
-              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning else {
-            waiting.removeAll()
-            return
-        }
         guard delta != 0 else { return }
-        let speed = abs(delta) / CGFloat(max(0.008, elapsed))
+        let panSpeed = scrollView.isDragging ? abs(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
+        let speed = max(panSpeed, abs(delta) / CGFloat(max(0.008, elapsed)))
         rushing = speed > (rushing ? 620 : 1050)
+        // Do not queue a missed animation during a fast swipe and replay it
+        // after deceleration slows. Future newly visible papers can enter normally.
+        if rushing || elapsed >= 0.15 { waiting.removeAll(); return }
         guard !waiting.isEmpty else { return }
-        let edge = scrollView.bounds.maxY - BearyPhoneDock.button - BearySpace.xxxl
+        let edges = visibleEdges()
         var batch = 0
         for cell in tableView.visibleCells where waiting.contains(ObjectIdentifier(cell)) {
-            let reveal = min(72, cell.bounds.height * 0.15)
-            guard min(edge, cell.frame.maxY) - max(y + scrollView.adjustedContentInset.top, cell.frame.minY) >= reveal else { continue }
+            guard reveal(cell, top: edges.top, bottom: edges.bottom) >= threshold(cell) else { continue }
             waiting.remove(ObjectIdentifier(cell))
-            guard !rushing, elapsed < 0.15, !cell.isHidden else { continue }
+            guard !cell.isHidden, cell.layer.animation(forKey: arrivalKey) == nil else { continue }
             let rise = CABasicAnimation(keyPath: "transform.translation.y")
             rise.isAdditive = true
             rise.fromValue = delta > 0 ? 22 : -22
@@ -940,6 +1029,11 @@ final class BearyToday: UITableViewController {
             rise.beginTime = cell.layer.convertTime(now, from: nil) + Double(min(batch, 2)) * 0.038
             rise.fillMode = .backwards
             cell.layer.add(rise, forKey: arrivalKey)
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-BearyArrivalProbe") {
+                NSLog("[PaperArrival] direction=%d", delta > 0 ? 1 : -1)
+            }
+            #endif
             batch += 1
         }
     }

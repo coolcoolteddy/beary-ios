@@ -494,7 +494,7 @@ extension BearyTimelineViewController {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
         guard !seamGeometry.applying else { return }
-        paperArrival.scroll(scrollView)
+        if batchSelect?.isActive != true { paperArrival.scroll(scrollView) }
         BearySealedMotion.shared.scrolled(tableView)
         // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
         if scrollView.isDragging {
@@ -535,6 +535,7 @@ extension BearyTimelineViewController {
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard scrollView === tableView else { return }
+        if !decelerate { paperArrival.endDrag() }
         // UIKit may not yet report deceleration while the pull presenter
         // changes state synchronously inside this delegate callback.
         seamGeometry.releasing = true
@@ -571,6 +572,7 @@ extension BearyTimelineViewController {
     /// 不与当前屏抢连接。
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        paperArrival.endDrag()
         // 减速停稳：收栏进度吸附到最近终态。
         if batchSelect?.isActive != true {
             SceneDelegate.chrome?.settleChromeHideProgress(
@@ -583,6 +585,7 @@ extension BearyTimelineViewController {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        if batchSelect?.isActive != true { paperArrival.beginDrag() }
         if batchSelect?.isActive != true, let chrome = SceneDelegate.chrome,
            chrome.timelineChromeSettlement?.state == .active {
             chrome.interruptTimelineChromeSettlement(

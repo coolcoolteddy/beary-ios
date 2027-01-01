@@ -219,6 +219,17 @@ class BearyProfileViewController: UIViewController {
         labelValue.accessibilityTraits = .header
         return labelValue
     }()
+    // The same existing loading copy, but independent of the failure/retry row:
+    // a proof-bound first layout has not yet resolved the top module.
+    let reviewPreparingLabel: UILabel = {
+        let label = UILabel()
+        label.font = BearyDynamicType.secondaryFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.text = BearyRepeatedCopy.loading
+        label.numberOfLines = 0
+        return label
+    }()
     var reviewTitleTopConstraint: NSLayoutConstraint?
     var reviewTitleLeadingConstraint: NSLayoutConstraint?
     var reviewTitleWidthConstraint: NSLayoutConstraint?
@@ -241,6 +252,8 @@ class BearyProfileViewController: UIViewController {
     var reviewWeek: BearyReviewWeek?
     var reviewSlot = 0
     var reviewWeekRequest = 0
+    var reviewWeekPendingRequest: Int?
+    var reviewWeekPending: Bool { reviewWeekPendingRequest == reviewWeekRequest }
     var reviewActivationHandled = false
     var reviewForegroundLayoutDeferred = false
     weak var reviewInactiveSource: BearyProfilePhotoSource?

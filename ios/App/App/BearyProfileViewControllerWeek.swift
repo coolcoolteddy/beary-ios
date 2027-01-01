@@ -51,6 +51,7 @@ extension BearyProfileViewController {
     }
 
     @objc func withdrawReviewWeek() {
+        reviewWeekPendingRequest = nil
         sprout.withdraw()
         reviewDayTimer?.invalidate()
         reviewDayTimer = nil
@@ -74,6 +75,7 @@ extension BearyProfileViewController {
         }
         reviewWeekRequest &+= 1
         let request = reviewWeekRequest
+        reviewWeekPendingRequest = request
         let generation = reviewPhotoRevision
         let rows = profilePhotoEntries
         let ticket = source.ticketOnly
@@ -84,6 +86,7 @@ extension BearyProfileViewController {
                                          rows: rows, proof: proof, now: now)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.reviewWeekRequest == request else { return }
+                self.reviewWeekPendingRequest = nil
                 guard self.reviewPhotoRevision == generation, ticket.isCurrent,
                       self.reviewExposure()?.scope == exposure.scope else {
                     self.withdrawReviewWeek()
@@ -131,11 +134,12 @@ extension BearyProfileViewController {
         guard let week = reviewWeek, week.days.indices.contains(index),
               let exposure = currentReviewExposure() else {
             withdrawReviewWeek()
+            refreshFooter()
             return
         }
         let day = week.days[index]
         let entry = day.ids.first.flatMap { week.resolve($0, in: exposure) }
-        guard entry != nil || day.ids.isEmpty else { withdrawReviewWeek(); return }
+        guard entry != nil || day.ids.isEmpty else { withdrawReviewWeek(); refreshFooter(); return }
         reviewSlot = index
         reviewRetainedOwner = photoSource?.owner
         reviewRetainedDate = day.date

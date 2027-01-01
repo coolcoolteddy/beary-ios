@@ -201,6 +201,24 @@ extension BearyProfileViewController {
             removeObsoleteViews()
             return
         }
+        // Do not publish lower sections while the first authorized week is
+        // still being prepared. The proven empty and failure routes above/
+        // below retain their own existing geometry and never invent a date.
+        let preparingFirstWeek = modulesCorpusComplete && photoSourceIsCurrent
+            && (reviewPhotoPending != nil || reviewWeekPending)
+        let readingFirstCorpus = !modulesCorpusComplete && modulesRetrying
+        if !withdrawalOnly, isOwnProfile, !modulesCorpusPartial, !modulesLoadFailed,
+           reviewMoment.isHidden, preparingFirstWeek || readingFirstCorpus {
+            retain(reviewPreparingLabel)
+            let height = ceil(reviewPreparingLabel.sizeThatFits(
+                CGSize(width: columnWidth, height: .greatestFiniteMagnitude)).height)
+            reviewPreparingLabel.frame = CGRect(x: columnX, y: totalHeight, width: columnWidth, height: height)
+            totalHeight += height
+            moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
+            moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
+            removeObsoleteViews()
+            return
+        }
         if !withdrawalOnly, !reviewMoment.isHidden {
             retain(reviewMoment)
             let weekWidth = min(footerWidth, max(7 * 44, columnWidth))

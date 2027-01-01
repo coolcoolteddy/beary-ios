@@ -1107,17 +1107,37 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
               let origin = sources.compactMap({ $0.paperOrigin }).first,
               let current = origin.currentFrame(), Self.samePaperRect(current, origin.frameInWindow),
               let id = sources.first?.entryId,
-              sources.allSatisfy({ $0.entryId == id && $0.isStillValid() }) else { return false }
+              sources.allSatisfy({ $0.entryId == id && $0.isStillValid() }) else {
+            #if DEBUG
+            NSLog("[PaperTransition] admission-precondition")
+            #endif
+            return false
+        }
         let paper = root.convert(current, from: nil)
         let full = root.bounds
-        guard paper.width > 1, paper.height > 1, full.insetBy(dx: -1, dy: -1).contains(paper) else { return false }
+        guard paper.width > 1, paper.height > 1, full.insetBy(dx: -1, dy: -1).contains(paper) else {
+            #if DEBUG
+            NSLog("[PaperTransition] invalid-paper-geometry")
+            #endif
+            return false
+        }
         var frames: [String: CGRect] = [:]
         for source in sources { frames[source.key] = context.containerView.convert(source.frameInWindow, from: nil) }
         let rootOrigin = root.convert(CGPoint.zero, to: context.containerView)
         guard let flight = bearyMakeSharedFlight(sources: sources, targets: targets,
-              sourceRestFrames: frames, detailOrigin: rootOrigin, pageWidth: 0) else { return false }
+              sourceRestFrames: frames, detailOrigin: rootOrigin, pageWidth: 0) else {
+            #if DEBUG
+            NSLog("[PaperTransition] no-shared-flight")
+            #endif
+            return false
+        }
         flight.begin(in: root, at: opening ? 1 : 0)
-        guard !flight.elements.isEmpty else { return false }
+        guard !flight.elements.isEmpty else {
+            #if DEBUG
+            NSLog("[PaperTransition] no-shared-elements")
+            #endif
+            return false
+        }
         // This is a mask on the actual destination, not a snapshot/overlay of
         // journal contents. Title/body remain the existing native label heroes.
         let mask = CAShapeLayer()
@@ -1156,10 +1176,24 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             context.completeTransition(complete)
         }
         BearyPaperClipDriver(opening: opening, valid: {
-            guard root.layer.mask === mask, root.bounds == full,
-                  let frame = origin.currentFrame(), Self.samePaperRect(frame, current),
-                  !context.transitionWasCancelled else { return false }
-            return sources.allSatisfy { $0.isStillValid() }
+            guard root.layer.mask === mask, root.bounds == full else {
+                #if DEBUG
+                NSLog("[PaperTransition] target-geometry-changed")
+                #endif
+                return false
+            }
+            guard let frame = origin.currentFrame(), Self.samePaperRect(frame, current) else {
+                #if DEBUG
+                NSLog("[PaperTransition] source-geometry-or-binding-changed")
+                #endif
+                return false
+            }
+            guard !context.transitionWasCancelled else { return false }
+            let valid = sources.allSatisfy { $0.isStillValid() }
+            #if DEBUG
+            if !valid { NSLog("[PaperTransition] shared-source-invalid") }
+            #endif
+            return valid
         }, draw: draw, finish: finish).start()
         return true
     }
@@ -1359,6 +1393,11 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
            transitionContext.viewController(forKey: .from) is BearyDetailViewController,
            let sources = heroSourceProvider?(), let targets = heroTargetProvider?(),
            animatePaper(using: transitionContext, root: fromView, sources: sources, targets: targets, opening: false) { return }
+        #if DEBUG
+        if transitionContext.viewController(forKey: .from) is BearyDetailViewController, gestureDismiss == nil {
+            NSLog("[PaperTransition] return-fallback admitted=%d", allowsPaperReturn ? 1 : 0)
+        }
+        #endif
         // 共享转场：拖动交接的飞行直接接管；非手势退场在锚点恢复后、
         // 后页仍静止（transform 未恢复 startOffset）时现查源卡组装，
         // 原卡滚出屏／复用、详情不在顶部即降级纯视差。
@@ -1549,7 +1588,12 @@ func bearyAttachFullscreenEdgeDismiss(
         ]
         observers = events.map { event in
             NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.end() }
+                MainActor.assumeIsolated {
+                    #if DEBUG
+                    NSLog("[PaperTransition] abort-event %@", event.rawValue)
+                    #endif
+                    self?.end()
+                }
             }
         }
         render(opening ? 1 : 0)
@@ -1570,13 +1614,24 @@ func bearyAttachFullscreenEdgeDismiss(
         guard finish != nil else { return }
         guard valid(), UIApplication.shared.applicationState == .active,
               !BearyAppLockManager.shared.isLocked, !UIAccessibility.isReduceMotionEnabled,
-              !UIAccessibility.isVoiceOverRunning else { end(); return }
+              !UIAccessibility.isVoiceOverRunning else {
+            #if DEBUG
+            NSLog("[PaperTransition] abort-invalid-or-inactive")
+            #endif
+            end()
+            return
+        }
         let t = CGFloat(min(1, max(0, (CACurrentMediaTime() - began) / 0.41)))
         // Detail-R2: cubic ease-out on opening, smoothstep on return.
         let u = 1 - t
         let k = opening ? u * u * u : t * t * (3 - 2 * t)
         render(k)
-        if t >= 1 { end() }
+        if t >= 1 {
+            #if DEBUG
+            NSLog("[PaperTransition] completed")
+            #endif
+            end()
+        }
     }
 
     private func end() {

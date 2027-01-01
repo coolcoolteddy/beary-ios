@@ -55,6 +55,7 @@ import UIKit
     private var began: CFTimeInterval = 0
     private var inkStart: CGFloat = 0
     private var prepare: (() -> Bool)?
+    private var checkDeparture: (() -> Void)?
     private var valid: (() -> Bool)?
     private var completion: (() -> Void)?
     private(set) var hostSize = CGSize.zero
@@ -123,6 +124,7 @@ import UIKit
         link?.invalidate()
         link = nil
         prepare = nil
+        checkDeparture = nil
         releaseInk()
         departingPage = nil
         arrivingPage = nil
@@ -143,6 +145,7 @@ import UIKit
         guard elapsed < 1, superview?.window != nil, superview?.bounds.size == hostSize,
               !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
               UIApplication.shared.applicationState == .active else { finish(); return }
+        checkDeparture?()
         if valid?() == false { releaseInk() }
         // A cold review may attach its rail after pageDidReturn. Do not draw
         // placeholder data or start a second animation after the reveal.
@@ -158,7 +161,8 @@ import UIKit
     func reveal(in host: UIView, from old: UIView, to new: UIView, direction: CGFloat,
                 tabDistance: CGFloat, top: UIView?, previousTopAlpha: CGFloat,
                 fab: UIView?, previousFabAlpha: CGFloat,
-                carry: Carry?, prepare: @escaping () -> Bool, done: @escaping () -> Void) {
+                carry: Carry?, checkDeparture: (() -> Void)? = nil,
+                prepare: @escaping () -> Bool, done: @escaping () -> Void) {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         frame = host.bounds
@@ -166,6 +170,7 @@ import UIKit
         host.addSubview(self)
         holdPages(in: host, from: old, to: new)
         prior = carry
+        self.checkDeparture = checkDeparture
         let events = BearyProfilePhotoSource.invalidations + [
             .bearyPeopleExposureDidChange, UIApplication.willResignActiveNotification,
             UIAccessibility.reduceMotionStatusDidChangeNotification,
@@ -754,7 +759,6 @@ extension BearyChromeViewController {
         weekFlight?.finish()
         let previousPage = currentPage
         searchPull?.interrupt()
-        if previousPage == .today { todayVC?.leave() }
         if previousPage != page { BearyDiaryLock.cancelPendingOpen() }
         // P1-7：切离时间线先藏右栏保活（不销毁），免得交叉淡入
         // 期间右栏详情还压在入场页上；回时间线在下方
@@ -865,6 +869,7 @@ extension BearyChromeViewController {
         // their own navigation; this adds no horizontal paging gesture.
         let order: [ContainerPage] = [.timeline, .today, .me]
         if UIAccessibility.isReduceMotionEnabled || outgoingView == nil || page == .search || previousPage == .search {
+            if previousPage == .today { todayVC?.leave() }
             outgoingView?.isHidden = true
             outgoingView?.alpha = 1
             outgoingView?.transform = .identity
@@ -878,6 +883,7 @@ extension BearyChromeViewController {
                   traitCollection.userInterfaceIdiom == .phone, old.superview === view,
                   incomingView.superview === view {
             old.isUserInteractionEnabled = false
+            if previousPage == .today { todayVC?.beginTabDeparture() }
             old.isHidden = false
             old.alpha = 1
             incomingView.alpha = 1
@@ -907,6 +913,7 @@ extension BearyChromeViewController {
             flight.reveal(in: view, from: old, to: incomingView, direction: direction,
                           tabDistance: CGFloat(abs(to - from)), top: topGlass, previousTopAlpha: previousTopAlpha,
                           fab: composeFabButton, previousFabAlpha: previousFabAlpha, carry: carry,
+                          checkDeparture: previousPage == .today ? { [weak self] () -> Void in self?.todayVC?.checkTabDeparture() } : nil,
                           prepare: { [weak self, weak flight] in
                 guard let self, let flight else { return false }
                 switch (previousPage, page) {
@@ -926,12 +933,14 @@ extension BearyChromeViewController {
                 self.weekFlight = nil
                 if self.currentPage != previousPage {
                     old?.isHidden = true
+                    if previousPage == .today { self.todayVC?.finishTabDeparture() }
                     self.stopCoverMotionForLeavingPage(previousPage)
                 }
             })
             bringChromeToFront()
             return // geometry and selection were applied before the flight's clock
         } else if let outgoing = outgoingView, outgoing !== incomingView {
+            if previousPage == .today { todayVC?.leave() }
             if incomingWasHidden { incomingView.alpha = 0 }
             outgoing.isUserInteractionEnabled = false
             if page == .me { BearyMotion.markPageSwitch() }

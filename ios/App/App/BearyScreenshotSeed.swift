@@ -1561,28 +1561,69 @@ extension BearyScreenshotSeed {
             guard fixtureCurrent(), chrome.currentPage == .today, let today = chrome.todayVC,
                   today.tableView.numberOfSections > 0, today.tableView.numberOfRows(inSection: 0) == 3 else { stop(); return }
             let path = IndexPath(row: 0, section: 0)
-            today.tableView.scrollToRow(at: path, at: .middle, animated: false)
-            today.tableView.layoutIfNeeded()
-            guard let cell = today.tableView.cellForRow(at: path) as? BearyTimelineCell,
-                  let id = cell.displayedEntryId, expected.contains(id), cell.window != nil else { stop(); return }
-            today.tableView(today.tableView, didSelectRowAt: path)
-            func detail() -> BearyDetailViewController? {
-                guard !failed, SessionManager.shared.currentUser?.id == seedUserId,
-                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
-                      let detail = chrome.presentedViewController as? BearyDetailViewController,
-                      detail.entry.id == id, detail.entry.authorId == seedUserId, detail.entry.isContentExposable,
-                      detail.viewIfLoaded?.window != nil, !detail.isBeingPresented, !detail.isBeingDismissed,
-                      detail.presentedViewController == nil else { return nil }
-                return detail
+            let table = today.tableView!
+            func tappablePaper() -> BearyTimelineCell? {
+                guard let cell = table.cellForRow(at: path) as? BearyTimelineCell,
+                      let id = cell.displayedEntryId, expected.contains(id), let window = cell.window,
+                      !cell.isHidden, cell.alpha > 0,
+                      let host = cell.batchShiftViews.first,
+                      let leaf = host.subviews.first(where: { $0 is BearyDiaryLeaf }) else { return nil }
+                let paper = leaf.convert(leaf.bounds, to: window)
+                let viewport = table.convert(table.bounds.inset(by: table.adjustedContentInset), to: window)
+                    .intersection(window.bounds.inset(by: window.safeAreaInsets))
+                let overlap = paper.intersection(viewport)
+                guard overlap.width > 44, overlap.height > 44,
+                      viewport.contains(CGPoint(x: paper.midX, y: paper.midY)) else { return nil }
+                return cell
             }
-            waitFor({ detail() != nil }, until: ProcessInfo.processInfo.systemUptime + 5) {
-                capture("paper-detail", valid: { detail() != nil }) {
-                    guard let shown = detail(), shown.closeButton.isEnabled,
-                          shown.closeButton.window != nil else { stop(); return }
-                    shown.closeButton.sendActions(for: .touchUpInside)
-                    waitFor({ fixtureCurrent() && chrome.currentPage == .today },
-                            until: ProcessInfo.processInfo.systemUptime + 5) {
-                        capture("paper-return", valid: { fixtureCurrent() && chrome.currentPage == .today }, next: next)
+            // A paper already on the screen is tapped in place. Only a paper
+            // outside the tappable area needs the smallest animated adjustment.
+            if tappablePaper() == nil {
+                table.scrollToRow(at: path, at: .none, animated: true)
+                table.layoutIfNeeded()
+            }
+            var lastOffset: CGFloat?
+            var stillSince = ProcessInfo.processInfo.systemUptime
+            waitFor({
+                guard fixtureCurrent(), chrome.currentPage == .today,
+                      tappablePaper() != nil, !table.isDragging, !table.isDecelerating else {
+                    lastOffset = nil
+                    return false
+                }
+                let offset = table.contentOffset.y
+                let now = ProcessInfo.processInfo.systemUptime
+                if lastOffset.map({ abs($0 - offset) > 0.5 }) ?? true {
+                    lastOffset = offset
+                    stillSince = now
+                    return false
+                }
+                return now - stillSince >= 0.25
+            }, until: ProcessInfo.processInfo.systemUptime + 5) {
+                guard let cell = tappablePaper(), let id = cell.displayedEntryId,
+                      expected.contains(id) else { stop(); return }
+                today.tableView(table, didSelectRowAt: path)
+                func detail() -> BearyDetailViewController? {
+                    guard !failed, SessionManager.shared.currentUser?.id == seedUserId,
+                          UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+                          let detail = chrome.presentedViewController as? BearyDetailViewController,
+                          detail.entry.id == id, detail.entry.authorId == seedUserId, detail.entry.isContentExposable,
+                          detail.viewIfLoaded?.window != nil, !detail.isBeingPresented, !detail.isBeingDismissed,
+                          detail.presentedViewController == nil else { return nil }
+                    return detail
+                }
+                waitFor({ detail() != nil }, until: ProcessInfo.processInfo.systemUptime + 5) {
+                    capture("paper-detail", valid: { detail() != nil }) {
+                        guard let shown = detail(), shown.closeButton.isEnabled,
+                              shown.closeButton.window != nil else { stop(); return }
+                        shown.closeButton.sendActions(for: .touchUpInside)
+                        func returned() -> Bool {
+                            fixtureCurrent() && chrome.currentPage == .today &&
+                                chrome.presentedViewController == nil &&
+                                tappablePaper()?.displayedEntryId == id
+                        }
+                        waitFor({ returned() }, until: ProcessInfo.processInfo.systemUptime + 5) {
+                            capture("paper-return", valid: { returned() }, next: next)
+                        }
                     }
                 }
             }

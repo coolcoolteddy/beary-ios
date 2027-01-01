@@ -193,12 +193,13 @@ final class BearyTimelineCell: UITableViewCell {
     // approved roughly 7%-width reference and only vary its margins.
     private func updateDeskInsets(width: CGFloat) {
         guard let variant = deskVariant, width > 0 else { return }
-        let baseline = max(4, (width * 0.07).rounded() - 6)
-        let near = max(3, baseline + CGFloat((variant / 2) % 3 * 3 - 4))
-        let far = baseline + CGFloat(4 + (variant / 2) % 3 * 3)
-        let left = variant.isMultiple(of: 2)
-        let leading = left ? near : far
-        let trailing = -(left ? far : near)
+        // One width per column. Only the signed position varies; the
+        // two horizontal insets always sum to twice the same baseline.
+        let baseline = min(max(4, (width * 0.07).rounded() - 6), max(0, (width - 12) / 2))
+        let shift = min(CGFloat(2 + (variant / 2) % 3 * 2), max(0, baseline - 3))
+        let dx = variant.isMultiple(of: 2) ? -shift : shift
+        let leading = baseline + dx
+        let trailing = -(baseline - dx)
         if cardLeading.constant != leading { cardLeading.constant = leading }
         if cardTrailing.constant != trailing { cardTrailing.constant = trailing }
     }
