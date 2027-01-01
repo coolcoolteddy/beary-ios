@@ -158,6 +158,8 @@ class BearyProfileViewController: UIViewController {
     /// 那年今日锚点走查看设备时区：上次渲染「那年今天」的设备时区日期
     /// （yyyy-MM-dd，.current），与 lastBeijingDateRendered 同口径并行比对。
     var lastDeviceDateRendered: String?
+    var statsReviewClock: BearyProfileStatsCache.ReviewClock?
+    var reviewStatsMidnightTimer: Timer?
     var renderedYearEntrance: AnnualReportFillLogic.Entrance?
     var renderedYearEntranceOwner: BearyBookmarkProjection.Owner?
     var yearReviewLocalOwner: BearyBookmarkProjection.Owner?
@@ -803,9 +805,11 @@ class BearyProfileViewController: UIViewController {
         randomMemoryWork?.cancel()
         BearyFaceScanner.cancel(owner: peopleRecognitionScanOwner)
         yearReviewBoundaryTimer?.invalidate()
+        reviewStatsMidnightTimer?.invalidate()
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .NSSystemTimeZoneDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeoplePrivacySourcesDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyLocalEntriesDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyLocalClearDurableState.didBeginNotification, object: nil)
@@ -850,6 +854,7 @@ class BearyProfileViewController: UIViewController {
         // r17-C7：跨 0 点停留本页时「那年今天」按北京时间换日——系统跨日
         // 通知与回前台时都复核一次（见 checkBeijingDayRollover）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.significantTimeChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleReviewTimeZoneChange(_:)), name: .NSSystemTimeZoneDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.willEnterForegroundNotification, object: nil)
         // R23-#2：账号切换时清旧页面模型、在途快照失效（见 handleProfileUserChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleProfileUserChanged), name: .bearyUserDidChange, object: nil)
@@ -1019,6 +1024,8 @@ class BearyProfileViewController: UIViewController {
         reviewDeferredShield = nil
         reconcileReviewLeaves(layout: !deferred)
         refreshReviewWeek()
+        // A transient inactive interval can cross midnight without a foreground notification.
+        if yearReviewPageActive { checkBeijingDayRollover() }
         refreshRandomPersonMemory()
         if deferred { refreshFooter() }
         startPeopleRecognitionIfNeeded()
@@ -1097,6 +1104,7 @@ class BearyProfileViewController: UIViewController {
         resetPeopleRecognitionVisit()
         retireSproutVisit()
         cancelYearReviewBoundary()
+        cancelReviewStatsMidnight()
     }
 
     /// 列宽：modal 态且仅 iPad 宽 ≥821 时内容列 600 居中（D-1）；容器页态 view 本身

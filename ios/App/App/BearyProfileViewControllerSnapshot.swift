@@ -96,13 +96,19 @@ extension BearyProfileViewController {
     /// 快照渲染统计数字（不含词汇指纹：词行须等新语料重算，快照不带词表，先藏，不留旧年词）。
     func renderStatsFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
         guard snap.total > 0 else {
+            statsReviewClock = nil
+            cancelReviewStatsMidnight()
             statsCard.isHidden = true
             return
         }
         // 跨日旧快照：当前连续/本月/节奏是快照那天的口径，
-        // 不冒充今天，先置零等新语料重算（08 R12）。
-        let snapshotIsToday = (snap.deviceDate ?? snap.beijingDate)
-            == Self.deviceDateString(from: Date())
+        // 不冒充今天；保留原布局的空白数值，等待新语料重算。
+        let now = Date()
+        // Only a snapshot with a known review clock may claim today's month,
+        // streak or rhythm. Old cache formats still show non-temporal totals.
+        let snapshotIsToday = snap.reviewClock?.isCurrent(at: now) == true
+        let calendar = snap.reviewClock?.calendar ?? BearyBeijingDay.deviceCalendar
+        statsReviewClock = BearyProfileStatsCache.ReviewClock(date: now, calendar: calendar)
         let stats = BearyProfilePersonalLogic.WritingStats(
             total: snap.total,
             totalChars: snap.totalChars,
@@ -115,6 +121,12 @@ extension BearyProfileViewController {
             topWeatherKey: snap.topWeatherKey
         )
         applyStatsLabels(stats)
+        scheduleReviewStatsMidnight(now: now)
+        if !snapshotIsToday {
+            for label in [statsMonthValueLabel, statsStreakValueLabel, statsRhythmValueLabel] {
+                label.text = " "
+            }
+        }
     }
 
     /// A numeric snapshot cannot open a report without its actual diary corpus.
@@ -197,30 +209,72 @@ extension BearyProfileViewController {
     }
 
     /// 跨日复核（北京时间 + 查看设备时区）：系统跨日通知、回前台、回到本页时都调。
-    /// 统计数字本身不按日失效，只「那年今天」换日——旧卡先藏、重拉新语料，
-    /// 新语料到齐后 renderModules 按新日期重算；统计数字在重拉期间继续显旧值。
-    /// 那年今天锚点走查看设备时区，故设备日期换日同样触发（北京日期未换也触发）。
+    /// 那年今日按查看设备时区；写作统计按最近可计篇的日历。
+    /// 三个日界独立检测，不用设备日期代替写作统计日期。
     @objc func handleBeijingDayRollover() {
         checkBeijingDayRollover()
     }
 
+    // Time-zone notifications may arrive off-main; hop before entering UIKit.
+    @objc nonisolated func handleReviewTimeZoneChange(_ note: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.checkBeijingDayRollover() }
+    }
+
     func checkBeijingDayRollover() {
-        if let last = reviewWeek?.days.last, BearyReviewMidnight.changed(from: last.date, to: Date(), calendar: last.calendar) {
+        let now = Date()
+        if let last = reviewWeek?.days.last, BearyReviewMidnight.changed(from: last.date, to: now, calendar: last.calendar) {
             refreshReviewWeek()
         }
         refreshYearEntranceForCurrentDate()
-        let todayBeijing = Self.beijingDateString(from: Date())
-        let todayDevice = Self.deviceDateString(from: Date())
+        let todayBeijing = Self.beijingDateString(from: now)
+        let todayDevice = Self.deviceDateString(from: now)
         let beijingChanged = lastBeijingDateRendered.map { $0 != todayBeijing } ?? false
         let deviceChanged = lastDeviceDateRendered.map { $0 != todayDevice } ?? false
         lastBeijingDateRendered = todayBeijing
         lastDeviceDateRendered = todayDevice
-        guard beijingChanged || deviceChanged else { return }
+        let reviewChanged = statsReviewClock.map { !$0.isCurrent(at: now) } ?? false
+        if reviewChanged, let clock = statsReviewClock {
+            statsReviewClock = BearyProfileStatsCache.ReviewClock(date: now, calendar: clock.calendar)
+            statsRequest += 1
+            statsSnapshotWrite?.cancel()
+            // Keep the stable totals and existing layout, but don't imply
+            // yesterday's month/streak/rhythm is today's value while re-reading.
+            for label in [statsMonthValueLabel, statsStreakValueLabel, statsRhythmValueLabel] {
+                label.text = " "
+            }
+        }
+        scheduleReviewStatsMidnight(now: now)
+        guard beijingChanged || deviceChanged || reviewChanged else { return }
         if deviceChanged { reviewPastYear = nil }
-        thisDayCard.isHidden = true
-        thisDayMainEntry = nil
+        if beijingChanged || deviceChanged {
+            thisDayCard.isHidden = true
+            thisDayMainEntry = nil
+        }
         cachedStatsSnapshot = nil
         scheduleModulesRefresh()
+    }
+
+    // The near-seven-days rail can be absent with only one diary, older
+    // diaries or locked rows. The stats clock must not depend on its timer.
+    func scheduleReviewStatsMidnight(now: Date = Date()) {
+        cancelReviewStatsMidnight()
+        guard yearReviewPageActive, !statsCard.isHidden, let clock = statsReviewClock,
+              let next = clock.nextMidnight(after: now) else { return }
+        let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] fired in
+            DispatchQueue.main.async { [weak self, weak fired] in
+                guard let self, let fired, self.reviewStatsMidnightTimer === fired,
+                      self.yearReviewPageActive, !self.statsCard.isHidden,
+                      UIApplication.shared.applicationState == .active else { return }
+                self.checkBeijingDayRollover()
+            }
+        }
+        reviewStatsMidnightTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func cancelReviewStatsMidnight() {
+        reviewStatsMidnightTimer?.invalidate()
+        reviewStatsMidnightTimer = nil
     }
 
     /// 图片排版切档：重载各行，configure 按新档排版图片区（行高走静态估算重算）。
