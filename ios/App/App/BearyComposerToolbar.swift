@@ -239,6 +239,9 @@ extension BearyComposerViewController {
         // 无相机设备沿用原来的隐藏条件。
         configureToolButton(button: cameraToolButton, icon: BearyIconImages.image(named: "ink_form_composer_camera", pointSize: 24), label: NSLocalizedString("composer.camera.take_photo", comment: ""), action: #selector(didTapCamera))
         cameraToolButton.isHidden = !UIImagePickerController.isSourceTypeAvailable(.camera)
+        configureToolButton(button: stickerToolButton, icon: UIImage(systemName: "face.smiling",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)),
+            label: NSLocalizedString("stamp.library", comment: ""), action: #selector(didTapStickerTool))
         configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
         configureToolButton(button: songToolButton, icon: BearyIconImages.image(named: "ink_form_composer_song", pointSize: 24), label: NSLocalizedString("song.of_day", comment: ""), action: #selector(didTapSongTool))
@@ -310,6 +313,12 @@ extension BearyComposerViewController {
             toolbarTools.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
             toolbarTools.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -BearySpace.tightGap),
         ])
+    }
+
+    @objc private func didTapStickerTool() {
+        guard DiaryStamp.enabled, toolbarEditor == nil, presentedViewController == nil else { return }
+        stampBoard.refresh(self)
+        stampBoard.open("file")
     }
 
     /// 先给每个实际按钮留足 44pt，再分配两侧留白。只有跨过换行阈值才重排。

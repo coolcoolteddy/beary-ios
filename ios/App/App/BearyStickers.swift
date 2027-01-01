@@ -799,7 +799,29 @@ private final class ShelfGate: @unchecked Sendable {
             control(9878,showingRemoved ? "arrow.uturn.backward" : "clock.arrow.circlepath",
                     showingRemoved ? "stamp.back" : "stamp.removed",!showingRemoved,0)
         }
+        for tag in 9881...9882 { bar.viewWithTag(tag)?.removeFromSuperview() }
         if librarySnapshot != nil && !privateShelf && !showingRemoved {
+            // The dedicated sticker tool opens this real library. Preserve
+            // both former long-press creation paths without stealing toolbar
+            // organization: the ordinary shelf contains photo/camera actions.
+            func addSource(_ tag: Int, _ symbol: String, _ label: String, _ source: String) {
+                let button = UIButton(type: .system)
+                button.tag = tag
+                button.setImage(UIImage(systemName: symbol), for: .normal)
+                button.accessibilityLabel = NSLocalizedString(label, comment: "")
+                button.addAction(UIAction { [weak self] _ in
+                    guard let self, self.valid, self.librarySnapshot?.current() == true,
+                          !self.privateShelf, !self.showingRemoved else { return }
+                    self.open(source)
+                }, for: .touchUpInside)
+                button.frame = CGRect(x: x, y: 4, width: 48, height: 48)
+                bar.addSubview(button)
+                x += 52
+            }
+            addSource(9881, "photo.on.rectangle", "stamp.add", "image")
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                addSource(9882, "camera", "composer.camera.take_photo", "camera")
+            }
             let lock = bar.viewWithTag(9876) as? UIButton ?? UIButton(type: .system)
             if lock.superview == nil {
                 lock.tag = 9876
