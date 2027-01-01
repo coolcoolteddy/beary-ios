@@ -1572,6 +1572,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 只拍照调原生取景器，拍完进本篇图片条（见 didTapCamera）；无相机
     /// 设备运行时隐藏（见 buildToolbarRow）。
     let cameraToolButton = UIButton(type: .system)
+    let stickerToolButton = UIButton(type: .system)
     /// 拍照前记下的光标与键盘态：取消/拍完回编辑器恢复，不丢落点。
     var cameraPreviewScope: BearyPickerPreviewScope?
     var cameraPickerIdentity: ObjectIdentifier?
