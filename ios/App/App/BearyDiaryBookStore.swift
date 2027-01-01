@@ -29,6 +29,10 @@ import UIKit
 // 测试 target 里）；封面取图与当前账号 id 的拼装都在 App 侧。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+enum BearyBookPaperStyle: Int, CaseIterable {
+    case none = 0, dots, lines, grid, letter, cross, cotton, ripple
+}
+
 struct BearyDiaryBook: Codable, Equatable {
     var id: String
     var name: String
@@ -48,6 +52,13 @@ struct BearyDiaryBook: Codable, Equatable {
     /// 显式选的系统字体）。nil = 从未选过，封面不印本名、保持旧样子；
     /// 选过（含系统）才把本名按该字体印在封面上。老文件无此字段缺省 nil。
     var coverFont: String? = nil
+    // Optional raw storage keeps old catalogs readable and distinguishes an
+    // old device's omission from an explicitly chosen plain sheet.
+    var paperStyleValue: Int? = nil
+    var paperStyle: BearyBookPaperStyle {
+        get { paperStyleValue.flatMap(BearyBookPaperStyle.init(rawValue:)) ?? .none }
+        set { paperStyleValue = newValue.rawValue }
+    }
     var createdAt: Double
     /// 最后改动（秒；0 = 老文件无此字段，同步时退回 createdAt）。
     /// 建本时与 createdAt 相同，改名时刷新；同步 last-write-wins 按它判定。
@@ -75,6 +86,8 @@ enum BearyDiaryBookStore {
         editorCommitLock.lock()
         editorClearGeneration &+= 1
         editorClearDepth += 1
+        paperProjection = nil
+        DispatchQueue.main.async { BearyBroadcast.post(name: paperStyleDidChange) }
         editorCommitLock.unlock()
     }
 
@@ -171,6 +184,7 @@ enum BearyDiaryBookStore {
         /// bytes are verified before the one metadata publication; old cover
         /// bytes are never overwritten. A failed write/readback is not success.
         func commit(name: String, theme: String, font: String?, cover: EditorCover,
+                    paperStyle: BearyBookPaperStyle? = nil,
                     isCurrent: () -> Bool, load: () -> State?, stage: (String, Data) -> Bool,
                     publish: (State, State) -> EditorPublication, readCover: (String) -> Data?,
                     didCommit: (BearyDiaryBook) -> Void) -> BearyDiaryBook? {
@@ -190,6 +204,7 @@ enum BearyDiaryBookStore {
             book.name = BearyDiaryBookStore.uniqueBookName(trimmed, in: state.books, excludingId: bookId)
             book.coverTheme = theme
             if let font = font { book.coverFont = font }
+            if let paperStyle { book.paperStyle = paperStyle }
             if index == nil { book.sortOrder = state.books.count }
             book.updatedAt = now
             switch cover {
@@ -248,6 +263,7 @@ enum BearyDiaryBookStore {
     /// sidecar staging. Clearing the local bucket invalidates old editors.
     static func saveEditorBook(accountId: Int, transaction: EditorTransaction,
                                name: String, theme: String, font: String?, cover: EditorCover,
+                               paperStyle: BearyBookPaperStyle? = nil,
                                ownerIsCurrent: () -> Bool) -> BearyDiaryBook? {
         editorCommitLock.lock()
         defer { editorCommitLock.unlock() }
@@ -256,7 +272,7 @@ enum BearyDiaryBookStore {
         }
         guard isCurrent() else { return nil }
         return transaction.commit(name: name, theme: theme, font: font, cover: cover,
-            isCurrent: isCurrent,
+            paperStyle: paperStyle, isCurrent: isCurrent,
             load: { completeExportState(accountId: accountId) },
             stage: { file, data in
                 stageImmutableCover(accountId: accountId, fileName: file, data: data, isCurrent: isCurrent)
@@ -390,6 +406,10 @@ enum BearyDiaryBookStore {
         editorCommitLock.lock()
         defer { editorCommitLock.unlock() }
         inboxReceiptGeneration &+= 1
+        // A failed write/readback can already have replaced the primary.
+        // Invalidate the visual projection on every attempt.
+        paperProjection = nil
+        defer { DispatchQueue.main.async { BearyBroadcast.post(name: paperStyleDidChange) } }
         // D23：高版本文件只读不写（先于损坏守卫判，免得把高版本当损坏隔离）。
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
@@ -407,6 +427,12 @@ enum BearyDiaryBookStore {
               let decoded = try? JSONDecoder().decode(State.self, from: roundTripped),
               decoded == state else { return false }
         BearyAuxStoreGuard.saveLastGood(data, for: url)
+        if let stamp = BearyDraftImageStore.VideoFileFingerprint.read(url),
+           Set(decoded.books.map(\.id)).count == decoded.books.count {
+            paperProjection = PaperProjection(path: url.path, stamp: stamp,
+                assignments: decoded.assignments,
+                styles: Dictionary(uniqueKeysWithValues: decoded.books.map { ($0.id, $0.paperStyle) }))
+        } else { paperProjection = nil }
         return true
     }
 
@@ -436,6 +462,10 @@ enum BearyDiaryBookStore {
             if let current = try? JSONDecoder().decode(State.self, from: data) { return current }
         }
         inboxReceiptGeneration &+= 1
+        // Recovery may replace the primary catalog without going through
+        // saveState. Retire its cached paper assignments in the same lock.
+        paperProjection = nil
+        defer { DispatchQueue.main.async { BearyBroadcast.post(name: paperStyleDidChange) } }
         BearyAuxStoreGuard.quarantineFile(at: url)
         guard BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
             (try? JSONDecoder().decode(State.self, from: $0)) != nil
@@ -974,6 +1004,72 @@ enum BearyDiaryBookStore {
         return generation == inboxReceiptGeneration && editorClearDepth == 0 && ownerIsCurrent()
     }
 
+    static let paperStyleDidChange = Notification.Name("beary.book.paperStyleDidChange")
+    private struct PaperProjection {
+        let path: String
+        let stamp: BearyDraftImageStore.VideoFileFingerprint?
+        let assignments: [String: String]
+        let styles: [String: BearyBookPaperStyle]
+    }
+    private static var paperProjection: PaperProjection?
+    private static let paperRefreshLock = NSLock()
+    private static var paperRefreshPending = false
+
+    private static func refreshPaperProjection(accountId: Int) {
+        paperRefreshLock.lock()
+        guard !paperRefreshPending else { paperRefreshLock.unlock(); return }
+        paperRefreshPending = true
+        paperRefreshLock.unlock()
+        DispatchQueue.global(qos: .utility).async {
+            editorCommitLock.lock()
+            var refreshed = false
+            if editorClearDepth == 0, let url = fileURL(accountId: accountId) {
+                if paperProjection?.path == url.path {
+                    // A preceding confirmed writer filled the cache while this
+                    // request waited for the lock. Notify its waiting readers.
+                    refreshed = true
+                } else if let stamp = BearyDraftImageStore.VideoFileFingerprint.read(url),
+                          let state = completeExportState(accountId: accountId),
+                          Set(state.books.map(\.id)).count == state.books.count,
+                          BearyDraftImageStore.VideoFileFingerprint.read(url) == stamp {
+                    paperProjection = PaperProjection(path: url.path, stamp: stamp,
+                        assignments: state.assignments,
+                        styles: Dictionary(uniqueKeysWithValues: state.books.map { ($0.id, $0.paperStyle) }))
+                    refreshed = true
+                } else if BearyLegacyRetirement.absent(url) {
+                    // Definitively absent, not a failed read. Cache the empty
+                    // catalog until the next writer or clear invalidation.
+                    paperProjection = PaperProjection(path: url.path, stamp: nil,
+                        assignments: [:], styles: [:])
+                    refreshed = true
+                }
+            }
+            editorCommitLock.unlock()
+            paperRefreshLock.lock()
+            paperRefreshPending = false
+            paperRefreshLock.unlock()
+            if refreshed { DispatchQueue.main.async { BearyBroadcast.post(name: paperStyleDidChange) } }
+        }
+    }
+
+    /// A nonblocking presentation lookup. Only the first cache miss or a
+    /// catalog change schedules a coalesced background projection.
+    static func paperStyle(forEntryId id: String, accountId: Int) -> BearyBookPaperStyle? {
+        guard !id.isEmpty else { return nil }
+        guard editorCommitLock.try() else {
+            refreshPaperProjection(accountId: accountId)
+            return nil
+        }
+        defer { editorCommitLock.unlock() }
+        guard editorClearDepth == 0, let url = fileURL(accountId: accountId) else { return nil }
+        guard paperProjection?.path == url.path else {
+            refreshPaperProjection(accountId: accountId)
+            return nil
+        }
+        guard let book = paperProjection?.assignments[id] else { return nil }
+        return paperProjection?.styles[book]
+    }
+
     static func bookId(forEntryId entryId: String, accountId: Int) -> String? {
         return loadState(accountId: accountId).assignments[entryId]
     }
@@ -1020,6 +1116,9 @@ enum BearyDiaryBookStore {
                 // （含 "system"）以远端为准，iCloud 带得过来。
                 if merged.coverFont == nil {
                     merged.coverFont = local.coverFont
+                }
+                if merged.paperStyleValue == nil {
+                    merged.paperStyleValue = local.paperStyleValue
                 }
                 if let localKey = local.customCoverImageKey, localKey == book.customCoverImageKey,
                    let fileName = local.customCoverImageFileName {

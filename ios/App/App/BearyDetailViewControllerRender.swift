@@ -39,6 +39,7 @@ extension BearyDetailViewController {
         renderEmotes()
         updateCommentsSection()
         updateDiaryStackSpacing()
+        refreshBookPaperStyle()
     }
 
     /// 字号档/粗体字运行中切换：重建标题/正文富文本（新字号/字重在

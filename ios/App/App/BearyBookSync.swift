@@ -24,6 +24,7 @@ struct BearyBookSyncRecord: Codable, Equatable {
     var coverImageKey: String? = nil
     var coverColorHex: String? = nil
     var coverFont: String? = nil
+    var paperStyleValue: Int? = nil
     /// 自定义封面图内容哈希（sha256，四路传输按哈希搬字节；
     /// 老记录缺失即 nil）。与 coverImageKey 并存：key 是休眠
     /// 服务器路的 R2 指针，hash 是四路的内容寻址真相。
@@ -194,9 +195,17 @@ final class BearyBookSync {
         }
     }
 
+    private static func knownPaper(_ value: Int?) -> Int? {
+        value.flatMap { BearyBookPaperStyle(rawValue: $0)?.rawValue }
+    }
+
     static func persistedLiveMatches(_ book: BearyDiaryBook, record: BearyBookSyncRecord) -> Bool {
-        record.deleted == 0 && book.id == record.bookId
-            && updatedAtMs(of: book) == record.updatedAt && tieKey(of: book) == tieKey(of: record)
+        var expected = record
+        // Old/unextended transports cannot furnish proof of this optional
+        // value, but still prove their original book fields.
+        expected.paperStyleValue = knownPaper(record.paperStyleValue) ?? knownPaper(book.paperStyleValue)
+        return record.deleted == 0 && book.id == record.bookId
+            && updatedAtMs(of: book) == record.updatedAt && tieKey(of: book) == tieKey(of: expected)
     }
 
     /// A truly newer live winner can supersede a pending deletion, but a
@@ -304,6 +313,7 @@ final class BearyBookSync {
         book.customCoverImageKey = record.coverImageKey
         book.customCoverColorHex = record.coverColorHex
         book.coverFont = record.coverFont
+        book.paperStyleValue = knownPaper(record.paperStyleValue)
         book.updatedAt = TimeInterval(record.updatedAt) / 1000
         book.sortOrder = record.sortOrder
         return book
@@ -335,13 +345,13 @@ final class BearyBookSync {
     /// 不动（与旧口径同）。
     static func tieKey(of record: BearyBookSyncRecord) -> [String] {
         [record.name, record.coverTheme, record.coverImageKey ?? "",
-         record.coverColorHex ?? "", record.coverFont ?? ""]
+         record.coverColorHex ?? "", record.coverFont ?? "", knownPaper(record.paperStyleValue).map(String.init) ?? ""]
     }
 
     /// 本地本内容键：字段与记录版一一对应。
     static func tieKey(of book: BearyDiaryBook) -> [String] {
         [book.name, book.coverTheme, book.customCoverImageKey ?? "",
-         book.customCoverColorHex ?? "", book.coverFont ?? ""]
+         book.customCoverColorHex ?? "", book.coverFont ?? "", knownPaper(book.paperStyleValue).map(String.init) ?? ""]
     }
 
     /// 远端本 + 远端映射与本地 state 合并（last-write-wins 按 updatedAt 毫秒；
@@ -360,8 +370,11 @@ final class BearyBookSync {
         for book in localState.books {
             localById[book.id] = book
         }
-        for record in books {
+        for incoming in books {
+            var record = incoming
             let local = localById[record.bookId]
+            record.paperStyleValue = record.deleted == 0
+                ? (knownPaper(incoming.paperStyleValue) ?? knownPaper(local?.paperStyleValue)) : nil
             if record.deleted != 0 {
                 if let local = local {
                     if updatedAtMs(of: local) > record.updatedAt {
@@ -490,11 +503,25 @@ final class BearyBookSync {
     /// 的哈希。墓碑不清理（防长期离线设备复活已删本/归属）。
     static func mergedSet(local: BearyBookSyncSet, remote: BearyBookSyncSet) -> BearyBookSyncSet {
         var booksById: [String: BearyBookSyncRecord] = [:]
-        for record in remote.books { booksById[record.bookId] = record }
-        for record in local.books {
-            guard let existing = booksById[record.bookId] else {
+        for incoming in remote.books {
+            var record = incoming
+            record.paperStyleValue = record.deleted == 0 ? knownPaper(record.paperStyleValue) : nil
+            booksById[record.bookId] = record
+        }
+        for incoming in local.books {
+            var record = incoming
+            record.paperStyleValue = record.deleted == 0 ? knownPaper(record.paperStyleValue) : nil
+            guard var existing = booksById[record.bookId] else {
                 booksById[record.bookId] = record
                 continue
+            }
+            // Only live records can supplement an omitted optional field;
+            // never attach paper metadata to a tombstone.
+            if record.deleted == 0 && existing.deleted == 0 {
+                let localPaper = record.paperStyleValue, remotePaper = existing.paperStyleValue
+                record.paperStyleValue = localPaper ?? remotePaper
+                existing.paperStyleValue = remotePaper ?? localPaper
+                booksById[record.bookId] = existing
             }
             if BearySyncTieBreak.candidateWins(
                 candidateStamp: record.updatedAt, candidateKey: tieKey(of: record),
@@ -553,7 +580,7 @@ final class BearyBookSync {
                 bookId: book.id, name: book.name, coverTheme: book.coverTheme,
                 coverImageKey: book.customCoverImageKey,
                 coverColorHex: book.customCoverColorHex, coverFont: book.coverFont,
-                coverHash: coverHash, sortOrder: offset,
+                paperStyleValue: Self.knownPaper(book.paperStyleValue), coverHash: coverHash, sortOrder: offset,
                 updatedAt: Self.updatedAtMs(of: book), deleted: 0)
         }
         // Equal-time deletion wins; a genuinely newer live book stays live

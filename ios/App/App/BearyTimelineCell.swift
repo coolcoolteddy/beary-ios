@@ -164,6 +164,8 @@ final class BearyTimelineCell: UITableViewCell {
 
     private var paperMarks: PaperMarks?
     private var paperFace: UIView?
+    private let bookPaper = BearyBookPaperView(frame: .zero)
+    private var activeBookPaper: BearyBookPaperStyle?
     private lazy var cardBottom = cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Geometry.bottom)
     private lazy var cardLeading = cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
     private lazy var cardTrailing = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
@@ -496,12 +498,48 @@ final class BearyTimelineCell: UITableViewCell {
             page.bottomAnchor.constraint(equalTo: cardView.bottomAnchor)
         ])
         paperFace = page
+        bookPaper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        bookPaper.frame = page.bounds
+        bookPaper.clipsToBounds = true
+        page.insertSubview(bookPaper, at: 0)
         paperMarks = PaperMarks(page: page)
         pressFeedback = PaperFeedback(host: cardView, page: page, stack: cardStackReference, strip: thumbsScrollView)
         return page
     }
 
     func releasePaper() { pressFeedback?.reset() }
+
+    @objc private func refreshBookPaperStyle() {
+        let owner = BearyBookmarkStore.currentOwner()
+        guard let row = currentEntry, row.isContentExposable, !row.isSample,
+              !BearyDiaryLock.isLockedUnrevealed(row), footerRenderedOwner.map({ $0 == owner }) != false,
+              let id = row.id, row.isMine != false else {
+            activeBookPaper = nil
+            bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
+            return
+        }
+        activeBookPaper = BearyDiaryBookStore.paperStyle(forEntryId: id, accountId: owner.accountId)
+        updateBookPaperGeometry()
+    }
+
+    private func updateBookPaperGeometry() {
+        guard let face = paperFace else { return }
+        let normalGrain: CGFloat = reuseIdentifier == "Beary.SelectedPaper" ? 0.6 : (sheet == nil ? 0.18 : 1)
+        (face as? BearyDiaryLeaf)?.setGrainOpacity(activeBookPaper == nil ? normalGrain : 0)
+        bookPaper.layer.cornerRadius = face.layer.cornerRadius
+        guard let style = activeBookPaper else {
+            bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
+            return
+        }
+        let text = contentLabel.attributedText
+        let fallback = contentLabel.font ?? BearyDynamicType.diaryBodyFont()
+        let font: UIFont = (text?.length ?? 0) > 0
+            ? (text?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont ?? fallback)
+            : fallback
+        let pitch = font.lineHeight + BearyDynamicType.bodyLineSpacing(for: font)
+        let top = contentLabel.isHidden ? 0 : contentLabel.convert(contentLabel.bounds, to: face).minY
+        bookPaper.apply(style: style, lineHeight: pitch, firstBaseline: top + font.ascender, miniature: false)
+    }
 
     private func bindPaper(_ entry: Entry) {
         guard let sheet = paperFace else { return }
@@ -942,6 +980,8 @@ final class BearyTimelineCell: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshBookPaperStyle),
+            name: BearyDiaryBookStore.paperStyleDidChange, object: nil)
         selectionStyle = .none
         // N17：iPad 指针悬停高亮＋轻抬（触摸设备无 hover 事件，不受影响）。
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hoverChanged(_:))))
@@ -1169,6 +1209,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        updateBookPaperGeometry()
         updatePaperLipMask()
         applyDeskAngle()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
@@ -1186,6 +1227,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 离屏即停播（cell 复用池离树时动画不空转）；入窗后刷新（可见才播）。
         // 上锁泡沫盖着时内联 GIF 不播（糊着动也漏轮廓），揭示后恢复。
         let visible = window != nil && !isLockFoamActive
+        if visible { refreshBookPaperStyle() }
         bodyGIFOverlay.setVisible(visible)
         titleGIFOverlay.setVisible(visible)
         bodyMoodOverlay.setVisible(visible)
@@ -1554,6 +1596,8 @@ final class BearyTimelineCell: UITableViewCell {
         paperWeekday.text = nil
         paperDay.text = nil
         dividerView.isHidden = false
+        activeBookPaper = nil
+        bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
         currentEntry = nil
         footerRenderedOwner = nil
         onFooterNeedsProjection = nil
@@ -1772,6 +1816,8 @@ final class BearyTimelineCell: UITableViewCell {
         timelinePaper = paper
         renderedImageLayout = nil
         self.datePosition = datePosition
+        activeBookPaper = nil
+        bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
         bindPaper(entry)
         let previousEntry = currentEntry
         footerRenderedOwner = footerSourceOwner
@@ -1783,7 +1829,10 @@ final class BearyTimelineCell: UITableViewCell {
             configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)
             return
         }
-        defer { finishTodaySheet(entry) }
+        defer {
+            finishTodaySheet(entry)
+            refreshBookPaperStyle()
+        }
         currentEntry = entry
         lockBlurView.bind(entry.cardCallbackBinding, host: cardView, fading: [titleLabel, contentLabel, thumbsScrollView])
         cardStackReference?.setCustomSpacing(0, after: dateRow)
