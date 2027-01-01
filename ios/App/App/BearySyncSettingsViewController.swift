@@ -32,7 +32,14 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         NotificationCenter.default.addObserver(
             self, selector: #selector(watchSummaryStateChanged),
             name: BearyWatchBridge.summaryConsentChanged, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(davPublicationReleased),
+            name: DAVLocalDispatch.released, object: nil)
         render()
+    }
+
+    @objc private func davPublicationReleased() {
+        if !BearyWebDAV.trial { render() }
     }
 
     deinit {

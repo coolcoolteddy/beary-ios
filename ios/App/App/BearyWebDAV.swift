@@ -473,10 +473,13 @@ enum BearyWebDAV {
         private let lock = NSLock()
         private var retired = false
         private var task: URLSessionTask?
-        init(_ c: Config) { account = c.account; target = c.target }
+        private let localOnly: Bool
+        init(_ c: Config, localOnly: Bool = false) {
+            account = c.account; target = c.target; self.localOnly = localOnly
+        }
         var valid: Bool { !BearyCloudKitSync.isEnabled && localOwnerValid }
         var localOwnerValid: Bool {
-            BearyWebDAV.trial && BearyWebDAV.dataAvailable && BearyWebDAV.confirmedAccount() == account &&
+            (localOnly || BearyWebDAV.trial) && BearyWebDAV.dataAvailable && BearyWebDAV.confirmedAccount() == account &&
             SessionManager.shared.confirmsCleanupOwner(account,revision:revision,scope:.transport) && session == SessionManager.shared.currentSessionGeneration &&
             BearyAPI.shared.authEpoch == auth && // local-first: allow local identity fence only
             route == BearySyncRouter.iCloudEpoch && lock.withLock { !retired }
@@ -484,7 +487,7 @@ enum BearyWebDAV {
         func admit(_ action: () -> Bool) -> Bool { lock.withLock { !retired && action() } }
         // Called only inside Owner.commit -> admit with the grant locked.
         func launchAdmitted(_ t: URLSessionTask) -> Bool {
-            guard task == nil, !retired else { return false }
+            guard !localOnly, task == nil, !retired else { return false }
             task = t
             t.resume()
             return true
@@ -529,9 +532,9 @@ enum BearyWebDAV {
     static var trial: Bool {
         #if DEBUG
         return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
-        #elseif BEARY_INTERNAL_TF_DAV && !targetEnvironment(simulator)
-        return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
-            && Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #elseif !targetEnvironment(simulator)
+        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current)
+            && BearyDistributionChannel.isCurrentTestFlight
         #else
         return false
         #endif
@@ -1949,7 +1952,7 @@ extension BearyDAVTransport {
         guard approval(),resuming || !DAVLocalDispatch.present(paused) else { throw G.Fault.forbidden }
         var c = initial
         c.installBinding = ownerBinding
-        let grant = manualGrant ?? BearyWebDAV.Grant(c);defer { if manualGrant == nil { grant.revoke() } }
+        let grant = manualGrant ?? BearyWebDAV.Grant(c, localOnly: localOnly);defer { if manualGrant == nil { grant.revoke() } }
         let ticket = BearyWebDAV.Owner(webDAV:grant)
         func current() -> Bool {
             guard approval(),(resuming || !DAVLocalDispatch.present(paused)),!BearyPaths.restoreAdmission.blocked,self.isAvailable,ticket.current(),cleanup.valid(self.account),
@@ -2778,7 +2781,7 @@ enum DAVLocalDispatch {
             DispatchQueue.main.async { _ = intercept(trigger,account:account) }
             return true
         }
-        guard BearyWebDAV.trial,BearyWebDAV.dataAvailable,let id = BearyWebDAV.confirmedAccount(),
+        guard BearyWebDAV.dataAvailable,let id = BearyWebDAV.confirmedAccount(),
               account == nil || account == id,!BearyLocalClearDurableState.hasUnresolved,
               let approval = BearyTombstonePropagation.CleanupAdmission.capture(id,scope:.transport) else { return true }
         queue.async {
