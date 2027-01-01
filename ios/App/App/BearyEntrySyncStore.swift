@@ -5289,6 +5289,23 @@ enum BearyEntrySyncStore {
         return PaperPage(days: daysByKey, entries: page, exhaustedArchive: true)
     }
 
+    /// The complete/readable archive readers already return the same cursor
+    /// order and newest-per-ID resolution. Select one page without re-sorting
+    /// or retaining a cross-page corpus. Archived rows remain excluded; a
+    /// locked ordinary row is still rendered with the existing card mask.
+    static func retiredTimelinePage(orderedArchive: [Entry], beforeCreatedAt: Int,
+                                    beforeId: String, limit: Int, seenIds: Set<String>) -> LocalArchivePage {
+        var rows: [Entry] = []
+        for entry in orderedArchive {
+            guard !entry.isArchived, let createdAt = entry.createdAt, let entryId = entry.id,
+                  !seenIds.contains(entryId),
+                  createdAt < beforeCreatedAt || (createdAt == beforeCreatedAt && entryId < beforeId) else { continue }
+            if rows.count == limit { return LocalArchivePage(entries: rows, exhaustedArchive: false) }
+            rows.append(entry)
+        }
+        return LocalArchivePage(entries: rows, exhaustedArchive: true)
+    }
+
     static func localArchivePage(
         accountId: Int,
         beforeCreatedAt: Int,
