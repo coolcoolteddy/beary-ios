@@ -397,13 +397,14 @@ enum BearyCloudKitRecord {
         if record[encryptedPayloadField] != nil, string(record, "content") == nil {
             return nil
         }
-        // 存量修复：旧版发布误把可见性旗标 published（0／1）当
-        // 毫秒时间写进 createdAt，篇沉到 1970 年看不见。字段
-        // 不像毫秒时间戳时改用记录在云上的创建时间回正。
+        // This record schema writes milliseconds. Do not infer seconds
+        // from magnitude: early diary dates are legitimate milliseconds.
+        // The known legacy bug wrote the published boolean (0/1) instead.
+        // Preserve the existing correction only for those exact sentinels.
+        let earliestCivilMs: Int64 = -62_135_596_800_000
+        guard rawCreatedAt >= earliestCivilMs else { return nil }
         let createdAt: Int64
-        if rawCreatedAt > 1_000_000_000_000 {
-            createdAt = rawCreatedAt
-        } else if let recordCreated = record.creationDate {
+        if (rawCreatedAt == 0 || rawCreatedAt == 1), let recordCreated = record.creationDate {
             createdAt = Int64(recordCreated.timeIntervalSince1970 * 1000)
         } else {
             createdAt = rawCreatedAt
@@ -425,7 +426,8 @@ enum BearyCloudKitRecord {
         if let quoteId = string(record, "quoteId") { dict["quoteId"] = quoteId }
         if let tzName = string(record, "tzName") { dict["tzName"] = tzName }
         if let updatedAt = int64(record, "updatedAt") {
-            dict["updatedAt"] = updatedAt > 1_000_000_000_000 ? updatedAt : createdAt
+            guard updatedAt >= earliestCivilMs else { return nil }
+            dict["updatedAt"] = updatedAt == 0 || updatedAt == 1 ? createdAt : updatedAt
         }
         if let images = stringArray(record, "images") { dict["images"] = images }
         if let imageDimsJSON = string(record, "imageDims"),

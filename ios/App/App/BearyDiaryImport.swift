@@ -2109,10 +2109,7 @@ enum BearyDiaryImport {
             // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径，
             // 同 Markdown 路）；无效时区名回退本机，tzName 一并回退
             // 不存认不出的名字。
-            let tzName = (["timeZone", "timezone", "tz", "tzName", "tz_name"]
-                .compactMap { item[$0] as? String }.first)
-                .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
-                ?? tz.identifier
+            let tzName = BearyDiaryImportDesensitize.jsonTimeZoneName(item, fallback: tz)
             let entryTz = TimeZone(identifier: tzName) ?? tz
             guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: entryTz, dates: dates) }) else {
                 skipped += 1
@@ -2160,26 +2157,15 @@ enum BearyDiaryImport {
                 title: (item["title"] as? String ?? "").trimmedWhitespace,
                 content: content, tags: tags,
                 locationName: (["location", "placeName", "place", "location_name"].compactMap { item[$0] as? String }.first),
-                locationDistrict: item["location_district"] as? String,
-                locationRegion: item["location_region"] as? String,
-                locationCountry: item["location_country"] as? String,
-                latitude: (item["location_latitude"] as? NSNumber)?.doubleValue,
-                longitude: (item["location_longitude"] as? NSNumber)?.doubleValue,
+                locationDistrict: nil, locationRegion: nil, locationCountry: nil,
+                latitude: nil, longitude: nil,
                 photos: [], skippedMedia: skippedMedia,
                 skippedVoice: skippedVoice, skippedVideo: skippedVideo,
                 faceLocked: protection.faceLocked,
                 archived: protection.archived,
-                pinned: (item["pinned"] as? Bool) ?? ((item["pinned"] as? NSNumber)?.boolValue ?? false),
                 deviceOnly: protection.deviceOnly,
-                weather: item["weather"] as? String,
-                temperatureC: (item["temperature_c"] as? NSNumber)?.intValue,
-                locationCity: item["location_city"] as? String,
-                locationStreet: item["location_street"] as? String,
-                transcriptText: item["transcript_text"] as? String,
-                archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) },
-                faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) },
-                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) },
                 sourceEntryId: (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+            applyStandardJSONMetadata(item, to: &entry, entryTz: entryTz, dates: dates, includeLocation: true)
             // 媒体候选（条1）：自家 JSON 的 images URL／image_keys、
             // live_videos、video、voice_key、quote、emotes 全认回；
             // 字节判定在预告／落盘时做。附件只有元数据、无字节，
@@ -2332,6 +2318,31 @@ enum BearyDiaryImport {
         return result
     }
 
+    /// Standard non-media JSON metadata shares one path for automatic and
+    /// explicitly mapped rows. Do not infer a manual location the user did
+    /// not map; privacy and source identity remain the existing callers' policy.
+    private static func applyStandardJSONMetadata(_ item: [String: Any], to entry: inout ImportEntry,
+                                                  entryTz: TimeZone,
+                                                  dates: BearyDiaryImportDesensitize.DateParser,
+                                                  includeLocation: Bool) {
+        entry.pinned = (item["pinned"] as? Bool) ?? ((item["pinned"] as? NSNumber)?.boolValue ?? false)
+        entry.weather = item["weather"] as? String
+        entry.temperatureC = (item["temperature_c"] as? NSNumber)?.intValue
+        entry.transcriptText = item["transcript_text"] as? String
+        entry.archivedAtMs = parseDateValue(item["archived_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) }
+        entry.faceLockedAtMs = parseDateValue(item["face_locked_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) }
+        entry.pinnedAtMs = parseDateValue(item["pinned_at"] ?? "", timeZone: entryTz, dates: dates).map { Int($0.timeIntervalSince1970 * 1000) }
+        if includeLocation {
+            entry.locationDistrict = item["location_district"] as? String
+            entry.locationRegion = item["location_region"] as? String
+            entry.locationCountry = item["location_country"] as? String
+            entry.latitude = (item["location_latitude"] as? NSNumber)?.doubleValue
+            entry.longitude = (item["location_longitude"] as? NSNumber)?.doubleValue
+            entry.locationCity = item["location_city"] as? String
+            entry.locationStreet = item["location_street"] as? String
+        }
+    }
+
     // MARK: - 日期
 
     /// 接受 ISO 8601（含时区后缀）、YYYY-MM-DD HH:mm、YYYY-MM-DD 等；
@@ -2345,27 +2356,12 @@ enum BearyDiaryImport {
         if let text = value as? String {
             if let date = dates.parse(text, timeZone: timeZone) { return date }
             if let number = Double(text) {
-                return dateFromTimestamp(number)
+                return BearyDiaryImportDesensitize.numericImportDate(number)
             }
             return nil
         }
         if let number = value as? NSNumber {
-            return dateFromTimestamp(number.doubleValue)
-        }
-        return nil
-    }
-
-    private static func dateFromTimestamp(_ number: Double) -> Date? {
-        guard number.isFinite, number > 0 else { return nil }
-        // 毫秒（> 1e12）与秒（> 1e9）都认，其余量级不猜；上界 2100 年，
-        // 超域回 nil 走既有跳过计数，下游 Int(ms) 换算不溢出。
-        if number > 1_000_000_000_000 {
-            guard number <= 4_102_444_800_000 else { return nil }
-            return Date(millisecondsSince1970: number)
-        }
-        if number > 1_000_000_000 {
-            guard number <= 4_102_444_800 else { return nil }
-            return Date(timeIntervalSince1970: number)
+            return BearyDiaryImportDesensitize.numericImportDate(number)
         }
         return nil
     }
@@ -4317,10 +4313,7 @@ enum BearyDiaryImport {
                 }
                 // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径）；
                 // 无效时区名回退本机，tzName 一并回退。
-                let tzName = (["timeZone", "timezone", "tz", "tzName"]
-                    .compactMap { stringValue(item[$0]) }.first)
-                    .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
-                    ?? tz.identifier
+                let tzName = BearyDiaryImportDesensitize.jsonTimeZoneName(item, fallback: tz)
                 let entryTz = TimeZone(identifier: tzName) ?? tz
                 guard let rawDate = item[dateField],
                       let date = parseDateValue(rawDate, timeZone: entryTz, dates: dates),
@@ -4355,7 +4348,7 @@ enum BearyDiaryImport {
                     skippedVideo += 1
                 }
                 if item["voice_key"] != nil { skippedVoice += 1 }
-                entries.append(ImportEntry(
+                var entry = ImportEntry(
                     createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                     tzName: tzName,
                     title: mapping.titleField.flatMap { stringValue(item[$0]) } ?? "",
@@ -4365,7 +4358,10 @@ enum BearyDiaryImport {
                     latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia,
                     skippedVoice: skippedVoice, skippedVideo: skippedVideo,
                     faceLocked: protection.faceLocked, archived: protection.archived,
-                    deviceOnly: protection.deviceOnly))
+                    deviceOnly: protection.deviceOnly)
+                applyStandardJSONMetadata(item, to: &entry, entryTz: entryTz, dates: dates,
+                                          includeLocation: mapping.locationField != nil)
+                entries.append(entry)
             }
             return (entries, skipped)
         case .text(let lines):

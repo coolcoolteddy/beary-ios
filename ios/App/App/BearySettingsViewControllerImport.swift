@@ -279,6 +279,14 @@ final class BearyDiaryImportCoordinator: NSObject {
                     structure = BearyDiaryImport.inspectUnrecognized(data: data, fileName: url.lastPathComponent)
                 }
             }
+            // Decide whether text can be segmented before showing any AI
+            // consent or analysis UI. Work on the existing parse queue once.
+            let segmentInput: BearyDiaryImportDesensitize.Desensitized?
+            if accountId != SessionManager.localAccountId, let lines = structure?.textLines {
+                segmentInput = BearyDiaryImportDesensitize.completeAutomaticInput(lines: lines)
+            } else {
+                segmentInput = nil
+            }
             // 外部打开的 Inbox 副本：解析／结构探测已同步读完
             // （zip 解到临时目录、.md 读进内存），下游只用结果
             // 与文件名，副本到此删除，不占存储。选择器 asCopy
@@ -411,6 +419,9 @@ final class BearyDiaryImportCoordinator: NSObject {
                 // 不因曾经同意过而默认自动发送。
                 if !structure.allowsCloudAnalysis || accountId == SessionManager.localAccountId || SessionManager.shared.cloudSessionExpired {
                     self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                } else if structure.textLines != nil && segmentInput == nil {
+                    self.presentManualMapping(structure: structure, suggestion: nil,
+                        noteKey: "settings.import.ai_text_too_long", accountId: accountId)
                 } else {
                     BearyConfirmSheet.show(
                         from: presenter,
@@ -420,8 +431,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                             BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_confirm", comment: ""), style: .default, handler: { [weak self] in
                                 guard let self = self else { return }
                                 BearyDiaryImportAnalyze.recordConsent(accountId: accountId)
-                                if structure.textLines != nil {
-                                    self.analyzeThenSegment(structure: structure, accountId: accountId)
+                                if let segmentInput {
+                                    self.analyzeThenSegment(structure: structure, input: segmentInput, accountId: accountId)
                                 } else {
                                     self.analyzeThenMap(structure: structure, accountId: accountId)
                                 }
@@ -628,15 +639,18 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 确认（预览里看到的是本地原文，不是 AI 回的内容）；切篇一篇都建
     /// 不出来、低置信度、或 AI 不可用／限流／断网时，回落手动对字段页
     /// （roles 可预填 segment 的映射建议，日期行即分界）。绝不编造日期。
-    private func analyzeThenSegment(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
-        guard let textLines = structure.textLines else {
-            presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+    private func analyzeThenSegment(structure: BearyDiaryImport.UnrecognizedStructure,
+                                    input desensitized: BearyDiaryImportDesensitize.Desensitized,
+                                    accountId: Int) {
+        guard let textLines = structure.textLines, !desensitized.wasTruncated,
+              desensitized.sentLines.count == textLines.count else {
+            presentManualMapping(structure: structure, suggestion: nil,
+                noteKey: "settings.import.ai_text_too_long", accountId: accountId)
             return
         }
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
         let generation = flowGeneration
         presentRecognizingPage(state: .analyzing)
-        let desensitized = BearyDiaryImportDesensitize.desensitize(lines: textLines)
         BearyDiaryImportAnalyze.segment(
             fileKind: structure.fileKind,
             structure: desensitized.structure,
