@@ -136,6 +136,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         NotificationCenter.default.addObserver(self, selector: #selector(entitlementSnapshotDidUpdate), name: BearyRevenueCat.entitlementSnapshotDidUpdateNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(entitlementSnapshotDidUpdate), name: .bearyPlusStatusChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(paywallCatalogDidUpdate), name: BearyRevenueCat.paywallCatalogDidChange, object: nil)
         for name in BearyMotion.persistentAnimationGateNotifications {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(persistentAnimationGateChanged),
@@ -167,6 +168,17 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         applyMainButtonState()
     }
 
+    @objc private func paywallCatalogDidUpdate() {
+        // Shared catalog replacement may invalidate a previously rendered
+        // page or pending intro check. Keep its display in sync, not its owner.
+        // The initiating page already refreshes eligibility on completion;
+        // other retained pages only retire old eligibility, not issue extra requests.
+        if !loadingProducts {
+            introEligibleByPlan = BearyIntroEligibility<BearyPlusProduct>(owner: pageOwner)
+        }
+        applyMainButtonState()
+    }
+
     deinit { NotificationCenter.default.removeObserver(self) }
 
     private func applyMainButtonState() {
@@ -174,14 +186,33 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         hosting?.apply(makeWall())
     }
 
+    private var hasPurchasableDisclosure: Bool {
+        BearyPlusBenefitsProjection.canOfferPurchase(
+            currentBenefitCount: BearyPlusBenefitsStore.shared.currentBenefits.count)
+    }
+
+    private func displayedQuote(for plan: BearyPlusProduct) -> BearyPlusBenefitsProjection.DisplayedQuote? {
+        guard !loadingProducts, let product = BearyRevenueCat.shared.product(for: plan),
+              product.id == plan.productID, let effective = effectivePrice(for: plan) else { return nil }
+        return .init(productID: product.id, catalogRevision: BearyRevenueCat.shared.paywallCatalogRevision,
+                     regularAmount: product.price, effectiveAmount: effective.value,
+                     currencyCode: product.priceFormatStyle.currencyCode,
+                     regularDisplay: product.displayPrice, effectiveDisplay: effective.display,
+                     trialText: freeTrialOffer(for: plan).map(trialDurationText))
+    }
+
     private func makeWall() -> BearyTwilightPaywall {
         let owner = pageOwner
         let busy = isPurchasing || isRestoring
         let confirming = isConfirmingEntitlement
             && membershipState != .storeSubscription && membershipState != .lifetime
+        let renderedQuotes: [BearyPlusProduct: BearyPlusBenefitsProjection.DisplayedQuote] =
+            Dictionary(uniqueKeysWithValues: BearyPlusProduct.allCases.compactMap { plan in
+            displayedQuote(for: plan).map { (plan, $0) }
+        })
         let quotes = BearyPlusProduct.allCases.map { plan in
             BearyTwilightPaywall.Quote(id: plan, title: BearyTwilightCopy.planTitle(plan),
-                                      price: effectivePrice(for: plan)?.display)
+                                      price: renderedQuotes[plan]?.effectiveDisplay)
         }
         let store = BearyPlusBenefitsStore.shared
         let benefits = store.currentBenefits
@@ -199,9 +230,10 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
             // 会员渲染，恢复购买入口与价格未到提示才显；渲染层不动。
             member: membershipState == .storeSubscription || membershipState == .lifetime,
             lifetimeActive: membershipState == .lifetime,
-            lifetimeEntry: showsLifetimeEntry && !isConfirmingEntitlement
-                && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
-            title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
+            lifetimeEntry: showsLifetimeEntry && !isConfirmingEntitlement && hasPurchasableDisclosure
+                && !loadingProducts && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
+            title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue
+                && (membershipState == .storeSubscription || (!loadingProducts && hasPurchasableDisclosure)),
             disclosure: renewalDisclosure())
         return BearyTwilightPaywall(s: state, opening: opening, fillsPresentedSheetTop: usesPhoneSheet) { [weak self] action in
             guard let self else { return }
@@ -209,16 +241,18 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
             switch action {
             case .select(let plan): self.segmentTapped(plan: plan)
             case .purchase:
-                guard self.selectedPlan == state.selection,
+                guard state.enabled, self.selectedPlan == state.selection,
                       (self.membershipState == .storeSubscription
                         || self.membershipState == .lifetime) == state.member,
                       self.primaryTitle() == state.title else { self.applyMainButtonState(); return }
-                self.purchaseButtonTapped()
+                self.purchaseButtonTapped(shownQuote: renderedQuotes[state.selection])
             case .restore: self.restoreButtonTapped()
             case .lifetime:
-                if let upgrade { self.lifetimeEntryTapped(upgrade) }
+                guard state.lifetimeEntry != nil else { return }
+                if let upgrade { self.lifetimeEntryTapped(upgrade, shownQuote: renderedQuotes[.lifetime]) }
                 else if self.membershipState == .serverGrant {
-                    self.lifetimeEntryTapped(.grantJoin(productID: BearyPlusProduct.lifetime.productID))
+                    self.lifetimeEntryTapped(.grantJoin(productID: BearyPlusProduct.lifetime.productID),
+                                             shownQuote: renderedQuotes[.lifetime])
                 }
             case .terms: self.legalTermsTapped()
             case .privacy: self.legalPrivacyTapped()
@@ -244,12 +278,43 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         applyMainButtonState()
     }
 
-    private func preloadProducts() {
-        reloadProducts { [weak self] in
-            self?.loadingProducts = false
-            self?.refreshIntroEligibility()
-            self?.applyMainButtonState()
+    private func preloadProducts(retrying plan: BearyPlusProduct? = nil) {
+        let owner = pageOwner
+        loadingProducts = true
+        introEligibleByPlan = BearyIntroEligibility<BearyPlusProduct>(owner: owner)
+        applyMainButtonState()
+        BearyRevenueCat.shared.loadPaywallProducts { [weak self] in
+            guard let self else { return }
+            self.loadingProducts = false
+            let previousOwner = self.pageOwner
+            self.reconcileOwner()
+            if self.pageOwner == previousOwner { self.refreshIntroEligibility() }
+            self.applyMainButtonState()
+            // Display-only completion. Never resume a purchase from this callback.
+            if let plan, owner == self.pageOwner, self.canDispatch,
+               BearyRevenueCat.shared.product(for: plan) == nil {
+                self.showPurchaseToast(key: "plus.purchase.products_unavailable")
+            }
         }
+    }
+
+    private func retryQuote(for plan: BearyPlusProduct) {
+        guard canDispatch, hasPurchasableDisclosure, !loadingProducts, !isPurchasing, !isRestoring,
+              !isConfirmingEntitlement else { return }
+        if !BearyRevenueCat.shared.canReadPaywallCatalog {
+            // Keep the original explicit-tap-only initialization prerequisite
+            // for the legacy unconfigured path. Login, if required, resumes
+            // this pricing action only, never the purchase.
+            guard requireLogin(then: { [weak self] in self?.retryQuote(for: plan) }) else { return }
+            reconcileOwner()
+            guard hasPurchasableDisclosure, !loadingProducts, !isPurchasing, !isRestoring,
+                  !isConfirmingEntitlement else { return }
+            guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
+                showPurchaseToast(key: "plus.purchase.network_retry")
+                return
+            }
+        }
+        preloadProducts(retrying: plan)
     }
 
     private func primaryTitle() -> String {
@@ -263,13 +328,17 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         if membershipState == .storeSubscription {
             return NSLocalizedString("plus.cta.subscribed_manage", comment: "")
         }
+        if !hasPurchasableDisclosure {
+            return NSLocalizedString("plus.purchase.benefits_unavailable", comment: "")
+        }
+        if loadingProducts { return BearyTwilightCopy.localized("loading") }
         let text: String
         if let trial = freeTrialOffer(for: selectedPlan) {
             text = String(format: NSLocalizedString("plus.paywall.trial_cta", comment: ""), trialDurationText(trial))
         } else if let priceText = priceText(for: selectedPlan, useEffective: true) {
             text = String(format: NSLocalizedString("plus.paywall.cta", comment: ""), priceText)
         } else {
-            text = NSLocalizedString("plus.cta.subscribe", comment: "")
+            text = NSLocalizedString("common.retry", comment: "")
         }
         return text
     }
@@ -279,7 +348,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         if let display = regularPrice(for: .lifetime)?.display {
             text = String(format: NSLocalizedString("plus.lifetime_entry_format", comment: ""), display)
         } else {
-            text = NSLocalizedString("plus.lifetime_entry", comment: "")
+            text = NSLocalizedString("plus.purchase.retry_lifetime_price", comment: "")
         }
         return text
     }
@@ -435,7 +504,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func effectivePrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal)? {
-        guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
+        guard !loadingProducts, let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
         // 免费试用不是 ¥0 售价：主价／CTA／日均走试用文案（见
         // freeTrialOffer），这里回常规价，免得任何一处漏出 ¥0/年。
         if pageOwner == .current, introEligibleByPlan[plan] == true,
@@ -447,7 +516,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func freeTrialOffer(for plan: BearyPlusProduct) -> Product.SubscriptionOffer? {
-        if pageOwner != .current { return nil }
+        if pageOwner != .current || loadingProducts { return nil }
         guard membershipState == .none || membershipState == .serverGrant,
               plan != .lifetime, introEligibleByPlan[plan] == true,
               let intro = BearyRevenueCat.shared.product(for: plan)?.subscription?.introductoryOffer,
@@ -473,7 +542,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func regularPrice(for plan: BearyPlusProduct) -> (display: String, value: Decimal)? {
-        guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
+        guard !loadingProducts, let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
         return (product.displayPrice, product.price)
     }
 
@@ -483,6 +552,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func comparisonLines() -> (lines: [String], trialLead: Bool) {
+        guard !loadingProducts else { return ([], false) }
         func regular(_ plan: BearyPlusProduct) -> BearyTwilightComparison.Price? {
             guard let product = BearyRevenueCat.shared.product(for: plan) else { return nil }
             return .init(amount: product.price, currency: product.priceFormatStyle.currencyCode)
@@ -619,19 +689,6 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         updateMembership()
     }
 
-    private func reloadProducts(completion: @escaping () -> Void) {
-        BearyRevenueCat.shared.loadOfferingPackages { result in
-            switch result {
-            case .success:
-                completion()
-            case .failure:
-                BearyRevenueCat.shared.loadProducts { _ in
-                    completion()
-                }
-            }
-        }
-    }
-
     private func requireLogin(then action: @escaping () -> Void) -> Bool {
         if SessionManager.shared.isLoggedIn { return true }
         guard presentedViewController == nil else { return false }
@@ -647,7 +704,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         return false
     }
 
-    @objc private func purchaseButtonTapped() {
+    private func purchaseButtonTapped(shownQuote: BearyPlusBenefitsProjection.DisplayedQuote?) {
         guard !isPurchasing, !isRestoring,
               !isConfirmingEntitlement || membershipState == .storeSubscription else { return }
         // 永久档 CTA 不可点；万一被触发也不进购买／管理订阅。
@@ -660,43 +717,43 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         }
         purchasePlan(selectedPlan, intent: membershipState == .serverGrant
             ? .grantJoin(productID: selectedPlan.productID)
-            : .join(productID: selectedPlan.productID))
+            : .join(productID: selectedPlan.productID), shownQuote: shownQuote, fromSelection: true)
     }
 
-    private func lifetimeEntryTapped(_ intent: BearyChargeIntent) {
+    private func lifetimeEntryTapped(_ intent: BearyChargeIntent,
+                                     shownQuote: BearyPlusBenefitsProjection.DisplayedQuote?) {
         guard !isPurchasing, !isRestoring, !isConfirmingEntitlement, showsLifetimeEntry else { return }
-        purchasePlan(.lifetime, intent: intent)
+        purchasePlan(.lifetime, intent: intent, shownQuote: shownQuote, fromSelection: false)
     }
 
-    private func purchasePlan(_ plan: BearyPlusProduct, intent: BearyChargeIntent) {
-        guard requireLogin(then: { [weak self] in self?.purchasePlan(plan, intent: intent) }) else { return }
+    private func purchasePlan(_ plan: BearyPlusProduct, intent: BearyChargeIntent,
+                              shownQuote: BearyPlusBenefitsProjection.DisplayedQuote?,
+                              fromSelection: Bool) {
+        guard hasPurchasableDisclosure, !loadingProducts, !isPurchasing, !isRestoring,
+              !isConfirmingEntitlement, !fromSelection || plan == selectedPlan else { return }
+        let now = displayedQuote(for: plan)
+        guard BearyPlusBenefitsProjection.matchesDisplayedQuote(shownQuote, current: now) else {
+            if now == nil { retryQuote(for: plan) }
+            else { applyMainButtonState() }
+            return
+        }
+        guard requireLogin(then: { [weak self] in
+            self?.purchasePlan(plan, intent: intent, shownQuote: shownQuote, fromSelection: fromSelection)
+        }) else { return }
         reconcileOwner()
-        guard !isPurchasing, !isRestoring, !isConfirmingEntitlement else { return }
+        guard !isPurchasing, !isRestoring, !isConfirmingEntitlement, hasPurchasableDisclosure,
+              !loadingProducts, !fromSelection || plan == selectedPlan,
+              BearyPlusBenefitsProjection.matchesDisplayedQuote(shownQuote, current: displayedQuote(for: plan)),
+              let product = BearyRevenueCat.shared.product(for: plan) else {
+            applyMainButtonState()
+            return
+        }
         guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
             showPurchaseToast(key: "plus.purchase.network_retry")
             return
         }
-        guard let product = BearyRevenueCat.shared.product(for: plan) else {
-            // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
-            isPurchasing = true
-            applyMainButtonState()
-            reloadProducts { [weak self] in
-                guard let self = self else { return }
-                self.reconcileOwner()
-                guard self.pageOwner == origin.owner, origin.owner == .current else { return }
-                self.refreshIntroEligibility()
-                self.isPurchasing = false
-                self.applyMainButtonState()
-                guard self.canDispatch else { return }
-                if let product = BearyRevenueCat.shared.product(for: plan) {
-                    self.startPurchase(product, plan: plan, origin: origin, intent: intent)
-                } else {
-                    self.showPurchaseToast(key: "plus.purchase.products_unavailable")
-                }
-            }
-            return
-        }
-        startPurchase(product, plan: plan, origin: origin, intent: intent)
+        startPurchase(product, plan: plan, origin: origin, intent: intent,
+                      shownQuote: shownQuote, fromSelection: fromSelection)
     }
 
     private var canDispatch: Bool {
@@ -704,7 +761,8 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func startPurchase(_ product: Product, plan: BearyPlusProduct, origin: BearyRevenueCat.Ticket,
-                               intent: BearyChargeIntent) {
+                               intent: BearyChargeIntent, shownQuote: BearyPlusBenefitsProjection.DisplayedQuote?,
+                               fromSelection: Bool) {
         guard product.id == plan.productID else { updateMembership(); return }
         let upgrade = BearyUpgradeReminder(intent: intent, origin: origin, lifetime: plan == .lifetime,
                                           monthlyID: BearyPlusProduct.monthly.productID,
@@ -714,7 +772,9 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         applyMainButtonState()
         BearyRevenueCat.shared.purchase(product, origin: origin, intent: intent,
                                         supplementalGrant: supplementalGrant, stillVisible: { [weak self] in
-            self?.canDispatch == true && self?.isPurchasing == true
+            guard let self, self.canDispatch, self.isPurchasing, self.hasPurchasableDisclosure,
+                  !fromSelection || plan == self.selectedPlan else { return false }
+            return BearyPlusBenefitsProjection.matchesDisplayedQuote(shownQuote, current: self.displayedQuote(for: plan))
         }) { [weak self] result in
             guard let self else { return }
             self.reconcileOwner()

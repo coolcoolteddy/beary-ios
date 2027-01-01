@@ -58,6 +58,33 @@ enum BearyPlusBenefitsProjection {
         id != "chart" && !isPlannedBenefit(id: id)
     }
 
+    /// Display receipt only; never a payment authorization. Match the
+    /// specific selection, the catalog response and both displayed prices.
+    struct DisplayedQuote: Equatable {
+        let productID: String
+        let catalogRevision: UInt64
+        let regularAmount: Decimal
+        let effectiveAmount: Decimal
+        let currencyCode: String
+        let regularDisplay: String
+        let effectiveDisplay: String
+        let trialText: String?
+    }
+
+    static func matchesDisplayedQuote(_ shown: DisplayedQuote?, current: DisplayedQuote?) -> Bool {
+        guard let shown, let current else { return false }
+        return !shown.effectiveDisplay.isEmpty && shown == current
+    }
+
+    /// A direct-product read is still a fallback for a failed offering request.
+    /// It cannot reintroduce an ID explicitly omitted by the last successful
+    /// offering (including an authoritative empty offering).
+    static func fallbackProductIDs(fetched: Set<String>, lastOffering: Set<String>?) -> Set<String> {
+        lastOffering.map { fetched.intersection($0) } ?? fetched
+    }
+
+    static func canOfferPurchase(currentBenefitCount: Int) -> Bool { currentBenefitCount > 0 }
+
     static var catalogIDs: Set<String> {
         Set(defaultSpecs.map(\.id))
     }
