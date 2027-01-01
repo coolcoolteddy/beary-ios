@@ -1616,7 +1616,7 @@ extension BearyScreenshotSeed {
                         guard let shown = detail(), shown.closeButton.isEnabled,
                               shown.closeButton.window != nil else { stop(); return }
                         shown.closeButton.sendActions(for: .touchUpInside)
-                        func returned() -> Bool {
+                        @MainActor func returned() -> Bool {
                             fixtureCurrent() && chrome.currentPage == .today &&
                                 chrome.presentedViewController == nil &&
                                 tappablePaper()?.displayedEntryId == id
