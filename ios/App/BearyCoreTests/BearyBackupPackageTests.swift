@@ -1132,6 +1132,27 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertEqual(diary["transcript_text"] as? String, "hello")
     }
 
+    func testRestoreRequiresExtractionAndInstallationBeforeStarting() {
+        let reserve: Int64 = 16 * 1024 * 1024
+        let bytes: Int64 = 800_000_000
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: bytes + reserve,
+            extraction: bytes, installation: bytes), .shortage(bytes))
+        XCTAssertNil(BearyBackupPackage.restoreSpaceIssue(available: 2 * bytes + reserve,
+            extraction: bytes, installation: bytes))
+        // The extracted directory is already reflected in the available space.
+        XCTAssertNil(BearyBackupPackage.restoreSpaceIssue(available: bytes + reserve, installation: bytes))
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: bytes + reserve - 1,
+            installation: bytes), .shortage(1))
+    }
+
+    func testRestoreCannotProceedWithUnknownOrOverflowingCapacity() {
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: nil, installation: 0), .unavailable)
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: -1, installation: 1), .unavailable)
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: .max,
+            extraction: .max, installation: 1), .unavailable)
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: .max, installation: .max), .unavailable)
+    }
+
     func testNativeBackupCapacityAllowsRealLargeStoredMediaWithoutAllocatingIt() {
         let mib: Int64 = 1024 * 1024
         let hash = String(repeating: "a", count: 64)
