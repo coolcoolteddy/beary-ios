@@ -1642,7 +1642,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         let summary: String? = monthsList.isEmpty ? nil : (scope == .month
             ? monthSummary(monthsList[0])
             : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
-                     rangeTotal(), longestStreak()))
+                     NSString.localizedStringWithFormat(
+                        NSLocalizedString("profile.stats.total_value", comment: "") as NSString, rangeTotal()) as String,
+                     NSString.localizedStringWithFormat(
+                        NSLocalizedString("profile.stats.longest_streak_value", comment: "") as NSString, longestStreak()) as String))
         if isPaperEmbedded {
             if scope == .month {
                 titleLabel.text = monthsList.first.map { paperMonthSummary($0) } ?? NSLocalizedString("profile.heatmap.title", comment: "")

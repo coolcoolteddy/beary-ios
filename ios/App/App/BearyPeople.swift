@@ -2477,9 +2477,9 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             }
         case (4, 0):
             cell.textLabel?.text = NSLocalizedString("people.birthday.title", comment: "")
-            if let m = person.birthdayMonth, let d = person.birthdayDay {
-                cell.detailTextLabel?.text = String(
-                    format: NSLocalizedString("people.birthday.value_format", comment: ""), m, d)
+            if let m = person.birthdayMonth, let d = person.birthdayDay,
+               let birthdayText = BearyLanguageResolver.monthDayText(month: m, day: d) {
+                cell.detailTextLabel?.text = birthdayText
             } else {
                 cell.detailTextLabel?.text = NSLocalizedString("people.birthday.unset", comment: "")
             }

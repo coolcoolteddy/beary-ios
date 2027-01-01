@@ -578,24 +578,25 @@ final class BearyCalendarDayButton: UIButton {
         // 故文案不得报篇数（即使该日邻月本身有篇，当前占位格也未呈现）。
         // 审计-时间线：三态区分——未加载/失败不再谎报“无日记”（重试入口在失败悬浮条与统计行，不在本格）；
         // 占位格报“非本月”，不报篇数；今天/已选中补 trait 与 label 后缀。
+        let dateText = BearyLanguageResolver.monthDayText(year: day.year, month: day.month, day: day.day) ?? day.key
         if day.isOffMonth {
-            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_other_month_accessibility", comment: ""), day.month, day.day)
+            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_other_month_accessibility", comment: ""), dateText)
         } else if !day.dataLoaded {
-            accessibilityLabel = day.dataFailed ? String(format: NSLocalizedString("timeline.calendar.day_load_failed_accessibility", comment: ""), day.month, day.day) : String(format: NSLocalizedString("timeline.calendar.day_loading_accessibility", comment: ""), day.month, day.day)
+            accessibilityLabel = day.dataFailed ? String(format: NSLocalizedString("timeline.calendar.day_load_failed_accessibility", comment: ""), dateText) : String(format: NSLocalizedString("timeline.calendar.day_loading_accessibility", comment: ""), dateText)
             if let festivalNames {
                 accessibilityLabel = (accessibilityLabel ?? "") + String(
                     format: NSLocalizedString("timeline.calendar.festival_suffix", comment: ""), festivalNames)
             }
         } else if day.published + day.unpublished > 0 {
             if let festivalNames {
-                accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.festival_day_accessibility", comment: ""), day.month, day.day, festivalNames, day.published + day.unpublished)
+                accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.festival_day_accessibility", comment: ""), dateText, festivalNames, day.published + day.unpublished)
             } else {
-                accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished)
+                accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), dateText, day.published + day.unpublished)
             }
         } else if let festivalNames {
-            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.festival_no_diary_accessibility", comment: ""), day.month, day.day, festivalNames)
+            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.festival_no_diary_accessibility", comment: ""), dateText, festivalNames)
         } else {
-            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_no_diary_accessibility", comment: ""), day.month, day.day)
+            accessibilityLabel = String(format: NSLocalizedString("timeline.calendar.day_no_diary_accessibility", comment: ""), dateText)
         }
         var dayTraits: UIAccessibilityTraits = [.button]
         if day.isSelected { dayTraits.insert(.selected) }

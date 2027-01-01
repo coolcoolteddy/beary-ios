@@ -2658,6 +2658,18 @@ final class BearyLanguageResolverTests: XCTestCase {
     }
 
 
+    func testCivilMonthDayUsesSelectedLanguageAndRegionWithoutChangingDate() {
+        let us = BearyLanguageResolver.selection(modeRawValue: "en", preferredLanguages: ["zh-Hans"], regionCode: "US")
+        let uk = BearyLanguageResolver.selection(modeRawValue: "en", preferredLanguages: ["zh-Hans"], regionCode: "GB")
+        let zh = BearyLanguageResolver.selection(modeRawValue: "zh-Hans", preferredLanguages: ["en"], regionCode: "GB")
+        XCTAssertEqual(BearyLanguageResolver.monthDayText(month: 3, day: 4, selection: us), "March 4")
+        XCTAssertEqual(BearyLanguageResolver.monthDayText(month: 3, day: 4, selection: uk), "4 March")
+        XCTAssertEqual(BearyLanguageResolver.monthDayText(month: 3, day: 4, selection: zh), "3月4日")
+        XCTAssertNotNil(BearyLanguageResolver.monthDayText(month: 2, day: 29, selection: uk))
+        XCTAssertNil(BearyLanguageResolver.monthDayText(year: 2023, month: 2, day: 29, selection: uk))
+        XCTAssertNil(BearyLanguageResolver.monthDayText(month: 13, day: 1, selection: uk))
+    }
+
     func testOnlyFirstSystemLanguageSelectsCatalogWithIndependentRegion() {
         let cases: [(String?, [String], String?, String, String)] = [
             (nil, ["zh-Hans-CN", "en-US"], "US", "zh-Hans", "US"),

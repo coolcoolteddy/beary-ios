@@ -2042,7 +2042,8 @@ final class BearyTimelineCell: UITableViewCell {
     private func renderCommentCount(_ count: Int) {
         let attached = commentCountStack.superview === footStack
         if count > 0 {
-            let text = String(format: NSLocalizedString("timeline.comments.count", comment: ""), count)
+            let text = NSString.localizedStringWithFormat(
+                NSLocalizedString("timeline.comments.count", comment: "") as NSString, count) as String
             if commentCountLabel.text != text {
                 commentCountLabel.text = text
                 commentCountStack.accessibilityLabel = text
