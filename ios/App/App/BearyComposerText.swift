@@ -1835,10 +1835,14 @@ extension BearyComposerViewController {
 
     /// 浮层容器显隐：撤销条藏起时容器藏起；出现时淡入＋上滑
     ///（减动效或未进窗口时直设终值；条已不在内容栈，不再改内容高）。
+    // Derive visibility from the bars actually installed in the shared stack.
+    private var hasVisibleTransientBar: Bool {
+        transientBarStack.arrangedSubviews.contains { !$0.isHidden }
+    }
+
     func refreshTransientBarContainer() {
         guard isViewLoaded else { return }
-        let visible = !imageUndoBar.isHidden || !tagHashBar.isHidden || !mentionBar.isHidden || !accountingBar.isHidden
-        if visible {
+        if hasVisibleTransientBar {
             guard transientBarContainer.isHidden || transientBarContainer.alpha < 1 else { return }
             transientBarContainer.layer.removeAllAnimations()
             transientBarContainer.isHidden = false
@@ -1865,7 +1869,7 @@ extension BearyComposerViewController {
                     self.transientBarContainer.transform = CGAffineTransform(translationX: 0, y: 8)
                 }, completion: { _ in
                     // 动画期间若又有条要显示，不抢藏。
-                    if self.imageUndoBar.isHidden && self.tagHashBar.isHidden && self.mentionBar.isHidden && self.accountingBar.isHidden {
+                    if !self.hasVisibleTransientBar {
                         self.transientBarContainer.isHidden = true
                     }
                 })

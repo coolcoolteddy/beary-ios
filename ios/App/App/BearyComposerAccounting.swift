@@ -164,19 +164,12 @@ extension BearyComposerViewController {
     func refreshSmartCalcBar() {
         guard isViewLoaded else { return }
         guard BearyEditorPrefs.smartCalc else {
-            if !smartCalcBar.isHidden {
-                smartCalcBar.isHidden = true
-                refreshTransientBarContainer()
-            }
-            smartCalcItems = []
+            clearSmartCalcBar()
             return
         }
         smartCalcItems = BearySmartCalc.summarize(committedContent())
         guard !smartCalcItems.isEmpty else {
-            if !smartCalcBar.isHidden {
-                smartCalcBar.isHidden = true
-                refreshTransientBarContainer()
-            }
+            clearSmartCalcBar()
             return
         }
         let summary = smartCalcItems.map { $0.summary }.joined(separator: " · ")
@@ -186,6 +179,17 @@ extension BearyComposerViewController {
         smartCalcBar.accessibilityLabel = smartCalcLabel.text
         if smartCalcBar.isHidden {
             smartCalcBar.isHidden = false
+            refreshTransientBarContainer()
+        }
+    }
+
+    private func clearSmartCalcBar() {
+        smartCalcItems = []
+        smartCalcExpanded = false
+        smartCalcLabel.text = nil
+        smartCalcBar.accessibilityLabel = nil
+        if !smartCalcBar.isHidden {
+            smartCalcBar.isHidden = true
             refreshTransientBarContainer()
         }
     }
