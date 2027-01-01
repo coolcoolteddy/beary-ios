@@ -134,41 +134,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        // 节日飘落（2026-12-15 Li 定）：十个节日各一个开关、互斥单选；
-        // 打开哪个回时间线就飘哪个（每次进页都飘），全关恢复正常逻辑。
-        // 选择本机存、不上云（BearyFestivalFallDevOverride）。
-        var festivalFallRows: [UIView] = []
-        let festivalFallNote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        festivalFallNote.text = NSLocalizedString("devmode.festival_fall.detail", comment: "")
-        festivalFallRows.append(festivalFallNote)
-        // 节日期间（2026-12-15 Li 定）：打开即视为节日期间，回应弹窗
-        // 底部出现节日栏；节日取上面选中的那个，没选时取最近的下一个。
-        festivalFallRows.append(switchRow(title: NSLocalizedString("devmode.festival_period", comment: ""), detail: NSLocalizedString("devmode.festival_period.detail", comment: ""), isOn: BearyFestivalPeriodDevOverride.storedIsOn) { isOn in
-            BearyFestivalPeriodDevOverride.setOn(isOn)
-        })
-        for festival in BearyFestival.allCases {
-            let row = switchRow(title: NSLocalizedString(festival.titleKey, comment: ""), isOn: BearyFestivalFallDevOverride.storedSelection == festival) { [weak self] isOn in
-                if isOn {
-                    BearyFestivalFallDevOverride.setSelected(festival)
-                    self?.syncFestivalFallSwitches(selected: festival)
-                    // 打开当场就在本页飘（2026-12-16 Li 报没飘：原先只等
-                    // 回时间线切页钩子，关设置回主页不触发，看着像没生效）。
-                    self?.showFestivalFallNow()
-                } else if BearyFestivalFallDevOverride.storedSelection == festival {
-                    BearyFestivalFallDevOverride.setSelected(nil)
-                    self?.festivalFallOverlay?.onFinished = nil
-                    self?.festivalFallOverlay?.dismiss()
-                    self?.festivalFallOverlay = nil
-                }
-                BearyDeveloperMode.shared.postChange(kind: "festivalFall")
-            }
-            if let toggle = Self.findSwitch(in: row) {
-                festivalFallSwitches[festival.rawValue] = toggle
-            }
-            festivalFallRows.append(row)
-        }
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.festival_fall.section", comment: ""), rows: festivalFallRows))
-
         // 难触发状态（2026-12-15 Li 定）：开关点开直接触发真实状态的
         // 呈现层，假数据只放内存，退出开发者模式即清。注销成功、暗格
         // Face ID、游客合并（静默并桶无可见状态）、回收站自动清除
@@ -255,6 +220,9 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.season_section", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.festival_period", comment: ""), detail: NSLocalizedString("devmode.festival_period.detail", comment: ""), isOn: BearyFestivalPeriodDevOverride.storedIsOn) { isOn in
+                BearyFestivalPeriodDevOverride.setOn(isOn)
+            },
             segmentedRow(title: NSLocalizedString("devmode.diag.snow_cap", comment: ""), options: [NSLocalizedString("devmode.diag.snow_follow", comment: ""), NSLocalizedString("devmode.diag.snow_on", comment: ""), NSLocalizedString("devmode.diag.snow_off", comment: "")], selected: snowCapIndex()) { index in
                 BearyDevPreviewState.snowCapForce = index == 1 ? true : (index == 2 ? false : nil)
                 BearyDeveloperMode.shared.postChange(kind: "preview")
@@ -309,40 +277,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
 
     private var datePicker: UIDatePicker?
 
-    /// 节日飘落十个开关的引用（互斥同步用），key 为节日 rawValue。
-    private var festivalFallSwitches: [String: UISwitch] = [:]
-
-    /// 本页当场飘的覆盖层（开关打开即挂，关即收）。
-    private var festivalFallOverlay: BearyFestivalFallOverlayView?
-
-    /// 开关打开当场在本页飘一次；换节日重开一轮，不叠层。
-    private func showFestivalFallNow() {
-        // 先摘旧层回调再收，免得旧层淡出完成把新层引用清掉。
-        festivalFallOverlay?.onFinished = nil
-        festivalFallOverlay?.dismiss()
-        festivalFallOverlay = nil
-        let topBarBottom = view.safeAreaInsets.top + 60
-        let overlay = BearyFestivalFall.showIfNeeded(in: view, topBarBottom: topBarBottom)
-        festivalFallOverlay = overlay
-        overlay?.onFinished = { [weak self] in
-            self?.festivalFallOverlay = nil
-        }
-    }
-
-    /// 互斥同步：选中一个，其余开关当场关掉。
-    private func syncFestivalFallSwitches(selected: BearyFestival) {
-        for (rawValue, toggle) in festivalFallSwitches where rawValue != selected.rawValue {
-            toggle.setOn(false, animated: true)
-        }
-    }
-
-    private static func findSwitch(in view: UIView) -> UISwitch? {
-        if let toggle = view as? UISwitch { return toggle }
-        for sub in view.subviews {
-            if let found = findSwitch(in: sub) { return found }
-        }
-        return nil
-    }
 
     private func switchRow(title: String, detail: String? = nil, isOn: Bool, onChange: @escaping (Bool) -> Void) -> UIView {
         let row = BearySettingsSwitchRowStackView()

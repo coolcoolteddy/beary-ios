@@ -522,7 +522,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
 
     /// 页划分（2026-12-15 Li 定）：平时只有小熊一页（40 只）；节日期间
     /// 底部增加当天适用的节日栏（各组全部表情），过节消失。节日判定复用
-    /// 节日飘落的 BearyFestival 表（含开发者「节日期间」开关）。
+    /// BearyFestival 日期表（含开发者「节日期间」开关）。
     private enum Page: Equatable {
         case builtin
         case festivalGroup(Int)

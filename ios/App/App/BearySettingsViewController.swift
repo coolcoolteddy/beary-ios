@@ -133,7 +133,6 @@ final class BearySettingsViewController: UIViewController {
     /// 恢复默认就地刷新原行开关（D9 增量，build 时赋值）。
     var soundToggle: UISwitch?
     var hapticsToggle: UISwitch?
-    var festivalFallToggle: UISwitch?
     let loadingView = BearyRefreshIconView()
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；
     // 标题“加载失败”＋紧凑描边“重试”钮，动作仍是 loadAll；“请”字随旧文案并入动作）。

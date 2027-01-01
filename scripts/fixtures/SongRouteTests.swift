@@ -363,13 +363,13 @@ enum BearyShareImageOptionsViewController { static func retireHost(_ host: HostB
     let viewIfLoaded: UIView? = UIView()
     var isBeingDismissed = false, isMovingFromParent = false, isViewLoaded = true
     let responsePicker = Effects(), lockMenu = Effects(), timelineSyncRefresh = Effects(), seamGeometry = Effects()
-    var festivalFallOverlay: Effects?, christmasSnowOverlay: Effects?
+    var christmasSnowOverlay: Effects?
     func consumePendingSyncRefreshIfNeeded() {}
     func refreshVisibleBookmarkProjection(_ value: Int) {}
     func refreshWelcomeBackCard() {}
     func consumeDeferredWelcomeBack() {}
     func resumeVisibleEmotes() {}
-    func maybeShowFestivalFall() {}
+    func maybeShowChristmasSnow() {}
     func restoreChromeAfterTimelineAction() {}
     func requestReviewIfEligible() {}
     func attach(_ cell: Cell) {
