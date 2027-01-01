@@ -464,6 +464,7 @@ enum BearyWebDAV {
     private static var active: Grant?
     static var running: Bool { mutex.withLock { active != nil } }
     static func cancel() {
+        BearyDAVWire.forgetWriteProof()
         BearyDAVTransport.retire()
         mutex.withLock { active }?.revoke()
     }
@@ -482,6 +483,7 @@ enum BearyWebDAV {
                 try transport.round(config, manualGrant: grant, approval: { grant.valid })
                 if grant.valid { verified = true; result = NSLocalizedString("settings.sync.dav_manual_verified", comment: "") }
             } catch DAVGeneration.Fault.unsupportedDateMove { result = NSLocalizedString("settings.sync.dav_date_conflict", comment: "") }
+              catch let check as BearyDAVWire.WriteCheck { result = check.message }
               catch DAVGeneration.Fault.competing { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
               catch DAVGeneration.Fault.incomplete { result = NSLocalizedString("settings.sync.dav_status4", comment: "") }
               catch DAVGeneration.Fault.forbidden { result = NSLocalizedString("settings.sync.dav_status7", comment: "") }
@@ -551,17 +553,7 @@ enum BearyWebDAV {
                     return .init(status:r.status,bytes:r.data,tag:body == nil ? try r.strong() : "")
                 }
                 if add && c.create {
-                    let probe = "beary14-test-" + UUID().uuidString.lowercased()
-                    let first = Data(UUID().uuidString.utf8), second = Data(UUID().uuidString.utf8)
-                    guard try request("PUT",probe,first,"*").status == 201 else { throw F.invalid }
-                    let observed = try request("GET",probe), token = try observed.strong()
-                    guard observed.data == first,try request("PUT",probe,second,"*").status == 412,
-                          try request("PUT",probe,second,"\"wrong\"").status == 412,
-                          try request("GET",probe).data == first,
-                          try [200,204].contains(request("PUT",probe,second,token).status) else { throw F.invalid }
-                    let changed = try request("GET",probe), newTag = try changed.strong()
-                    guard changed.data == second,newTag != token,
-                          try [200,204].contains(request("DELETE",probe,nil,newTag).status) else { throw F.invalid }
+                    try BearyDAVWire.verifyWrites(config, owner, pin: source) { admission.current }
                     let rows = Dictionary(uniqueKeysWithValues:DAVGeneration.kinds.map { ($0,[DAVGeneration.Row]()) })
                     _ = try graph.publish(rows,revision:UUID().uuidString,base:nil)
                 } else { _ = try graph.read() }
@@ -572,7 +564,8 @@ enum BearyWebDAV {
                 }
                 result = NSLocalizedString("settings.sync.dav_connection_verified", comment: "")
 
-            } catch F.conflict { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
+            } catch let check as BearyDAVWire.WriteCheck { result = check.message }
+              catch F.conflict { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
               catch F.partial { result = NSLocalizedString("settings.sync.dav_status4", comment: "") }
               catch F.limit { result = NSLocalizedString("settings.sync.dav_status5", comment: "") }
               catch F.denied { result = NSLocalizedString("settings.sync.dav_status6", comment: "") }
@@ -771,7 +764,7 @@ final class BearyDAVTransport: BearySyncTransport {
     }
     private let pageQueue = DispatchQueue(label:"Beary.DAV.read")
     private var pinned: String?
-    private func inventory<T>(_ action:@escaping (DAVGeneration, DAVGeneration.Snapshot)throws -> T,
+    private func inventory<T>(writing: Bool = false, _ action:@escaping (DAVGeneration, DAVGeneration.Snapshot)throws -> T,
                               _ completion:@escaping (Result<T,APIError>) -> Void) {
         pageQueue.async { [self] in
             do {
@@ -798,6 +791,14 @@ final class BearyDAVTransport: BearySyncTransport {
                     .union(trash.filter { !$0.isContentExposable || !$0.isSyncable }.map(\.id))
                 for kind in ["entry","trash"] {
                     guard blocked.isDisjoint(with:snapshot.rows[kind,default:[]].map(\.id)) else { throw BearyWebDAV.F.stale }
+                }
+                if writing {
+                    try BearyDAVWire.verifyWrites(config, requestOwner, pin: source) { [self] in
+                        guard isAvailable, admission.current, let saved = try? BearyWebDAV.Config.read(account)
+                        else { return false }
+                        return saved.route == route && saved.automatic == true
+                    }
+                    try graph.requireHead(snapshot)
                 }
                 let value = try action(graph,snapshot)
                 guard isAvailable,source.current(),admission.current,requestOwner.current() else { throw BearyWebDAV.F.stale }
@@ -833,7 +834,7 @@ final class BearyDAVTransport: BearySyncTransport {
         },completion)
     }
     func syncBookmarks(_ local:[BearyBookmarkSyncRecord],completion:@escaping (Result<[BearyBookmarkSyncRecord],APIError>) -> Void) {
-        inventory({ graph,s in
+        inventory(writing: true, { graph,s in
             let remote = try s.rows["bookmark",default:[]].map { try $0.value(BearyBookmarkSyncRecord.self) }
             let merged = BearyBookmarkSyncRecord.merge(local:local,remote:remote).sorted { $0.entryId < $1.entryId }
             if merged == remote { return remote }
@@ -890,7 +891,7 @@ final class BearyDAVTransport: BearySyncTransport {
     // replacement from the lossy argument list, or publish an unowned blob.
     private func sendRow(_ id:String,_ content:String,_ title:String?,_ images:[String],
                          create:Bool,baseline:Int?,completion:@escaping (Result<Void,APIError>) -> Void) {
-        inventory({ [self] graph,s in
+        inventory(writing: true, { [self] graph,s in
             guard let c = try BearyWebDAV.Config.read(account),c.route == route,!c.excluded.contains(id),
                   let admission = BearyEntrySync.diaryAdmission(accountId:account),admission.permits(.attachment,id),
                   let match = BearyEntrySyncStore.strictSyncOwners(accountId:account)?.filter({ $0.id == id }),match.count == 1,
@@ -1024,7 +1025,7 @@ final class BearyDAVTransport: BearySyncTransport {
         sendRow(id,content,title,images,create:false,baseline:baselineUpdatedAt,completion:completion)
     }
     func deleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        inventory({ [self] graph,s in
+        inventory(writing: true, { [self] graph,s in
             guard let admission = BearyEntrySync.diaryAdmission(accountId:account),admission.permitsTrash(id),
                   let trash = BearyTrashSyncStore.completeExportItems(accountId:account)?.filter({ $0.id == id }),trash.count == 1,
                   let item = trash.first,item.isContentExposable,item.isSyncable,let copy = item.entrySnapshot,
@@ -1090,7 +1091,8 @@ final class BearyDAVTransport: BearySyncTransport {
                 try graph.verify(row,s.revision,consume)
             }
             let temp = dir.appendingPathComponent(hash)
-            guard current(),try graph.get("head").tag == s.tag,
+            try graph.requireHead(s)
+            guard current(),
                   BearyCloudKitSync.installDAVMedia(from:temp,hash:hash,admit:{ commit in current() && self.owner.commit(source,install:commit) }),
                   let file = BearyCloudKitSync.localMediaFileURL(forKey:hash),
                   BearyCloudKitSync.verifyMediaFile(at:file,expectedHash:hash) else { throw G.Fault.incomplete }
@@ -1280,6 +1282,17 @@ struct DAVGeneration {
             }
         }
     }
+    func requireHead(_ expected: Snapshot) throws {
+        let head = try get("head")
+        let pointer = try JSONDecoder().decode(Pointer.self, from: open(head.bytes,"head",library,"14"))
+        if head.tag == expected.tag, pointer.digest != expected.tip || pointer.generation != expected.revision {
+            BearyDAVWire.forgetWriteProof()
+            throw BearyDAVWire.WriteCheck.unsupported
+        }
+        guard head.tag == expected.tag, pointer.digest == expected.tip,
+              pointer.generation == expected.revision else { throw Fault.competing }
+    }
+
     func publish(_ rows:Inventory,revision:String,base:Snapshot?) throws -> Snapshot {
         try validate(rows,revision)
         var roots = [String:Root]()
@@ -1303,11 +1316,16 @@ struct DAVGeneration {
         let descriptor = Descriptor(schema:14,libraryID:library,generation:revision,parent:base?.tip,parentRevision:base?.revision,roots:roots,completeProof:BearyWebDAV.hash(try Self.encode(roots)))
         let tip = try object(Self.encode(descriptor),"descriptor",library,revision)
         let head = try seal(Self.encode(Pointer(generation:revision,digest:tip)),"head",library,"14")
+        if let base { try requireHead(base) }
         let put = try io("beary14-head",head,base?.tag ?? "*")
         if put.status == 412 { throw Fault.competing }
         guard [200,201,204].contains(put.status) else { throw Fault.incomplete }
         let after = try read()
         guard after.tip == tip,after.rows == rows else { throw Fault.incomplete }
+        if let base, base.tip != after.tip, base.tag == after.tag {
+            BearyDAVWire.forgetWriteProof()
+            throw BearyDAVWire.WriteCheck.unsupported
+        }
         return after
     }
     typealias PageReader = (String,Int,String,() throws -> Data) throws -> Data
@@ -1335,6 +1353,10 @@ struct DAVGeneration {
         }
         try validate(rows,p.generation)
         let last = try get("head")
+        if first.tag == last.tag, first.bytes != last.bytes {
+            BearyDAVWire.forgetWriteProof()
+            throw BearyDAVWire.WriteCheck.unsupported
+        }
         guard first.tag == last.tag,first.bytes == last.bytes else { throw Fault.competing }
         return Snapshot(rows:rows,tip:p.digest,tag:last.tag,revision:p.generation,parent:d.parent,roots:d.roots)
     }
@@ -1525,16 +1547,22 @@ extension DAVGeneration {
         _ = try spool.publish(rows,revision:revision,base:base)
         return RoundJournal(route:route,parent:base.tip,validator:base.tag,head:head,objects:objects,inputs:inputs,clear:clear)
     }
-    func replay(_ journal:RoundJournal,checkpoint:(Int)throws -> Void) throws -> Snapshot {
+    func replay(_ journal:RoundJournal,allowWrite: Bool = true,checkpoint:(Int)throws -> Void) throws -> Snapshot {
         let names = journal.objects.keys.sorted()
         guard (0...names.count).contains(journal.cursor) else { throw Fault.incomplete }
         let observed = try get("head")
-        if observed.bytes == journal.head {
+        func confirmPublication() throws -> Snapshot {
             let confirmed = try read()
-            guard try get("head").bytes == journal.head else { throw Fault.competing }
+            let head = try get("head")
+            guard head.bytes == journal.head, head.tag == confirmed.tag else { throw Fault.competing }
+            if confirmed.tag == journal.validator {
+                BearyDAVWire.forgetWriteProof()
+                throw BearyDAVWire.WriteCheck.unsupported
+            }
             return confirmed
         }
-        guard observed.tag == journal.validator,try read().tip == journal.parent else { throw Fault.competing }
+        if observed.bytes == journal.head { return try confirmPublication() }
+        guard allowWrite,observed.tag == journal.validator,try read().tip == journal.parent else { throw Fault.competing }
         for (i,name) in names.enumerated() {
             guard let body = journal.objects[name],name == "beary14-"+BearyWebDAV.hash(body) else { throw Fault.incomplete }
             if i >= journal.cursor || (try? get(BearyWebDAV.hash(body)).bytes) != body {
@@ -1544,12 +1572,12 @@ extension DAVGeneration {
             guard try get(BearyWebDAV.hash(body)).bytes == body else { throw Fault.incomplete }
             if i+1 > journal.cursor && ((i+1)%16 == 0 || i+1 == names.count) { try checkpoint(i+1) }
         }
+        let latest = try get("head")
+        guard latest.bytes == observed.bytes, latest.tag == journal.validator else { throw Fault.competing }
         let put = try io("beary14-head",journal.head,journal.validator)
         if put.status == 412 { throw Fault.competing }
         guard [200,201,204].contains(put.status),try get("head").bytes == journal.head else { throw Fault.incomplete }
-        let confirmed = try read()
-        guard try get("head").bytes == journal.head else { throw Fault.competing }
-        return confirmed
+        return try confirmPublication()
     }
 }
 
@@ -1925,7 +1953,12 @@ extension BearyDAVTransport {
         }
         if let pending = c.roundJournal {
             try pending.requireOwner(route,cut,inputs)
-            confirmed = try graph.replay(pending) { cursor in
+            let alreadyPublished = try graph.get("head").bytes == pending.head
+            if !alreadyPublished {
+                try BearyDAVWire.verifyWrites(initial, ticket, pin: source, current: current)
+                try graph.requireHead(remote)
+            }
+            confirmed = try graph.replay(pending, allowWrite: !alreadyPublished) { cursor in
                 c.roundJournal?.cursor = cursor;try c.save(add:false,owner:ticket,source:source)
             }
         } else {
@@ -1935,6 +1968,9 @@ extension BearyDAVTransport {
             c.pendingDeletes = try bindDeletes(merged)
             if merged == remote.rows { confirmed = remote }
             else {
+                // A failed capability check must not strand a new durable journal.
+                try BearyDAVWire.verifyWrites(initial, ticket, pin: source, current: current)
+                try graph.requireHead(remote)
                 let pending = try graph.prepare(base:remote,route:route,clear:cut,inputs:inputs) { spool,revision in
                     try self.fill(merged,from:local,graph:spool,revision:revision)
                 }
@@ -1973,7 +2009,8 @@ extension BearyDAVTransport {
                 try graph.verify(row,confirmed.revision,consume)
             }
         }
-        guard try graph.get("head").tag == confirmed.tag,source.current(),current() else { throw G.Fault.competing }
+        try graph.requireHead(confirmed)
+        guard source.current(),current() else { throw G.Fault.competing }
         let ids = Set(["entry","trash","purge","withdrawal"].flatMap { rows[$0,default:[]].map(\.id) })
         guard ids.allSatisfy(BearyDiaryAttachmentStore.isValidSyncId) else { throw G.Fault.forbidden }
         let plan:C.InstallPlan
