@@ -177,13 +177,16 @@ extension BearyDraftStore {
     /// 失败语义不变：库损坏/写盘失败返回 false，reporting 变体原样回传，调用方
     /// 按失败处理（卡片恢复 + toast），不静默丢数据。
     @discardableResult
-    static func delete(draftId: String, forAccount accountId: Int?, matchingFingerprint: String? = nil) -> Bool {
-        delete(draftId: draftId, matchingFingerprint: matchingFingerprint, files: .live(accountId),
+    static func delete(draftId: String, forAccount accountId: Int?, matchingFingerprint: String? = nil,
+                       preservingAttachment: BearyDiaryAttachment? = nil) -> Bool {
+        delete(draftId: draftId, matchingFingerprint: matchingFingerprint,
+               preservingAttachment: preservingAttachment, files: .live(accountId),
                onDelete: { BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId) },
                removeAttachments: { BearyDiaryAttachmentStore.deleteDraftFiles($0, accountId: accountId) })
     }
 
-    static func delete(draftId: String, matchingFingerprint: String?, files: CommitFiles,
+    static func delete(draftId: String, matchingFingerprint: String?,
+                       preservingAttachment: BearyDiaryAttachment? = nil, files: CommitFiles,
                        onDelete: () -> Void, removeAttachments: ([BearyDiaryAttachment]) -> Void) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -205,7 +208,13 @@ extension BearyDraftStore {
             return true
         }
         guard files.retire(all.filter { $0.draftId == draftId }) else { return false }
-        let doomedAttachments = all.first(where: { $0.draftId == draftId })?.attachments ?? []
+        // Empty-editor autosave may retire the row while its last attachment
+        // is in the undo slot. Retain only the exact file identity; explicit
+        // deletion and clear use the default nil.
+        let doomedAttachments = (all.first(where: { $0.draftId == draftId })?.attachments ?? []).filter { item in
+            guard let preservingAttachment else { return true }
+            return item.id != preservingAttachment.id || item.storedName != preservingAttachment.storedName
+        }
         var kept: [BearyDraft] = []
         for draftValue in all where draftValue.draftId != draftId {
             kept.append(draftValue)

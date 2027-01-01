@@ -818,6 +818,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let item: BearyDiaryAttachment
         let index: Int
         let wasOriginal: Bool
+        let owner: BearyBookmarkProjection.Owner
+        let document: Int
+        let accountId: Int?
     }
     var pendingRemovedAttachment: PendingRemovedAttachment?
     var pendingUndoTimer: Timer?

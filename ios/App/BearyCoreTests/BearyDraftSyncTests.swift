@@ -2523,6 +2523,45 @@ final class BearyRecordingRecoveryTests: XCTestCase {
             files: files, expectedVersion: files.version())
     }
 
+    func testEmptyDraftDeletePreservesExactlyTheUndoAttachmentBytes() throws {
+        let payload = Data("%PDF-1.4 synthetic undo fixture".utf8)
+        let item = BearyDiaryAttachment(id: UUID().uuidString, fileName: "pending.pdf",
+            storedName: UUID().uuidString + ".pdf", size: payload.count, mimeType: "application/pdf")
+        let other = BearyDiaryAttachment(id: UUID().uuidString, fileName: "other.pdf",
+            storedName: UUID().uuidString + ".pdf", size: payload.count, mimeType: "application/pdf")
+        let retainedURL = root.appendingPathComponent(item.storedName)
+        let otherURL = root.appendingPathComponent(other.storedName)
+        try payload.write(to: retainedURL)
+        try payload.write(to: otherURL)
+        var row = BearyDraft(draftId: UUID().uuidString, content: "", title: nil,
+            images: [], clientReq: BearyDraftStore.newClientReq(), updatedAt: 1,
+            weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
+            quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil, quoteCreatedAt: nil,
+            quoteContent: nil, quoteImages: [], quoteIsPublic: nil, quoteDeleted: false)
+        row.attachments = [item, other]
+        try write([row])
+        let files = temporaryDraftFiles()
+        func cleanup(_ items: [BearyDiaryAttachment]) {
+            for attachment in items { try? fm.removeItem(at: root.appendingPathComponent(attachment.storedName)) }
+        }
+        // Real last-row CRUD delete (the pre-fix path passes both files to cleanup).
+        XCTAssertTrue(BearyDraftStore.delete(draftId: row.draftId, matchingFingerprint: nil,
+            preservingAttachment: item, files: files, onDelete: {}, removeAttachments: cleanup))
+        XCTAssertFalse(fm.fileExists(atPath: store.path))
+        XCTAssertEqual(try Data(contentsOf: retainedURL), payload)
+        XCTAssertFalse(fm.fileExists(atPath: otherURL.path))
+        // Undo recreates a draft row using the existing file identity.
+        row.draftId = UUID().uuidString
+        row.attachments = [item]
+        XCTAssertTrue(BearyDraftStore.save(row, files: files))
+        XCTAssertEqual(files.load()?.first?.attachments?.first?.id, item.id)
+        XCTAssertEqual(try Data(contentsOf: retainedURL), payload)
+        // Ordinary deletion/clear does not preserve bytes.
+        XCTAssertTrue(BearyDraftStore.delete(draftId: row.draftId, matchingFingerprint: nil,
+            files: files, onDelete: {}, removeAttachments: cleanup))
+        XCTAssertFalse(fm.fileExists(atPath: retainedURL.path))
+    }
+
     func testDeleteRejectsUncommittedLegacyDraftUntilMigrationSucceeds() throws {
         let recording = try syncableRecording(UUID().uuidString)
         let row = recording.draft

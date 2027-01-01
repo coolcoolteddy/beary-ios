@@ -659,7 +659,11 @@ extension BearyComposerViewController {
             let deletingAccount = composerOriginAccountId ?? BearyDraftStore.currentAccountId
             let deletingGeneration = draftDocumentIdentity.generation
             let ticket = editDocumentClearTicket
-            BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount, ticket: ticket) { [weak self] deleted in
+            // Capture before enqueue; undo may clear the live slot before
+            // this queued row deletion executes.
+            let retainedAttachment = pendingRemovedAttachment?.item
+            BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount, ticket: ticket,
+                                                preservingAttachment: retainedAttachment) { [weak self] deleted in
                 guard flight.finish(deleted) else { return }
                 if deleted {
                     _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
