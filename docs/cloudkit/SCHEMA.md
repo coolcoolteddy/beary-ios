@@ -50,6 +50,7 @@
 | archived / archivedAt / faceLocked / faceLockedAt / originalPending | INT64 | Mapping:264-269 |
 | pinned / pinnedAt | INT64 | 2026-12-22 补，置顶随篇同步 |
 | emotes / transcriptText | STRING | 2026-12-22 补，EmoteCount JSON／语音转录 |
+| songMetadata | BYTES | B062 待部署。可选 JSON 编码 BearyDiarySongSync，缺字段保留，明确取消用带版本的 null song。仅在 Development 验证、Production 部署并回读确认 DiaryEntry.songMetadata 为 BYTES 后，才可将 BearyCloudKitRecord.songSchemaVerified 改为 true 发版。 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 | image0…image11 | ASSET | Sync:2040 清理 0..<12、2052 挂 CKAsset |
 | live0…live11 | ASSET | Sync:2041、2052 |

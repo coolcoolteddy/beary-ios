@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 // Local profile presentation. These values are never part of the sync payload.
 enum BearyLocalDisplayName {
@@ -1345,7 +1346,7 @@ enum BearyProfileAssetsStore {
                                    ticket: BearyLocalClearDurableState.LocalMutationTicket,
                                    mayCommit: () -> Bool) -> Bool {
         guard mayCommit(),
-              let hash = BearyLocalClearDurableState.withLocalMutation(ticket, { storeAssetData(data) }) ?? nil
+              let hash = BearyLocalClearDurableState.withLocalMutation(ticket, { storeAssetData(data, clearTicket: ticket) }) ?? nil
         else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
@@ -2182,8 +2183,16 @@ enum BearyProfileAssetsStore {
     /// SHA-256 媒体缓存（图片加载器按哈希伪 URL 直读）。任一步失败
     /// 回 nil，调用方不建记录（先落盘校验、再建记录）。
     @discardableResult
-    static func storeAssetData(_ data: Data) -> String? {
+    static func storeAssetData(_ data: Data,
+                               clearTicket: BearyLocalClearDurableState.LocalMutationTicket? = BearyLocalClearDurableState.captureLocalMutation()) -> String? {
         guard !data.isEmpty else { return nil }
+        return BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            storeAdmittedAssetData(data, clearTicket: clearTicket)
+        } ?? nil
+    }
+
+    private static func storeAdmittedAssetData(_ data: Data,
+                                                clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> String? {
         let hash = BearyCrypto.sha256Hex(data)
         let url = persistentDirectory().appendingPathComponent(hash)
         // 已有同名文件但内容对不上（崩溃半文件／损坏）时原子重写
@@ -2201,30 +2210,75 @@ enum BearyProfileAssetsStore {
               BearyCrypto.sha256Hex(readBack) == hash else {
             return nil
         }
-        _ = BearyCloudKitSync.cacheMediaData(data)
+        _ = BearyCloudKitSync.cacheMediaData(data, editorClearTicket: clearTicket)
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
         return hash
     }
 
     /// 收到的字节按期望哈希落盘：哈希对不上即丢弃（对端字节损坏／
     /// 串话时不污染本机），对上才走 storeAssetData。
     @discardableResult
-    static func storeAssetData(_ data: Data, expectedHash: String) -> Bool {
+    static func storeAssetData(_ data: Data, expectedHash: String,
+                               clearTicket: BearyLocalClearDurableState.LocalMutationTicket? = BearyLocalClearDurableState.captureLocalMutation()) -> Bool {
         guard BearyCrypto.sha256Hex(data) == expectedHash else { return false }
-        return storeAssetData(data) == expectedHash
+        return storeAssetData(data, clearTicket: clearTicket) == expectedHash
     }
 
     /// 本机字节：持久目录优先；只有媒体缓存里有（旧路径落的）时
     /// 提升一份进持久目录再回（缓存被清后仍在）。
     static func assetData(forHash hash: String) -> Data? {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
         if let url = persistentFileURL(forHash: hash),
            let data = try? Data(contentsOf: url) {
-            return data
+            return BearyLocalClearDurableState.acceptsLocalMutation(ticket) ? data : nil
         }
-        if let cached = BearyCloudKitSync.localMediaData(forKey: hash) {
-            _ = storeAssetData(cached, expectedHash: hash)
-            return cached
+        // The read may span a clear. Never reacquire a ticket to promote an old
+        // byte buffer, even if a subsequent new local operation is permitted.
+        if let cached = BearyCloudKitSync.localMediaData(forKey: hash),
+           BearyLocalClearDurableState.acceptsLocalMutation(ticket) {
+            _ = storeAssetData(cached, expectedHash: hash, clearTicket: ticket)
+            return BearyLocalClearDurableState.acceptsLocalMutation(ticket) ? cached : nil
         }
         return nil
+    }
+
+    /// Only the explicit, drained, already confirmed local clear uses this.
+    /// Remove exact regular-file slots, never a directory, alias or unknown
+    /// filename. The paths are made by the existing local storage helpers.
+    private static func removeExplicitProfileCopy(at url: URL) -> Bool {
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              BearyEditorPreparedFile.safeRestorePath(url),
+              let prior = BearyEditorPreparedFile.stamp(url) else { return false }
+        if prior == .absent { return true }
+        guard case .present(_, _, let mode, _, _, _, _, _) = prior,
+              mode & UInt16(S_IFMT) == UInt16(S_IFREG) else { return false }
+        return Darwin.unlink(url.path) == 0 && BearyEditorPreparedFile.stamp(url) == .absent
+    }
+
+    /// Only dedicated profile copies and the disposable image cache belong
+    /// to this newly confirmed scope. Shared legacy media/rescue roots may
+    /// contain another diary's only original and are not enumerated here.
+    static func clearExplicitProfileMedia(evictImages: () -> Int) -> Int {
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              let support = BearyPaths.appSupport else { return 1 }
+        let roots = Set([support, BearyPaths.temporary]).map {
+            $0.appendingPathComponent("profile-assets", isDirectory: true)
+        }
+        var copies = [URL]()
+        for root in roots {
+            guard BearyEditorPreparedFile.safeRestorePath(root),
+                  let stamp = BearyEditorPreparedFile.stamp(root) else { return 1 }
+            if stamp == .absent { continue }
+            guard case .present(_, _, let mode, _, _, _, _, _) = stamp,
+                  mode & UInt16(S_IFMT) == UInt16(S_IFDIR),
+                  let children = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return 1 }
+            for name in children where BearyCloudKitSync.isCanonicalPrivateMediaHash(name) {
+                copies.append(root.appendingPathComponent(name))
+            }
+        }
+        var failures = evictImages()
+        for url in copies where !removeExplicitProfileCopy(at: url) { failures += 1 }
+        return failures
     }
 
     /// 本机是否有该哈希字节（持久目录或媒体缓存任一；只 stat 不读）。

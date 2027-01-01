@@ -20,7 +20,7 @@ extension BearyEditProfileViewController {
         }
         return BearyLocalClearDurableState.withLocalMutation(localProfileTicket) {
             guard current(), let before = BearyProfileAssetsStore.setStrict(accountId: owner),
-                  let hash = BearyProfileAssetsStore.storeAssetData(data) else { return false }
+                  let hash = BearyProfileAssetsStore.storeAssetData(data, clearTicket: localProfileTicket) else { return false }
             let stamp = Int64(Date.nowMs)
             let device = BearyProfileAssetsStore.deviceId
             guard stamp > before.avatar.updatedAt, current() else { return false }

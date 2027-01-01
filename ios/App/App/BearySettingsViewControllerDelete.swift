@@ -357,6 +357,12 @@ extension BearySettingsViewController {
         if !BearyCloudKitCheckpointStore.clear() {
             failures += 1
         }
+        // The original confirmation now explicitly includes local avatar
+        // and comment image copies. Only explicit file/cache failures return through the original retry.
+        let profileMediaFailures = BearyProfileAssetsStore.clearExplicitProfileMedia {
+            BearyImageLoader.shared.clearExplicitProfileImageCache()
+        }
+        guard profileMediaFailures == 0 else { return failures + profileMediaFailures }
         // 人物档案（beary.people.v1）与人脸组文件同样不在前缀
         // 表／键表里：走人物 store 自己的清除入口（递增代次挡
         // 在途扫描写回＋删组文件＋清档案键＋撤生日提醒）。

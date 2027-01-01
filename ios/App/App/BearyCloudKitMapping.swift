@@ -44,6 +44,25 @@ enum BearyCloudKitRecord {
 
     /// 加密载荷字段名（Data 容器）。
     static let encryptedPayloadField = "encPayload"
+    // Enable only after Production schema readback (docs/cloudkit/SCHEMA.md).
+    static let songSchemaVerified = false
+
+    // A malformed or future payload has no comparable clock. Preserve both
+    // copies until the mirror changes or a newer client can decode it.
+    enum SongField {
+        case absent, invalid
+        case valid(BearyDiarySongSync)
+    }
+
+    static func songVersion(_ record: CKRecord) -> SongField {
+        guard songSchemaVerified, record.recordType == RecordType.entry,
+              !hasEncryptedPayload(record) else { return .invalid }
+        guard let raw = record["songMetadata"] else { return .absent }
+        guard let data = raw as? Data,
+              let value = try? JSONDecoder().decode(BearyDiarySongSync.self, from: data),
+              value.isValid else { return .invalid }
+        return .valid(value)
+    }
 
     /// encPayload 在位时仍可回落明文读的身份/排序字段白名单；
     /// 其余字段只认解密结果，防云端往加密记录里塞明文字段冒充。

@@ -1,4 +1,5 @@
 import UIKit
+import Darwin
 import ObjectiveC
 import ImageIO
 import CoreImage
@@ -1194,6 +1195,38 @@ final class BearyImageLoader {
         deleteDiskFilesAsync(urls.compactMap { diskFileURL(for: $0, bucket: bucket) })
     }
 
+    /// The documented disposable single-bucket image cache is distinct
+    /// from the persistent own-media store and old numbered migration
+    /// sources. Clearing it also removes nonreversible old URL aliases.
+    func clearExplicitProfileImageCache() -> Int {
+        guard BearyLocalClearDurableState.explicitClearDrained,
+              let caches = BearyPaths.caches else { return 1 }
+        let bucket = currentAccountId
+        let dir = caches.appendingPathComponent(BearyDiskCacheBudget.imageDirName)
+            .appendingPathComponent(BearyDiskCacheBudget.bucket, isDirectory: true)
+        diskWriteLock.lock()
+        bumpGeneration(for: bucket)
+        var failures = 0
+        if BearyEditorPreparedFile.safeRestorePath(dir),
+           let stamp = BearyEditorPreparedFile.stamp(dir) {
+            if stamp != .absent {
+                if case .present(_, _, let mode, _, _, _, _, _) = stamp,
+                   mode & UInt16(S_IFMT) == UInt16(S_IFDIR) {
+                    do {
+                        try FileManager.default.removeItem(at: dir)
+                        if BearyEditorPreparedFile.stamp(dir) != .absent { failures += 1 }
+                    } catch { failures += 1 }
+                } else { failures += 1 }
+            }
+        } else { failures += 1 }
+        diskCacheTracker.reset()
+        diskWriteLock.unlock()
+        recordEvictionStamps(prefixes: ["\(bucketName(bucket))|"], bucket: bucket)
+        cancelInFlight(forBucket: bucket)
+        cache.removeAllObjects()
+        return failures
+    }
+
     private let diskCacheLock = NSLock()
     private let diskCacheTracker = BearyDiskCacheBudget.tracker
 
@@ -1621,7 +1654,11 @@ final class BearyImageLoader {
         let key = rawKey(for: url, bucket: bucket)
         let id = UUID()
         let readGeneration = generation(for: bucket)
-        let readAuthEpoch = BearyAPI.shared.authEpoch
+        let readAuthEpoch = SessionManager.shared.currentAuthEpoch
+        guard let clearTicket = BearyLocalClearDurableState.captureLocalMutation() else {
+            Self.diskAndDecodeQueue.async { completion(.failure(.cancelled)) }
+            return (key, id)
+        }
         let ownReceipt = BearyOwnMediaStore.imageWriteReceipt(forImageURL: url, accountId: bucket)
         inFlightRawLock.lock()
         if let existing = inFlightRaw[key] {
@@ -1659,25 +1696,34 @@ final class BearyImageLoader {
                 self.finishRawDelivery(raw: raw, key: key, result: .failure(.invalidData))
                 return
             }
-            // S3：磁盘写另行排队，不再等写盘＋容量检查；交付立即走。
-            // 写盘代次在派发时固定，权威门控在 writeDisk 内。
-            let writeGeneration = self.generation(for: bucket)
+            // The response is bound to the admission at request start,
+            // including the queued write and generic-media mirror.
+            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+                  SessionManager.shared.currentAuthEpoch == readAuthEpoch,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else {
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
+                return
+            }
             Self.diskAndDecodeQueue.async { [weak self] in
-                guard let self = self else { return }
-                self.writeDisk(data: data, for: url, bucket: bucket, generation: writeGeneration)
-                // 媒体迁移片6：历史服务端图取回即进本地内容缓存，
-                // 条目迁移扫到时直接改哈希引用、不再二次下载；
-                // 内容哈希 URL 永不走网络（见下方未同步门），
-                // 能到这里的只有历史 key／头像封面，缓存无害去重。
-                if url.path.contains("/beary/api/images/") {
-                    _ = BearyCloudKitSync.cacheMediaData(data)
-                    // 本地化批4支17：已登记本人图同时落账号持久库，
-                    // 之后读命中不再受磁盘缓存 24 小时 TTL 约束。
-                    BearyOwnMediaStore.store(data: data, forImageURL: url, accountId: bucket, receipt: ownReceipt)
+                guard let self else { return }
+                _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                    guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+                          SessionManager.shared.currentAuthEpoch == readAuthEpoch else { return }
+                    self.writeDisk(data: data, for: url, bucket: bucket, generation: readGeneration)
+                    if url.path.contains("/beary/api/images/") {
+                        _ = BearyCloudKitSync.cacheMediaData(data, editorClearTicket: clearTicket)
+                        BearyOwnMediaStore.store(data: data, forImageURL: url, accountId: bucket, receipt: ownReceipt)
+                    }
                 }
             }
-            // A5：网络支是刚写盘的新文件，到期为现在 + 24 小时，随原始
-            // 字节一起交给调用方，内存与交付共用同一到期时间。
+            // A5: Delivery and the deferred disk write use the same original
+            // request lifetime, not a newly admitted clear generation.
+            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+                  SessionManager.shared.currentAuthEpoch == readAuthEpoch,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else {
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
+                return
+            }
             self.finishRawDelivery(raw: raw, key: key, result: .success((data, Date().addingTimeInterval(Self.diskCacheMaxAge))))
         }
         raw.task = task
@@ -1689,7 +1735,9 @@ final class BearyImageLoader {
             let alive = self.inFlightRaw[key] === raw && !raw.subscribers.isEmpty && !raw.finishing
             self.inFlightRawLock.unlock()
             guard alive, task.state != .canceling, task.state != .completed else { return }
-            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration else {
+            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+                  SessionManager.shared.currentAuthEpoch == readAuthEpoch,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else {
                 self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
                 return
             }
@@ -1697,7 +1745,8 @@ final class BearyImageLoader {
             // 本机已有的字节不走网络（见 BearyCloudKitSync.localMediaData(forImageURL:)）。
             if let local = BearyCloudKitSync.verifiedLocalMediaData(forImageURL: url),
                Self.isDecodableImageData(local),
-               self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration {
+               self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+               BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()
@@ -1721,7 +1770,8 @@ final class BearyImageLoader {
             // 不走网络）；内存到期仍按 24 小时，过期后重读持久库。
             if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: bucket),
                Self.matchesContentHash(own, for: url), Self.isDecodableImageData(own),
-               self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration {
+               self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+               BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()
@@ -1734,7 +1784,8 @@ final class BearyImageLoader {
             }
             if let disk = self.diskData(for: url, bucket: bucket), Self.matchesContentHash(disk.data, for: url),
                Self.isDecodableImageData(disk.data), self.currentAccountId == bucket,
-               self.generation(for: bucket) == readGeneration {
+               self.generation(for: bucket) == readGeneration,
+               BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()
@@ -1786,6 +1837,12 @@ final class BearyImageLoader {
             let stillAlive = self.inFlightRaw[key] === raw && !raw.subscribers.isEmpty && !raw.finishing
             self.inFlightRawLock.unlock()
             guard stillAlive, task.state != .canceling, task.state != .completed else { return }
+            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+                  SessionManager.shared.currentAuthEpoch == readAuthEpoch,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else {
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
+                return
+            }
             task.resume()
         }
         return (key, id)

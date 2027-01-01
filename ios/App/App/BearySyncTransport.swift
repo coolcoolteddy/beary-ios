@@ -1506,9 +1506,31 @@ enum BearyTombstoneStore {
         Data("cleanup-v1|\(account)|\(id.utf8.count)|\(id)|\(barrier)".utf8)
     }
 
+    // An extension of the existing local cleanup receipt, not a transport
+    // field. "|" cannot occur in a valid diary ID. Old readers ignore a
+    // companion key (it has no corresponding raw tombstone).
+    private static let liveSongPrefix = "live-song|"
+    private static func liveSongKey(_ id: String) -> String { liveSongPrefix + id }
+
+    private struct LiveSongReceipt: Codable, Equatable {
+        let createdAt: Int
+        let mac: Data
+    }
+
+    enum LiveSongCleanupProof { case absent, verified(Int), invalid }
+
+    private static func liveSongProof(_ account: Int, _ id: String, _ barrier: String, _ createdAt: Int) -> Data {
+        Data("cleanup-live-song-v1|\(account)|\(id.utf8.count)|\(id)|\(createdAt)|\(barrier)".utf8)
+    }
+
     private static func receipts(_ account: Int) -> [String: Data]? {
         guard let raw = UserDefaults.standard.object(forKey: receiptKey(account)) else { return [:] }
-        return raw as? [String: Data]
+        guard let table = raw as? [String: Data] else { return nil }
+        // A downgraded reader may have acknowledged only the base receipt.
+        // An orphan companion grants no cleanup and cannot block another purge.
+        return table.filter { name, _ in
+            !name.hasPrefix(liveSongPrefix) || table[String(name.dropFirst(liveSongPrefix.count))] != nil
+        }
     }
 
     // Under the tombstone lock. Never synthesize a second witness from a fallback.
@@ -1555,7 +1577,8 @@ enum BearyTombstoneStore {
               let copy = UserDefaults.standard.object(forKey: backup) as? [String: String] else { return nil }
         var result = Set<String>()
         for (id, mac) in table {
-            guard let raw = primary[id], raw == copy[id], parsePurge(raw) != nil,
+            guard !id.hasPrefix(liveSongPrefix),
+                  let raw = primary[id], raw == copy[id], parsePurge(raw) != nil,
                   HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: proof(account, id, raw),
                                                         using: secret) else { continue }
             result.insert(id)
@@ -1575,6 +1598,49 @@ enum BearyTombstoneStore {
         }
     }
 
+    // Called only with the strictly captured live owner still present,
+    // after the original peer terminal barrier is durably read back.
+    static func rememberLiveSongCleanup(_ id: String, account: Int, createdAt: Int, authorized: () -> Bool) -> Bool {
+        guard BearyDiaryAttachmentStore.isValidSyncId(id), createdAt > 0 else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard authorized(), verifiedLocked(account)?.contains(id) == true,
+              let raw = originals(account)?[id], let purge = parsePurge(raw), !purge.localOnly,
+              let secret = signingKey(create: false), var table = receipts(account) else { return false }
+        let name = liveSongKey(id)
+        let bytes = liveSongProof(account, id, raw, createdAt)
+        let receipt = LiveSongReceipt(createdAt: createdAt,
+            mac: Data(HMAC<SHA256>.authenticationCode(for: bytes, using: secret)))
+        if let existing = table[name] {
+            guard let prior = try? JSONDecoder().decode(LiveSongReceipt.self, from: existing),
+                  prior == receipt else { return false }
+            // A prior attempt may have written but failed to synchronize.
+            return authorized() && UserDefaults.standard.synchronize() && receipts(account) == table
+        }
+        guard let encoded = try? JSONEncoder().encode(receipt), authorized() else { return false }
+        let prior = table
+        table[name] = encoded
+        let defaults = UserDefaults.standard
+        defaults.set(table, forKey: receiptKey(account))
+        if defaults.synchronize(), receipts(account) == table { return authorized() }
+        defaults.set(prior, forKey: receiptKey(account))
+        _ = defaults.synchronize()
+        return false
+    }
+
+    static func liveSongCleanupProof(_ id: String, account: Int) -> LiveSongCleanupProof {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let table = receipts(account) else { return .invalid }
+        guard let bytes = table[liveSongKey(id)] else { return .absent }
+        guard verifiedLocked(account)?.contains(id) == true, let raw = originals(account)?[id],
+              let purge = parsePurge(raw), !purge.localOnly, let secret = signingKey(create: false),
+              let receipt = try? JSONDecoder().decode(LiveSongReceipt.self, from: bytes), receipt.createdAt > 0,
+              HMAC<SHA256>.isValidAuthenticationCode(receipt.mac,
+                  authenticating: liveSongProof(account, id, raw, receipt.createdAt), using: secret) else { return .invalid }
+        return .verified(receipt.createdAt)
+    }
+
     static func pendingCleanup(_ account: Int) -> Set<String>? {
         lock.lock()
         defer { lock.unlock() }
@@ -1585,12 +1651,14 @@ enum BearyTombstoneStore {
         lock.lock()
         defer { lock.unlock() }
         guard verifiedLocked(account)?.contains(id) == true, var table = receipts(account),
-              let prior = table.removeValue(forKey: id), authorized() else { return false }
+              table[id] != nil, authorized() else { return false }
+        let prior = table
+        table.removeValue(forKey: id)
+        table.removeValue(forKey: liveSongKey(id))
         let defaults = UserDefaults.standard
         defaults.set(table, forKey: receiptKey(account))
         if defaults.synchronize(), receipts(account) == table { return true }
-        table[id] = prior
-        defaults.set(table, forKey: receiptKey(account))
+        defaults.set(prior, forKey: receiptKey(account))
         return false
     }
 
