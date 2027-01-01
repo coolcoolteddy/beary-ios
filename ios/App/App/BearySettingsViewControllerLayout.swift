@@ -364,7 +364,7 @@ extension BearySettingsViewController {
                 self?.refreshUploadQualityRowDetail()
             }, isSelected: current == .compressed),
         ]
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions, illustration: .camera)
     }
 
     /// 入口选择只负责路由，不读/导出数据。二级选择与返回沿用第一次
@@ -427,7 +427,7 @@ extension BearySettingsViewController {
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.import_export.export", comment: ""), style: .default, handler: transferMenuAction(scope) {
                 $0.showExportFormats(scope: scope)
             }),
-        ])
+        ], illustration: .suitcase)
     }
 
     private func showExportFormats(scope: TransferMenuScope) {
@@ -452,7 +452,7 @@ extension BearySettingsViewController {
             BearyConfirmSheet.Action(title: NSLocalizedString("topbar.back", comment: ""), style: .cancel, handler: transferMenuAction(scope) {
                 $0.showImportExportChoices(scope: scope)
             }),
-        ])
+        ], illustration: .binder)
     }
 
     @objc func openStorageSettingsPage() {

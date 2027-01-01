@@ -4,6 +4,7 @@
 This reads source PNG bytes; XCTest separately tests native catalog resolution.
 """
 import ast
+import hashlib
 import json
 import re
 import struct
@@ -81,14 +82,27 @@ class CrayonIllustations(unittest.TestCase):
         points["mcp_robot"] = points.pop("mcpRobot")
         self.assertEqual(set(points), {d.stem.removeprefix("beary_art_") for d in CATALOG.glob("*.imageset")})
         self.assertTrue(all(points.values()))
+        # Exact scaled files from the five approved shared originals. Existing
+        # two-palette art retains every prior directional assertion.
+        shared_originals = {
+            "camera": ("d9dc45081bcb6bdf2fd88a4289b182ac97902b204294a21f200e31cbfaa8393e", "1efefd4321ad23c3ad099a344bb829bb113d4f1fa8995475635c36323ab9a24a", "e3780054203bbbbb2c8ae71ad9bcbfb8f16c402530a0047571c14f0daecd608a"),
+            "suitcase": ("9a9b834deaa4c992a4ca794dace7ce3d5dbc035996f9ee19fc1584431213b197", "6dd92fc56cfc43ced7d6e3b1fb28f210bfa52efc3f2cc414483f6e436a1d845f", "bc590450bae900e43b928e3044ec26062515b3adcbeff701ec9df688bdbe3c09"),
+            "film": ("1f75d2a5c69a682dbb80ddf0c865e0dbb55fbd7baba1413eb0d55779aef69f61", "14fcc94b53cd76be9dc1d6653c71edfeb64c4b25617216d2c5456d3ada64de23", "288c3e529267406ea62f5f2401869bedf16d3149e7b9d2d160cceb238134507d"),
+            "binder": ("a81c72f47e97b6f88c459098de6e0c0edac4d1a1b909f472d868f8d5d2e87880", "d85ba632087f014b7668a529303e3d088101507e912dd3926c50d72d5b158b81", "2651558cbe3c0a46f9615a6f05a37ba99d9325056f604e47606b730a0f09b8dc"),
+            "compass": ("d9662b4618d7def3a501a4d8c3c17dc70f3e62cf8741351fb7c58135e4ee77f4", "95e445f53102e739c10803276462498f4eb6d4951e4f110eeae3492fe5ada8e3", "31270c8b671cf1ce82e70ee793dbeff0e5f3269bd54b47ba796d3aa31e2be76e"),
+        }
+        self.assertEqual({name for name, samples in points.items()
+                          if all(metric == "sharedOriginal" for _, _, metric, _, _ in samples)},
+                         set(shared_originals))
         for name, samples in points.items():
             directory = CATALOG / f"beary_art_{name}.imageset"
             catalogue = json.loads((directory / "Contents.json").read_text(encoding="utf-8"))
-            self.assertEqual(len(catalogue["images"]), 6)
+            shared = name in shared_originals
+            self.assertEqual(len(catalogue["images"]), 3 if shared else 6)
             for scale in (1, 2, 3):
                 with self.subTest(art=name, scale=scale):
                     images = []
-                    for style in ("light", "dark"):
+                    for style in (("light",) if shared else ("light", "dark")):
                         filename = f"{style}@{scale}x.png"
                         entries = [entry for entry in catalogue["images"] if entry["filename"] == filename]
                         self.assertEqual(len(entries), 1)
@@ -96,6 +110,14 @@ class CrayonIllustations(unittest.TestCase):
                         self.assertEqual(entries[0].get("appearances", []),
                                          [{"appearance": "luminosity", "value": "dark"}] if style == "dark" else [])
                         images.append(decode_rgba(directory / filename))
+                    if shared:
+                        original = directory / f"light@{scale}x.png"
+                        self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(),
+                                         shared_originals[name][scale - 1])
+                        self.assertEqual(images[0][:2], (88 * scale, 88 * scale))
+                        self.assertEqual(min(images[0][2][3::4]), 0)
+                        self.assertGreater(max(images[0][2][3::4]), 0)
+                        images.append(images[0])  # one universal asset, same exact bytes
                     light, dark = images
                     self.assertEqual(light[:2], dark[:2])
                     self.assertEqual(light[2][3::4], dark[2][3::4])
@@ -111,6 +133,8 @@ class CrayonIllustations(unittest.TestCase):
                                     tolerance = 1 if metric == "seedBlue" and channel == 2 else 2
                                     if abs(colour[channel] - reference[channel]) > tolerance:
                                         return False
+                            if metric == "sharedOriginal":
+                                return pair[0] == pair[1]
                             if metric == "seedBlue":
                                 return pair[1][2] > pair[0][2]
                             if metric == "rgbSum":
@@ -121,9 +145,14 @@ class CrayonIllustations(unittest.TestCase):
                             return pair[0][channel] - pair[1][channel] > 20
 
                         self.assertTrue(contract(actual))
-                        self.assertFalse(contract(actual[::-1]))           # reversed
-                        self.assertFalse(contract([actual[0], actual[0]]))  # light fallback
-                        self.assertFalse(contract([actual[1], actual[1]]))  # dark fallback
+                        if shared:
+                            altered = list(actual[0])
+                            altered[0] = 0 if altered[0] > 127 else 255
+                            self.assertFalse(contract([altered, actual[1]])) # wrong pigment
+                        else:
+                            self.assertFalse(contract(actual[::-1]))           # reversed
+                            self.assertFalse(contract([actual[0], actual[0]]))  # light fallback
+                            self.assertFalse(contract([actual[1], actual[1]]))  # dark fallback
 
 
 if __name__ == "__main__":

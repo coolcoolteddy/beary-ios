@@ -574,7 +574,7 @@ extension BearySettingsViewController {
                 self?.imageLayoutRowButton?.accessibilityValue = self?.imageLayoutDetailLabel?.text
             }, isSelected: current == .carousel),
         ]
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions)
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions, illustration: .film)
     }
 
     /// 主题改底部选择框（图片排版同款，选中橙勾），不再占子页。
@@ -614,7 +614,7 @@ extension BearySettingsViewController {
                 BearyAppLanguage.setMode(option.mode)
                 self?.refreshGeneralRowDetails()
             }, isSelected: mode == option.mode)
-        })
+        }, illustration: .compass)
     }
 
     @objc func openEditorSettingsPage() {
