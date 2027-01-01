@@ -738,8 +738,12 @@ extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableVie
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.row >= 0, indexPath.row < entries.count else { return }
         let cell = tableView.cellForRow(at: indexPath) as? BearyDiaryCardCell
+        let entry = entries[indexPath.row]
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            guard cell?.lockBlurView.matches(entry) == true else { return }
+        }
         BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
-            onOpenEntry?(entries[indexPath.row])
+            onOpenEntry?(entry)
         }
     }
 }

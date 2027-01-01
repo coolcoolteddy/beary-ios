@@ -889,7 +889,9 @@ final class BearyToday: UITableViewController {
                 table.layoutIfNeeded()
             }
         })
-        read?(entry, source)
+        BearyDiaryLock.withTappedFoam(cell.lockBlurView) {
+            read?(entry, source)
+        }
     }
 
     /// One tap owns one binding. Never look up a replacement by ID after a reload.
