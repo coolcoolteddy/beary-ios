@@ -869,13 +869,16 @@ enum BearyPublishedSongStore {
     /// Only the verified terminal diary cleanup may call this. It shares
     /// the existing single-bucket ID namespace and writer lock; a terminal
     /// nil record also fences late publish/edit/import/backup writers.
-    static func retireForVerifiedTerminalPurge(entryID: String,
+    static func retireForVerifiedTerminalPurge(entryID: String, owner: Int,
                                                defaults: UserDefaults = .standard,
                                                isCurrent: () -> Bool) -> Bool {
         guard !entryID.isEmpty else { return false }
         lock.lock()
         defer { lock.unlock() }
         guard isCurrent(), var value = state(defaults) else { return false }
+        // A song already bound to another owner is not a deletion grant.
+        // Unbound legacy records still require the caller's namespace proof.
+        if let bound = value.records[entryID]?.syncOwner, bound != owner { return isCurrent() }
         // Do not manufacture empty records for an ordinary songless diary.
         // A positively matching old mirror is also actual song evidence;
         // preserve the terminal fence even when v2 previously lacked the row.

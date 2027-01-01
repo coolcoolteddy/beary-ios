@@ -342,7 +342,8 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                           BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
                             entryId: id, accountId: accountId, mayRemove: stillProven),
                           authorized(),
-                          BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id, purgePeer: true, authorized: stillProven),
+                          BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id, purgePeer: true, authorized: stillProven,
+                            retireVerifiedSong: true, songCurrent: { authorized() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) }),
                           BearyTrashSyncStore.rawPurgeItems(accountId: accountId)?.contains(where: { $0.id == id }) == false,
                           authorized(), BearyTombstoneStore.acknowledgeCleanup(id, account: accountId, authorized: authorized) else {
                         return .failure(.network(URLError(.cannotWriteToFile)))

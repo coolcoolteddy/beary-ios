@@ -18,6 +18,7 @@ extension BearyComposerViewController {
 
     func isEditDirtyVsOriginal(committedBody: String? = nil) -> Bool {
         guard let entry = editingEntry else { return false }
+        if pendingEditPrimaryStamp != nil { return true }
         if (committedBody ?? committedContent()) != (entry.content ?? "") { return true }
         if headlineText != (entry.title ?? "") { return true }
         if selectedWeather != entry.weather { return true }
@@ -98,6 +99,7 @@ extension BearyComposerViewController {
             bookId: selectedBookId,
             songIntent: editSongIntent,
             originalEntryStamp: recoveredEditSourceUnproven ? nil : (recoveredEditSourceStamp ?? editingEntry.flatMap(BearyEntrySyncStore.editSourceStamp)),
+            pendingPrimaryStamp: pendingEditPrimaryStamp,
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -157,7 +159,8 @@ extension BearyComposerViewController {
                       SessionManager.shared.currentAuthEpoch == authEpoch else { return false }
                 // Every editor save must know the exact version it owns;
                 // a later clean exit cannot clear a different writer's file.
-                guard let saved = BearyDraftStore.saveEditCheckpointWithReceipt(checkpoint, forAccount: accountId) else { return false }
+                guard let saved = BearyDraftStore.saveOwnedEditCheckpointWithReceipt(checkpoint, forAccount: accountId,
+                    owned: ownership.receipt) else { return false }
                 ownership.receipt = saved
                 exactReceipt = saved
                 return true
@@ -269,6 +272,7 @@ extension BearyComposerViewController {
     /// 只是比对对象是检查点快照而非编辑器现场值）。
     func editCheckpointDiffersFromOriginal(_ checkpoint: BearyDraftStore.BearyEditCheckpoint) -> Bool {
         guard let entry = editingEntry else { return false }
+        if checkpoint.pendingPrimaryStamp != nil { return true }
         if checkpoint.content != (entry.content ?? "") { return true }
         if (checkpoint.title ?? "") != (entry.title ?? "") { return true }
         if BearyEditCheckpointTagIdentity.differs(checkpoint.tags, original: originalTags) { return true }
@@ -330,7 +334,12 @@ extension BearyComposerViewController {
                 // 回执复核在后台，不让主线程读盘；回包再核关闭/切篇/清除代次。
                 BearyDraftStore.validateReadCheckpointAsync(snapshot.receipt) { [weak self] valid in
                     guard let self = self, valid, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
-                    self.applyEditCheckpoint(snapshot.checkpoint, recoveredReceipt: snapshot.receipt)
+                    self.verifyRecoveredEditPrimary(snapshot, scope: pending.scope) { [weak self] valid, primary in
+                        guard let self, valid,
+                              self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                        self.applyEditCheckpoint(snapshot.checkpoint, recoveredReceipt: snapshot.receipt,
+                                                 verifiedPrimary: primary)
+                    }
                 }
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive, handler: { [weak self] in
@@ -338,6 +347,51 @@ extension BearyComposerViewController {
                 BearyDraftStore.discardReadCheckpointAsync(snapshot.receipt)
             }),
         ])
+    }
+
+    /// The displayed row is not proof of a completed primary write: after a
+    /// failed date migration, a list may resolve a duplicate for display. Recheck
+    /// the strict unique live row on the background reader before changing the
+    /// recovery baseline or clearing its pending date selection.
+    private func verifyRecoveredEditPrimary(_ snapshot: BearyDraftStore.EditCheckpointReadSnapshot,
+                                            scope: EditCheckpointPresentationScope,
+                                            completion: @escaping (Bool, Entry?) -> Void) {
+        guard snapshot.checkpoint.originalEntryStamp != nil,
+              let target = snapshot.checkpoint.pendingPrimaryStamp else {
+            completion(true, nil)
+            return
+        }
+        guard let original = editingEntry, let ticket = editDocumentClearTicket,
+              let bucket = isGuestLocalEdit ? SessionManager.localAccountId : editCheckpointAccountId()
+        else {
+            completion(false, nil)
+            return
+        }
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let ownerID = SessionManager.shared.currentUser?.id
+        let authorized = {
+            BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && SessionManager.shared.currentAuthEpoch == scope.authEpoch
+                && SessionManager.shared.currentUser?.id == ownerID
+        }
+        BearyDraftStore.ioQueue.async {
+            let result = BearyLocalClearDurableState.withLocalMutation(ticket) { () -> (Bool, Entry?) in
+                guard authorized(), BearyDraftStore.editCheckpointReceiptIsCurrent(snapshot.receipt) else { return (false, nil) }
+                let verified: Entry?
+                if let proof = BearyEntrySyncStore.RowSnapshot.capture(),
+                   let row = BearyEntrySyncStore.currentEditSource(accountId: bucket, original: original,
+                       source: proof, authorized: authorized),
+                   BearyEntrySyncStore.editPrimaryReceiptStamp(row) == target {
+                    verified = row
+                } else {
+                    verified = nil
+                }
+                guard authorized(), BearyDraftStore.editCheckpointReceiptIsCurrent(snapshot.receipt) else { return (false, nil) }
+                return (true, verified)
+            } ?? (false, nil)
+            DispatchQueue.main.async { completion(result.0, result.1) }
+        }
     }
 
     /// 损坏提示只消费一次读取自己的诊断/字节回执，旧提示不能清掉新版本。
@@ -377,7 +431,8 @@ extension BearyComposerViewController {
     /// 编辑永久可改，不再按期限冻结；检查点本身不清——仍是未提交的修改，
     /// 再崩溃仍可恢复；提交成功（performUpdate）或取消时才清。
     func applyEditCheckpoint(_ checkpoint: BearyDraftStore.BearyEditCheckpoint,
-                             recoveredReceipt: BearyDraftStore.EditCheckpointReadReceipt? = nil) {
+                             recoveredReceipt: BearyDraftStore.EditCheckpointReadReceipt? = nil,
+                             verifiedPrimary: Entry? = nil) {
         guard isEditMode, editingEntry?.id == checkpoint.entryId,
               checkpoint.accountId == editCheckpointAccountId(),
               acceptsMetadata(currentMetadataScope()) else { return }
@@ -389,12 +444,28 @@ extension BearyComposerViewController {
         resetMetadataForDocumentReplacement()
         recoveredEditSourceStamp = checkpoint.originalEntryStamp
         recoveredEditSourceUnproven = checkpoint.originalEntryStamp == nil
+        pendingEditPrimaryStamp = checkpoint.pendingPrimaryStamp
+        // Only the exact planned primary can become the recovered baseline.
+        // A legacy checkpoint without the original proof remains unproven.
+        let primaryAlreadyInstalled = checkpoint.originalEntryStamp != nil
+            && recoveredReceipt != nil
+            && checkpoint.pendingPrimaryStamp.map { stamp in
+                verifiedPrimary.flatMap(BearyEntrySyncStore.editPrimaryReceiptStamp) == stamp
+                    && editingEntry.flatMap(BearyEntrySyncStore.editPrimaryReceiptStamp) == stamp
+            } == true
+        if primaryAlreadyInstalled {
+            recoveredEditSourceStamp = editingEntry.flatMap(BearyEntrySyncStore.editSourceStamp)
+        }
         setBodyAttributedText(checkpoint.content)
         setHeadlineText(checkpoint.title)
         selectedWeather = checkpoint.weather
         selectedTemperature = checkpoint.temperature
         if let tags = checkpoint.tags { selectedTags = tags }
-        selectedDiaryDate = checkpoint.diaryDate
+        let installedDay = editingEntry.flatMap { entry in
+            entry.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: entry.tzName) }
+        }
+        selectedDiaryDate = primaryAlreadyInstalled && checkpoint.diaryDate == installedDay
+            ? nil : checkpoint.diaryDate
         // 原快照仍以服务端原篇为准（不是检查点值），否则恢复后的标签改动
         // 与原快照相同、PUT 漏发 tags，改动丢了。
         originalTags = editingEntry?.tags ?? []
@@ -1832,7 +1903,8 @@ extension BearyComposerViewController {
         let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
         let ticket = editDocumentClearTicket
         typealias EditWriteResult = (complete: Bool, committedEntry: Entry,
-            beforeCommit: Entry, editConflict: Bool, hasNewRevision: Bool, committedSong: BearySongReceipt?, bookUnavailable: Bool)
+            beforeCommit: Entry, editConflict: Bool, hasNewRevision: Bool, committedSong: BearySongReceipt?, bookUnavailable: Bool,
+            intentReceipt: BearyDraftStore.EditCheckpointReadReceipt?, plannedStamp: String?, installedPrimary: Entry?)
         BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: bucketAccountId, work: { () -> EditWriteResult in
             var savedEntry = updated
             var previousEntry = original
@@ -1840,6 +1912,8 @@ extension BearyComposerViewController {
             var confirmedChange = false
             var savedSong: BearySongReceipt?
             var bookUnavailable = false
+            var intentReceipt: BearyDraftStore.EditCheckpointReadReceipt?
+            var plannedStamp: String?
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
             // contributes to the clear drain.
@@ -1875,6 +1949,7 @@ extension BearyComposerViewController {
                     // after write preparation. The shared diary queue serializes these writes.
                     let admitsEdit = {
                         attemptIsCurrent() && source.current()
+                            && intentReceipt.map(BearyDraftStore.editCheckpointReceiptIsCurrent) != false
                             && BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
                                  original: original, source: source, authorized: attemptIsCurrent)
                                .map({ BearyEntrySyncStore.sameDisplayedRow($0, current) }) == true
@@ -1900,10 +1975,21 @@ extension BearyComposerViewController {
                     }
                     previousEntry = current
                     savedEntry = merged
+                    let preservePrimaryIntent: ([Entry]) -> Bool = { rows in
+                        let matches = rows.filter { $0.id == entryId }
+                        guard matches.count == 1, let originalReceipt = checkpointReceipt,
+                              let stamp = BearyEntrySyncStore.editPrimaryReceiptStamp(matches[0]),
+                              let recorded = BearyDraftStore.recordPendingEditPrimary(stamp, receipt: originalReceipt)
+                        else { return false }
+                        intentReceipt = recorded
+                        plannedStamp = stamp
+                        return true
+                    }
                     let committed = BearyCommitCompletion.run(primary: {
                     if preserveUnknownVoice {
                         guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
-                            accountId: bucketAccountId, proposal: merged, admitsEdit: admitsEdit) else { return false }
+                            accountId: bucketAccountId, proposal: merged, admitsEdit: admitsEdit,
+                            primaryPreparedRows: preservePrimaryIntent) else { return false }
                         savedEntry = actual
                         return true
                     }
@@ -1913,7 +1999,7 @@ extension BearyComposerViewController {
                             accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved,
                             admitsEdit: admitsEdit, primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
                             primaryVerifiedRows: { recordingReference.noteVerifiedRows($0) },
-                            editorVoiceReplacement: writerVoiceReplacement)
+                            primaryPreparedRows: preservePrimaryIntent, editorVoiceReplacement: writerVoiceReplacement)
                         let verifiedRecording = recordingReference.finishPrimaryAttempt()
                         return result && verifiedRecording
                     }
@@ -1924,10 +2010,11 @@ extension BearyComposerViewController {
                                 let matching = rows.filter { $0.id == entryId }
                                 verified = matching.count == 1
                                     && writerVoiceReplacement.matches(matching[0], dayKey: writerVoiceReplacement.dayKey)
-                            }, editorVoiceReplacement: writerVoiceReplacement)
+                            }, primaryPreparedRows: preservePrimaryIntent, editorVoiceReplacement: writerVoiceReplacement)
                         return result && verified
                     }
-                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved, admitsEdit: admitsEdit)
+                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved,
+                        admitsEdit: admitsEdit, primaryPreparedRows: preservePrimaryIntent)
                 }, sidecars: [
                     { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
                     { BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
@@ -1969,14 +2056,41 @@ extension BearyComposerViewController {
                     return savedSong != nil
                 } ?? false
             } ?? false
-            return (complete, savedEntry, previousEntry, conflict, confirmedChange, savedSong, bookUnavailable)
+            // A fresh unique receipt read after the writer closes its publication
+            // fence can prove that the exact planned primary survived even when
+            // a subsequent sidecar failed. Duplicates, deletion, other writes,
+            // unavailable files and a failed primary admission are never rebased.
+            let installedPrimary: Entry?
+            if let plannedStamp, attemptIsCurrent(), let source = BearyEntrySyncStore.RowSnapshot.capture(),
+               let actual = BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId, original: original,
+                    source: source, authorized: attemptIsCurrent),
+               BearyEntrySyncStore.editPrimaryReceiptStamp(actual) == plannedStamp {
+                installedPrimary = actual
+            } else { installedPrimary = nil }
+            return (complete, savedEntry, previousEntry, conflict, confirmedChange, savedSong, bookUnavailable,
+                    intentReceipt, plannedStamp, installedPrimary)
         }, completion: { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
                 guard let result else { self.failEditSave(); return }
-                let (complete, committedEntry, beforeCommit, editConflict, hasNewRevision, committedSong, bookUnavailable) = result
+                let (complete, committedEntry, beforeCommit, editConflict, hasNewRevision, committedSong, bookUnavailable,
+                    intentReceipt, plannedStamp, installedPrimary) = result
+                if let intentReceipt, let checkpointReceipt {
+                    let ownership = self.editCheckpointOwnership
+                    BearyDraftStore.ioQueue.async {
+                        BearyDraftStore.advanceEditCheckpointOwnership(ownership, from: checkpointReceipt, to: intentReceipt)
+                    }
+                }
+                if let plannedStamp { self.pendingEditPrimaryStamp = plannedStamp }
                 guard complete, attemptIsCurrent() else {
+                    if let installedPrimary, attemptIsCurrent() {
+                        self.editingEntry = installedPrimary
+                        self.editBaselineUpdatedAt = installedPrimary.updatedAt
+                        self.recoveredEditSourceStamp = BearyEntrySyncStore.editSourceStamp(installedPrimary)
+                        self.recoveredEditSourceUnproven = self.recoveredEditSourceStamp == nil
+                        if dateMoved { self.selectedDiaryDate = nil }
+                    }
                     if bookUnavailable && attemptIsCurrent() {
                         self.failEditSave(message: NSLocalizedString("composer.edit.book_unavailable", comment: ""))
                     } else if editConflict {
@@ -2007,10 +2121,10 @@ extension BearyComposerViewController {
                 // The checkpoint could already have been replaced by a new
                 // edit when this deferred cleanup runs. Never clear by ID.
                 // The no-dirty path has already cleared its own checkpoint.
-                if let checkpointReceipt {
+                if let finalReceipt = intentReceipt ?? checkpointReceipt {
                     BearyDraftStore.ioQueue.async {
                         _ = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket, mutation: {
-                            BearyDraftStore.discardReadCheckpoint(checkpointReceipt)
+                            BearyDraftStore.discardReadCheckpoint(finalReceipt)
                         })
                     }
                 }
@@ -2018,6 +2132,7 @@ extension BearyComposerViewController {
                 self.editBaselineUpdatedAt = committedEntry.updatedAt
                 self.recoveredEditSourceStamp = nil
                 self.recoveredEditSourceUnproven = false
+                self.pendingEditPrimaryStamp = nil
                 // 日期改选已落盘：清改选值（原篇日期即新日期，
                 // 不再判脏）；提醒按新归档日重算（挪离今天要把
                 // 今晚提醒排回来、挪到今天要撤掉，refreshAll

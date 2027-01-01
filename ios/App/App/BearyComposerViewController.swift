@@ -557,6 +557,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // Keep the original checkpoint authority across recovery, even if the diary has changed.
     var recoveredEditSourceStamp: String?
     var recoveredEditSourceUnproven = false
+    var pendingEditPrimaryStamp: String?
     var editConflictCopyRequested = false
     /// 编辑保存代次（媒体迁移片4）：每次保存 +1，异步组装／
     /// 上传／落盘回调只认本代次，超时看门狗与重入不串单。
