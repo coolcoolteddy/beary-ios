@@ -136,6 +136,24 @@ private final class BearyCommentImageAccessibilityElement: UIAccessibilityElemen
 }
 
 private final class BearyCommentImageView: UIImageView {
+    // The image itself owns its size. The stack fills the row, not the photo.
+    // Resolve again on every image change (local, blur-up, cache or retry).
+    override var image: UIImage? {
+        didSet {
+            if image?.size != oldValue?.size { invalidateIntrinsicContentSize() }
+        }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        guard let size = image?.size, size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return CGSize(width: 96, height: 96)
+        }
+        let scale = min(1, 144 / max(size.width, size.height))
+        // Keep thin panoramas tappable. AspectFit leaves the spare area clear.
+        return CGSize(width: max(44, size.width * scale), height: max(44, size.height * scale))
+    }
+
     private var imageAccessibilityElement: BearyCommentImageAccessibilityElement?
     var onActivate: (() -> Void)? {
         didSet { imageAccessibilityElement?.onActivate = onActivate }
@@ -502,7 +520,7 @@ extension BearyDetailViewController {
         commentImagePreviewContainer.translatesAutoresizingMaskIntoConstraints = false
         commentImagePreviewContainer.isHidden = true
         commentImagePreviewImageView.translatesAutoresizingMaskIntoConstraints = false
-        commentImagePreviewImageView.contentMode = .scaleAspectFill
+        commentImagePreviewImageView.contentMode = .scaleAspectFit
         commentImagePreviewImageView.clipsToBounds = true
         commentImagePreviewImageView.layer.cornerRadius = BearyCorners.single
         commentImageRemoveButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1008,8 +1026,7 @@ extension BearyDetailViewController {
     }
 
     /// 旧评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
-    /// 只在低数据模式／离线时 thumb 优先（蜂窝不算弱网，与日记图同口径，
-    /// 评论图槽整行宽×216pt，480px 缩略图在蜂窝下必糊），否则原图优先；无签名链接时退回 key 现算
+    /// 低数据模式／离线时优先 thumb，否则优先原图。无签名链接时退回 key 现算
     ///（BearyImageURLs.imageURL，同日记图口径）。本地评论图走哈希伪 URL。
     private func commentImageURL(for item: BearyCommentDisplayItem) -> URL? {
         if let hash = item.imageHash {
@@ -1100,7 +1117,7 @@ extension BearyDetailViewController {
         if hasImage || commentLocalImages[item.key] != nil {
             let imageView = BearyCommentImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
-            imageView.contentMode = .scaleAspectFill
+            imageView.contentMode = .scaleAspectFit
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = BearyCorners.single
             imageView.isUserInteractionEnabled = true
@@ -1109,10 +1126,18 @@ extension BearyDetailViewController {
             imageView.onActivate = { [weak self, weak imageView] in
                 self?.openCommentImage(item: item, imageView: imageView)
             }
+            let imageRow = UIView()
+            imageRow.addSubview(imageView)
+            imageView.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            imageView.setContentHuggingPriority(.defaultHigh, for: .vertical)
+            imageView.setContentCompressionResistancePriority(UILayoutPriority(999), for: .vertical)
             NSLayoutConstraint.activate([
-                imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+                imageView.leadingAnchor.constraint(equalTo: imageRow.leadingAnchor),
+                imageView.trailingAnchor.constraint(lessThanOrEqualTo: imageRow.trailingAnchor),
+                imageView.topAnchor.constraint(equalTo: imageRow.topAnchor),
+                imageView.bottomAnchor.constraint(equalTo: imageRow.bottomAnchor),
             ])
-            textStack.addArrangedSubview(imageView)
+            textStack.addArrangedSubview(imageRow)
             row.commentImageView = imageView
             var commentRetryButton: UIView?
             if let localImage = commentLocalImages[item.key] {
@@ -1852,7 +1877,7 @@ extension BearyDetailViewController {
         var labelX = BearySpace.lg
         if let image = image {
             let thumb = UIImageView(image: image)
-            thumb.contentMode = .scaleAspectFill
+            thumb.contentMode = .scaleAspectFit
             thumb.clipsToBounds = true
             thumb.layer.cornerRadius = BearyCorners.single
             thumb.frame = CGRect(x: BearySpace.md, y: BearySpace.md, width: 56, height: 56)
@@ -2094,7 +2119,13 @@ final class BearyAnnotationBodyTextView: UITextView {
 /// 小孩手绘的歪扭粗细不均；同条每次一致、不同条不同。
 final class BearyAnnotationLineView: UIView {
     weak var textView: UITextView?
-    var items: [BearyAnnotationLayoutItem] = []
+    var items: [BearyAnnotationLayoutItem] = [] {
+        didSet {
+            // No annotations means this transparent, noninteractive overlay
+            // has nothing to rasterize, even on a very tall diary.
+            if isHidden != items.isEmpty { isHidden = items.isEmpty }
+        }
+    }
     /// 覆盖层相对正文框的横向扩边（线走页边距不压字）与纵向扩边。
     var sideInset: CGFloat = 14
     /// 纵向扩边须容下段顶横段＋抖动＋线宽：首段段顶线离正文顶
@@ -2105,6 +2136,7 @@ final class BearyAnnotationLineView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        isHidden = true
         contentMode = .redraw
     }
 
