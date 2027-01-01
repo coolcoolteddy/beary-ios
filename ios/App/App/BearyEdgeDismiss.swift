@@ -1176,6 +1176,10 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             UIView.performWithoutAnimation {
+                // The contracted detail is leaving the container. Hide its
+                // actual surface before dropping the clip, so the full page
+                // cannot flash for a frame even on an early abort.
+                if !opening && complete { root.alpha = 0 }
                 flight?.cleanup()
                 BearyMetaTransition.restore(targetMeta)
                 if root.layer.mask === mask { root.layer.mask = nil }
