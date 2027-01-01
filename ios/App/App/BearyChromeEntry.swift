@@ -481,6 +481,9 @@ extension BearyChromeViewController {
         // 过渡，不再按页开开关。
         let detailEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: detail)
         self.detailEdgeDismiss = detailEdgeDismiss
+        // Ordinary paper-card taps use the Detail-R2 paper/settled fade route.
+        // Deep links and other non-card entry points retain their original motion.
+        detailEdgeDismiss.paperCardRoute = todaySource != nil || source == .timeline
         // 顶栏日期标题绑打开进度（2026-12-20 Li 定 B 幅度 10pt、
         // 升起配下沉）：无条件接线，不依赖共享飞行（深链同走
         // presentDetail）；两栏内嵌不走 modal、控制器不触发，

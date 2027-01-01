@@ -2540,7 +2540,8 @@ final class BearyTimelineCell: UITableViewCell {
         let revision = heroBinding
         // The optional paper geometry is never a new permission to read the row.
         // Require the same actual paper, binding, owner and clear epoch; do not
-        // choose a neighbouring/partly visible card after asynchronous routing.
+        // choose a neighbouring card after asynchronous routing. If this exact
+        // paper is partially visible, use only its actual visible area.
         let owner = BearyBookmarkStore.currentOwner()
         let ticket = BearyLocalClearDurableState.captureLocalMutation()
         let origin: BearyPaperTransitionOrigin? = {
@@ -2558,22 +2559,28 @@ final class BearyTimelineCell: UITableViewCell {
                       let current = self.currentEntry, current.canJoinPaperSelection,
                       !current.isArchived, !current.isFaceLocked,
                       current.id == entryId, current.updatedAt == entry.updatedAt else { return nil }
-                let rect = leaf.convert(leaf.bounds, to: nil)
                 let screen = window.convert(window.bounds.inset(by: window.safeAreaInsets), to: nil)
-                guard rect.width > 1, rect.height > 1, screen.contains(rect) else { return nil }
+                var rect = leaf.convert(leaf.bounds, to: nil).intersection(screen)
                 var ancestor: UIView? = leaf
                 while let node = ancestor {
                     guard !node.isHidden, node.alpha > 0 else { return nil }
-                    if node.clipsToBounds, node !== leaf,
-                       !node.convert(node.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(rect) {
-                        return nil
+                    if node.clipsToBounds, node !== leaf {
+                        rect = rect.intersection(node.convert(node.bounds, to: nil))
                     }
                     ancestor = node.superview
                 }
+                // A sliver off-screen is not a tappable paper. Never invent
+                // geometry or snapshot beyond the real clipped source.
+                guard !rect.isNull, rect.width >= 44, rect.height >= 44 else { return nil }
                 return rect
             }
             guard let rect = frame() else { return nil }
-            return BearyPaperTransitionOrigin(frameInWindow: rect, currentFrame: frame)
+            return BearyPaperTransitionOrigin(entryId: entryId, frameInWindow: rect, currentFrame: frame,
+                                             matchesDetail: { value in
+                value.id == entryId && value.updatedAt == entry.updatedAt &&
+                    value.title == entry.title && value.content == entry.content && value.images == entry.images &&
+                    value.isContentExposable && !value.isFaceLocked && !value.isArchived && value.placeholder != true
+            })
         }()
         var sources: [BearySharedHeroSource] = []
         func add(key: String, view: UIView, makeFlyView: @escaping () -> UIView, image: UIImage? = nil) {

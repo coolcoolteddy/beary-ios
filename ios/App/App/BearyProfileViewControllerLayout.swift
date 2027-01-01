@@ -146,6 +146,12 @@ extension BearyProfileViewController {
                 child.removeFromSuperview()
             }
         }
+        // Empty and preparing states use the same title-only layout path.
+        func finishPlaceholderLayout(_ totalHeight: CGFloat) {
+            moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
+            moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
+            removeObsoleteViews()
+        }
         var totalHeight: CGFloat = 0
         // 回顾标题（2026-12-13 Li 定）：常显于模块组上方，个人资料块已去掉；
         // 游客／未登录同样显示，模块组位置不随资料加载跳动。
@@ -196,9 +202,7 @@ extension BearyProfileViewController {
             ]
             NSLayoutConstraint.activate(modulesEmptyLayoutConstraints)
             totalHeight += emptyHeight
-            moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
-            moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
-            removeObsoleteViews()
+            finishPlaceholderLayout(totalHeight)
             return
         }
         // Do not publish lower sections while the first authorized week is
@@ -214,9 +218,7 @@ extension BearyProfileViewController {
                 CGSize(width: columnWidth, height: .greatestFiniteMagnitude)).height)
             reviewPreparingLabel.frame = CGRect(x: columnX, y: totalHeight, width: columnWidth, height: height)
             totalHeight += height
-            moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
-            moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
-            removeObsoleteViews()
+            finishPlaceholderLayout(totalHeight)
             return
         }
         if !withdrawalOnly, !reviewMoment.isHidden {

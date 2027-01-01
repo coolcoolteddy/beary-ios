@@ -912,10 +912,11 @@ final class BearyToday: UITableViewController {
                                       isStillValid: { [weak source] in
                                           source != nil && self.flightCurrent() && item.isStillValid()
                                       }, image: item.image, paperOrigin: item.paperOrigin.map { origin in
-                    BearyPaperTransitionOrigin(frameInWindow: origin.frameInWindow, currentFrame: { [weak source] in
+                    BearyPaperTransitionOrigin(entryId: origin.entryId, frameInWindow: origin.frameInWindow,
+                                               currentFrame: { [weak source] in
                         guard source != nil, self.flightCurrent() else { return nil }
                         return origin.currentFrame()
-                    })
+                    }, matchesDetail: origin.matchesDetail)
                 })
             }
         }
