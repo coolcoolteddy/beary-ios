@@ -1341,18 +1341,9 @@ extension BearyComposerViewController {
         if let draftVoice = draft?.voice {
             restoreVoiceItem(from: draftVoice, accountId: accountId)
         }
-        // 恢复文件详情同款只认本地存在的文件。
-        var seenAttachments = Set<String>()
-        for item in draft?.attachments ?? [] {
-            if item.diaryStamp != nil, seenAttachments.insert(item.id).inserted {
-                attachmentItems.append(item)
-                continue
-            }
-            guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: accountId),
-                  FileManager.default.fileExists(atPath: url.path),
-                  seenAttachments.insert(item.id).inserted else { continue }
-            attachmentItems.append(item)
-        }
+        // 缺件不等于用户删除。保留合法引用，附件行按实际本地文件状态提示；
+        // 后续写作和自动保存仍使用完整引用列。
+        attachmentItems = BearyDiaryAttachmentStore.draftReferencesForEditor(draft?.attachments ?? [])
         refreshAttachmentRow()
         // 解码回包以文档代次为准；重新打开同一草稿也不能接旧工作。
         let generation = draftDocumentIdentity.generation

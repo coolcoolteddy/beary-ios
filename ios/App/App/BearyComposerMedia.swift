@@ -146,7 +146,25 @@ extension BearyComposerViewController {
             nameLabel.isAccessibilityElement = false
             sizeLabel.isAccessibilityElement = false
             contentStack.addArrangedSubview(icon)
-            contentStack.addArrangedSubview(nameLabel)
+            // Ordinary draft reference may be present before local bytes are.
+            // Show that condition in place, not as an interrupting dialog.
+            if !isEditMode, item.diaryStamp == nil, attachmentPreviewURL(for: item) == nil {
+                let status = NSLocalizedString("attachment.preview_unavailable", comment: "")
+                let statusLabel = UILabel()
+                statusLabel.text = status
+                statusLabel.font = BearyDynamicType.captionFont()
+                statusLabel.textColor = BearyColors.gray
+                statusLabel.numberOfLines = 0
+                statusLabel.isAccessibilityElement = false
+                let labels = UIStackView(arrangedSubviews: [nameLabel, statusLabel])
+                labels.axis = .vertical
+                labels.spacing = 2
+                labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                contentStack.addArrangedSubview(labels)
+                contentStack.accessibilityLabel = [contentStack.accessibilityLabel, status].compactMap { $0 }.joined(separator: ", ")
+            } else {
+                contentStack.addArrangedSubview(nameLabel)
+            }
             contentStack.addArrangedSubview(sizeLabel)
             row.addArrangedSubview(contentStack)
             row.addArrangedSubview(removeButton)
@@ -297,6 +315,9 @@ extension BearyComposerViewController {
         pendingRemovedAttachment = PendingRemovedAttachment(
             item: item, index: index,
             wasOriginal: originalAttachments.contains(where: { $0.id == item.id }),
+            wasUnavailableOrdinaryDraftReference: !isEditMode && item.diaryStamp == nil
+                && BearyDiaryAttachmentStore.isValidStoredNameShape(item.storedName)
+                && attachmentPreviewURL(for: item) == nil,
             owner: BearyBookmarkStore.currentOwner(), document: draftDocumentIdentity.generation,
             accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
         startPendingUndoTimer()
@@ -320,9 +341,16 @@ extension BearyComposerViewController {
             refreshImageUndoBar()
             return
         }
-        // Never revive a name without its existing bytes.
-        guard let url = attachmentPreviewURL(for: pending.item),
-              BearyDiaryAttachmentStore.regularFileSize(at: url) == Int64(pending.item.size) else {
+        // An already-unavailable ordinary draft reference can be restored as a
+        // reference (not a promise of recovered bytes). Otherwise preserve the
+        // existing verified-byte undo rule.
+        let canRestore: Bool
+        if let url = attachmentPreviewURL(for: pending.item) {
+            canRestore = BearyDiaryAttachmentStore.regularFileSize(at: url) == Int64(pending.item.size)
+        } else {
+            canRestore = pending.wasUnavailableOrdinaryDraftReference
+        }
+        guard canRestore else {
             pendingUndoTimer?.invalidate()
             pendingUndoTimer = nil
             pendingRemovedAttachment = nil
