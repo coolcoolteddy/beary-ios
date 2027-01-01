@@ -7,6 +7,28 @@ import CloudKit
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
 // 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
 final class BearyDraftSyncTests: XCTestCase {
+    func testLivePairAdmissionRollsBackOnlyUnadoptedStillOnVideoFailure() {
+        var writes: [String] = []
+        var deleted: [String] = []
+        let failed = BearyDraftImageStore.commitLivePair(saveStill: {
+            writes.append("still"); return "fixture.jpg"
+        }, saveVideo: { still in
+            XCTAssertEqual(still, "fixture.jpg"); writes.append("video"); return nil
+        }, discard: { deleted.append($0) })
+        XCTAssertNil(failed)
+        XCTAssertEqual(writes, ["still", "video"])
+        XCTAssertEqual(deleted, ["fixture.jpg"])
+        let noStill = BearyDraftImageStore.commitLivePair(saveStill: { nil }, saveVideo: { _ in
+            XCTFail("MOV cannot be written without a still"); return nil
+        }, discard: { _ in XCTFail("No file to discard") })
+        XCTAssertNil(noStill)
+        let good = BearyDraftImageStore.commitLivePair(saveStill: { "another.jpg" },
+            saveVideo: { still in XCTAssertEqual(still, "another.jpg"); return "another.mov" },
+            discard: { _ in XCTFail("Verified pair should not be discarded") })
+        XCTAssertEqual(good?.still, "another.jpg")
+        XCTAssertEqual(good?.video, "another.mov")
+    }
+
     func testStickerGestureReflow() {
         var flow = StampReflow()
         flow.suspended = true
