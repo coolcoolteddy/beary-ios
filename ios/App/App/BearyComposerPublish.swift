@@ -1921,7 +1921,10 @@ extension BearyComposerViewController {
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
             // contributes to the clear drain.
-            let complete = BearyDiaryAttachmentStore.withPreparedEditAttachments(attachments) {
+            // A replacement publishes deletion records and can unlink originals.
+            // Keep the old manifest live until every other edit write has succeeded.
+            let replacingAttachments = attachments.replacementIndex != nil
+            var complete = BearyDiaryAttachmentStore.withPreparedEditAttachments(attachments) {
                 BearyLocalClearDurableState.withLocalMutation(ticket) {
                     guard attemptIsCurrent(), dateMoveGate?() != false,
                           preparedVoice?.isUnchanged() != false,
@@ -2085,7 +2088,7 @@ extension BearyComposerViewController {
                         admitsEdit: admitsEdit, primaryPreparedRows: preservePrimaryIntent, resumedMoveID: resumed ? entryId : nil)
                 }, sidecars: [
                     { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
-                    { BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
+                    { replacingAttachments || BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
                     {
                         if let voice {
                             if let voiceReplacement { return voiceReplacement.commit() }
@@ -2114,7 +2117,7 @@ extension BearyComposerViewController {
                         }
                         guard BearyEditorPreparedFile.stamp(recordingReference.url) == .absent else { return false }
                     }
-                    // The published song is the last fallible edit sidecar,
+                    // Publish the song before finalizing any attachment replacement,
                     // after primary, media and receipt completion, still
                     // under the original document admission. No UI write.
                     guard let songIntent else { return true }
@@ -2134,7 +2137,23 @@ extension BearyComposerViewController {
                     source: source, authorized: attemptIsCurrent),
                BearyEntrySyncStore.editPrimaryReceiptStamp(actual) == plannedStamp {
                 installedPrimary = actual
-            } else { installedPrimary = nil }
+                if complete && replacingAttachments {
+                    // Still on the diary writer. Reacquire the original lock order and
+                    // recheck the plan, account, checkpoint and row after the readback.
+                    complete = BearyDiaryAttachmentStore.withPreparedEditAttachments(attachments) {
+                        BearyLocalClearDurableState.withLocalMutation(ticket) {
+                            guard attemptIsCurrent(), source.current(),
+                                  attachments.entryId == entryId, attachments.accountId == bucketAccountId,
+                                  let receipt = intentReceipt ?? checkpointReceipt,
+                                  BearyDraftStore.editCheckpointReceiptIsCurrent(receipt) else { return false }
+                            return BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments)
+                        } ?? false
+                    } ?? false
+                }
+            } else {
+                installedPrimary = nil
+                if replacingAttachments { complete = false }
+            }
             return (complete, savedEntry, previousEntry, conflict, confirmedChange, savedSong, bookUnavailable,
                     intentReceipt, plannedStamp, installedPrimary)
         }, completion: { [weak self] result in
