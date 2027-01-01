@@ -922,6 +922,7 @@ enum BearyDraftStore {
         /// 用户改选的日记日期（yyyy-MM-dd；nil＝未改日期。老检查点
         /// 缺本键时按 nil 解码）。
         var diaryDate: String? = nil
+        var diaryInstantMs: Int? = nil
         /// Independent video snapshot; missing fields on old checkpoints
         /// preserve the original video. Explicit removal is recorded separately.
         var video: BearyDraftVideoItem? = nil
@@ -969,7 +970,7 @@ enum BearyDraftStore {
                 && (title ?? "").trimmed.isEmpty
                 && images.isEmpty && video == nil && videoRemoved != true
                 && voice == nil && !voiceRemoved
-                && (attachments?.isEmpty ?? true) && diaryDate == nil && songIntent == nil
+                && (attachments?.isEmpty ?? true) && diaryDate == nil && diaryInstantMs == nil && songIntent == nil
         }
     }
 

@@ -34,8 +34,11 @@ print("Source contracts + 40 synthetic gesture boundary cases passed")
 from itertools import permutations
 for order in permutations([(14,"c"),(8,"b"),(8,"a")]):
     assert sorted(order)==[(8,"a"),(8,"b"),(14,"c")]
-for key in ["lhs.createdAt == rhs.createdAt", "lhs.id", "!entry.isDeviceOnly", "didEndDisplaying", "waiting.remove(ObjectIdentifier(cell))","isVoiceOverRunning","isReduceMotionEnabled","rise.isAdditive = true","rise.toValue = 0"]:
+for key in ["lhs.createdAt == rhs.createdAt", "lhs.id", "!entry.isDeviceOnly", "didEndDisplaying","isVoiceOverRunning","isReduceMotionEnabled"]:
     assert key in t,key
+arrival=source("BearyPaperArrival")
+for key in ["waiting.remove(ObjectIdentifier(cell))","isVoiceOverRunning","isReduceMotionEnabled","rise.isAdditive = true","rise.toValue = 0"]:
+    assert key in arrival,key
 for height in (80,240,1300):
     gate=min(72,height*.15)
     waiting=True

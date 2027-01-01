@@ -24,6 +24,7 @@ struct PublishSnapshot {
     /// 服务端按发布时间盖戳）。发布中心经 publishEntry 原样透传给服务端；
     /// 编辑器快照不填本字段，行为一字不变。
     var date: String? = nil
+    var diaryInstantMs: Int? = nil
     let locationName: String?
     let locationDistrict: String?
     /// 发布快照里的地点经纬度（2026-11-14 Li 定改存经纬度，随文本一起发）。
@@ -365,7 +366,9 @@ final class BearyPublishCenter {
         // Commit a private diary with its song through the same local writer
         // used for pending sync. A transport ACK may precede the local row.
         // No change to visibility or deviceOnly, and existing receipts win.
+        // Date-only transports cannot carry an explicit minute. Use the existing local writer and sync the committed entry.
         if committedReceipt(job.snapshot) != nil ||
+            job.snapshot.diaryInstantMs != nil ||
             (job.snapshot.publicationSong != nil && job.snapshot.visibility == "private" && job.snapshot.draftId != nil) ||
             BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: job.snapshot.deviceOnly, localBucket: job.snapshot.localBucket) {
             return publishLocalOnly(job: job)
@@ -1102,7 +1105,7 @@ final class BearyPublishCenter {
                 }
             }
         }
-        if snapshot.publicationSong != nil, !snapshot.deviceOnly, !snapshot.localBucket,
+        if snapshot.publicationSong != nil || snapshot.diaryInstantMs != nil, !snapshot.deviceOnly, !snapshot.localBucket,
            snapshot.bookOwner == BearyBookmarkStore.currentOwner(),
            BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket) {
             BearyEntrySync.shared.kickForCurrentUser()
@@ -2190,7 +2193,7 @@ extension BearyPublishCenter {
         let createdAt = Self.localOnlyCreatedAtMs(snapshot: snapshot)
         var dict: [String: Any] = [
             "id": snapshot.clientReq, "content": snapshot.content, "images": imageKeys,
-            "createdAt": createdAt, "updatedAt": createdAt,
+            "createdAt": createdAt, "updatedAt": snapshot.diaryInstantMs == nil ? createdAt : Date.nowMs,
         ]
         if let title = snapshot.title { dict["title"] = title }
         if let weather = snapshot.weather { dict["weather"] = weather }
@@ -2244,7 +2247,7 @@ extension BearyPublishCenter {
 
     /// 本地-only 创建时间：写一笔日期正午（条目时区），否则现在。
     private static func localOnlyCreatedAtMs(snapshot: PublishSnapshot) -> Int {
-        localOnlyCreatedAtMs(date: snapshot.date, tzName: snapshot.tzName)
+        snapshot.diaryInstantMs ?? localOnlyCreatedAtMs(date: snapshot.date, tzName: snapshot.tzName)
     }
 
     static func localOnlyCreatedAtMs(date: String?, tzName: String?) -> Int {

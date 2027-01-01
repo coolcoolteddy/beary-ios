@@ -883,6 +883,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 草稿创建时取一次、之后全程复用（与 clientReq/draftId 同款“创建时生成”口径）；
     /// 从箱内/恢复打开时取草稿存下的值，无记录的旧草稿为 nil、发布时取设备时区回落。
     var draftTimeZoneName: String?
+    /// Explicit minute in the diary time zone. Same-day edits leave the day-move intent untouched.
+    var selectedDiaryInstantMs: Int? {
+        didSet {
+            if oldValue != selectedDiaryInstantMs {
+                editorEditVersion += 1
+                stopWeatherIntro()
+            }
+        }
+    }
     /// 用户在编辑器里选定的日记日期（yyyy-MM-dd，按日记时区计日）；
     /// nil＝未改（新建按发布当天、编辑按原篇日期）。随草稿／编辑
     /// 检查点落盘，保存时据此归档（见 currentDiaryDateKey）。
@@ -1292,6 +1301,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
            selectedDiaryDate != diaryTodayKey() {
             snapshot.date = selectedDiaryDate
         }
+        snapshot.diaryInstantMs = selectedDiaryInstantMs
         return snapshot
     }
     var didAutoFocus = false
