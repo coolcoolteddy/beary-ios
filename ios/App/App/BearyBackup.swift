@@ -1167,7 +1167,12 @@ enum BearyBackup {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let payload = try? decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value else {
+        let payload: Payload
+        do {
+            payload = try decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value
+        } catch BearyBackupPackage.VerifyFailure.collectionLimitExceeded {
+            return .failure(.collectionLimitExceeded)
+        } catch {
             return .failure(.manifestUnreadable)
         }
         return .success(RestorePackage(
@@ -1192,6 +1197,15 @@ enum BearyBackup {
         let draftTicket = BearyLocalClearDurableState.captureLocalMutation()
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
+        // RestorePackage may be constructed directly as well as parsed.
+        // Reject before the restore queue, including journal recovery.
+        guard package.payload.collections.fitsImportLimits else {
+            var report = RestoreReport()
+            report.failed = 1
+            let rejected = report
+            DispatchQueue.main.async { completion(rejected) }
+            return
+        }
         let purgeGeneration = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
         let clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
         let scopeIsCurrent = {
@@ -2372,7 +2386,7 @@ enum BearyBackup {
                 collections, accountId: accountId, entryIdMap: [:])
             report.collections = applied.total
             report.missingMedia += applied.missingCommentImages
-            if applied.booksSaveFailed { report.failed += 1 }
+            if applied.booksSaveFailed || applied.capacityExceeded { report.failed += 1 }
         }
 
         // 设置最后应用（主线程副作用：主题／语言／提醒重排）：

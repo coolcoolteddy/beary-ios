@@ -211,6 +211,8 @@ enum BearyDiaryImport {
         var cancelledAccountSwitched: Bool = false
         /// 恢复的四类集合记录数（评论＋快照＋日记本＋指派＋收藏）。
         var collectionsRestored: Int = 0
+        /// Raw imported collection count exceeded the supported bound.
+        var collectionLimitExceeded: Bool = false
     }
 
     /// 导入预览预告：按 runImport 同一去重口径预演一遍（本机已有＋本批内），
@@ -470,7 +472,7 @@ enum BearyDiaryImport {
             return budgetExceededResult(budget)
         }
         result.tempDirectory = extraction.tempDirectory
-        result.budgetExceeded = budget.exceeded
+        result.budgetExceeded = result.budgetExceeded || budget.exceeded
         result.extractionIncomplete = budget.incomplete
         return result
     }
@@ -503,6 +505,9 @@ enum BearyDiaryImport {
                 return ParseResult(
                     kind: .backup, entries: [], skippedEntries: 0,
                     skippedMedia: 0, backup: package)
+            case .failure(.collectionLimitExceeded):
+                return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                                   skippedMedia: 0, budgetExceeded: true, backupInvalid: true)
             case .failure:
                 return ParseResult(
                     kind: .backup, entries: [], skippedEntries: 0,
@@ -696,7 +701,7 @@ enum BearyDiaryImport {
                 continue
             }
             if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
-               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 {
+               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 || nested.backupInvalid {
                 nested.extraTempDirectories.append(extraction.tempDirectory)
                 return nested
             }
@@ -2393,6 +2398,15 @@ enum BearyDiaryImport {
         let importAuthEpoch = SessionManager.shared.currentAuthEpoch
         let total = entries.count
         var outcome = Outcome(imported: 0, skipped: 0, failed: 0, photosSkipped: 0, dayKeys: [])
+        // JSON and Markdown share the same collection installer. Do this
+        // once, on the worker, before indexing or writing any diary.
+        guard collections?.fitsImportLimits != false else {
+            outcome.failed = 1
+            outcome.collectionLimitExceeded = true
+            let rejected = outcome
+            DispatchQueue.main.async { completion(rejected) }
+            return
+        }
         // 去重键含正文哈希：同日同题不同文不误杀；id 索引防重导覆盖
         // 已编辑版（导入后改过标题/正文，去重键已变但 id 不变）。
         var existingByKey: [String: Entry] = [:]
@@ -2684,7 +2698,7 @@ enum BearyDiaryImport {
                 collections, accountId: accountId, entryIdMap: sourceIdMap)
             outcome.collectionsRestored = report.total
             outcome.photosSkipped += report.missingCommentImages
-            if report.booksSaveFailed { outcome.failed += 1 }
+            if report.booksSaveFailed || report.capacityExceeded { outcome.failed += 1 }
         }
         let finished = outcome
         DispatchQueue.main.async {
@@ -3637,8 +3651,13 @@ enum BearyDiaryImport {
                 return incomplete
             }
             let entries = files.map { FileEntry(name: $0.key, data: Data(), fileURL: $0.value) }
-            guard case .success(let package)? = BearyBackup.parseRestorePackage(files: entries) else {
+            let parsed = BearyBackup.parseRestorePackage(files: entries)
+            guard case .success(let package)? = parsed else {
                 try? FileManager.default.removeItem(at: tempDirectory)
+                if case .failure(.collectionLimitExceeded)? = parsed {
+                    return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                                       skippedMedia: 0, budgetExceeded: true, backupInvalid: true)
+                }
                 return invalid
             }
             return ParseResult(kind: .backup, entries: [], skippedEntries: 0,

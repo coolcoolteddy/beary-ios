@@ -311,7 +311,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                 if let result = result, result.backupInvalid {
                     result.cleanupTempFiles()
                     self.resetDiaryImportState()
-                    presenter.showToast(message: NSLocalizedString("settings.backup.invalid", comment: ""))
+                    presenter.showToast(message: NSLocalizedString(result.budgetExceeded
+                        ? "settings.import.budget_exceeded" : "settings.backup.invalid", comment: ""))
                     return
                 }
                 if let result = result, let package = result.backup {
@@ -761,6 +762,12 @@ final class BearyDiaryImportCoordinator: NSObject {
             if outcome.cancelledAccountSwitched {
                 BearyDevLastTransfer.record(NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
                 self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+                return
+            }
+            if outcome.collectionLimitExceeded {
+                let message = NSLocalizedString("settings.import.budget_exceeded", comment: "")
+                BearyDevLastTransfer.record(message)
+                self.presenter?.showToast(message: message)
                 return
             }
             let skipped = outcome.skipped + result.skippedEntries
