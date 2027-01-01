@@ -508,10 +508,15 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         guard indexPath.section < sections.count,
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
               entryRow < sections[indexPath.section].entries.count else { return }
-        guard navigationThrottle.tryFire(interval: 0.8) else { return }
         let entry = sections[indexPath.section].entries[entryRow]
         let cell = tableView.cellForRow(at: indexPath) as? BearyTimelineCell
-        detailOccurrence = entry.id.map { ($0, sections[indexPath.section].dayKey) }
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            // Revealing is not navigation. Don't consume the next tap's throttle.
+            guard cell?.lockBlurView.matches(entry) == true else { return }
+        } else {
+            guard navigationThrottle.tryFire(interval: 0.8) else { return }
+            detailOccurrence = entry.id.map { ($0, sections[indexPath.section].dayKey) }
+        }
         BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
             onOpenEntry?(entry)
         }

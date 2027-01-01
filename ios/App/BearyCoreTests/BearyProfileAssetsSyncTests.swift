@@ -1163,10 +1163,10 @@ extension BearyProfileAssetsSyncTests {
         assets.comments += [text, image, conflicting, other, duplicate, tombstone,
                             comment("gone", id, "old")]
         XCTAssertEqual(assets.displayableComments(entryId: id).map { $0.uuid }, ["image", "text"])
-        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id, "other"]), [id: 2])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id, "other"]), [id: 1]) // image only
         assets.comments.append(comment("image", id, "", deleted: true))
         XCTAssertEqual(assets.displayableComments(entryId: id).map { $0.uuid }, ["text"])
-        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 1])
+        XCTAssertTrue(assets.liveCommentCounts(visibleEntryIDs: [id]).isEmpty) // only the annotation remains
         XCTAssertTrue(assets.displayableComments(entryId: "other").isEmpty)
     }
 
@@ -1191,9 +1191,30 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertNil(projected[0].imageHash)
         XCTAssertNil(projected[1].imageHash)
         XCTAssertEqual(projected[2].imageHash, "test-hash")
-        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 3])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 2])
         // Stored records keep their original values.
         XCTAssertEqual(assets.comments.first { $0.uuid == "anchored" }?.imageHash, "")
+    }
+
+    func testCardCountKeepsUnplacedAnnotationsSeparateFromOrdinaryReplies() {
+        let id = "fixture-annotated"
+        let anchor = BearyAnnotationAnchor(paragraphFingerprint: "fictional", paragraphIndex: 2,
+                                           startOffset: 3, selectedText: "gone", prefix: "", suffix: "")
+        var note = comment("note", id, "unchanged note", createdAt: 1)
+        note.anchor = anchor
+        var mediaNote = comment("note-image", id, "", imageHash: "fixture-image", createdAt: 2)
+        mediaNote.anchor = anchor
+        var assets = BearyProfileAssetsSet(avatar: .empty, comments: [note, mediaNote])
+        XCTAssertTrue(assets.liveCommentCounts(visibleEntryIDs: [id]).isEmpty)
+        let fallback = BearyCommentPlacement(records: assets.displayableComments(entryId: id),
+                                              appliedRanges: [], appliedTextLength: nil)
+        XCTAssertEqual(fallback.footerRecords.map { $0.uuid }, ["note", "note-image"])
+        let reply = comment("plain", id, "unchanged note", createdAt: 3)
+        assets.comments += [reply, reply, comment("image", id, "", imageHash: "fixture-image", createdAt: 4)]
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 2])
+        XCTAssertEqual(assets.displayableComments(entryId: id).count, 4)
+        XCTAssertTrue(assets.liveCommentCounts(visibleEntryIDs: []).isEmpty)
+        XCTAssertNotNil(assets.comments.first?.anchor)
     }
 
     func testSharedCommentProjectionSingleBucketAndStaleSnapshot() {

@@ -138,7 +138,7 @@ class RevealContracts(unittest.TestCase):
 
     def test_fixture_ordering(self):
         # Independent model of the desired event traces. No UIKit or LAContext.
-        def run(events, reduce_motion=False):
+        def run(events, reduce_motion=False, card=False):
             phase, active, results = 'auth', False, []
             for event in events.split():
                 if phase == 'done':
@@ -157,25 +157,49 @@ class RevealContracts(unittest.TestCase):
                 if active and phase == 'ready':
                     phase = 'commit' if reduce_motion else 'playing'
                 if active and phase == 'commit':
-                    results.extend(['reveal', 'layout', 'open'])
+                    results.extend(['reveal', 'layout'])
+                    if not card:
+                        results.append('open')
                     phase = 'done'
             return results
         once = ['reveal', 'layout', 'open']
         for events in ('grant active active finish finish', 'active grant grant finish',
                        'active grant inactive finish active'):
             self.assertEqual(run(events), once)
+            self.assertEqual(run(events, card=True), ['reveal', 'layout'])
         self.assertEqual(run('grant active', True), once)
+        self.assertEqual(run('grant active', True, card=True), ['reveal', 'layout'])
         for interrupt in ('cancel', 'fail', 'reuse', 'background', 'account', 'relock', 'clear', 'route', 'session', 'offscreen'):
             for prefix in ('', 'grant ', 'active grant ', 'active grant inactive finish '):
                 self.assertEqual(run(prefix + interrupt + ' active grant finish active'), [])
+                self.assertEqual(run(prefix + interrupt + ' active grant finish active', card=True), [])
         self.assertEqual(run('grant finish'), [])
+
+    def test_only_a_fresh_card_tap_navigates_after_reveal(self):
+        gate = source('DiaryLock').split('static func openAfterVerification')[1].split('// MARK:')[0]
+        self.assertIn('if isRevealed(entry: entry) { action(); return }', gate)
+        self.assertLess(gate.index('let revealOnly = sourceView != nil || tappedFoam != nil'),
+                        gate.index('requestAccessIfLocked('))
+        commit = gate.split('func commit(')[1]
+        self.assertLess(commit.index('commitReveal('), commit.index('guard !revealOnly else { return }'))
+        self.assertLess(commit.index('guard !revealOnly else { return }'), commit.index('action()'))
+        for name in ('Today', 'TimelineTableView', 'DiaryBookEntriesViewController', 'TagEntriesViewController'):
+            row = source(name).split('didSelectRowAt indexPath: IndexPath)')[1].split('\n    }')[0]
+            self.assertIn('BearyDiaryLock.withTappedFoam(', row)
+        row = source('TimelineTableView').split('didSelectRowAt indexPath: IndexPath)')[1]
+        self.assertLess(row.index('if BearyDiaryLock.isLockedUnrevealed'), row.index('navigationThrottle.tryFire'))
 
     def test_no_locked_original_for_preview_or_estimate(self):
         for name, method in (('TimelineTableView', 'estimatedTimelineRowHeight'),
                              ('DiaryCardCell', 'estimatedCardHeight')):
             body = source(name).split('func ' + method)[1].split('\n    }')[0]
-            self.assertLess(body.index('isLockedUnrevealed'), body.index('return BearyDiaryLock.maskedHeight'))
-            self.assertLess(body.index('return BearyDiaryLock.maskedHeight'), body.index('entry.content'))
+            boundary = ('return ceil(insets + date.height + BearySpace.sm + slot)'
+                        if name == 'TimelineTableView' else 'return BearyDiaryLock.maskedHeight')
+            self.assertLess(body.index('isLockedUnrevealed'), body.index(boundary))
+            self.assertLess(body.index(boundary), body.index('entry.content'))
+            if name == 'TimelineTableView':
+                self.assertLess(body.index('if sealed {'), body.index(boundary))
+                self.assertLess(body.index(boundary), body.index('Geometry(entry)'))
         lock = source('DiaryLock')
         self.assertNotIn('lockedPreview(', lock)
         estimate = lock.split('func maskedHeight')[1].split('\n    }')[0]

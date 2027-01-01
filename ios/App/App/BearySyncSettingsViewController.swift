@@ -210,6 +210,12 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             )
             contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [row]))
         }
+        // 同步去向一段实话：同步到哪、正文不经 Beary 服务器、
+        // 只留本机不走。这里说明可选的同步方式，不表示当前已同步。
+        let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        footnote.text = NSLocalizedString("settings.sync.footnote", comment: "")
+            + NSLocalizedString("settings.sync.device_only_footnote", comment: "")
+        contentStack.addArrangedSubview(footnote)
         // iCloud 开关＋仅 Wi-Fi 同卡（2026-12-23 设置整合：同步
         // 设置组去组标题，仅 Wi-Fi 并入本卡；只影响自动同步）。
         let (iCloudRow, _) = bearySettingsSwitchContent(
@@ -238,12 +244,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         contentStack.addArrangedSubview(lanSection.sectionView)
         addDAVButton(to: contentStack)
         renderDeleteDataCard()
-        // 同步去向一段实话：同步到哪、正文不经 Beary 服务器、
-        // 只留本机不走。这里说明可选的同步方式，不表示当前已同步。
-        let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        footnote.text = NSLocalizedString("settings.sync.footnote", comment: "")
-            + NSLocalizedString("settings.sync.device_only_footnote", comment: "")
-        contentStack.addArrangedSubview(footnote)
     }
 
 

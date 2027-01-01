@@ -34,6 +34,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
 
     private let structure: BearyDiaryImport.UnrecognizedStructure
     private let noteKey: String?
+    private let cloudAuthorized: () -> Bool
     private var selections: [Role: String] = [:]
 
     private let scrollView = UIScrollView()
@@ -59,10 +60,12 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     init(
         structure: BearyDiaryImport.UnrecognizedStructure,
         suggestion: BearyDiaryImport.FieldMapping?,
-        noteKey: String?
+        noteKey: String?,
+        cloudAuthorized: @escaping () -> Bool
     ) {
         self.structure = structure
         self.noteKey = noteKey
+        self.cloudAuthorized = cloudAuthorized
         super.init(nibName: nil, bundle: nil)
         self.title = ""
         if let suggestion = suggestion { applySuggestion(suggestion) }
@@ -358,16 +361,17 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     /// （只填用户还没选的行，不盖手动选择），失败 toast 说清，
     /// 不许点了没反应。重试中按钮禁用防连点双发。
     @objc private func aiRetryButtonTapped() {
-        guard !isRetryingAI, structure.allowsCloudAnalysis else { return }
+        guard !isRetryingAI, structure.allowsCloudAnalysis, cloudAuthorized() else { return }
         isRetryingAI = true
         aiRetryButton.isEnabled = false
         aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_analyzing", comment: ""), for: .normal)
-        BearyDiaryImportAnalyze.analyze(structure: structure) { [weak self] result in
+        BearyDiaryImportAnalyze.analyze(structure: structure, authorized: cloudAuthorized) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isRetryingAI = false
                 self.aiRetryButton.isEnabled = true
                 self.aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_retry", comment: ""), for: .normal)
+                guard self.cloudAuthorized() else { return }
                 switch result {
                 case .success(let mapping)
                     where mapping.isUsable && mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:

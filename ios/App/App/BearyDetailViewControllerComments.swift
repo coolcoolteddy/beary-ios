@@ -136,6 +136,24 @@ private final class BearyCommentImageAccessibilityElement: UIAccessibilityElemen
 }
 
 private final class BearyCommentImageView: UIImageView {
+    // The image itself owns its size. The stack fills the row, not the photo.
+    // Resolve again on every image change (local, blur-up, cache or retry).
+    override var image: UIImage? {
+        didSet {
+            if image?.size != oldValue?.size { invalidateIntrinsicContentSize() }
+        }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        guard let size = image?.size, size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return CGSize(width: 96, height: 96)
+        }
+        let scale = min(1, 144 / max(size.width, size.height))
+        // Keep thin panoramas tappable. AspectFit leaves the spare area clear.
+        return CGSize(width: max(44, size.width * scale), height: max(44, size.height * scale))
+    }
+
     private var imageAccessibilityElement: BearyCommentImageAccessibilityElement?
     var onActivate: (() -> Void)? {
         didSet { imageAccessibilityElement?.onActivate = onActivate }
@@ -502,7 +520,7 @@ extension BearyDetailViewController {
         commentImagePreviewContainer.translatesAutoresizingMaskIntoConstraints = false
         commentImagePreviewContainer.isHidden = true
         commentImagePreviewImageView.translatesAutoresizingMaskIntoConstraints = false
-        commentImagePreviewImageView.contentMode = .scaleAspectFill
+        commentImagePreviewImageView.contentMode = .scaleAspectFit
         commentImagePreviewImageView.clipsToBounds = true
         commentImagePreviewImageView.layer.cornerRadius = BearyCorners.single
         commentImageRemoveButton.translatesAutoresizingMaskIntoConstraints = false
@@ -877,6 +895,10 @@ extension BearyDetailViewController {
     }
 
     func renderComments() {
+        renderComments(immediateCommentKey: nil)
+    }
+
+    private func renderComments(immediateCommentKey: String?) {
         // Body-only and trait updates can run after the projected owner
         // retires. Refresh from a current authorized entry before publishing.
         if !BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) {
@@ -971,7 +993,9 @@ extension BearyDetailViewController {
                 continue
             }
             commentsListStack.insertArrangedSubview(row, at: index)
-            if !preexistingIds.contains(ObjectIdentifier(row)) {
+            let arrivesWithFlight = immediateCommentKey != nil
+                && (row as? BearyCommentRowView)?.commentKey == immediateCommentKey
+            if !preexistingIds.contains(ObjectIdentifier(row)), !arrivesWithFlight {
                 BearyLabelFade.fadeIn(row, duration: BearyMotion.normal)
             }
         }
@@ -982,13 +1006,13 @@ extension BearyDetailViewController {
             row.commentImageView?.tag = index
             row.commentTimeLabel?.tag = index
         }
-        BearyMotion.setHidden(items.isEmpty, on: commentsListStack)
+        BearyMotion.setHidden(items.isEmpty, on: commentsListStack, animated: immediateCommentKey == nil)
         // 全部是段下批注时文末无行：不显评论空态误读，
         // 标题与输入栏保留（评论区定版保留）。
         BearyMotion.setHidden(
             !items.isEmpty || commentsLoadFailed || !hasCurrentCommentProjection
                 || !commentPlacement.inlineIDs.isEmpty,
-            on: commentsEmptyView)
+            on: commentsEmptyView, animated: immediateCommentKey == nil)
         commentsEmptyView.refreshFloatingAnimation()
         BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
         commentsRetryButton.isEnabled = !commentsLoading
@@ -1002,8 +1026,7 @@ extension BearyDetailViewController {
     }
 
     /// 旧评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
-    /// 只在低数据模式／离线时 thumb 优先（蜂窝不算弱网，与日记图同口径，
-    /// 评论图槽整行宽×216pt，480px 缩略图在蜂窝下必糊），否则原图优先；无签名链接时退回 key 现算
+    /// 低数据模式／离线时优先 thumb，否则优先原图。无签名链接时退回 key 现算
     ///（BearyImageURLs.imageURL，同日记图口径）。本地评论图走哈希伪 URL。
     private func commentImageURL(for item: BearyCommentDisplayItem) -> URL? {
         if let hash = item.imageHash {
@@ -1094,7 +1117,7 @@ extension BearyDetailViewController {
         if hasImage || commentLocalImages[item.key] != nil {
             let imageView = BearyCommentImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
-            imageView.contentMode = .scaleAspectFill
+            imageView.contentMode = .scaleAspectFit
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = BearyCorners.single
             imageView.isUserInteractionEnabled = true
@@ -1103,10 +1126,18 @@ extension BearyDetailViewController {
             imageView.onActivate = { [weak self, weak imageView] in
                 self?.openCommentImage(item: item, imageView: imageView)
             }
+            let imageRow = UIView()
+            imageRow.addSubview(imageView)
+            imageView.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            imageView.setContentHuggingPriority(.defaultHigh, for: .vertical)
+            imageView.setContentCompressionResistancePriority(UILayoutPriority(999), for: .vertical)
             NSLayoutConstraint.activate([
-                imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+                imageView.leadingAnchor.constraint(equalTo: imageRow.leadingAnchor),
+                imageView.trailingAnchor.constraint(lessThanOrEqualTo: imageRow.trailingAnchor),
+                imageView.topAnchor.constraint(equalTo: imageRow.topAnchor),
+                imageView.bottomAnchor.constraint(equalTo: imageRow.bottomAnchor),
             ])
-            textStack.addArrangedSubview(imageView)
+            textStack.addArrangedSubview(imageRow)
             row.commentImageView = imageView
             var commentRetryButton: UIView?
             if let localImage = commentLocalImages[item.key] {
@@ -1336,6 +1367,9 @@ extension BearyDetailViewController {
     /// polish-p2-12：评论浮栏布局变化走微弹簧过渡（发送钮显隐挤压、
     /// 预览行出入、输入长高同口径）；减动效/未进窗口直设终值。
     func animateCommentBarLayout(_ changes: @escaping () -> Void) {
+        // Hand off the offset before a real input-height or preview change,
+        // including when a quick second reply wraps during the first flight.
+        cancelCommentSendFlight()
         guard !UIAccessibility.isReduceMotionEnabled, view.window != nil else {
             changes()
             view.layoutIfNeeded()
@@ -1347,7 +1381,7 @@ extension BearyDetailViewController {
         })
     }
 
-    func updateCommentSendButton() {
+    func updateCommentSendButton(animated: Bool = true) {
         let hasText = !(commentInputTextView.text ?? "").trimmed.isEmpty
         let hasImage = commentPendingImage != nil
         BearyCommentProcessSends.retireOrdinaryPendingIfProtected(entry)
@@ -1359,12 +1393,13 @@ extension BearyDetailViewController {
         // alpha 同走一条动画，不再 animateAlpha 同写竞争（藏时 →0 与 →1 打架）。
         commentSendButton.isEnabled = !commentSending
         BearyMotion.setHidden(!canSend, on: commentSendButton,
-                              baseAlpha: commentSending ? 0.4 : 1)
-        BearyMotion.setHidden(hasText, on: commentPlaceholderLabel)
+                              baseAlpha: commentSending ? 0.4 : 1, animated: animated)
+        BearyMotion.setHidden(hasText, on: commentPlaceholderLabel, animated: animated)
         // 减动效/离屏时不能沿用上次隐藏的 0.8 模型值；配置只复位缩放，
         // alpha 和显隐仍由上面的 BearyMotion.setHidden 独占。
-        if !BearyMotion.animated(true) || view.window == nil {
+        if !animated || !BearyMotion.animated(true) || view.window == nil {
             UIView.performWithoutAnimation {
+                commentSendButton.layer.removeAnimation(forKey: "transform")
                 commentSendButton.transform = .identity
             }
             return
@@ -1386,15 +1421,15 @@ extension BearyDetailViewController {
     /// 待发配图预览区显隐：有图时预览区 76 高（上距 12＋缩略图 56＋与
     /// 输入行间距 8），胶囊随之长高；无图时高 0，胶囊回到一行高
     /// （见 buildCommentReplyBar）。条高变了底内边距同步跟。
-    func updateCommentImagePreview() {
+    func updateCommentImagePreview(animated: Bool = true) {
         let hasImage = commentPendingImage != nil
         let previewVisibilityChanged = commentImagePreviewContainer.isHidden == hasImage
         commentImagePreviewImageView.image = commentPendingImage
-        BearyMotion.setHidden(!hasImage, on: commentImagePreviewContainer)
+        BearyMotion.setHidden(!hasImage, on: commentImagePreviewContainer, animated: animated)
         // 移除钮挂回复条层不在预览区内，显隐须单独同步。
-        BearyMotion.setHidden(!hasImage, on: commentImageRemoveButton)
+        BearyMotion.setHidden(!hasImage, on: commentImageRemoveButton, animated: animated)
         commentImagePreviewHeightConstraint?.constant = hasImage ? 76 : 0
-        if previewVisibilityChanged {
+        if previewVisibilityChanged && animated {
             animateCommentBarLayout {}
             applyCommentBottomInsets()
         }
@@ -1405,7 +1440,7 @@ extension BearyDetailViewController {
     /// 只在高度变化时改约束，避免布局往复；长高时若已滑到底，offset 同量跟进、
     /// 最后一行评论钉在原地（不在底部时不碰 offset，阅读位置保留）。
     /// 框高变化后重算滚动区底内边距，最后一行不被条盖住。
-    func updateCommentInputHeight() {
+    func updateCommentInputHeight(animated: Bool = true) {
         // 字号变了（Dynamic Type）先刷新上下内边距与占位顶距，再量高。
         let verticalPad = commentInputVerticalPad
         if commentInputTextView.textContainerInset.top != verticalPad || commentInputTextView.textContainerInset.bottom != verticalPad {
@@ -1425,6 +1460,7 @@ extension BearyDetailViewController {
         let maxOffsetBefore = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
         let atBottom = scrollView.contentOffset.y >= maxOffsetBefore - 1
         constraint.constant = height
+        guard animated else { return } // The send receipt settles layout and insets together.
         // polish-p2-12：长高走微弹簧；底内边距与贴底 offset 同动画块落位，
         // 最后一行不跳。减动效直设终值（animateCommentBarLayout 内门控）。
         animateCommentBarLayout {
@@ -1650,10 +1686,12 @@ extension BearyDetailViewController {
         guard commentSendAttempt === attempt else { return }
         commentSendAttempt = nil
         commentSending = false
-        updateCommentSendButton()
         guard commentPresentation == attempt.page, entry.id == attempt.entryID,
               bookmarkEntryOwner == BearyBookmarkStore.currentOwner(), isAuthor,
-              attempt.access.current, viewIfLoaded?.window != nil else { return }
+              attempt.access.current, viewIfLoaded?.window != nil else {
+            updateCommentSendButton()
+            return
+        }
         guard let record else {
             BearyToast.show(in: view, message: imageFailed
                 ? NSLocalizedString("detail.comments.image_upload_failed", comment: "")
@@ -1678,9 +1716,11 @@ extension BearyDetailViewController {
             markedText: commentInputTextView.markedTextRange != nil, sameDraft: sameDraft)
         let clearImage = attempt.versions.clearsImage(current: versions)
             && commentPendingImage === attempt.image && pendingAnnotationAnchor == attempt.anchor
-        let flightStartFrame = anchor == nil && clearText && clearImage
+        let settlesFooter = anchor == nil && clearText && clearImage
+        let flightStartFrame = settlesFooter
             ? commentCapsuleBackgroundView.convert(commentCapsuleBackgroundView.bounds, to: view)
             : .zero
+        if settlesFooter { cancelCommentSendFlight() }
         if clearText {
             commentInputTextView.text = ""
             let empty = BearyCommentDraftStamp.afterRetirement(currentStamp)
@@ -1692,9 +1732,11 @@ extension BearyDetailViewController {
         if clearImage { commentPendingImage = nil }
         if clearText && anchor != nil && versions.anchor == attempt.versions.anchor && pendingAnnotationAnchor == anchor { clearPendingAnnotation() }
         commentApplyingSendReceipt = false
-        updateCommentImagePreview()
-        updateCommentSendButton()
-        updateCommentInputHeight()
+        // A complete ordinary footer receipt settles input state before the flight;
+        // no independent input-height spring, opacity transition or offset writer.
+        updateCommentImagePreview(animated: !settlesFooter)
+        updateCommentSendButton(animated: !settlesFooter)
+        updateCommentInputHeight(animated: !settlesFooter)
         BearyHaptics.publishSuccess()
         BearySoundPlayer.play(.publishSuccess)
         if let localImage {
@@ -1706,7 +1748,13 @@ extension BearyDetailViewController {
             }
         }
         reloadLocalComments(entryId: entryId)
-        renderComments()
+        renderComments(immediateCommentKey: settlesFooter ? record.uuid : nil)
+        if settlesFooter {
+            UIView.performWithoutAnimation {
+                view.layoutIfNeeded()
+                applyCommentBottomInsets()
+            }
+        }
         // 段下批注留在锚定段落处看线落下；文末直写走发送动效：
         // 文字+小图收成卡片从胶囊升到评论区末尾落定，页面同步上滚；
         // 减动效/找不到新行时退回整行淡入＋滚到底。
@@ -1716,8 +1764,17 @@ extension BearyDetailViewController {
                 .first { $0.commentKey == record.uuid }
             if BearyMotion.animated(true), view.window != nil, let row = row,
                flightStartFrame.height > 0 {
+                let page = attempt.page
+                let original = attempt.sourceEntry
                 animateCommentSendFlight(text: text, image: localImage,
-                                         startFrame: flightStartFrame, row: row)
+                                         startFrame: flightStartFrame, row: row, stillCurrent: { [weak self] in
+                    guard let self = self else { return false }
+                    return self.commentPresentation == page && self.entry.id == entryId &&
+                        self.isAuthor && !self.isBeingDismissed &&
+                        self.entry.isFaceLocked == original.isFaceLocked &&
+                        self.entry.isArchived == original.isArchived &&
+                        self.entry.isDeviceOnly == original.isDeviceOnly
+                })
             } else {
                 scrollCommentsToBottom()
             }
@@ -1801,24 +1858,26 @@ extension BearyDetailViewController {
     private func scrollCommentsToBottom() {
         view.layoutIfNeeded()
         let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-        scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: BearyMotion.animated(true))
+        guard !scrollView.isDragging, !scrollView.isDecelerating, !scrollView.isTracking else { return }
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: bottomOffset), animated: BearyMotion.animated(true))
     }
 
     /// 发送动效（2026-12-16 Li 点头预览）：文字+小图收成一张卡，从胶囊
     /// 位置升到评论区末尾新行处落定，约 0.45 秒轻回弹，页面同步上滚
     /// 让位，键盘不动；卡片底/影同步淡出，新行已在原地。
     private func animateCommentSendFlight(text: String, image: UIImage?,
-                                          startFrame: CGRect, row: UIView) {
-        view.layoutIfNeeded()
-        let card = UIView(frame: startFrame.insetBy(dx: BearySpace.lg, dy: BearySpace.sm))
+                                          startFrame: CGRect, row: UIView, stillCurrent: @escaping () -> Bool) {
+        guard !scrollView.isDragging, !scrollView.isDecelerating, !scrollView.isTracking else { return }
+        let card = BearyCommentFlightCard(frame: startFrame.insetBy(dx: BearySpace.lg, dy: BearySpace.sm))
         card.backgroundColor = BearyColors.surface1
         card.layer.cornerRadius = BearyCorners.single
         BearyShadow.applyRaised(to: card.layer, trait: view.traitCollection)
         card.isUserInteractionEnabled = false
+        card.accessibilityElementsHidden = true
         var labelX = BearySpace.lg
         if let image = image {
             let thumb = UIImageView(image: image)
-            thumb.contentMode = .scaleAspectFill
+            thumb.contentMode = .scaleAspectFit
             thumb.clipsToBounds = true
             thumb.layer.cornerRadius = BearyCorners.single
             thumb.frame = CGRect(x: BearySpace.md, y: BearySpace.md, width: 56, height: 56)
@@ -1837,35 +1896,14 @@ extension BearyDetailViewController {
         card.addSubview(label)
         view.addSubview(card)
         view.bringSubviewToFront(card)
-        // 新行当场上屏最终态，飞卡只是叠加动效、不挡上屏
-        // （2026-12-16 Li 报上屏慢：旧写法藏行到 0.42 秒才淡入）。
-        row.layer.removeAllAnimations()
-        row.alpha = 1
-        let rowFrame = row.convert(row.bounds, to: view)
-        let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-        // 用户正在拖／惯性滚动时飞卡不抢滚动：不自动滚到底，卡落
-        // 新行当前位淡出；自动滚动走系统 setContentOffset 动画，
-        // 用户中途抓列表即打断它（旧写法在 UIView 动画里直写
-        // contentOffset，动画期间与用户拖动互相顶）。
-        let userIsScrolling = scrollView.isDragging || scrollView.isDecelerating || scrollView.isTracking
-        let delta = userIsScrolling ? 0 : bottomOffset - scrollView.contentOffset.y
-        let targetFrame = rowFrame.offsetBy(dx: 0, dy: -delta)
-            .insetBy(dx: -BearySpace.md, dy: -BearySpace.sm)
-        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.82, // beary-lint: allow（发送动效收短不挡上屏）
-                       initialSpringVelocity: 0.4,
-                       options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
-            card.frame = targetFrame
-        })
-        if !userIsScrolling {
-            scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: true)
-        }
-        UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: { // beary-lint: allow（飞卡随行同步淡出）
-            card.alpha = 0
-            row.alpha = 1
-        }, completion: { _ in
-            card.removeFromSuperview()
-            row.alpha = 1
-        })
+        // New row is already in its final visible state. The same display
+        // clock drives scroll and overlay geometry; the target is the actual
+        // row at its current scroll position, not an assumed terminal frame.
+        card.begin(in: view, scroll: scrollView, row: row, stillCurrent: stillCurrent)
+    }
+
+    func cancelCommentSendFlight() {
+        viewIfLoaded?.subviews.compactMap { $0 as? BearyCommentFlightCard }.forEach { $0.cancel() }
     }
 
     // 回复条跟键盘走（编辑资料页同款口径：只算键盘与滚动区底边的实际遮挡）：
@@ -1888,7 +1926,11 @@ extension BearyDetailViewController {
         guard !isBeingDismissed else { return }
         let scrollBottom = scrollView.frame.maxY
         let reachesBottom = keyboardFrame.maxY >= scrollBottom && keyboardFrame.minY < scrollBottom
-        commentKeyboardInset = reachesBottom ? max(0, scrollBottom - keyboardFrame.minY) : 0
+        let newInset = reachesBottom ? max(0, scrollBottom - keyboardFrame.minY) : 0
+        // Keyboard may legitimately move; never keep writing an older flight
+        // offset over the system's keyboard transition.
+        if abs(newInset - commentKeyboardInset) > 0.5 { cancelCommentSendFlight() }
+        commentKeyboardInset = newInset
         // 减动效：不做键盘跟随动画（时长归零直达终位，胶囊位置仍正确）。
         let duration = UIAccessibility.isReduceMotionEnabled ? 0 : ((note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal)
         let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
@@ -1898,7 +1940,9 @@ extension BearyDetailViewController {
             self.view.layoutIfNeeded()
             self.applyCommentBottomInsets()
             // 批注写作时留在锚定段落处，不滚到底。
-            if self.pendingAnnotationAnchor == nil {
+            if self.pendingAnnotationAnchor == nil, !self.scrollView.isDragging,
+               !self.scrollView.isDecelerating, !self.scrollView.isTracking,
+               !self.view.subviews.contains(where: { $0 is BearyCommentFlightCard }) {
                 let bottomOffset = max(0, self.scrollView.contentSize.height - self.scrollView.bounds.height + self.scrollView.contentInset.bottom)
                 self.scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
             }
@@ -1906,6 +1950,7 @@ extension BearyDetailViewController {
     }
 
     @objc func commentKeyboardWillHide(_ note: Notification) {
+        cancelCommentSendFlight()
         // 没写字就收键盘＝放弃这次批注，下次直写不误挂锚点。
         if pendingAnnotationAnchor != nil,
            (commentInputTextView.text ?? "").trimmed.isEmpty {
@@ -2223,9 +2268,14 @@ extension BearyDetailViewController {
 
     /// 覆盖层跟正文框走（左右扩进页边距、顶扩 6pt 容段顶线）。
     func layoutAnnotationLineOverlay() {
-        annotationLineOverlay.frame = bodyLabel.bounds.insetBy(
+        let frame = bodyLabel.bounds.insetBy(
             dx: -annotationLineOverlay.sideInset,
             dy: -annotationLineOverlay.topInset)
+        // Content/range updates already invalidate the overlay, as does
+        // traitCollectionDidChange. Repeated unrelated layout passes must
+        // not redo all three selectionRects queries for every annotation.
+        guard annotationLineOverlay.frame != frame else { return }
+        annotationLineOverlay.frame = frame
         annotationLineOverlay.setNeedsDisplay()
     }
 
@@ -2375,5 +2425,88 @@ extension BearyDetailViewController: PHPickerViewControllerDelegate {
                 }
             }
         }
+    }
+}
+
+/// One short-lived card drives its own geometry and the matching list offset.
+private final class BearyCommentFlightCard: UIView {
+    private weak var host: UIView?
+    private weak var scroll: UIScrollView?
+    private weak var row: UIView?
+    private var stillCurrent: (() -> Bool)?
+    private var link: CADisplayLink?
+    private var startedAt: CFTimeInterval = 0
+    private var source: CGRect = .zero
+    private var initialOffset: CGPoint = .zero
+
+    func begin(in host: UIView, scroll: UIScrollView, row: UIView, stillCurrent: @escaping () -> Bool) {
+        self.host = host
+        self.scroll = scroll
+        self.row = row
+        self.stillCurrent = stillCurrent
+        source = frame
+        initialOffset = scroll.contentOffset
+        startedAt = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        self.link = link
+        scroll.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
+        for name in [UIApplication.willResignActiveNotification, BearyAPI.authEpochDidChange,
+                     BearyLocalClearDurableState.didBeginNotification, BearyDiaryLock.revealClearedNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(privacyChanged(_:)), name: name, object: nil)
+        }
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc nonisolated private func privacyChanged(_ notification: Notification) {
+        // The notifications are emitted on UI paths; be defensive for a
+        // background emitter without retaining a retired detail page.
+        if Thread.isMainThread { MainActor.assumeIsolated { cancel() } }
+        else { DispatchQueue.main.async { [weak self] in self?.cancel() } }
+    }
+
+    @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state == .began || recognizer.state == .changed { cancel() }
+    }
+
+    @objc private func tick(_ clock: CADisplayLink) {
+        guard let host = host, let scroll = scroll, let row = row,
+              host.window != nil, row.window === host.window, !row.isHidden,
+              UIApplication.shared.applicationState == .active,
+              !UIAccessibility.isReduceMotionEnabled, stillCurrent?() == true,
+              !scroll.isDragging, !scroll.isDecelerating, !scroll.isTracking else {
+            cancel()
+            return
+        }
+        let t = CGFloat(min(1, max(0, (clock.timestamp - startedAt) / 0.45)))
+        let remaining = 1 - t
+        let progress = 1 - remaining * remaining * remaining
+        // A slight spring-like overshoot of the decorative card; scroll
+        // remains monotonic and both tracks share the same 450ms clock.
+        let cardProgress = progress + 0.025 * sin(.pi * t)
+        let bottom = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        // This method is the only flight scroll writer; user's pan cancels the
+        // link before the next frame and is never disabled or replaced.
+        scroll.setContentOffset(CGPoint(x: initialOffset.x, y: initialOffset.y + (bottom - initialOffset.y) * progress), animated: false)
+        let target = row.convert(row.bounds, to: host).insetBy(dx: -BearySpace.md, dy: -BearySpace.sm)
+        frame = CGRect(x: source.minX + (target.minX - source.minX) * cardProgress,
+                       y: source.minY + (target.minY - source.minY) * cardProgress,
+                       width: source.width + (target.width - source.width) * cardProgress,
+                       height: source.height + (target.height - source.height) * cardProgress)
+        alpha = remaining
+        if t >= 1 { cancel() }
+    }
+
+    func cancel() {
+        link?.invalidate()
+        link = nil
+        NotificationCenter.default.removeObserver(self)
+        scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+        stillCurrent = nil
+        if superview != nil { removeFromSuperview() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil && link != nil { cancel() }
     }
 }
