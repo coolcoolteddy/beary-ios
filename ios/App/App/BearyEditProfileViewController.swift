@@ -261,28 +261,6 @@ class BearyEditProfileViewController: UIViewController {
         return buttonValue
     }()
 
-    /// 黄脸动态层（Li 2026-12-18）：盖在 avatarImageView 上播，
-    /// 静态图留兜底；选照片/存量其他包时藏。
-    let animatedAvatarView: BearyWinkfoldAnimatedAvatarView = {
-        let view = BearyWinkfoldAnimatedAvatarView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.isHidden = true
-        return view
-    }()
-
-    func setAnimatedAvatar(slug: String?) {
-        if animatedAvatarView.superview == nil {
-            avatarImageView.addSubview(animatedAvatarView)
-            NSLayoutConstraint.activate([
-                animatedAvatarView.topAnchor.constraint(equalTo: avatarImageView.topAnchor),
-                animatedAvatarView.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
-                animatedAvatarView.trailingAnchor.constraint(equalTo: avatarImageView.trailingAnchor),
-                animatedAvatarView.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor),
-            ])
-        }
-        animatedAvatarView.configure(slug: slug)
-    }
-
     /// 头像外框口径（Li 2026-12-16）：默认头像（Winkfold 原样形状）不套
     /// 外框、完整外形显示；自定义头像保留圆形外框裁切。
     func applyAvatarFrame(isDefaultAvatar: Bool) {
@@ -411,44 +389,11 @@ class BearyEditProfileViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         nameField.text = initialDisplayName
-        // 头像初值读本地记录优先（游客 -1 桶亦然）；本地无字节时
-        // 回落服务端路径（未迁移的存量头像）。
-        if let localAvatarData = BearyProfileAssetsStore.avatarData(accountId: BearyAvatarLocal.accountId),
-           let localAvatarImage = UIImage(data: localAvatarData) {
-            applyAvatarFrame(isDefaultAvatar: BearyWinkfoldAvatars.isDefaultAvatarData(localAvatarData))
-            avatarImageView.image = localAvatarImage
-            setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: localAvatarData))
-        } else if let avatarPath = initialAvatarUrl, !avatarPath.isEmpty {
-            if avatarPath.hasPrefix("data:"),
-               let commaIndex = avatarPath.firstIndex(of: ","),
-               let avatarData = Data(base64Encoded: String(avatarPath[avatarPath.index(after: commaIndex)...])),
-               let avatarImage = UIImage(data: avatarData) {
-                // /me 下发的 avatar 本就是 data:image;base64（账户 Worker 直接存 dataURL），
-                // BearyImageURLs.avatarURL 遇 data: 会返回 nil，故这里直接解码显示。
-                applyAvatarFrame(isDefaultAvatar: BearyWinkfoldAvatars.isDefaultAvatarData(avatarData))
-                avatarImageView.image = avatarImage
-                setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: avatarData))
-            } else if let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
-                applyAvatarFrame(isDefaultAvatar: false)
-                setAnimatedAvatar(slug: nil)
-                // N91：远程加载失败落默认黄脸，与空路径同口径，不留空白圆。
-                avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil, onFailure: { [weak self] _ in
-                    guard let self = self else { return }
-                    self.applyAvatarFrame(isDefaultAvatar: true)
-                    self.avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
-                    self.setAnimatedAvatar(slug: BearyWinkfoldAvatars.defaultSlug(accountId: BearyAvatarLocal.accountId))
-                })
-            } else {
-                // N91：路径非空但解码失败/URL 被拒，同样落默认黄脸。
-                applyAvatarFrame(isDefaultAvatar: true)
-                avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
-                setAnimatedAvatar(slug: BearyWinkfoldAvatars.defaultSlug(accountId: BearyAvatarLocal.accountId))
-            }
-        } else {
-            applyAvatarFrame(isDefaultAvatar: true)
-            avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
-            setAnimatedAvatar(slug: BearyWinkfoldAvatars.defaultSlug(accountId: BearyAvatarLocal.accountId))
-        }
+        // The previous photo and legacy artwork remain stored, not rendered.
+        applyAvatarFrame(isDefaultAvatar: true)
+        avatarImageView.bearySetImage(url: nil, placeholder: nil)
+        avatarImageView.image = BearyCrayonPortraits.image(
+            BearyCrayonPortraits.presentationName(accountId: BearyAvatarLocal.accountId))
         updateDynamicLayerColors()
         // A7：入口同时带已确认的账号 ID 与本人主页已有的签名——首屏直接带初值，
         // 不等 /me；签名缺失时按已知 ID 立即补查；两者皆无才走旧口径

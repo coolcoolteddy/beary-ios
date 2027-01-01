@@ -1179,22 +1179,10 @@ final class BearyShareImageOptionsViewController: UIViewController {
     }
 
     private func loadAvatarImage() {
-        // 头像本地化：本人头像读本地哈希（游客亦然），未迁移才回落
-        // 篇上／账号的服务端路径。
-        guard let url = BearyAvatarLocal.ownAvatarURL(
-            serverPath: entry.authorAvatar ?? SessionManager.shared.currentUser?.avatar) else { return }
-        let width = BearyShareImageMetrics.avatarDiameter * BearyShareImageMetrics.renderScale
-        if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: width) {
-            avatarImage = cached
-            return
-        }
-        BearyImageLoader.shared.load(url: url) { [weak self] image in
-            DispatchQueue.main.async {
-                guard let self = self, let image = image, self.authorize() else { return }
-                self.avatarImage = image
-                self.refreshPreview()
-            }
-        }
+        guard authorize(), BearyAvatarLocal.isOwnEntry(entry) else { return }
+        let account = BearyAvatarLocal.accountId
+        let asset = BearyCrayonPortraits.presentationName(accountId: account)
+        avatarImage = BearyCrayonPortraits.image(asset)
     }
 
     /// 实时预览：开关一动即按当前选项后台重渲染，代次守卫丢弃过期回包。

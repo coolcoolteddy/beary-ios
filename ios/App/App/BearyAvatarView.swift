@@ -33,9 +33,6 @@ final class BearyAvatarView: UIView {
     private static let baseFallbackFontSize: CGFloat = 17
 
     private let imageView = UIImageView()
-    /// 黄脸动态层（Li 2026-12-18）：盖在静态图上播，静态图留作
-    /// Reduce Motion/解析失败兜底；非黄脸时隐藏。
-    private let animatedAvatarView = BearyWinkfoldAnimatedAvatarView()
     private let fallbackLabel = UILabel()
     /// 类别图标槽（通知卡面/系统行）：19pt（按直径等比）居中图标，不加载头像。
     private let iconView = UIImageView()
@@ -90,9 +87,6 @@ final class BearyAvatarView: UIView {
         iconView.contentMode = .scaleAspectFit
         iconView.isHidden = true
         addSubview(imageView)
-        animatedAvatarView.translatesAutoresizingMaskIntoConstraints = false
-        animatedAvatarView.isHidden = true
-        addSubview(animatedAvatarView)
         addSubview(fallbackLabel)
         addSubview(iconView)
         addSubview(retryButton)
@@ -105,10 +99,6 @@ final class BearyAvatarView: UIView {
             imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            animatedAvatarView.topAnchor.constraint(equalTo: topAnchor),
-            animatedAvatarView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            animatedAvatarView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            animatedAvatarView.bottomAnchor.constraint(equalTo: bottomAnchor),
             fallbackLabel.topAnchor.constraint(equalTo: topAnchor),
             fallbackLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             fallbackLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -153,7 +143,6 @@ final class BearyAvatarView: UIView {
     /// 复用/重建前调用：取消在途任务、代次 +1 作废旧回包、清图藏重试钮、清类别图标。
     func reset() {
         cancelLoad()
-        animatedAvatarView.configure(slug: nil)
         imageView.image = nil
         retryButton.isHidden = true
         iconView.image = nil
@@ -174,7 +163,6 @@ final class BearyAvatarView: UIView {
     /// 底色与图标色由 setCategoryColors 定，不在此处清底色（调用方先定色后亮图标也成立）。
     func showCategoryIcon(_ image: UIImage?) {
         cancelLoad()
-        animatedAvatarView.configure(slug: nil)
         imageView.image = nil
         retryButton.isHidden = true
         imageView.isHidden = true
@@ -206,21 +194,31 @@ final class BearyAvatarView: UIView {
         loadTask = nil
         generation += 1
         currentURL = nil
-        // 本人已选黄脸：直接播动态，不走图片加载（字节在本机可识别）。
+        // Only a positively identified owner uses the local crayon selection.
         let isOwnAvatar = ownerID == BearyAvatarLocal.accountId
-            || (ownerID == nil && avatarURL != nil
-                && avatarURL == BearyAvatarLocal.ownAvatarURL(serverPath: nil))
-        if isOwnAvatar, let slug = BearyAvatarLocal.ownDoodlesSlug() {
+            || (ownerID == nil && avatarURL.map(BearyAvatarLocal.matchesOwnAvatarURL) == true)
+        if isOwnAvatar {
             clipsToBounds = false
             layer.cornerRadius = 0
             imageView.contentMode = .scaleAspectFit
-            imageView.image = UIImage(named: BearyWinkfoldAvatars.assetName(packTitle: "Doodles", slug: slug))
-            imageView.isHidden = imageView.image == nil
-            fallbackLabel.isHidden = true
-            animatedAvatarView.configure(slug: slug)
+            imageView.image = nil
+            imageView.alpha = 1
+            imageView.isHidden = true
+            fallbackLabel.text = String(name.prefix(1)).uppercased()
+            fallbackLabel.isHidden = false
+            let account = BearyAvatarLocal.accountId
+            let asset = BearyCrayonPortraits.presentationName(accountId: account)
+            let revision = generation
+            BearyCrayonPortraits.load(asset, points: diameter, scale: traitCollection.displayScale) { [weak self] image in
+                guard let self, self.generation == revision, BearyAvatarLocal.accountId == account,
+                      BearyCrayonPortraits.presentationName(accountId: account) == asset,
+                      let image else { return }
+                self.imageView.image = image
+                self.imageView.isHidden = false
+                self.fallbackLabel.isHidden = true
+            }
             return
         }
-        animatedAvatarView.configure(slug: nil)
         guard let url = avatarURL else {
             showWinkfoldDefault()
             return
@@ -249,7 +247,6 @@ final class BearyAvatarView: UIView {
         layer.cornerRadius = 0
         imageView.contentMode = .scaleAspectFit
         imageView.image = BearyWinkfoldAvatars.defaultImage(accountId: ownerID ?? BearyAvatarLocal.accountId)
-        animatedAvatarView.configure(slug: BearyWinkfoldAvatars.defaultSlug(accountId: ownerID ?? BearyAvatarLocal.accountId))
         imageView.isHidden = imageView.image == nil
         fallbackLabel.isHidden = imageView.image != nil
         if imageView.image == nil {

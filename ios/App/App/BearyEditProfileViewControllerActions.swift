@@ -97,30 +97,12 @@ extension BearyEditProfileViewController {
     @objc func avatarButtonTapped() {
         // 冻结期纵深防御：按钮已禁用，万一经其他路径触发仍直接拦住。
         guard !isSaving else { return }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("editprofile.change_avatar_accessibility", comment: ""), message: nil, actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("composer.video.choose", comment: ""), style: .default) { [weak self] in
-                self?.presentImagePicker()
-            },
-            BearyConfirmSheet.Action(title: NSLocalizedString("editprofile.default_avatar", comment: ""), style: .default) { [weak self] in
-                self?.presentWinkfoldAvatarPicker()
-            },
-            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
-        ])
+        presentWinkfoldAvatarPicker()
     }
 
-    /// 2026-10-29 第 13 项：老式 UIImagePickerController 进程内加载图库才出界面，
-    /// 是“点头像等一会才弹出”的根源（点按与 present 之间并无权限/网络异步，
-    /// 慢在 picker 自身的图库加载）。改走 PHPickerViewController（编辑器与反馈页
-    /// 同款）：系统外进程、点按即 present、无权限门；图片加载放选后做。
-    /// 选后仍走现有 presentCropEditor（头像 1:1）与上传链路。
+    // Compatibility entry from earlier callers, no photo-library access.
     func presentImagePicker() {
-        var config = PHPickerConfiguration()
-        config.selectionLimit = 1
-        config.filter = .images
-        let picker = PHPickerViewController(configuration: config)
-        picker.delegate = self
-        view.endEditing(true)
-        present(picker, animated: BearyMotion.animated(true), completion: nil)
+        presentWinkfoldAvatarPicker()
     }
 }
 
@@ -129,12 +111,18 @@ extension BearyEditProfileViewController {
         guard !isSaving, presentedViewController == nil else { return }
         let picker = BearyWinkfoldAvatarPickerViewController()
         picker.onPick = { [weak self] image, data in
-            guard let self = self, !self.isSaving else { return }
+            guard let self = self, !self.isSaving,
+                  SessionManager.shared.currentSessionGeneration == self.openingGeneration,
+                  SessionManager.shared.currentAuthEpoch == self.openingEpoch,
+                  BearyLocalClearDurableState.acceptsLocalMutation(self.localProfileTicket),
+                  BearyCrayonPortraits.name(forHash: BearyCrypto.sha256Hex(data)) != nil else { return }
+            self.imageCompressGeneration &+= 1
+            self.isCompressingImage = false
             self.pendingAvatarData = data
             self.avatarChanged = true
             self.applyAvatarFrame(isDefaultAvatar: true)
             self.avatarImageView.image = image
-            self.setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: data))
+            self.updateSaveButtonState()
         }
         // N38：自有 sheet（抓手＋小灰标题＋点外/下滑关），不再套
         // 系统导航栏 pageSheet；选图回调与保存链路不变。

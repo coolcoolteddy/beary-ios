@@ -403,14 +403,9 @@ final class BearyToday: UITableViewController {
             return
         }
         paper.showNickname(nickname)
-        let fallback = BearyWinkfoldAvatars.defaultAssetName(accountId: account)
-        let fallbackImage = BearyWinkfoldAvatars.defaultImage(accountId: account)?.withRenderingMode(.alwaysOriginal)
-        guard let asset = BearyCrayonPortraits.selectedName(accountId: account) else {
-            paper.showPortrait(fallback, image: fallbackImage)
-            return
-        }
+        let asset = BearyCrayonPortraits.presentationName(accountId: account)
         let revision = portraitRevision
-        if !paper.isShowingPortrait(asset) { paper.showPortrait(fallback, image: fallbackImage) }
+        if !paper.isShowingPortrait(asset) { paper.showPortrait(nil) }
         BearyCrayonPortraits.load(asset, points: 44, scale: window.screen.scale) { [weak self, weak window] image in
             guard let self, self.portraitRevision == revision else { return }
             guard let window, self.paper.window === window, self.selected, self.foreground,
@@ -419,13 +414,13 @@ final class BearyToday: UITableViewController {
                   session.handoffLocalOwner() == account,
                   BearyLocalClearDurableState.acceptsLocalMutation(ticket),
                   manager.capturePrivateRead(on: window, owner: owner) != nil,
-                  BearyCrayonPortraits.selectedName(accountId: account) == asset,
+                  BearyCrayonPortraits.presentationName(accountId: account) == asset,
                   permit.isCurrent else {
                 self.retirePortrait()
                 return
             }
             if let image { self.paper.showPortrait(asset, image: image) }
-            else { self.paper.showPortrait(fallback, image: fallbackImage) }
+            else { self.paper.showPortrait(nil) }
         }
     }
 

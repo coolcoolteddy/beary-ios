@@ -13,44 +13,19 @@ enum BearyAvatarLocal {
     /// 同步到达后重配即显图（不走模糊占位，那是日记图的口径）。
     static func ownAvatarURL(serverPath: String?, accountId: Int? = nil) -> URL? {
         let record = BearyProfileAssetsStore.set(accountId: accountId ?? Self.accountId).avatar
-        if let hash = record.hash {
+        if let hash = record.hash, BearyCrayonPortraits.name(forHash: hash) != nil {
             guard BearyProfileAssetsStore.hasAssetData(forHash: hash) else { return nil }
             return URL(string: "https://teddyhn.com/beary/api/images/\(hash)")
         }
         return nil
     }
 
-    /// slug 识别缓存：账号 -> (头像哈希, slug)。卡片/头像 configure
-    /// 每行都会问一次，命中缓存不再同步读盘＋哈希（性能口径批 18）；
-    /// 换头像哈希变了自然失效。字节未同步到本机时不写缓存——同步
-    /// 到达后同哈希还要能识别出黄脸，不能把 nil 钉死。
-    private static var slugCache: [Int: (hash: String, slug: String?)] = [:]
-    private static let slugCacheLock = NSLock()
-
-    /// 本人已选黄脸 slug（动态显示层识别）：本地头像字节命中
-    /// Doodles 才回 slug；照片/存量其他包/无头像回 nil。
-    static func ownDoodlesSlug(accountId: Int? = nil) -> String? {
-        let id = accountId ?? Self.accountId
-        guard let hash = BearyProfileAssetsStore.set(accountId: id).avatar.hash else {
-            slugCacheLock.lock()
-            slugCache[id] = nil
-            slugCacheLock.unlock()
-            return nil
-        }
-        slugCacheLock.lock()
-        if let cached = slugCache[id], cached.hash == hash {
-            slugCacheLock.unlock()
-            return cached.slug
-        }
-        slugCacheLock.unlock()
-        guard let data = BearyProfileAssetsStore.avatarData(accountId: id) else {
-            return nil
-        }
-        let slug = BearyWinkfoldAvatars.doodlesSlug(forData: data)
-        slugCacheLock.lock()
-        slugCache[id] = (hash: hash, slug: slug)
-        slugCacheLock.unlock()
-        return slug
+    /// Identity-only recognition for old URL-based callers. Never load the
+    /// retired photo to determine which portrait belongs to the current owner.
+    static func matchesOwnAvatarURL(_ url: URL) -> Bool {
+        guard let hash = BearyProfileAssetsStore.set(accountId: accountId).avatar.hash,
+              BearyProfileAssetsStore.hasAssetData(forHash: hash) else { return false }
+        return url.absoluteString == "https://teddyhn.com/beary/api/images/\(hash)"
     }
 
     /// 这篇是不是本人的（与 entryAvatarURL 同口径）。
