@@ -307,6 +307,78 @@ final class BearyCloudKitSyncTests: XCTestCase {
             localHasEntries: true))
     }
 
+    func testConfirmedCloudDeleteCheckpointFailureBlocksRecreationAndRetriesOnlyCleanup() {
+        BearyICloudAccountGate.recordBaseline("fp-current")
+        BearyICloudAccountGate.noteZoneReady()
+        var localClearAttempts = 0
+        XCTAssertFalse(BearyICloudAccountGate.noteCloudDataDeleted(clearCheckpoint: {
+            localClearAttempts += 1
+            return false
+        }))
+        XCTAssertTrue(BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint)
+        XCTAssertTrue(BearyCloudKitSync.isDeletingCloudData)
+        XCTAssertFalse(BearyICloudAccountGate.zoneRecreateApproved)
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(localHasEntries: false))
+        XCTAssertFalse(BearyICloudAccountGate.finishPendingCloudDeleteCheckpoint(clearCheckpoint: {
+            localClearAttempts += 1
+            return false
+        }))
+        XCTAssertTrue(BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint)
+        XCTAssertTrue(BearyICloudAccountGate.finishPendingCloudDeleteCheckpoint(clearCheckpoint: {
+            localClearAttempts += 1
+            return true
+        }))
+        XCTAssertFalse(BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint)
+        XCTAssertFalse(BearyCloudKitSync.isDeletingCloudData)
+        XCTAssertFalse(BearyICloudAccountGate.zoneRecreateApproved)
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(localHasEntries: false))
+        XCTAssertEqual(BearyICloudAccountGate.storedFingerprint, "fp-current")
+        XCTAssertTrue(BearyICloudAccountGate.finishPendingCloudDeleteCheckpoint(clearCheckpoint: {
+            XCTFail("Already settled receipt must not clear checkpoints again")
+            return false
+        }))
+        XCTAssertEqual(localClearAttempts, 3)
+    }
+
+    func testCloudDeleteAuthorityDoesNotRebindAfterIdentityReplacement() {
+        let original = NSString(string: "synthetic-original")
+        let replacement = NSString(string: "synthetic-replacement")
+        let authority = BearyCloudKitSync.CloudDeleteAuthority(token: original)
+        XCTAssertTrue(authority.matches(NSString(string: "synthetic-original")))
+        XCTAssertFalse(authority.matches(replacement))
+        XCTAssertFalse(authority.matches(nil))
+
+        var current: BearyCloudKitSync.CloudDeleteAuthority.Token? = replacement
+        var clears = 0
+        XCTAssertFalse(authority.clearCheckpointIfCurrent(currentToken: { current }, clear: {
+            clears += 1
+            return true
+        }))
+        XCTAssertEqual(clears, 0, "A stale receipt must not clear the replacement identity")
+        current = original
+        XCTAssertFalse(authority.clearCheckpointIfCurrent(currentToken: { current }, clear: {
+            clears += 1
+            current = replacement
+            return true
+        }))
+        XCTAssertEqual(clears, 1, "An in-flight identity change invalidates the cleanup receipt")
+        current = original
+        XCTAssertTrue(authority.clearCheckpointIfCurrent(currentToken: { current }, clear: {
+            clears += 1
+            return true
+        }))
+        XCTAssertEqual(clears, 2)
+    }
+
+    func testConfirmedCloudDeleteAuthorityChangedDoesNotApproveRecreate() {
+        BearyICloudAccountGate.recordBaseline("fp-old")
+        XCTAssertTrue(BearyICloudAccountGate.noteCloudDataDeleted(allowRecreate: false, clearCheckpoint: { true }))
+        XCTAssertFalse(BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint)
+        XCTAssertFalse(BearyICloudAccountGate.zoneRecreateApproved)
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(localHasEntries: false))
+        XCTAssertEqual(BearyICloudAccountGate.storedFingerprint, "fp-old")
+    }
+
     func testAccountGatePendingBlocksAvailabilityAndLocalOnlyKeepsFingerprint() {
         BearyICloudAccountGate.recordBaseline("fp-old")
         BearyICloudAccountGate.notePending(

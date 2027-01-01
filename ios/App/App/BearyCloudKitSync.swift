@@ -163,7 +163,7 @@ enum BearyICloudAccountGate {
     static func withConfirmedAccountPhotoCommit(_ commit: () -> Bool) -> Bool {
         guard lock.try() else { return false }
         defer { lock.unlock() }
-        guard pending == nil else { return false }
+        guard pending == nil, !hasPendingCloudDeleteCheckpoint else { return false }
         return commit()
     }
 
@@ -206,11 +206,44 @@ enum BearyICloudAccountGate {
     /// 不动（还是同一个 iCloud 账号）；zone 标记清掉并给一次性
     /// 重建许可——下次同步当新容器建区，不被当成外部删区再弹
     /// 确认。待确认态一并清（删区正是用户刚确认过的动作）。
-    static func noteCloudDataDeleted() {
+    // A durable receipt is set only after CloudKit has acknowledged deletion.
+    // While it exists, no transport may reuse or rebuild the deleted zone.
+    private static let cloudDeleteCheckpointPendingKey = "beary.icloudSync.cloudDeleteCheckpointPending"
+
+    static var hasPendingCloudDeleteCheckpoint: Bool {
+        UserDefaults.standard.bool(forKey: cloudDeleteCheckpointPendingKey)
+    }
+
+    @discardableResult
+    static func noteCloudDataDeleted(
+        allowRecreate: Bool = true,
+        clearCheckpoint: () -> Bool = { BearyCloudKitCheckpointStore.clear() }
+    ) -> Bool {
+        UserDefaults.standard.set(true, forKey: cloudDeleteCheckpointPendingKey)
+        // Preserve the existing account/zone gate during partial completion.
+        zoneRecreateApproved = false
+        zoneKnown = true
+        guard clearCheckpoint() else { return false }
         lock.withLock { pending = nil }
-        BearyCloudKitCheckpointStore.clear()
-        zoneKnown = false
-        zoneRecreateApproved = true
+        zoneKnown = !allowRecreate
+        zoneRecreateApproved = allowRecreate
+        UserDefaults.standard.removeObject(forKey: cloudDeleteCheckpointPendingKey)
+        return true
+    }
+
+    /// Retry after a confirmed remote deletion: never contact the cloud or
+    /// delete local diaries. Require the usual account/zone gate for any later
+    /// recreation, because the original authorization may now be stale.
+    @discardableResult
+    static func finishPendingCloudDeleteCheckpoint(
+        clearCheckpoint: () -> Bool = { BearyCloudKitCheckpointStore.clear() }
+    ) -> Bool {
+        guard hasPendingCloudDeleteCheckpoint else { return true }
+        guard clearCheckpoint() else { return false }
+        zoneRecreateApproved = false
+        zoneKnown = true
+        UserDefaults.standard.removeObject(forKey: cloudDeleteCheckpointPendingKey)
+        return true
     }
 
     /// 用户选仅本地：只清待确认态，指纹与 zone 标记原样保留——
@@ -231,6 +264,7 @@ enum BearyICloudAccountGate {
         UserDefaults.standard.removeObject(forKey: fingerprintKey)
         UserDefaults.standard.removeObject(forKey: zoneKnownKey)
         UserDefaults.standard.removeObject(forKey: zoneRecreateApprovedKey)
+        UserDefaults.standard.removeObject(forKey: cloudDeleteCheckpointPendingKey)
         lock.withLock { pending = nil }
     }
 }
@@ -530,6 +564,39 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 不可用）时单独一类，界面说清没有可删的，不冒充网络失败。
     enum CloudDataDeleteError: Error {
         case iCloudUnavailable
+        case checkpointCleanupRequired
+        case iCloudAuthorityChanged
+        case alreadyDeleting
+    }
+
+    /// The opaque identity captured by the user's selected delete scope.
+    /// The token is only compared, never persisted or exposed.
+    struct CloudDeleteAuthority {
+        typealias Token = any NSCoding & NSCopying & NSObjectProtocol
+        private let token: Token
+
+        init(token: Token) { self.token = token }
+
+        static func capture() -> Self? {
+            FileManager.default.ubiquityIdentityToken.map { Self(token: $0) }
+        }
+
+        func matches(_ candidate: Token?) -> Bool {
+            guard let candidate else { return false }
+            return token.isEqual(candidate)
+        }
+
+        var isCurrent: Bool { matches(FileManager.default.ubiquityIdentityToken) }
+
+        /// Cleanup only while the original receipt still owns this identity.
+        /// The caller keeps the cloud lane closed until this settles.
+        func clearCheckpointIfCurrent(
+            currentToken: () -> Token? = { FileManager.default.ubiquityIdentityToken },
+            clear: () -> Bool = { BearyCloudKitCheckpointStore.clear() }
+        ) -> Bool {
+            guard matches(currentToken()) else { return false }
+            return clear() && matches(currentToken())
+        }
     }
 
     /// 删区进行中标记：删除期间本路整路停用（isAvailable／探针／
@@ -540,7 +607,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private static var deletingCloudData = false
 
     static var isDeletingCloudData: Bool {
-        deletingLock.withLock { deletingCloudData }
+        deletingLock.withLock { deletingCloudData } || BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint
     }
 
     /// 删除 iCloud 云端全部数据：删整个 BearySync zone（日记／
@@ -549,15 +616,30 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 指纹门给重建许可、已删功能待删名清），下次同步当新容器。
     /// 区本就不存在算成功（已删干净）。失败抛错、状态不重置，
     /// 调用方给反馈可重试。
-    static func deleteCloudData() async throws {
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            throw CloudDataDeleteError.iCloudUnavailable
+    static func deleteCloudData(authority: CloudDeleteAuthority) async throws {
+        guard authority.isCurrent else {
+            throw CloudDataDeleteError.iCloudAuthorityChanged
         }
-        deletingLock.withLock { deletingCloudData = true }
+        guard !BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint else {
+            throw CloudDataDeleteError.checkpointCleanupRequired
+        }
+        guard deletingLock.withLock({
+            if deletingCloudData { return false }
+            deletingCloudData = true
+            return true
+        }) else { throw CloudDataDeleteError.alreadyDeleting }
         defer { deletingLock.withLock { deletingCloudData = false } }
+        // Recheck within the exclusive lane and after suspension.
+        guard !BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint else {
+            throw CloudDataDeleteError.checkpointCleanupRequired
+        }
+        guard authority.isCurrent else { throw CloudDataDeleteError.iCloudAuthorityChanged }
         let container = CKContainer(identifier: containerIdentifier)
         guard (try? await container.accountStatus()) == .available else {
             throw CloudDataDeleteError.iCloudUnavailable
+        }
+        guard authority.isCurrent else {
+            throw CloudDataDeleteError.iCloudAuthorityChanged
         }
         do {
             _ = try await container.privateCloudDatabase.deleteRecordZone(
@@ -566,9 +648,36 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 区已不存在即已删干净，不算失败；其余错误原样抛。
             guard isZoneMissing(error) else { throw error }
         }
-        BearyICloudAccountGate.noteCloudDataDeleted()
-        UserDefaults.standard.removeObject(forKey: legacyPurgeNamesKey)
+        // The remote receipt is definitive. If the selected identity changed
+        // meanwhile, record only the pending local cleanup: do not clean the
+        // replacement account's checkpoint or grant a rebuild.
+        let checkpointCleaned = BearyICloudAccountGate.noteCloudDataDeleted(allowRecreate: authority.isCurrent) {
+            authority.clearCheckpointIfCurrent()
+        }
+        if authority.isCurrent {
+            UserDefaults.standard.removeObject(forKey: legacyPurgeNamesKey)
+        }
         BearyICloudSyncActivity.reset()
+        guard checkpointCleaned else { throw CloudDataDeleteError.checkpointCleanupRequired }
+        guard authority.isCurrent else {
+            // The receipt was from the original account; never start another
+            // deletion or automatically continue a local-delete choice.
+            BearyICloudAccountGate.zoneRecreateApproved = false
+            BearyICloudAccountGate.zoneKnown = true
+            throw CloudDataDeleteError.iCloudAuthorityChanged
+        }
+    }
+
+    /// Retry only the confirmed deletion's local checkpoint cleanup in the
+    /// same exclusive lane as cloud deletion. Never issue another cloud call.
+    static func retryCloudDeleteCheckpointCleanup() -> Bool {
+        guard deletingLock.withLock({
+            if deletingCloudData { return false }
+            deletingCloudData = true
+            return true
+        }) else { return false }
+        defer { deletingLock.withLock { deletingCloudData = false } }
+        return BearyICloudAccountGate.finishPendingCloudDeleteCheckpoint()
     }
 
     // MARK: - BearySyncTransport
