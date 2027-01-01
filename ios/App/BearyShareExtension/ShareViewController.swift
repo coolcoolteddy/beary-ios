@@ -10,6 +10,13 @@ import UniformTypeIdentifiers
 // 本身——暗格／上锁内容物理上进不了这里。保存失败（队列满／
 // 照片超限／读不到）留页报错，不假成功、不静默丢。
 
+// 仅本文件的界面文案跟随 App，沿用 Widget 的共享选择和目录回退。
+private func NSLocalizedString(_ key: String, comment _: String) -> String {
+    let defaults = UserDefaults(suiteName: BearyLanguageResolver.appGroupID)
+    return BearyLanguageResolver.mainCatalogs.localizedString(
+        forKey: key, table: nil, selection: BearyLanguageResolver.selection(defaults: defaults))
+}
+
 final class ShareViewController: UIViewController {
 
     private enum Payload {
