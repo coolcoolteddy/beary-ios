@@ -180,7 +180,7 @@ extension BearyDiaryCardCell {
         guard !isLockFoamActive else { return }
         // 本地化批4支17：本人篇登记媒体进账号持久库（暗格篇反向逐出）。
         if let entry = currentEntry {
-            BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
+            BearyOwnMediaStore.registerForRendering(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
         }
         resetImageStripPinch()
         // 内联图不进图条：已插进正文/标题里播，再进图条会同一张图
