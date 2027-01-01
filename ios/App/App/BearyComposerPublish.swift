@@ -2186,6 +2186,8 @@ extension BearyComposerViewController {
                         self.saveEditCheckpointNow { saved in
                             if saved { self.presentEditConflictCopy(confirmedChange: hasNewRevision) } else { self.showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: "")) }
                         }
+                    } else if installedPrimary != nil && attemptIsCurrent() {
+                        self.failEditSave(message: NSLocalizedString("composer.edit.incomplete", comment: ""))
                     } else { self.failEditSave() }
                     return
                 }

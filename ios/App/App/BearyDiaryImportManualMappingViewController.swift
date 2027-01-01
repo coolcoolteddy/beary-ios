@@ -416,9 +416,23 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         }
     }
 
-    @objc private func confirmButtonTapped() {
-        guard selectionIsUsable else { return }
+    func showEmptyMapping(skipped: Int) {
+        let hint = NSLocalizedString("settings.import.manual_empty", comment: "")
+        let message = skipped > 0
+            ? hint + " · " + String(format: NSLocalizedString("settings.import.skipped", comment: ""), skipped)
+            : hint
+        missingLabel.text = message
+        missingPill.isHidden = false
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+
+    func finishMapping(completion: (() -> Void)? = nil) {
         didReportExit = true
+        dismiss(animated: BearyMotion.animated(true), completion: completion)
+    }
+
+    @objc private func confirmButtonTapped() {
+        guard !didReportExit, selectionIsUsable else { return }
         onConfirm?(BearyDiaryImport.FieldMapping(
             dateField: selections[.date],
             titleField: selections[.title],

@@ -162,8 +162,11 @@ final class ShareViewController: UIViewController {
             forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                if let data, data.count > BearyCaptureQueue.maxImageBytes {
+                    self.finishLoading(payload: nil, issue: NSLocalizedString("capture.share.image_large", comment: ""))
+                    return
+                }
                 guard let data = data, !data.isEmpty,
-                      data.count <= BearyCaptureQueue.maxImageBytes,
                       Self.previewImage(from: data) != nil else {
                     self.finishLoading(payload: nil)
                     return
@@ -202,10 +205,17 @@ final class ShareViewController: UIViewController {
                 guard let self = self else { return }
                 let text = (item as? String)
                     ?? (item as? NSAttributedString)?.string
-                guard let text = text,
-                      !text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .isEmpty else {
+                guard let text else {
                     self.finishLoading(payload: nil)
+                    return
+                }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    self.finishLoading(payload: nil)
+                    return
+                }
+                guard trimmed.count <= BearyCaptureQueue.maxTextCount else {
+                    self.finishLoading(payload: nil, issue: NSLocalizedString("capture.text.too_long", comment: ""))
                     return
                 }
                 self.finishLoading(payload: .text(text))
@@ -213,7 +223,7 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private func finishLoading(payload: Payload?) {
+    private func finishLoading(payload: Payload?, issue: String? = nil) {
         spinner.stopAnimating()
         self.payload = payload
         switch payload {
@@ -232,7 +242,7 @@ final class ShareViewController: UIViewController {
             captionField.isHidden = false
         case nil:
             previewLabel.isHidden = true
-            showStatus(NSLocalizedString("capture.share.unsupported", comment: ""))
+            showStatus(issue ?? NSLocalizedString("capture.share.unsupported", comment: ""))
         }
         saveButton.isEnabled = payload != nil
         saveButton.alpha = payload != nil ? 1 : 0.35

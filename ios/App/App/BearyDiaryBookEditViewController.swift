@@ -704,7 +704,12 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private func updateSaveEnabled() {
         let enabled = !(nameField.text ?? "").trimmed.isEmpty && !didCommitSave && photoRequest == nil
         saveButton.isEnabled = enabled
-        saveButton.accessibilityHint = enabled ? nil : NSLocalizedString("books.name_placeholder", comment: "")
+        if photoRequest != nil {
+            saveButton.accessibilityHint = NSLocalizedString("books.cover_loading", comment: "")
+        } else {
+            saveButton.accessibilityHint = (nameField.text ?? "").trimmed.isEmpty
+                ? NSLocalizedString("books.name_placeholder", comment: "") : nil
+        }
     }
 
     @objc private func didTapCancel() {
@@ -1592,7 +1597,7 @@ extension BearyDiaryBookEditViewController: PHPickerViewControllerDelegate {
         guard provider.canLoadObject(ofClass: UIImage.self) else {
             photoRequest = nil
             picker.dismiss(animated: BearyMotion.animated(true))
-            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            BearyToast.show(in: view, message: NSLocalizedString("books.cover_unsupported", comment: ""))
             return
         }
         // 退场与读图并行：两者都完成才呈现裁剪页（防退场中 presented 检查误杀）；
