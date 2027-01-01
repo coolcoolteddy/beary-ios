@@ -367,7 +367,7 @@ extension BearyProfileViewController {
     }
 
     func applyRandomEntryContent(_ entry: Entry) {
-        let meta = personalDateString(timestampMs: entry.createdAt)
+        let meta = personalDateString(timestampMs: entry.createdAt, timeZone: entry.diaryTimeZone)
         randomMetaLabel.text = meta
         bindReviewBookmarkMarker(randomBookmarkMarker, entryId: entry.id, sourceOwner: randomBookmarkEntrySourceOwner, row: randomContentStack)
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。

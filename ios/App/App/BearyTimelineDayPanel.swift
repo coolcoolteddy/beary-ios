@@ -90,7 +90,20 @@ extension BearyTimelineViewController {
 
     /// 热力图点某天 → 时间线跳到该日（公开入口，容器在切页之后调；视图已加载）。
     func openDay(key: String) {
+        guard let anchor = BearyBeijingDay.parseDayKey(key) else { return }
+        // Match explicit date-picker navigation: move the calendar even when
+        // the current tag contains no entry on this day. Never broaden a book,
+        // tag, or privacy scope to make an external date appear selectable.
+        pendingStepFollow = false
+        calendarAnchor = anchor
+        calendarDisplayedMonth = (anchor.year, anchor.month)
+        if selectedTagFilter != nil { tagDayKey = nil }
         selectDay(key: key)
+        fetchCalendarMonthsForCurrentView()
+        if selectedTagFilter != nil, tagDayKey != key {
+            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        }
+        restoreChromeAfterTimelineAction()
     }
 
     /// TL-8：点已选中日不取消筛选，只重渲 + 重拉当日；
