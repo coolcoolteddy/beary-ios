@@ -190,6 +190,7 @@ final class BearyTemplateSync {
                 }
             }
             var state = BearyDiaryTemplateStore.State()
+            state.backupRestoreTombstones = current.backupRestoreTombstones
             for record in merged {
                 guard let template = Self.template(from: record) else { return false }
                 if record.deleted == 0 { state.templates.append(template) }

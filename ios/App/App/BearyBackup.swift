@@ -159,7 +159,7 @@ enum BearyBackup {
             }
             guard !payload.diaries.isEmpty || !payload.drafts.isEmpty
                     || !payload.trash.isEmpty || !payload.templates.isEmpty
-                    || !payload.collections.isEmpty else {
+                    || !payload.collections.isEmpty || payload.templateBackupTombstones?.isEmpty == false else {
                 cleanup()
                 BearyPerf.end(interval)
                 completion(.failure(ExportError.empty))
@@ -269,6 +269,9 @@ enum BearyBackup {
             collectDraftFiles()
             guard scope.current(), inventory.isCurrent() else { return false }
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
+            guard let markers = BearyBackupPackage.mergedTemplateBackupTombstones(
+                templates.tombstones.filter { !$0.id.hasPrefix("preset-") }, templates.backupRestoreTombstones ?? []) else { return false }
+            payload.templateBackupTombstones = markers.isEmpty ? nil : markers
             payload.attachmentTombstones = tombstones
                 .filter { includedIds.contains($0.entryId) }
                 .map {
@@ -2500,7 +2503,8 @@ enum BearyBackup {
 
         if retry == nil {
             guard let restored = BearyLocalClearDurableState.withLocalMutation(draftTicket, {
-                BearyBackupPackage.restoreTemplates(payload.templates, accountId: accountId, shouldContinue: shouldContinue)
+                BearyBackupPackage.restoreTemplates(payload.templates, accountId: accountId,
+                    backupTombstones: payload.templateBackupTombstones, shouldContinue: shouldContinue)
             }), shouldContinue() else { report.cancelled = true; return (report, []) }
             report.templates += restored.saved
             report.failed += restored.failed

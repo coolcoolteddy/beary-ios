@@ -8,7 +8,7 @@ extension BearyChromeViewController {
     /// 回收站：全屏 modal，关闭钮由 TrashVC 自带（onClose 设置后才显示）。
     /// Plus 页：手机大 sheet，iPad 保留原呈现。
     func presentPlusPage() {
-        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser), allowsCatalogOnDisplay: true)
         if !page.configurePhoneSheet(from: self), traitCollection.horizontalSizeClass == .compact {
             page.modalPresentationStyle = .fullScreen
             let edgeDismiss = BearyEdgeDismissController()

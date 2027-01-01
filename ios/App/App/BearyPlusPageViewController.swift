@@ -63,7 +63,9 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
                                      sale: BearySale?, upgrade: BearyUpgradeReminder?)?
     private var isConfirmingEntitlement: Bool { confirmingPurchase != nil }
 
-    init(isPlus: Bool, sharedLoad: BearySharedLoad<BearyPlusDetailResponse>? = nil) {
+    init(isPlus: Bool, sharedLoad: BearySharedLoad<BearyPlusDetailResponse>? = nil,
+         allowsCatalogOnDisplay: Bool = false) {
+        self.allowsCatalogOnDisplay = allowsCatalogOnDisplay
         self.isPlusValue = isPlus
         self.membershipState = isPlus ? .storeSubscription : .none
         self.supplementalGrant = isPlus && !SessionManager.shared.isPlus
@@ -109,6 +111,9 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     private let opening = BearyTwilightOpening()
     private var hosting: BearyTwilightHost<BearyPlusProduct>?
     private var loadingProducts = true
+    private let allowsCatalogOnDisplay: Bool
+    private var catalogHasAppeared = false
+    private var didRequestInitialCatalog = false
     private var restoreNoneDate: Date?
     private weak var priceCrownImageView: UIView?
     private var unlockGlowView: UIView?
@@ -148,7 +153,8 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         }
         NotificationCenter.default.addObserver(self, selector: #selector(entitlementSnapshotDidUpdate),
                                                name: BearyAPI.authEpochDidChange, object: nil) // local-first: allow Observe credential changes locally.
-        preloadProducts()
+        NotificationCenter.default.addObserver(self, selector: #selector(requestInitialCatalogIfVisible),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     @objc private func persistentAnimationGateChanged() {
@@ -165,7 +171,52 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        catalogHasAppeared = false
         stopUnlockGlow()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        catalogHasAppeared = true
+        requestInitialCatalogIfVisible()
+    }
+
+    // Screenshot launches are synthetic display only. Never initialize
+    // commerce or perform catalog/intro requests for their visible fixtures.
+    private var isCatalogScreenshot: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-BearyScreenshotPage")
+        #else
+        return false
+        #endif
+    }
+
+    private var canRequestVisibleCatalog: Bool {
+        allowsCatalogOnDisplay && !isCatalogScreenshot && catalogHasAppeared
+            && UIApplication.shared.applicationState == .active
+            && viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+            && viewIfLoaded?.isHidden == false && presentingViewController != nil
+            && canDispatch && pageOwner.isCurrent
+    }
+
+    @objc private func requestInitialCatalogIfVisible() {
+        guard !didRequestInitialCatalog, catalogHasAppeared else { return }
+        if !allowsCatalogOnDisplay || isCatalogScreenshot {
+            // A prebuilt or synthetic preview is not a pricing intent.
+            didRequestInitialCatalog = true
+            loadingProducts = false
+            applyMainButtonState()
+            return
+        }
+        reconcileOwner()
+        guard canRequestVisibleCatalog else {
+            // An unresolved owner may retry after the visible identity settles.
+            loadingProducts = false
+            applyMainButtonState()
+            return
+        }
+        didRequestInitialCatalog = true
+        preloadProducts()
     }
 
     @objc private func benefitsConfigDidUpdate() {
@@ -283,8 +334,20 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func preloadProducts(retrying plan: BearyPlusProduct? = nil) {
+        guard canRequestVisibleCatalog else { return }
         let owner = pageOwner
         loadingProducts = true
+        // Explicitly opening this paywall authorizes catalog access; a new
+        // local installation can initialize RevenueCat here, not at launch.
+        // No Beary login, commerce intent, purchase or restore starts here.
+        if !BearyRevenueCat.shared.canReadPaywallCatalog {
+            BearyRevenueCat.configure()
+        }
+        guard owner == pageOwner, canRequestVisibleCatalog else {
+            loadingProducts = false
+            applyMainButtonState()
+            return
+        }
         introEligibleByPlan = BearyIntroEligibility<BearyPlusProduct>(owner: owner)
         applyMainButtonState()
         BearyRevenueCat.shared.loadPaywallProducts { [weak self] in
@@ -303,21 +366,10 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func retryQuote(for plan: BearyPlusProduct) {
-        guard canDispatch, hasPurchasableDisclosure, !loadingProducts, !isPurchasing, !isRestoring,
+        guard canRequestVisibleCatalog, hasPurchasableDisclosure,
+              !loadingProducts, !isPurchasing, !isRestoring,
               !isConfirmingEntitlement else { return }
-        if !BearyRevenueCat.shared.canReadPaywallCatalog {
-            // Keep the original explicit-tap-only initialization prerequisite
-            // for the legacy unconfigured path. Login, if required, resumes
-            // this pricing action only, never the purchase.
-            guard requireLogin(then: { [weak self] in self?.retryQuote(for: plan) }) else { return }
-            reconcileOwner()
-            guard hasPurchasableDisclosure, !loadingProducts, !isPurchasing, !isRestoring,
-                  !isConfirmingEntitlement else { return }
-            guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
-                showPurchaseToast(key: "plus.purchase.network_retry")
-                return
-            }
-        }
+        didRequestInitialCatalog = true
         preloadProducts(retrying: plan)
     }
 
@@ -461,7 +513,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         reconcileOwner()
         // 每次露面刷一次快照：从系统订阅设置取消续费回来时
         // 页面不重建，到期行靠这里跟上 willRenew 变化。
-        refreshEntitlementSnapshot()
+        if !isCatalogScreenshot { refreshEntitlementSnapshot() }
     }
 
     // No old completion may reset a newer operation's busy state.
@@ -901,7 +953,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     private func refreshIntroEligibility() {
         let batch = BearyIntroEligibility<BearyPlusProduct>(owner: pageOwner)
         introEligibleByPlan = batch
-        guard pageOwner == .current else { return }
+        guard canRequestVisibleCatalog else { return }
         for plan in BearyPlusProduct.allCases {
             guard let product = BearyRevenueCat.shared.product(for: plan),
                   product.id == plan.productID, let subscription = product.subscription,

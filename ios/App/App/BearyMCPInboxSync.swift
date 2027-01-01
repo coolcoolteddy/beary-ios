@@ -398,7 +398,7 @@ final class BearyMCPInboxSync {
     /// 未取得完整落盘证明都不能 ACK；旧版本的 id: 死信也不作
     /// 已落盘的凭据，下轮 kick 重新尝试。
     /// MCP create 的 date／book_name／location_name 在此认：
-    /// date 改 createdAt 到指定日（保留原时刻，北京日界）、
+    /// date 改 createdAt 到指定日（按原篇时区保留当地时刻）、
     /// location_name 已在 Entry 里直解随篇落盘、book 按 id／名
     /// 找本机日记本指派（无此本落未分类，不新建本）。
     private func land(_ items: [MCPInboxItem], origin: BearyMCPExecutionGate)
@@ -423,7 +423,7 @@ final class BearyMCPInboxSync {
             entry.temperatureC = BearyText.validatedTemperatureC(entry.temperatureC)
             entry.images = entry.images?.filter { $0.nonBlank != nil }
             if let date = item.date, let createdAt = entry.createdAt,
-               let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, strict: false) {
+               let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, tzName: entry.tzName, strict: false) {
                 entry.createdAt = moved
                 if entry.publishAt != nil { entry.publishAt = moved }
             }
@@ -1596,7 +1596,7 @@ enum BearyMCPCommandExecutor {
         var dateMoved = false
         if let date = string(patch, ["date"]), !date.isEmpty,
            let createdAt = entry.createdAt {
-            guard let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, strict: true) else {
+            guard let moved = BearyMCPDateMove.movingCreatedAt(createdAt, toDate: date, tzName: entry.tzName, strict: true) else {
                 return failure("invalid_argument", "date must be yyyy-MM-dd")
             }
             if moved != createdAt {
@@ -2249,23 +2249,40 @@ enum BearyMCPCommandExecutor {
 
 }
 
-/// MCP date 字段挪日唯一入口：收件箱落篇与指令执行器改篇此前
-/// 各写一份 movingCreatedAt，只差日期串校验严宽——收件箱宽
-/// （解析不出回 nil、调用方保留原 createdAt，滚日日期照挪）、
-/// 执行器严（回读不一致回 nil、调用方报 invalid_argument）。
-/// strict 参数保两路原语义，不擅自统一。北京日界走
-/// BearyBeijingDay.calendar(tzName: nil)（Asia/Shanghai）。
+/// 收件箱和 update 与读取日记使用同一时区。收件箱保留宽解析及失败保留原值，
+/// update 仍严格校验；缺失或无效的旧时区沿用 BearyBeijingDay 的上海回退。
 private enum BearyMCPDateMove {
-    static func movingCreatedAt(_ createdAt: Int, toDate date: String, strict: Bool) -> Int? {
+    static func movingCreatedAt(_ createdAt: Int, toDate date: String, tzName: String?, strict: Bool) -> Int? {
+        // 这里只解析年月日，不让目标时区的午夜跳时把输入改成别的日期。
+        var parserCalendar = Calendar(identifier: .gregorian)
+        parserCalendar.timeZone = TimeZone.gmt
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.calendar = parserCalendar
+        formatter.timeZone = parserCalendar.timeZone
         formatter.dateFormat = "yyyy-MM-dd"
-        guard let dayStart = formatter.date(from: date),
-              !strict || formatter.string(from: dayStart) == date else { return nil }
-        let calendar = BearyBeijingDay.calendar(tzName: nil)
+        guard let parsed = formatter.date(from: date) else { return nil }
+        let target = formatter.string(from: parsed)
+        guard !strict || target == date else { return nil }
+        // 夏令时回拨时同一天可能有两个 01:30。原日不动，保留精确瞬间。
+        if BearyBeijingDay.dayKey(ofMs: createdAt, tzName: tzName) == target { return createdAt }
+
+        let calendar = BearyBeijingDay.calendar(tzName: tzName)
         let original = Date(millisecondsSince1970: createdAt)
-        let offset = original.timeIntervalSince(calendar.startOfDay(for: original))
-        return Int(dayStart.addingTimeInterval(offset).timeIntervalSince1970 * 1000)
+        let clock = calendar.dateComponents([.hour, .minute, .second], from: original)
+        var parts = parserCalendar.dateComponents([.year, .month, .day], from: parsed)
+        parts.hour = clock.hour
+        parts.minute = clock.minute
+        parts.second = clock.second
+        // 保留当地钟表时间，不累加从午夜起经过的秒数。跳时允许顺延，
+        // 但整天缺失或顺延跨日时绝不把别的日期当作成功。
+        guard let moved = calendar.date(from: parts),
+              let seconds = Int(exactly: moved.timeIntervalSince1970.rounded()) else { return nil }
+        let (whole, overflow) = seconds.multipliedReportingOverflow(by: 1_000)
+        guard !overflow else { return nil }
+        let millis = (createdAt % 1_000 + 1_000) % 1_000
+        let (result, outOfBounds) = whole.addingReportingOverflow(millis)
+        guard !outOfBounds, BearyBeijingDay.dayKey(ofMs: result, tzName: tzName) == target else { return nil }
+        return result
     }
 }

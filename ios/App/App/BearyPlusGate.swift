@@ -232,7 +232,7 @@ enum BearyPlusGate {
     static func presentPlusPage(from presenter: UIViewController) {
         let presenter = topPresenter(from: presenter)
         guard presenter.presentedViewController == nil else { return }
-        let page = BearyPlusPageViewController(isPlus: isRealPlus(user: SessionManager.shared.currentUser))
+        let page = BearyPlusPageViewController(isPlus: isRealPlus(user: SessionManager.shared.currentUser), allowsCatalogOnDisplay: true)
         if page.configurePhoneSheet(from: presenter) {
             presenter.present(page, animated: BearyMotion.animated(true))
             return

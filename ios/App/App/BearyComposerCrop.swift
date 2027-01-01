@@ -1536,7 +1536,7 @@ extension BearyComposerViewController {
     /// Plus 页：手机大 sheet，iPad 保留原呈现。
     func presentPlusPage() {
         guard presentedViewController == nil else { return }
-        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser), allowsCatalogOnDisplay: true)
         if !page.configurePhoneSheet(from: self), traitCollection.horizontalSizeClass == .compact {
             page.modalPresentationStyle = .fullScreen
             let edgeDismiss = BearyEdgeDismissController()

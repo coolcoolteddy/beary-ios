@@ -1,14 +1,14 @@
 import UIKit
 
-// Bundled legal fallback, synced with server LEGAL_TEXTS (local-first).
+// Client revision 2027-01-01, Chinese and English issued together.
 // Version 2026-12-22, Chinese and English issued together.
 
 enum BearyLegalTexts {
-    static let version = "2026-12-22"
+    static let version = "2027-01-01"
     static let privacy = """
 隐私政策
 
-版本：2026-12-22 · 生效日期：2026 年 12 月 22 日 · 最后更新：2026 年 12 月 22 日
+版本：2027-01-01 · 生效日期：2027 年 1 月 1 日 · 最后更新：2027 年 1 月 1 日
 
 一、谁负责处理信息
 
@@ -20,9 +20,9 @@ Beary 是本地优先的个人日记应用。不登录也可以写日记。通�
 
 二、日记与媒体存放在哪里
 
-日记正文、照片、视频、文件和语音默认只保存在你的设备上，不经过 Beary 服务器；语音转文字是你主动开启的例外，见第四条。照片和视频按原图保存。头像、自定义表情、日记评论及评论图片同样只保存在你的设备上，随你选择的同步方式同步，不经过 Beary 服务器。旧版本曾保存在服务器上的头像、自定义表情与评论副本，仅用于你本人设备下载迁移，将在迁移宽限期结束后删除。
+日记正文、照片、视频、文件和语音默认只保存在你的设备上，不经过 Beary 服务器；语音转文字是你主动开启的例外，见第四条。照片和视频按原图保存。个人设置和头像不随日记同步。评论、批注及评论图片默认保存在本机，不经过 Beary 服务器。旧版本曾保存在服务器上的头像、自定义表情与评论副本，仅用于你本人设备下载迁移，将在迁移宽限期结束后删除。
 
-你开启同步后，以下内容按你选择的方式同步：日记正文、照片、视频、语音、文件附件（含暗格内日记的附件）、草稿、日记本与归属、部分设置、回收站与删除记录。iCloud 同步经你的 Apple ID 在你的设备之间进行；局域网同步在你的设备之间直接进行。不开启同步，就不会发送同步数据。标为“只留在这台手机”的内容不参与同步；编辑文字快照与批注只保存在本设备，不参与同步。删除日记后，删除记录会随同步传播到你的其他设备并长期保留，只用于让各设备一致地删除，不含日记正文。旧版本曾同步到 WebDAV 服务器或 Dropbox 账号的副本不会被本应用删除，App 内也不再有入口查看；如需删除，请到你自己的 WebDAV 服务器或 Dropbox 账号里手动删除 Beary 的同步目录。
+你开启同步后，以下内容按你选择的方式同步：日记正文、照片、视频、语音、文件附件（含暗格内日记的附件）、草稿、日记本与归属、回收站与删除记录。iCloud 同步经你的 Apple ID 在你的设备之间进行；局域网同步在你的设备之间直接进行。不开启同步，就不会发送同步数据。标为“只留在这台手机”的内容不参与同步；编辑文字快照只保存在本设备，不参与同步。符合同步条件的日记，其评论、评论图片和批注可随日记同步。删除日记后，删除记录会随同步传播到你的其他设备并长期保留，只用于让各设备一致地删除，不含日记正文。旧版本曾同步到 WebDAV 服务器或 Dropbox 账号的副本不会被本应用删除，App 内也不再有入口查看；如需删除，请到你自己的 WebDAV 服务器或 Dropbox 账号里手动删除 Beary 的同步目录。
 
 暗格和上锁只在本设备上控制查看，相关标记随你选择的同步方式一同同步。生物识别锁与隐私遮罩只在本设备生效，不上传服务器。
 
@@ -66,7 +66,7 @@ Passkey 凭据 — 你创建 Passkey 登录时保存的公钥凭据 — 仅在�
 
 你主动使用 MCP 记日记时，提交的文字会经服务器排队，待 App 打开时写入你的日记；队列内容在服务器保留至 App 取走或你撤销密钥为止。MCP 密钥由你创建和删除，请勿把密钥告诉他人；没有未撤销的 MCP 密钥时，App 不会拉取 MCP 队列。
 
-语音转文字由你主动开启：只有你主动选择云端转录并同意后，录音才会经 Beary 服务器转发给转录服务（SiliconFlow）处理，服务器不保存录音；转录出的文本在服务器缓存 30 天，用于失败重试时取回结果，期满删除。不点转录，语音不离开你的设备。
+语音转文字由你主动开启：只有你主动选择云端转录并同意后，录音才会经 Beary 服务器转发给转录服务（SiliconFlow）处理，服务器不保存录音；转录出的文本在服务器缓存 30 天，用于失败重试时取回结果，期满删除。不选择云端转录，录音就不会发送给转录服务。同步与转录相互独立：开启同步后，符合条件的日记录音仍可随日记同步。
 
 五、权限和你的选择
 
@@ -154,7 +154,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 本政策可能因功能变更、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。变更时会在应用内以公告提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受新政策；如不同意，请停止使用并注销账号。
 
-变更记录：2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐 Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
+变更记录：2027-01-01：更正录音、评论和批注的同步说明，区分设备同步与云端转录；明确个人设置和头像不随日记同步。本次文字更正不改变同步范围。2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐 Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
 
 十三、联系我们
 
@@ -166,7 +166,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
     static let terms = """
 用户协议
 
-版本：2026-12-22 · 生效日期：2026 年 12 月 22 日 · 最后更新：2026 年 12 月 22 日
+版本：2027-01-01 · 生效日期：2027 年 1 月 1 日 · 最后更新：2027 年 1 月 1 日
 
 引言
 
@@ -202,7 +202,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 日记正文、照片、视频、文件和语音默认只保存在你的设备上，不经过 Beary 服务器。照片和视频按原图保存，每篇最多 9 张图片。
 
-你开启同步后，日记、媒体、文件附件、草稿、日记本与归属、部分设置、回收站与删除记录按你选择的方式同步：iCloud 或局域网。标为“只留在这台手机”的内容、编辑文字快照与批注不参与同步。同步服务的可用性取决于相应服务提供方与你的网络和设备状态。
+你开启同步后，日记、媒体、文件附件、草稿、日记本与归属、回收站与删除记录按你选择的方式同步：iCloud 或局域网。标为“只留在这台手机”的内容和编辑文字快照不参与同步。符合条件的日记可一并同步评论、批注和录音；云端转录需另行同意。个人设置和头像不随日记同步。同步服务的可用性取决于相应服务提供方与你的网络和设备状态。
 
 2.2 基本规则
 
@@ -251,7 +251,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月�
 
 本协议可能因功能调整、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。变更时会在应用内以公告提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受；如不同意，请停止使用并注销账户。
 
-变更记录：2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）；同日同步范围与注销步骤与实际行为对齐。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
+变更记录：2027-01-01：更正录音、评论和批注的同步说明，区分设备同步与云端转录；明确个人设置和头像不随日记同步。本次文字更正不改变同步范围。2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）；同日同步范围与注销步骤与实际行为对齐。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
 
 第八章 争议解决
 
@@ -267,7 +267,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月�
     static let privacyEN = """
 Privacy Policy
 
-Version: 2026-12-22 · Effective date: 22 December 2026 · Last updated: 22 December 2026
+Version: 2027-01-01 · Effective date: 1 January 2027 · Last updated: 1 January 2027
 
 1. Who is responsible for processing information
 
@@ -279,9 +279,9 @@ Beary is a local-first personal diary app. You can write a diary without logging
 
 2. Where diaries and media are stored
 
-Diary text, photos, videos, files and voice recordings are stored only on your device by default and do not pass through Beary's servers; speech-to-text, which you turn on yourself, is an exception, as described in Section 4. Photos and videos are saved in their original form. Avatars, custom emoji, diary comments and comment images are likewise stored only on your device, are synced by the sync method you choose, and do not pass through Beary's servers. Copies of avatars, custom emoji and comments that older versions stored on the server are used only for migration downloads to your own devices and will be deleted after the migration grace period ends.
+Diary text, photos, videos, files and voice recordings are stored only on your device by default and do not pass through Beary's servers; speech-to-text, which you turn on yourself, is an exception, as described in Section 4. Photos and videos are saved in their original form. Personal settings and avatars do not sync with entries. Comments, annotations and comment images are stored locally by default and do not pass through Beary's servers. Copies of avatars, custom emoji and comments that older versions stored on the server are used only for migration downloads to your own devices and will be deleted after the migration grace period ends.
 
-After you turn on sync, the following are synced in the way you choose: diary text, photos, videos, voice recordings, file attachments (including attachments of diaries in the vault), drafts, diary books and their assignments, some settings, the trash and deletion records. iCloud sync takes place between your devices through your Apple ID; local-network (LAN) sync takes place directly between your devices. If you do not turn on sync, no sync data is sent. Content marked "Only on this phone" does not take part in sync; text-edit snapshots and annotations are stored only on this device and do not take part in sync. After you delete a diary, a deletion record is propagated to your other devices through sync and retained long-term, solely so that all devices delete consistently; it contains no diary text. Copies that older versions synced to a WebDAV server or a Dropbox account are not deleted by the App, and the App no longer has any entry point to view them; to delete them, manually delete the Beary sync folder on your own WebDAV server or in your Dropbox account.
+After you turn on sync, the following are synced in the way you choose: diary text, photos, videos, voice recordings, file attachments (including attachments of diaries in the vault), drafts, diary books and their assignments, the trash and deletion records. iCloud sync takes place between your devices through your Apple ID; local-network (LAN) sync takes place directly between your devices. If you do not turn on sync, no sync data is sent. Content marked "Only on this phone" does not take part in sync; text-edit snapshots stay on this device and are not synced. Comments, comment images and annotations can sync with eligible entries. After you delete a diary, a deletion record is propagated to your other devices through sync and retained long-term, solely so that all devices delete consistently; it contains no diary text. Copies that older versions synced to a WebDAV server or a Dropbox account are not deleted by the App, and the App no longer has any entry point to view them; to delete them, manually delete the Beary sync folder on your own WebDAV server or in your Dropbox account.
 
 The vault and locking control viewing only on this device, and the related markers are synced together with the sync method you choose. The biometric lock and privacy shield take effect only on this device and are not uploaded to a server.
 
@@ -317,7 +317,7 @@ When you import a diary, the file is parsed on this device. Where an unknown for
 
 When you use MCP to write a diary of your own accord, the text you submit is queued on the server and written to your diary when the App next opens; queued content is retained on the server until the App collects it or you revoke the key. MCP keys are created and deleted by you; please do not tell anyone your key. Without an unrevoked MCP key, the App does not fetch the MCP queue.
 
-Speech-to-text is turned on by you: only after you actively choose cloud transcription and give your consent is the recording forwarded via Beary's servers to the transcription service (SiliconFlow) for processing, and the server does not store the recording; the transcribed text is cached on the server for 30 days so that the result can be retrieved if a retry is needed after a failure, and is deleted when that period ends. If you do not tap to transcribe, voice recordings do not leave your device.
+Speech-to-text is turned on by you: only after you actively choose cloud transcription and give your consent is the recording forwarded via Beary's servers to the transcription service (SiliconFlow) for processing, and the server does not store the recording; the transcribed text is cached on the server for 30 days so that the result can be retrieved if a retry is needed after a failure, and is deleted when that period ends. If you do not choose cloud transcription, recordings are not sent to the transcription service. Sync is separate: when you turn it on, recordings can still sync with eligible entries.
 
 5. Permissions and your choices
 
@@ -389,7 +389,7 @@ Real name, national identity card number, telephone number, home address; contac
 
 This policy may be updated due to feature changes or legal requirements. Each version states its version number and effective date at the top of this page. When this policy changes, we will give notice by announcement in the App, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance of the new policy; if you do not agree, please stop using the App and delete your account.
 
-Change log: 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
+Change log: 2027-01-01: corrected how recordings, comments and annotations sync, distinguished device sync from cloud transcription, and clarified that personal settings and avatars do not sync with entries. These wording changes do not change what is synced. 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
 
 13. Contact us
 
@@ -401,7 +401,7 @@ We will reply to your privacy-related inquiries within 15 working days.
     static let termsEN = """
 Terms of Use
 
-Version: 2026-12-22 · Effective date: 22 December 2026 · Last updated: 22 December 2026
+Version: 2027-01-01 · Effective date: 1 January 2027 · Last updated: 1 January 2027
 
 Introduction
 
@@ -439,7 +439,7 @@ Chapter 2. Diaries and data
 
 Diary text, photos, videos, files and voice recordings are stored only on your device by default and do not pass through Beary's servers. Photos and videos are saved in their original form, with a maximum of 9 images per diary entry.
 
-After you turn on sync, diaries, media, file attachments, drafts, diary books and their assignments, some settings, the trash and deletion records are synced in the way you choose: iCloud or local network (LAN). Content marked "Only on this phone", text-edit snapshots and annotations do not take part in sync. The availability of sync services depends on the relevant service providers and on your network and device status.
+After you turn on sync, diaries, media, file attachments, drafts, diary books and their assignments, the trash and deletion records are synced in the way you choose: iCloud or local network (LAN). Content marked "Only on this phone" and text-edit snapshots are not synced. Comments, annotations and recordings can sync with eligible entries. Cloud transcription requires separate consent. Personal settings and avatars do not sync with entries. The availability of sync services depends on the relevant service providers and on your network and device status.
 
 #### 2.2 Basic rules
 
@@ -487,7 +487,7 @@ Chapter 7. Changes to these terms
 
 These terms may be updated due to feature adjustments or legal requirements. Each version states its version number and effective date at the top of this page. When these terms change, we will give notice by announcement in the App, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance; if you do not agree, please stop using the Service and delete your account.
 
-Change log: 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
+Change log: 2027-01-01: corrected how recordings, comments and annotations sync, distinguished device sync from cloud transcription, and clarified that personal settings and avatars do not sync with entries. These wording changes do not change what is synced. 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
 
 Chapter 8. Dispute resolution
 
