@@ -371,7 +371,8 @@ extension BearyComposerViewController {
     }
 
     func acceptVideoSelection(from presentation: BearyVideoPickerPresentation) -> BearyVideoPickScope? {
-        guard editDocumentClearIsCurrent, !isPublishing, !isPublishOriginMismatch(),
+        guard editDocumentClearIsCurrent, !isPublishing, !isClosing, !isDraftExitSaving,
+              !isDraftBoxPresenting, !isPublishOriginMismatch(),
               videoItem.map({ ObjectIdentifier($0) }) == presentation.replacementItem else { return nil }
         let current = currentVideoPickerPresentation(replacementItem: presentation.replacementItem,
             includeLocalPreviewScope: presentation.localPreviewScope != nil)
@@ -386,6 +387,26 @@ extension BearyComposerViewController {
     var hasPendingVideoSelection: Bool {
         guard let pendingVideoPick else { return false }
         return pendingVideoPick == currentVideoPickScope()
+    }
+
+    // A selection is not a draft attachment until its local pair is installed.
+    // Offer an escape if the file provider stalls. Never discard an installed clip
+    // or close the editor on behalf of a delayed choice.
+    func canLeavePendingVideoSelection() -> Bool {
+        guard let scope = pendingVideoPick, scope == currentVideoPickScope() else { return true }
+        guard presentedViewController == nil else { return false }
+        BearyConfirmSheet.show(from: self, title: "",
+            message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.cancel_upload", comment: ""), style: .destructive) { [weak self] in
+                    guard let self, self.editDocumentClearIsCurrent,
+                          self.pendingVideoPick == scope, self.currentVideoPickScope() == scope else { return }
+                    self.videoPickGeneration &+= 1
+                    self.pendingVideoPick = nil
+                    self.updatePublishState()
+                },
+            ])
+        return false
     }
 
     private func finishVideoSelection(_ scope: BearyVideoPickScope) {

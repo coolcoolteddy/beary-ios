@@ -1056,6 +1056,7 @@ extension BearyComposerViewController {
         }
         // presented 守卫 + 在途标记（E4-3）：连点不叠开两个草稿箱。
         if presentedViewController != nil || isDraftBoxPresenting { return }
+        guard canLeavePendingVideoSelection() else { return }
         // 未选字时不能按空稿直接开箱，或预先分配切稿身份。
         if hasMarkedText {
             showToast(message: NSLocalizedString("composer.marked_text_unfinished", comment: ""))
@@ -1072,6 +1073,7 @@ extension BearyComposerViewController {
                 return
             }
             if self.presentedViewController != nil || self.isDraftBoxPresenting { return }
+            guard self.canLeavePendingVideoSelection() else { return }
             // A page sheet need not call viewWillDisappear. No remote
             // edit may land between the exit save and the user's selection.
             self.stopWeatherIntro()
@@ -1159,6 +1161,7 @@ extension BearyComposerViewController {
     /// 当前篇留在箱里不删；取消与发布逻辑不在这里，不动。
     func openBlankDraftFromBox() {
         if isEditMode { return }
+        guard canLeavePendingVideoSelection() else { return }
         // P0-2：发布在途不切篇，等回包后再切。
         if isPublishing {
             showToast(message: BearyRepeatedCopy.publishing)
@@ -1385,6 +1388,7 @@ extension BearyComposerViewController {
 
     func loadDraftFromBox(_ draft: BearyDraft) {
         if isEditMode { return }
+        guard canLeavePendingVideoSelection() else { return }
         // P0-2：发布在途不切篇，等回包后再切——在途发布成功后只清提交的那篇，
         // 切篇本身须等回包，否则清理与新篇状态交错。
         if isPublishing {

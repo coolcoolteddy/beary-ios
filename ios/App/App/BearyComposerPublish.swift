@@ -519,7 +519,8 @@ extension BearyComposerViewController {
         if isDraftExitSaving { return false }
         if quotePanelOpen { return false }
         if presentedViewController != nil { return false }
-        return true
+        // Both an edge start and an attempted sheet dismissal reach this gate.
+        return canLeavePendingVideoSelection()
     }
 
     /// R14 P2-13：边缘返回的保存等待反馈入口（SceneDelegate 的
@@ -586,6 +587,7 @@ extension BearyComposerViewController {
         }
         // presented 守卫（选人器/裁剪/草稿箱同款）：已有弹层在上时不动作。
         if presentedViewController != nil { return false }
+        guard canLeavePendingVideoSelection() else { return false }
         // The accepted close path must discard the drag preview before the
         // dirty check or confirmation can observe the committed image order.
         cancelImageReorderPreview()
