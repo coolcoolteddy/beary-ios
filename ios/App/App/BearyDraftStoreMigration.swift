@@ -97,6 +97,12 @@ extension BearyDraftStore {
                 migrated = true
             }
         }
+        // Resume only verified consumption of a previously imported slot,
+        // including after a process exit between v3 install and source removal.
+        if legacySlotsMayRemain(), let target = fileURL(for: accountId),
+           FileManager.default.fileExists(atPath: target.path) {
+            _ = loadAllResult(forAccount: accountId)
+        }
         // 本地免登：登录/切号时把未登录本地桶的草稿并入本号桶（见 mergeLocalDraftBucket）。
         if accountId != SessionManager.localAccountId, mergeLocalDraftBucket(into: accountId) {
             migrated = true
@@ -328,19 +334,70 @@ extension BearyDraftStore {
         return (slot.clientReq, slot.images)
     }
 
+    // Stable identity is from the exact legacy slot snapshot and format, not
+    // user text. The prior v1 format had no ID and an already installed old
+    // random-ID row cannot be proved by content similarity.
+    static func legacySlotIdentity(_ bytes: Data, format: String) -> String {
+        let raw = String(BearyCrypto.sha256Hex(Data(("beary-legacy-slot-" + format + ":").utf8) + bytes).prefix(32))
+        var remaining = raw[...]
+        return [8, 4, 4, 4, 12].map { count in
+            let part = String(remaining.prefix(count))
+            remaining = remaining.dropFirst(count)
+            return part
+        }.joined(separator: "-")
+    }
+
+    static func legacySlotsMayRemain() -> Bool {
+        if UserDefaults.standard.object(forKey: v1Key) != nil { return true }
+        guard let url = legacyV2FileURL() else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
     struct LegacyImport {
         var drafts: [BearyDraft] = []
         var failed = 0
         var failedFile: URL?
         var v2: (url: URL, bytes: Data)?
         var v1: Data?
+        var v1Draft: BearyDraft?
+        var v2Draft: BearyDraft?
 
-        // Under writeLock, only consume the exact snapshots committed to v3.
-        func consume() {
-            if let v2, (try? Data(contentsOf: v2.url)) == v2.bytes { // local-first: allow App Support legacy draft file only
+        // v2 has a stable publication request identity even in prior builds.
+        // No older/different same-time version is evidence of consumption.
+        static func provesV2(_ source: BearyDraft, in installed: [BearyDraft]) -> Bool {
+            if !source.hasContent { return true }
+            let matches = installed.filter {
+                $0.draftId == source.draftId || (!source.clientReq.isEmpty && $0.clientReq == source.clientReq)
+            }
+            guard matches.count == 1, let row = matches.first,
+                  row.clientReq == source.clientReq else { return false }
+            if row.draftId == source.draftId { return true }
+            if row.updatedAt > source.updatedAt { return true }
+            guard row.updatedAt == source.updatedAt, row.content == source.content else { return false }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let migratedImages = try? encoder.encode(row.images),
+                  let sourceImages = try? encoder.encode(source.images) else { return false }
+            return migratedImages == sourceImages
+        }
+
+        static func provesV1(_ source: BearyDraft, in installed: [BearyDraft]) -> Bool {
+            if !source.hasContent { return true }
+            return installed.filter {
+                $0.draftId == source.draftId && $0.clientReq == source.clientReq
+            }.count == 1
+        }
+
+        // Under writeLock and the original local mutation admission, consume
+        // only exact source bytes already accounted for. An ambiguous old
+        // random-ID v1 stays intact, never resurrected into the live bucket.
+        func consume(confirmedIn installed: [BearyDraft]) {
+            if let v2, let source = v2Draft, Self.provesV2(source, in: installed),
+               (try? Data(contentsOf: v2.url)) == v2.bytes { // local-first: allow App Support legacy draft file only
                 try? FileManager.default.removeItem(at: v2.url)
             }
-            if let v1, UserDefaults.standard.data(forKey: BearyDraftStore.v1Key) == v1 {
+            if let v1, let source = v1Draft, Self.provesV1(source, in: installed),
+               UserDefaults.standard.data(forKey: BearyDraftStore.v1Key) == v1 {
                 UserDefaults.standard.removeObject(forKey: BearyDraftStore.v1Key)
             }
         }
@@ -352,7 +409,7 @@ extension BearyDraftStore {
             let data = try Data(contentsOf: url) // local-first: allow App Support legacy draft file only
             let legacy = try JSONDecoder().decode(BearyDraftV2Data.self, from: data)
             let draft = BearyDraft(
-                draftId: newDraftId(),
+                draftId: legacySlotIdentity(data, format: "v2"),
                 content: legacy.content,
                 images: legacy.images,
                 clientReq: legacy.clientReq,
@@ -370,6 +427,7 @@ extension BearyDraftStore {
                 quoteIsPublic: nil,
                 quoteDeleted: false)
             if draft.hasContent { result.drafts.append(draft) }
+            result.v2Draft = draft
             result.v2 = (url, data)
         } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
             [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
@@ -384,11 +442,12 @@ extension BearyDraftStore {
                 result.failed += 1
                 return result
             }
+            let id = legacySlotIdentity(data, format: "v1")
             let draft = BearyDraft(
-                draftId: newDraftId(),
+                draftId: id,
                 content: v1.content,
                 images: v1.imageKeys.map { BearyDraftImageItem(localFile: nil, serverKey: $0, state: .uploaded) },
-                clientReq: newClientReq(),
+                clientReq: "n" + id.replacingOccurrences(of: "-", with: ""),
                 updatedAt: v1.updatedAt,
                 weather: nil,
                 recipientId: nil,
@@ -403,6 +462,7 @@ extension BearyDraftStore {
                 quoteIsPublic: nil,
                 quoteDeleted: false)
             if draft.hasContent { result.drafts.append(draft) }
+            result.v1Draft = draft
             result.v1 = data
         }
         return result

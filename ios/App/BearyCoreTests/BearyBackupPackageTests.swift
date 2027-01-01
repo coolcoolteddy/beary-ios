@@ -169,6 +169,83 @@ final class BearyBackupPackageTests: XCTestCase {
             files: files)
     }
 
+    func testRestoreCollectionLimitsAreCheckedBeforeAdmission() throws {
+        typealias Collections = BearyExportCollections
+        let recordLimit = 20_000
+        let bookLimit = 1_000
+        let comment = BearyCommentSyncRecord(uuid: "fixture-comment", entryId: "fixture-entry",
+            content: "x", imageHash: nil, createdAt: 1, deleted: false)
+        let bookmark = BearyBookmarkSyncRecord(entryId: "fixture-entry", bookmarkedAt: 1, deleted: 0)
+        let assignment = Collections.BookAssignment(entryId: "fixture-entry", bookId: nil, updatedAt: 1)
+        let book = BearyDiaryBook(id: "fixture-book", name: "fixture", coverTheme: "plain",
+            customCoverImageFileName: nil, customCoverImageKey: nil,
+            customCoverColorHex: nil, coverFont: nil, createdAt: 1, updatedAt: 1, sortOrder: 0)
+        let snapshot = BearyEntrySnapshot()
+        let group = Collections.SnapshotGroup(entryId: "fixture-entry", snapshots: [],
+            pendingStarred: nil, pendingClear: nil)
+        var collection = Collections.Payload()
+        collection.comments = Array(repeating: comment, count: recordLimit)
+        XCTAssertTrue(collection.fitsImportLimits)
+        collection.comments.append(comment)
+        XCTAssertFalse(collection.fitsImportLimits)
+        XCTAssertEqual(collection.collectionLimitIssue,
+                       .init(section: .comments, count: recordLimit + 1, limit: recordLimit))
+
+        // The real native metadata decoder must reject an otherwise well-formed
+        // archive's collection before it can create a RestorePackage or write a diary.
+        var payload = BearyBackupPackage.Payload()
+        payload.collections = collection
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        XCTAssertThrowsError(try decoder.decode(BearyBackupPackage.RestorePayload.self, from: encoder.encode(payload))) {
+            XCTAssertEqual($0 as? BearyBackupPackage.VerifyFailure,
+                           .collectionLimitExceeded(.init(section: .comments, count: recordLimit + 1, limit: recordLimit)))
+        }
+        payload.collections.comments.removeLast()
+        XCTAssertEqual(try decoder.decode(BearyBackupPackage.RestorePayload.self,
+            from: encoder.encode(payload)).value.collections.comments.count, recordLimit)
+        // An old collections segment omitted these fields; empty stays valid.
+        XCTAssertTrue(try JSONDecoder().decode(Collections.Payload.self, from: Data("{}".utf8)).fitsImportLimits)
+        collection = Collections.Payload()
+
+        collection.snapshots = Array(repeating: group, count: recordLimit)
+        XCTAssertTrue(collection.fitsImportLimits)
+        collection.snapshots.append(group)
+        XCTAssertFalse(collection.fitsImportLimits)
+        collection.snapshots = [
+            .init(entryId: "fixture-a", snapshots: Array(repeating: snapshot, count: recordLimit - 1),
+                  pendingStarred: nil, pendingClear: nil),
+            .init(entryId: "fixture-b", snapshots: [snapshot], pendingStarred: nil, pendingClear: nil)
+        ]
+        XCTAssertTrue(collection.fitsImportLimits)
+        collection.snapshots[1].snapshots.append(snapshot)
+        XCTAssertFalse(collection.fitsImportLimits)
+        XCTAssertEqual(collection.collectionLimitIssue,
+                       .init(section: .snapshots, count: recordLimit + 1, limit: recordLimit))
+        collection = Collections.Payload()
+        collection.books = Array(repeating: book, count: bookLimit)
+        XCTAssertTrue(collection.fitsImportLimits)
+        collection.books.append(book)
+        XCTAssertFalse(collection.fitsImportLimits)
+        collection = Collections.Payload()
+        collection.bookAssignments = Array(repeating: assignment, count: recordLimit)
+        XCTAssertTrue(collection.fitsImportLimits)
+        collection.bookAssignments.append(assignment)
+        XCTAssertFalse(collection.fitsImportLimits)
+        collection = Collections.Payload()
+        collection.bookmarks = Array(repeating: bookmark, count: recordLimit)
+        XCTAssertTrue(collection.fitsImportLimits)
+        collection.bookmarks.append(bookmark)
+        XCTAssertFalse(collection.fitsImportLimits)
+
+        // Rejection by the shared installer happens before accessing any store.
+        let result = Collections.apply(collection, accountId: -1, entryIdMap: [:])
+        XCTAssertTrue(result.capacityExceeded)
+        XCTAssertEqual(result.total, 0)
+    }
+
     func testBackupVoiceOwnerUsesSameDomainAndCurrentVersion() {
         typealias Package = BearyBackupPackage
         func decide(_ owners: Int = 1, _ live: Int = 0, _ trash: Int = 0,

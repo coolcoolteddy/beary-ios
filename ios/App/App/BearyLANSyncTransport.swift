@@ -156,7 +156,32 @@ extension BearyLANSync {
                     return
                 }
                 do {
-                    page.items = try page.items.map { try BearyEntrySyncStore.admittedTrash($0, account: self.accountId) }
+                    guard let locals = BearyTrashSyncStore.rawPurgeItems(accountId: self.accountId) else {
+                        throw URLError(.cancelled)
+                    }
+                    let localByID = Dictionary(locals.map { ($0.id, BearyClockClamp.trashItem($0)) },
+                                               uniquingKeysWith: { first, _ in first })
+                    let quoteProof = BearyEntrySync.diaryAdmission(accountId: self.accountId)
+                    var usedQuoteEchoProof = false
+                    page.items = try page.items.map { incoming -> TrashItem in
+                        var row = try BearyEntrySyncStore.admittedTrash(incoming, account: self.accountId)
+                        if let local = localByID[incoming.id],
+                           local.entrySnapshot?.quote != nil || local.entrySnapshot?.quoteId != nil,
+                           incoming.entrySnapshot?.quote == nil {
+                            guard let quoteProof, quoteProof.current else { throw URLError(.cancelled) }
+                            usedQuoteEchoProof = true
+                            // Same exact local-only echo rule as CloudKit.
+                            if BearyCloudKitRecord.isTrashProjectionEcho(BearyClockClamp.trashItem(incoming),
+                                                                        local: local, proof: quoteProof) {
+                                row.projectedLegacySnapshot = true
+                            }
+                        }
+                        return row
+                    }
+                    guard self.liveConnection() === bound, identity.isCurrent(transport: self),
+                          session == SessionManager.shared.currentSessionGeneration,
+                          BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                          !usedQuoteEchoProof || quoteProof?.current == true else { throw URLError(.cancelled) }
                     completion(.success(page))
                 } catch { completion(.failure(.network(error))) }
             case .failure(let error):
