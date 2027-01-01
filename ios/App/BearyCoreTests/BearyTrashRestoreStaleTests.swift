@@ -68,9 +68,10 @@ final class BearyTrashRestoreStaleTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("App/BearyLocalNotifications.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
-        let expiry = try section(source, from: "if enabled[.trashExpiry] == true {",
-                                 to: "let morningOrder")
-        let compactExpiry = compact(expiry)
+        let expiry = try section(compact(source), from: "iflettrashItems,enabled[.trashExpiry]==true{",
+                                 to: "for(fireDayKey,count)incountsByFireDay{")
+        let compactExpiry = try section(expiry, from: "foritemintrashItems{",
+                                        to: "countsByFireDay[fireDayKey,default:0]+=1")
         XCTAssertTrue(compactExpiry.contains("guarditem.isContentExposable,"),
                       "trash-expiry count must filter via isContentExposable")
         XCTAssertFalse(compactExpiry.contains("!item.isVaulted"),

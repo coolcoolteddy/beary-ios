@@ -2,6 +2,7 @@
 """Launch and film only a new, named proof simulator. No upload, no tests."""
 import json
 import os
+import re
 from pathlib import Path
 import select
 import signal
@@ -22,7 +23,18 @@ def await_marker(tmp, name, deadline):
     failure = tmp / "BearyParity161Clip-failed"
     while time.monotonic() < deadline:
         if failure.exists():
-            raise RuntimeError("App rejected clip admission or a navigation stage")
+            # The simulator is deleted when the capture exits. Keep only
+            # known synthetic stage diagnostics, never arbitrary file content.
+            reason = "App rejected clip admission or a navigation stage"
+            with failure.open("rb") as stream:
+                detail = stream.read(161).decode("ascii", errors="replace")
+            if re.fullmatch(
+                r"review (?:seed=(?:identity|images)|fixture-current=false|selected-or-controller=false|"
+                r"moment-hidden=(?:true|false) prints-hidden=(?:true|false) ids=[0-3]|"
+                r"ids=[0-3] mounted=[0-2] decoded=[0-2])", detail
+            ):
+                reason += ": " + detail
+            raise RuntimeError(reason)
         if marker.exists():
             return
         time.sleep(.1)

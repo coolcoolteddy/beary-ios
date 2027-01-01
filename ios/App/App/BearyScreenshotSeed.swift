@@ -241,6 +241,17 @@ enum BearyScreenshotSeed {
             while SessionManager.shared.currentUser == nil && Date() < deadline {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
             }
+            #if DEBUG && targetEnvironment(simulator)
+            // The vault may be unavailable on a fresh simulator. Only publish
+            // this clip's rows after the offline /me identity is established.
+            if needsReviewClipPhotos {
+                guard SessionManager.shared.currentUser?.id == seedUserId else {
+                    rejectReviewFixture("identity")
+                    return
+                }
+                installSeedRows()
+            }
+            #endif
             seedDiagnosis += " prepareMe=\(SessionManager.shared.currentUser?.id ?? -1)"
             NSLog("[ScreenshotSeed] prepareMe currentUser=\(SessionManager.shared.currentUser?.id ?? -1)")
         } else {
@@ -938,6 +949,26 @@ enum BearyScreenshotSeed {
         seedDiagnosis = "save=\(saved) restored=\(restored?.id ?? -1) current=\(SessionManager.shared.currentUser?.id ?? -1) cookie=\(SessionManager.shared.hasCachedSession)"
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
         UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
+        #if DEBUG && targetEnvironment(simulator)
+        if needsReviewClipPhotos { return }
+        #endif
+        installSeedRows()
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private static var needsReviewClipPhotos: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return isSeedEnabled && requestedPage == .timeline && !args.contains("-BearyFirstPaperClip")
+            && ["-BearyParity161", "-BearyParity161Clip", "-BearyPile3"].allSatisfy { args.contains($0) }
+    }
+
+    private static func rejectReviewFixture(_ stage: String) {
+        let failure = FileManager.default.temporaryDirectory.appendingPathComponent("BearyParity161Clip-failed")
+        try? Data("review seed=\(stage)".utf8).write(to: failure, options: .atomic)
+    }
+    #endif
+
+    private static func installSeedRows() {
         var entries = makeEntries()
         #if DEBUG && targetEnvironment(simulator)
         // One bundled drawing stands in for a photo in the disposable review fixture.
@@ -956,6 +987,12 @@ enum BearyScreenshotSeed {
                     }
                 }
             }
+        }
+        if needsReviewClipPhotos {
+            guard entries.count == 3, entries.allSatisfy({ row in
+                guard let images = row.images, images.count == 2 else { return false }
+                return Set(images).count == 2
+            }) else { rejectReviewFixture("images"); return }
         }
         #endif
         if let first = entries.first, let id = first.id, paperFault("-PaperRecovery", first),
@@ -1464,6 +1501,7 @@ extension BearyScreenshotSeed {
 
         let expected = Set(["seed-pile-0", "seed-pile-1", "seed-pile-2"])
         let tmp = FileManager.default.temporaryDirectory
+        guard !FileManager.default.fileExists(atPath: tmp.appendingPathComponent("BearyParity161Clip-failed").path) else { return }
         func signal(_ name: String) {
             // Only stage names, never user data or identifiers.
             try? Data().write(to: tmp.appendingPathComponent("BearyParity161Clip-" + name), options: .atomic)
@@ -1669,7 +1707,7 @@ extension BearyScreenshotSeed {
                 reviewDiagnosis = "review moment-hidden=\(moment.isHidden) prints-hidden=\(prints.isHidden) ids=\(prints.ids.count)"
                 return false
             }
-            let ready = prints.ids.count == 2 && prints.prints.prefix(2).allSatisfy {
+            let ready = prints.ids.count == 2 && prints.prints.count >= 2 && prints.prints.prefix(2).allSatisfy {
                 !$0.isHidden && $0.window != nil && $0.image(for: .normal) != nil
             }
             if ready {

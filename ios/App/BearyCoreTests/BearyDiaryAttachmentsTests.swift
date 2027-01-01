@@ -4,6 +4,37 @@ import XCTest
 
 /// 日记文件附件存储与编辑检查点测试。
 final class BearyDiaryAttachmentsTests: XCTestCase {
+    func testMissingOrdinaryDraftAttachmentSurvivesTextEditUntilExplicitRemoval() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let missing = BearyDiaryAttachment(id: UUID().uuidString, fileName: "missing.pdf",
+            storedName: UUID().uuidString + ".pdf", size: 3, mimeType: "application/pdf")
+        let available = BearyDiaryAttachment(id: UUID().uuidString, fileName: "local.txt",
+            storedName: UUID().uuidString + ".txt", size: 3, mimeType: "text/plain")
+        var malformed = missing
+        malformed.id = UUID().uuidString
+        malformed.storedName = "../invalid.pdf"
+        try Data([1, 2, 3]).write(to: root.appendingPathComponent(available.storedName))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(missing.storedName).path))
+        var draft = BearyDraft(draftId: "fixture", content: "before", images: [],
+            attachments: [missing, available, missing, malformed], clientReq: "fixture", updatedAt: 1,
+            quoteImages: [], quoteDeleted: false)
+        draft = try JSONDecoder().decode(BearyDraft.self, from: JSONEncoder().encode(draft))
+        var editorReferences = BearyDiaryAttachmentStore.draftReferencesForEditor(draft.attachments ?? [])
+        XCTAssertEqual(editorReferences, [missing, available])
+        draft.content = "after"
+        draft.attachments = editorReferences
+        let reopened = try JSONDecoder().decode(BearyDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(reopened.content, "after")
+        XCTAssertEqual(reopened.attachments, [missing, available])
+        // Explicit removal is the only reason to drop the missing reference.
+        editorReferences.removeAll { $0.id == missing.id }
+        draft.attachments = editorReferences
+        let removed = try JSONDecoder().decode(BearyDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(removed.attachments, [available])
+    }
+
 
     // The composer is app-only. The source contract checks its cleanup call site.
     // Exercise the real checkpoint, media inventory and edit preparation on isolated files.

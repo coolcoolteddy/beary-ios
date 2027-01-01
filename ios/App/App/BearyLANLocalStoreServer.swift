@@ -120,6 +120,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 return item.id < (beforeId ?? "")
             }
         }
+        let quoteProof = BearyEntrySync.diaryAdmission(accountId: accountId)
         let pageItems = Array(items.prefix(BearySyncTransportDefaults.pageLimit)).map { item -> TrashItem in
             // 暗格／上锁遮罩：条目下发前把标题／正文／图 keys 置空，
             // 只留 id／日期／剩余天数供对方对账；标记随编解码往返，
@@ -130,25 +131,10 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             // 本就随日记腿同步，行展示仍靠 isVaulted／
             // isFaceLocked 占位、标题正文图 keys 照旧遮罩）。
             // 快照纯本地标记剥掉，与 iCloud 腿同口径。
-            if var snapshot = masked.entrySnapshot,
-               snapshot.id == item.id {
-                snapshot.deviceOnly = nil
-                snapshot.localOrigin = nil
-                snapshot.serverBaselineFingerprint = nil
-                snapshot.visibility = nil
-                snapshot.isPublic = nil
-                snapshot.mentionedUserId = nil
-                snapshot.mentionedName = nil
-                snapshot.authorId = nil
-                snapshot.authorName = nil
-                snapshot.authorAvatar = nil
-                snapshot.authorHandle = nil
-                snapshot.snippet = nil
-                snapshot.authorCover = nil
-                snapshot.videoUrl = nil
-                snapshot.videoPosterUrl = nil
-                snapshot.publishedAt = nil
-                masked.entrySnapshot = snapshot
+            if let snapshot = masked.entrySnapshot, snapshot.id == item.id {
+                // Both replica transports share the same reference-only
+                // snapshot projection. A nil proof retains no source ID.
+                masked.entrySnapshot = BearyCloudKitRecord.outgoingTrashSnapshot(snapshot, proof: quoteProof)
             } else {
                 masked.entrySnapshot = nil
             }
@@ -160,6 +146,12 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             return masked
         }
         let hasMore = items.count > pageItems.count
+        // The actual reply is also bound to its original RowSnapshot by
+        // exportSubmission. Never hand a stale proved reference to it.
+        guard !pageItems.contains(where: { $0.entrySnapshot?.quoteId != nil }) || quoteProof?.current == true else {
+            completion(.failure(.network(URLError(.cancelled))))
+            return
+        }
         guard let dicts = BearyLANJSON.array(from: pageItems),
               let page = BearyLANJSON.decode(TrashPage.self, from: ["items": dicts, "has_more": hasMore]) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "local trash does not re-decode")))))

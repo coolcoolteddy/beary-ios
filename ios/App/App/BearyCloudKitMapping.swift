@@ -397,13 +397,14 @@ enum BearyCloudKitRecord {
         if record[encryptedPayloadField] != nil, string(record, "content") == nil {
             return nil
         }
-        // 存量修复：旧版发布误把可见性旗标 published（0／1）当
-        // 毫秒时间写进 createdAt，篇沉到 1970 年看不见。字段
-        // 不像毫秒时间戳时改用记录在云上的创建时间回正。
+        // This record schema writes milliseconds. Do not infer seconds
+        // from magnitude: early diary dates are legitimate milliseconds.
+        // The known legacy bug wrote the published boolean (0/1) instead.
+        // Preserve the existing correction only for those exact sentinels.
+        let earliestCivilMs: Int64 = -62_135_596_800_000
+        guard rawCreatedAt >= earliestCivilMs else { return nil }
         let createdAt: Int64
-        if rawCreatedAt > 1_000_000_000_000 {
-            createdAt = rawCreatedAt
-        } else if let recordCreated = record.creationDate {
+        if (rawCreatedAt == 0 || rawCreatedAt == 1), let recordCreated = record.creationDate {
             createdAt = Int64(recordCreated.timeIntervalSince1970 * 1000)
         } else {
             createdAt = rawCreatedAt
@@ -425,7 +426,8 @@ enum BearyCloudKitRecord {
         if let quoteId = string(record, "quoteId") { dict["quoteId"] = quoteId }
         if let tzName = string(record, "tzName") { dict["tzName"] = tzName }
         if let updatedAt = int64(record, "updatedAt") {
-            dict["updatedAt"] = updatedAt > 1_000_000_000_000 ? updatedAt : createdAt
+            guard updatedAt >= earliestCivilMs else { return nil }
+            dict["updatedAt"] = updatedAt == 0 || updatedAt == 1 ? createdAt : updatedAt
         }
         if let images = stringArray(record, "images") { dict["images"] = images }
         if let imageDimsJSON = string(record, "imageDims"),
@@ -855,10 +857,11 @@ enum BearyCloudKitRecord {
     /// （isSyncable 门）；快照里的 deviceOnly／localOrigin
     /// 纯本地标记剥掉，暗格／上锁标记保留（与日记腿同口径，
     /// 恢复后仍是暗格／上锁）。deletedAt 单独存一份供排序/比对。
-    static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+    static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID(),
+                          quoteProof: BearyEntrySync.DiaryAdmission? = nil) -> CKRecord? {
         guard !item.id.isEmpty, item.isSyncable else { return nil }
         var stripped = item
-        stripped.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
+        stripped.entrySnapshot = outgoingTrashSnapshot(item.entrySnapshot, proof: quoteProof)
         stripped.isDeviceOnly = false
         guard let payload = jsonString(for: stripped) else { return nil }
         let record = CKRecord(
@@ -893,15 +896,57 @@ enum BearyCloudKitRecord {
         return snapshot
     }
 
-    static func update(_ record: CKRecord, withTrash item: TrashItem) {
-        guard record.recordType == RecordType.trash, item.isSyncable else { return }
+    // A reference is not a second copy of its source. Use the same proved
+    // owners as the dependent sync legs; never serialize the embedded Quote.
+    static func outgoingTrashSnapshot(_ value: Entry?,
+                                              proof: BearyEntrySync.DiaryAdmission?) -> Entry? {
+        guard var row = sanitizedSnapshot(value) else { return nil }
+        row.quote = nil
+        if let id = row.quoteId, proof?.permitsQuoteReference(id) != true { row.quoteId = nil }
+        return row
+    }
+
+    /// Check the exact queued payload, not an already-redacted replica.
+    /// Old in-memory CKRecords must not bypass the new projection on retry.
+    static func admitsTrashPayload(_ record: CKRecord, proof: BearyEntrySync.DiaryAdmission?) -> Bool {
+        guard let proof, let row = trashItem(from: record, verifyingIdentity: true),
+              row.isSyncable, proof.permitsTrash(row.id),
+              row.entrySnapshot?.quote == nil else { return false }
+        if let id = row.entrySnapshot?.quoteId { return proof.permitsQuoteReference(id) }
+        return proof.current
+    }
+
+    /// The same local snapshot can be returned as a reference-only projection.
+    /// Compare the exact projected snapshot before preserving our existing
+    /// copy at merge. No remote marker, and no source text is newly imported.
+    static func isTrashProjectionEcho(_ remote: TrashItem, local: TrashItem,
+                                      proof: BearyEntrySync.DiaryAdmission?) -> Bool {
+        guard let proof, proof.permitsTrash(local.id),
+              remote.id == local.id, remote.deletedAt != nil, remote.deletedAt == local.deletedAt,
+              let old = local.entrySnapshot, old.id == local.id,
+              old.quote != nil || old.quoteId != nil,
+              let incoming = remote.entrySnapshot, incoming.id == local.id,
+              incoming.quote == nil,
+              let projected = outgoingTrashSnapshot(old, proof: proof) else { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let original = try? encoder.encode(projected),
+              let returned = try? encoder.encode(incoming) else { return false }
+        return original == returned && proof.current
+    }
+
+    @discardableResult
+    static func update(_ record: CKRecord, withTrash item: TrashItem,
+                       quoteProof: BearyEntrySync.DiaryAdmission? = nil) -> Bool {
+        guard record.recordType == RecordType.trash, item.isSyncable else { return false }
         var stripped = item
-        stripped.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
+        stripped.entrySnapshot = outgoingTrashSnapshot(item.entrySnapshot, proof: quoteProof)
         stripped.isDeviceOnly = false
-        guard let payload = jsonString(for: stripped) else { return }
+        guard let payload = jsonString(for: stripped) else { return false }
         record["entryId"] = item.id as CKRecordValue
         record["deletedAt"] = Int64(item.deletedAt ?? 0) as CKRecordValue
         writeFields(["payload": payload], into: record)
+        return true
     }
 
     /// CKRecord -> 回收站条目。类型不对/payload 解不出返回 nil
