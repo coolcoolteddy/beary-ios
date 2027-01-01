@@ -649,6 +649,7 @@ extension BearyComposerViewController {
             draftClientReq = nil
             draftTimeZoneName = nil
             selectedDiaryDate = nil
+            selectedDiaryInstantMs = nil
             refreshMetaRow()
             // 删篇走 deleteAsyncReporting（ioQueue 内删，完成后回主线程刷新状态与 pill，
             // 并回传成败——此前 deleteAsync 不回传，删篇失败会被关闭路径当成功关掉）。
@@ -771,6 +772,7 @@ extension BearyComposerViewController {
             tzName: draftTimeZoneName,
             deviceOnly: composerDeviceOnly,
             diaryDate: selectedDiaryDate,
+            diaryInstantMs: selectedDiaryInstantMs,
             bookId: selectedBookId,
             weatherAutoFilled: weatherIsAutoFilled,
             locationAutoFilled: locationIsAutoFilled,
@@ -1011,6 +1013,7 @@ extension BearyComposerViewController {
         draftClientReq = nil
         draftTimeZoneName = nil
         selectedDiaryDate = nil
+        selectedDiaryInstantMs = nil
         // 发布绑定与打开时绑定随篇清掉：丢弃/发布成功后不再有“本篇发起账号”，
         // 下一篇发布重新捕获，不被旧绑定误拦。
         publishOriginAccountId = nil
@@ -1310,6 +1313,7 @@ extension BearyComposerViewController {
         draftClientReq = draft?.clientReq
         draftTimeZoneName = draft?.tzName
         selectedDiaryDate = draft?.diaryDate
+        selectedDiaryInstantMs = draft?.diaryInstantMs
         weatherIsAutoFilled = draft?.weatherAutoFilled ?? false
         locationIsAutoFilled = draft?.locationAutoFilled ?? false
         draftSyncBaseUpdatedAt = draft?.syncBaseUpdatedAt

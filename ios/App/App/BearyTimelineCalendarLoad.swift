@@ -865,6 +865,7 @@ extension BearyTimelineViewController {
 /// Date，年月日换算归调用方。
 final class BearyCalendarDatePickerSheetViewController: UIViewController, BearySystemSheetSizing {
     var onPick: ((Date) -> Void)?
+    var includesTime = false
 
     private let initialDate: Date
     private let maximumDate: Date
@@ -897,14 +898,15 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         scrollView.addSubview(scrollContentView)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = NSLocalizedString("timeline.date_picker.title", comment: "")
+        titleLabel.text = includesTime ? NSLocalizedString("composer.date_time.title", comment: "")
+            : NSLocalizedString("timeline.date_picker.title", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
 
         datePicker.translatesAutoresizingMaskIntoConstraints = false
-        datePicker.datePickerMode = .date
-        datePicker.preferredDatePickerStyle = .wheels
+        datePicker.datePickerMode = includesTime ? .dateAndTime : .date
+        datePicker.preferredDatePickerStyle = includesTime ? .inline : .wheels
         var pickerCalendar = BearyBeijingDay.calendar
         pickerCalendar.timeZone = timeZone
         pickerCalendar.locale = BearyLocalizedDate.locale
@@ -914,7 +916,7 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         datePicker.timeZone = timeZone
         datePicker.maximumDate = maximumDate
         datePicker.date = initialDate
-        datePicker.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "")
+        datePicker.accessibilityLabel = titleLabel.text
         scrollContentView.addSubview(datePicker)
 
         doneButton.translatesAutoresizingMaskIntoConstraints = false

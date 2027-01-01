@@ -923,7 +923,7 @@ extension BearyComposerViewController {
         dateMetaButton.setImage(BearyIconImages.image(named: "icon_calendar", pointSize: 15), for: .normal)
         dateMetaButton.tintColor = BearyColors.gray
         dateMetaButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
-        dateMetaButton.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "") + " " + diaryDateDisplayText()
+        dateMetaButton.accessibilityLabel = NSLocalizedString("composer.date_time.title", comment: "") + " " + diaryDateDisplayText()
         dateMetaButton.accessibilityTraits = .button
         dateMetaButton.isHidden = false
         dateMetaButton.alpha = 1
@@ -1073,12 +1073,10 @@ extension BearyComposerViewController {
     // Shared with the paper intro: the stored clear-sky key stays "sun".
     var clearSkyArtwork: String {
         let ms: Int?
-        if let entry = editingEntry {
-            if let selectedDiaryDate {
-                ms = Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: entry.createdAt, tzName: entry.tzName)
-            } else {
-                ms = entry.createdAt
-            }
+        if let selectedDiaryInstantMs {
+            ms = selectedDiaryInstantMs
+        } else if isEditMode {
+            ms = editedDiaryInstantMs
         } else {
             let date = selectedDiaryDate.flatMap { $0 == diaryTodayKey() ? nil : $0 }
             ms = BearyPublishCenter.localOnlyCreatedAtMs(date: date, tzName: diaryDateTimeZone.identifier)
@@ -1109,8 +1107,17 @@ extension BearyComposerViewController {
         return diaryTodayKey()
     }
 
-    /// 日期项文案：同年只显月日、跨年带年，格式走地区模板。
+    private var editedDiaryInstantMs: Int? {
+        guard let entry = editingEntry else { return nil }
+        guard let selectedDiaryDate else { return entry.createdAt }
+        return Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: entry.createdAt, tzName: entry.tzName)
+    }
+
     func diaryDateDisplayText() -> String {
+        if let instant = selectedDiaryInstantMs ?? editedDiaryInstantMs {
+            return BearyLocalizedDate.formatter(template: "yMMMdjm", zhFormat: "yyyy年M月d日 HH:mm",
+                timeZone: diaryDateTimeZone).string(from: Date(millisecondsSince1970: instant))
+        }
         let key = currentDiaryDateKey()
         guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return key }
         var comps = DateComponents()
@@ -1276,30 +1283,16 @@ extension BearyComposerViewController {
         }
         guard !isClosing, !isDraftExitSaving, !editOriginFrozen else { return }
         let calendar = diaryDateCalendar
-        let parsed = BearyBeijingDay.parseDayKey(currentDiaryDateKey())
-        var comps = DateComponents()
-        comps.year = parsed?.year ?? calendar.component(.year, from: Date())
-        comps.month = parsed?.month ?? calendar.component(.month, from: Date())
-        comps.day = parsed?.day ?? calendar.component(.day, from: Date())
-        comps.hour = 12
-        let initialDate = calendar.date(from: comps) ?? Date()
-        // 上限今天；原篇本就是未来日（导入等）时上限放宽到原篇日
-        // （不是当前生效日：先改到过去后仍能选回原未来日，07 一般 9），
-        // 只许往回改、不许再往未来推，点完成不误改成今天。
-        let originalKey = editingEntry?.createdAt.flatMap {
-            BearyBeijingDay.dayKey(ofMs: $0, tzName: editingEntry?.tzName)
+        let now = Date()
+        let originalMs = editingEntry?.createdAt
+        let original = originalMs.map { Date(millisecondsSince1970: $0) }
+        let initialMs = selectedDiaryInstantMs ?? editedDiaryInstantMs ?? selectedDiaryDate.map {
+            BearyPublishCenter.localOnlyCreatedAtMs(date: $0, tzName: diaryDateTimeZone.identifier)
         }
-        let originalParsed = originalKey.flatMap(BearyBeijingDay.parseDayKey)
-        var originalComps = DateComponents()
-        if let (year, month, day) = originalParsed {
-            originalComps.year = year
-            originalComps.month = month
-            originalComps.day = day
-            originalComps.hour = 12
-        }
-        let originalDate = originalParsed != nil ? calendar.date(from: originalComps) : nil
+        let initialDate = initialMs.map { Date(millisecondsSince1970: $0) } ?? now
         let picker = BearyCalendarDatePickerSheetViewController(
-            initialDate: initialDate, maximumDate: max(Date(), originalDate ?? initialDate), timeZone: diaryDateTimeZone)
+            initialDate: initialDate, maximumDate: max(now, original ?? now), timeZone: diaryDateTimeZone)
+        picker.includesTime = true
         metadataPickerGeneration &+= 1
         let pickerGeneration = metadataPickerGeneration
         let scope = currentMetadataScope()
@@ -1310,18 +1303,30 @@ extension BearyComposerViewController {
             guard let year = pickedComps.year, let month = pickedComps.month,
                   let day = pickedComps.day else { return }
             let key = BearyBeijingDay.dayKey(year: year, month: month, day: day)
-            guard key != scope.diaryDay else { return }
+            guard let minute = calendar.dateInterval(of: .minute, for: picked)?.start,
+                  !calendar.isDate(minute, equalTo: initialDate, toGranularity: .minute) else { return }
+            let instant = Int((minute.timeIntervalSince1970 * 1000).rounded())
             if self.isEditMode {
-                // 原篇无 createdAt 时以今天为原日（与
-                // currentDiaryDateKey 的回落同口径）：不能取
-                // currentDiaryDateKey，它优先改选值，二次选同一
-                // 改选日会被误判选回原日而清掉改选。
-                let originalKey = self.editingEntry?.createdAt.flatMap {
+                let originalKey = originalMs.flatMap {
                     BearyBeijingDay.dayKey(ofMs: $0, tzName: self.editingEntry?.tzName)
                 } ?? self.diaryTodayKey()
                 self.selectedDiaryDate = key == originalKey ? nil : key
+                // Retain seconds and milliseconds when only the calendar day changed.
+                let unchanged = key == originalKey ? originalMs :
+                    Self.diaryDateMovedMs(dayKey: key, originalMs: originalMs, tzName: self.editingEntry?.tzName)
+                let sameMinute = unchanged.map {
+                    calendar.isDate(minute, equalTo: Date(millisecondsSince1970: $0), toGranularity: .minute)
+                } ?? false
+                self.selectedDiaryInstantMs = sameMinute ? nil : instant
             } else {
-                self.selectedDiaryDate = key == self.diaryTodayKey() ? nil : key
+                // Pin even today's date so a draft reopened tomorrow keeps the chosen minute.
+                self.draftTimeZoneName = scope.timeZone
+                self.selectedDiaryDate = key
+                self.selectedDiaryInstantMs = instant
+            }
+            if key == scope.diaryDay {
+                self.metadataDidChange(animated: true)
+                return
             }
             // 改到非今天：今天自动填的天气／地点不挂到那一天上，
             // 在途取数作废；手动选的值保留。选回今天则重新自动填。

@@ -1486,6 +1486,7 @@ struct BearyDraft: Codable {
     /// 用户选定的日记日期（yyyy-MM-dd，按 tzName 计日；nil＝发布
     /// 当天。老草稿缺本键时按 nil 解码）。
     var diaryDate: String? = nil
+    var diaryInstantMs: Int? = nil
     /// 所属日记本（2026-12-22）：恢复回原本，不再靠“上次用的本”；
     /// 老草稿缺键 nil＝未分类/沿用会话。仅选本不算内容。
     var bookId: String? = nil

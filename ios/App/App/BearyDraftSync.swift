@@ -263,6 +263,7 @@ struct BearyDraftSyncPayload: Codable {
     var voice: BearyDraftVoiceItem? = nil
     var attachments: [BearyDiaryAttachment]? = nil
     var diaryDate: String? = nil
+    var diaryInstantMs: Int? = nil
     /// 媒体字节清单（摆设审计第 4 条）：本草稿引用的全部内容
     /// 哈希（图/实况/视频/海报/附件/语音），字节腿按
     /// 此清单搬运；老 payload 缺键按 nil 解码（字节腿无清单
@@ -533,6 +534,7 @@ final class BearyDraftSync {
             voice: draft.voice,
             attachments: draft.attachments,
             diaryDate: draft.diaryDate,
+            diaryInstantMs: draft.diaryInstantMs,
             mediaHashes: mediaHashes(for: draft, voiceHash: voiceHash),
             voiceHash: voiceHash,
             bookId: draft.bookId,
@@ -595,6 +597,7 @@ final class BearyDraftSync {
         draft.voice = payload.voice
         draft.attachments = payload.attachments
         draft.diaryDate = payload.diaryDate
+        draft.diaryInstantMs = payload.diaryInstantMs
         draft.bookId = payload.bookId
         draft.weatherAutoFilled = payload.weatherAutoFilled
         draft.locationAutoFilled = payload.locationAutoFilled
@@ -699,7 +702,13 @@ final class BearyDraftSync {
             remoteVoice.transcriptState = "done"
             out.voice = remoteVoice
         }
-        if out.diaryDate == nil { out.diaryDate = local.diaryDate }
+        if out.diaryDate == nil && out.diaryInstantMs == nil {
+            out.diaryDate = local.diaryDate
+            if let instant = local.diaryInstantMs {
+                out.diaryInstantMs = instant
+                out.tzName = local.tzName
+            }
+        }
         let localAttachmentIds = Set((local.attachments ?? []).map { $0.id })
         let mergedAttachments = (local.attachments ?? [])
             + (out.attachments ?? []).filter {

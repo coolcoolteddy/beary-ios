@@ -34,7 +34,7 @@ extension BearyComposerViewController {
         // 脏；用户清掉／换篇才算改动，后台补拉在途不影响）。
         if lockedQuote?.entryId != originalQuoteId() { return true }
         // 日期改选（选回原日期时 selectedDiaryDate 已清 nil，不判脏）。
-        if selectedDiaryDate != nil { return true }
+        if selectedDiaryDate != nil || selectedDiaryInstantMs != nil { return true }
         // 语音：移除原录音、或新录一段（voiceId 不是原篇归属 id）都判脏。
         if editVoiceRemoved { return true }
         if let voiceItem, voiceItem.voiceId != BearyVoiceStore.sanitizedId(entry.id ?? "") { return true }
@@ -85,6 +85,7 @@ extension BearyComposerViewController {
             mentionedUserId: editingEntry?.mentionedUserId,
             mentionCleared: false,
             diaryDate: selectedDiaryDate,
+            diaryInstantMs: selectedDiaryInstantMs,
             video: makeDraftVideoSnapshot(),
             videoRemoved: editVideoRemoved && videoItem == nil,
             voice: voiceItem.map {
@@ -294,7 +295,7 @@ extension BearyComposerViewController {
         if checkpoint.quoteId != originalQuoteId() { return true }
         if checkpoint.mentionedUserId != entry.mentionedUserId { return true }
         if checkpoint.mentionCleared, entry.mentionedUserId != nil { return true }
-        if checkpoint.diaryDate != nil { return true }
+        if checkpoint.diaryDate != nil || checkpoint.diaryInstantMs != nil { return true }
         if checkpoint.voiceRemoved { return true }
         if let voice = checkpoint.voice,
            voice.voiceId != BearyVoiceStore.sanitizedId(entry.id ?? "") { return true }
@@ -469,6 +470,8 @@ extension BearyComposerViewController {
         }
         selectedDiaryDate = primaryAlreadyInstalled && checkpoint.diaryDate == installedDay
             ? nil : checkpoint.diaryDate
+        selectedDiaryInstantMs = primaryAlreadyInstalled && checkpoint.diaryInstantMs == editingEntry?.createdAt
+            ? nil : checkpoint.diaryInstantMs
         // 原快照仍以服务端原篇为准（不是检查点值），否则恢复后的标签改动
         // 与原快照相同、PUT 漏发 tags，改动丢了。
         originalTags = editingEntry?.tags ?? []
@@ -1425,7 +1428,7 @@ extension BearyComposerViewController {
         }
         let dateMoveGate: (() -> Bool)?
         if !copyRequested, let selectedDiaryDate, voiceItem == nil, !editVoiceRemoved, let original = editingEntry {
-            let moved = Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: original.createdAt, tzName: original.tzName)
+            let moved = selectedDiaryInstantMs ?? Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: original.createdAt, tzName: original.tzName)
             let recoveredUnknown = editVoiceRefillUnknown
             dateMoveGate = {
                 guard let moved else { return false }
@@ -1782,7 +1785,13 @@ extension BearyComposerViewController {
         // 日期改选：createdAt 挪到选定日（保留原时分秒、按篇时区
         // 计日），归档日文件／排序／月历／提醒全按 createdAt 走，
         // 随之跟新日期对；upsertEntry 负责摘掉旧日文件里的副本。
-        if let selectedDiaryDate = selectedDiaryDate {
+        if let instant = selectedDiaryInstantMs {
+            guard BearyBeijingDay.dayKey(ofMs: instant, tzName: updated.tzName) == currentDiaryDateKey() else {
+                failEditSave()
+                return
+            }
+            updated.createdAt = instant
+        } else if let selectedDiaryDate = selectedDiaryDate {
             // 改选日期算不出新时间戳（日期串不合法）时中止
             // 保存：failEditSave 保留检查点与改选值可重试，
             // 不静默按原日期落盘再清掉改选。
@@ -1890,6 +1899,7 @@ extension BearyComposerViewController {
         }
         guard let attachments else { failEditSave(); return }
         let dateMoved = selectedDiaryDate != nil
+        let timeChanged = selectedDiaryInstantMs != nil
         let writerVoiceReplacement: BearyEntrySyncStore.EditorVoiceReplacement?
         if let voiceReplacement {
             guard !dateMoved, let createdAt = updated.createdAt,
@@ -1961,7 +1971,14 @@ extension BearyComposerViewController {
                             base = original
                             base.updatedAt = original.updatedAt ?? original.createdAt
                             base.createdAt = paired.createdAt
-                            if !dateMoved { proposal.createdAt = paired.createdAt }
+                            if !dateMoved {
+                                guard !timeChanged else {
+                                    conflict = true
+                                    confirmedChange = true
+                                    return false
+                                }
+                                proposal.createdAt = paired.createdAt
+                            }
                         }
                         guard let rebased = BearyEntrySyncStore.mergeEditProposal(
                             original: base, proposal: proposal, current: retained),
@@ -1991,7 +2008,7 @@ extension BearyComposerViewController {
                     // Media/date and sidecar commits carry their original exact receipts.
                     // Never combine such work with a concurrent primary revision.
                     if !BearyEntrySyncStore.sameDisplayedRow(baseline, current),
-                       dateMoved || preparedVoice != nil || removeVoice || writeBook || songIntent != nil || attachments.hasChanges {
+                       dateMoved || timeChanged || preparedVoice != nil || removeVoice || writeBook || songIntent != nil || attachments.hasChanges {
                         confirmedChange = true
                         conflict = true
                         return false
@@ -2177,6 +2194,7 @@ extension BearyComposerViewController {
                         self.recoveredEditSourceStamp = BearyEntrySyncStore.editSourceStamp(installedPrimary)
                         self.recoveredEditSourceUnproven = self.recoveredEditSourceStamp == nil
                         if dateMoved { self.selectedDiaryDate = nil }
+                        self.selectedDiaryInstantMs = nil
                     }
                     if bookUnavailable && attemptIsCurrent() {
                         self.failEditSave(message: NSLocalizedString("composer.edit.book_unavailable", comment: ""))
@@ -2227,6 +2245,7 @@ extension BearyComposerViewController {
                 // 今晚提醒排回来、挪到今天要撤掉，refreshAll
                 // 按 createdAt 全量重算即对）。
                 self.selectedDiaryDate = nil
+                self.selectedDiaryInstantMs = nil
                 self.refreshMetaRow()
                 BearyLocalNotifications.shared.refreshAll(force: true)
                 // 在途切号：编辑已按原账号落盘，不回传容器
