@@ -1882,6 +1882,14 @@ extension BearyComposerViewController {
                                  original: original, source: source, authorized: attemptIsCurrent)
                                .map({ BearyEntrySyncStore.sameDisplayedRow($0, current) }) == true
                     }
+                    // Back up the exact prior text before changing it. Failure
+                    // leaves the primary and the edit checkpoint untouched.
+                    if (current.content ?? "") != (merged.content ?? "") || (current.title ?? "") != (merged.title ?? "") {
+                        guard BearySnapshotCache.recordLocalSnapshotVerified(accountId: bucketAccountId,
+                            entryId: entryId, title: current.title, content: current.content ?? "",
+                            editClearTicket: ticket, authorized: { attemptIsCurrent() && source.current() }),
+                              admitsEdit() else { return false }
+                    }
                     previousEntry = current
                     savedEntry = merged
                     let committed = BearyCommitCompletion.run(primary: {
@@ -1977,16 +1985,6 @@ extension BearyComposerViewController {
                 _ = self.finishCommittedVoiceEdit(entryId: entryId)
                 self.isPublishing = false
                 self.updatePublishState()
-                // 本地快照生成（本地化批3 C）：编辑落盘成功后把
-                // 改前版落本地快照真源；正文/标题没变不生成，
-                // 同版去重在 recordLocalSnapshot 内。Plus 门在
-                // 快照入口/星标处，本地已生成不因权益过期被扣。
-                let old = beforeCommit
-                if (old.content ?? "") != (committedEntry.content ?? "") || (old.title ?? "") != (committedEntry.title ?? "") {
-                    BearySnapshotCache.recordLocalSnapshot(
-                        accountId: bucketAccountId, entryId: entryId,
-                        title: old.title, content: old.content ?? "", editClearTicket: ticket)
-                }
                 self.deleteEditLocalFiles()
                 // 归属改选落盘：只在用户亲手改过时 assign（含 nil 解绑），
                 // 没改过不重打时间戳；assign 自带同步记账。
