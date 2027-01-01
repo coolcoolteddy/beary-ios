@@ -80,9 +80,19 @@ extension BearyDraftStore {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard let url = editCheckpointFileURL(entryId: checkpoint.entryId, forAccount: accountId) else { return nil }
+        var checkpoint = checkpoint
+        checkpoint.pendingMoveNonce = nil
         do {
             guard try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular,
                   let receipt, matchesCheckpointReceipt(receipt, at: url, id: checkpoint.entryId, accountId: accountId) else { return nil }
+            // Only an owned rewrite can inherit the move. A discarded file breaks this chain.
+            if checkpoint.pendingPrimaryStamp != nil {
+                guard let previous = ownedMoveCheckpoint(receipt) else { return nil }
+                if previous.originalEntryStamp == checkpoint.originalEntryStamp,
+                   previous.pendingPrimaryStamp == checkpoint.pendingPrimaryStamp {
+                    checkpoint.pendingMoveNonce = previous.pendingMoveNonce
+                }
+            }
         } catch let error as NSError where error.domain == NSCocoaErrorDomain
             && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
             // Proven absent: there is no different checkpoint to overwrite.
@@ -94,7 +104,7 @@ extension BearyDraftStore {
                                                  id: String, accountId: Int?) -> Bool {
         guard receipt.entryId == id, receipt.accountId == accountId,
               isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
-              receipt.path == url.standardizedFileURL.path,
+              url.isFileURL, receipt.path == url.standardizedFileURL.path,
               let bytes = FileManager.default.contents(atPath: url.path) else { return false }
         return BearyCrypto.sha256Hex(bytes) == receipt.fingerprint
     }
@@ -107,7 +117,8 @@ extension BearyDraftStore {
     }
 
     /// Persist the primary plan before publication under the original checkpoint CAS.
-    static func recordPendingEditPrimary(_ stamp: String, receipt: EditCheckpointReadReceipt) -> EditCheckpointReadReceipt? {
+    static func recordPendingEditPrimary(_ stamp: String, receipt: EditCheckpointReadReceipt,
+                                         move: BearyEntrySyncStore.EditDayMove? = nil) -> EditCheckpointReadReceipt? {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId),
@@ -117,7 +128,61 @@ extension BearyDraftStore {
               checkpoint.entryId == receipt.entryId, checkpoint.accountId == (receipt.accountId ?? -1),
               checkpoint.originalEntryStamp != nil else { return nil }
         checkpoint.pendingPrimaryStamp = stamp
+        checkpoint.pendingMoveNonce = move?.nonce
+        if let move {
+            guard move.id == receipt.entryId, move.account == receipt.accountId,
+                  move.newStamp == stamp, let proof = moveURL(receipt),
+                  let encoded = try? JSONEncoder().encode(move),
+                  writeEditCheckpointBytes(encoded, to: proof),
+                  FileManager.default.contents(atPath: proof.path) == encoded else { return nil }
+        }
         return saveEditCheckpointWithReceipt(checkpoint, forAccount: receipt.accountId)
+    }
+
+    // Separate from the disposable editor draft. The existing explicit local
+    // clear covers this prefix. No text, media, paths or user-facing draft.
+    private static func moveURL(_ receipt: EditCheckpointReadReceipt) -> URL? {
+        guard let account = receipt.accountId, let root = BearyPaths.appSupport, root.isFileURL else { return nil }
+        let key = BearyCrypto.sha256Hex(Data(receipt.entryId.utf8))
+        return root.appendingPathComponent("beary_edit_checkpoint_-1_move_\(account)_\(key).receipt")
+    }
+
+    static func ownedMoveCheckpoint(_ receipt: EditCheckpointReadReceipt) -> BearyEditCheckpoint? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId),
+              url.isFileURL, editCheckpointReceiptIsCurrent(receipt),
+              let bytes = FileManager.default.contents(atPath: url.path),
+              BearyCrypto.sha256Hex(bytes) == receipt.fingerprint,
+              let draft = try? JSONDecoder().decode(BearyEditCheckpoint.self, from: bytes),
+              draft.entryId == receipt.entryId, draft.accountId == (receipt.accountId ?? -1)
+        else { return nil }
+        return draft
+    }
+
+    static func pendingMove(_ receipt: EditCheckpointReadReceipt) -> BearyEntrySyncStore.EditDayMove? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let url = moveURL(receipt), url.isFileURL,
+              let data = FileManager.default.contents(atPath: url.path),
+              let move = try? JSONDecoder().decode(BearyEntrySyncStore.EditDayMove.self, from: data),
+              move.id == receipt.entryId, move.account == receipt.accountId,
+              editCheckpointReceiptIsCurrent(receipt) else { return nil }
+        return move
+    }
+
+    static func withCurrentMoveReceipt(_ receipt: EditCheckpointReadReceipt, move: BearyEntrySyncStore.EditDayMove,
+                                       install: () -> Bool) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return pendingMove(receipt) == move && install()
+    }
+
+    static func retireMove(_ receipt: EditCheckpointReadReceipt, move: BearyEntrySyncStore.EditDayMove) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard pendingMove(receipt) == move, let url = moveURL(receipt) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// Called on checkpoint ioQueue; do not replace another in-memory receipt.

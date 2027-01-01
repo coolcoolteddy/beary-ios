@@ -385,7 +385,10 @@ extension BearyComposerViewController {
                    BearyEntrySyncStore.editPrimaryReceiptStamp(row) == target {
                     verified = row
                 } else {
-                    verified = nil
+                    // A paired read grants no mutation. The writer repeats
+                    // every check under the current save receipt.
+                    verified = BearyEntrySyncStore.checkedMoveDestination(account: bucket, original: original,
+                        receipt: snapshot.receipt, finish: false, authorized: authorized)
                 }
                 guard authorized(), BearyDraftStore.editCheckpointReceiptIsCurrent(snapshot.receipt) else { return (false, nil) }
                 return (true, verified)
@@ -1899,6 +1902,7 @@ extension BearyComposerViewController {
         let writeBook = bookSelectionChanged
         let bookId = selectedBookId
         let songIntent = editSongIntent
+        let retryStamp = pendingEditPrimaryStamp
         let removeVoice = editVoiceRemoved
         let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
         let ticket = editDocumentClearTicket
@@ -1924,22 +1928,66 @@ extension BearyComposerViewController {
                           voiceReplacement?.isUnchanged() != false,
                           songIntent.map({ BearyPublishedSongStore.canCommit($0, entryID: entryId) }) != false
                     else { return false }
+                    // Validate the book before finishing either half of a move.
+                    if writeBook {
+                        guard let catalog = BearyDiaryBookStore.completeExportState(accountId: bucketAccountId),
+                              bookId.map({ id in catalog.books.contains { $0.id == id } }) ?? true else {
+                            bookUnavailable = true
+                            return false
+                        }
+                    }
+                    guard let retryReceipt = checkpointReceipt,
+                          BearyDraftStore.editCheckpointReceiptIsCurrent(retryReceipt) else { return false }
+                    var baseline = original
+                    var proposal = updated
+                    var resumed = false
+                    if let move = BearyDraftStore.pendingMove(retryReceipt),
+                       let paired = BearyEntrySyncStore.checkedMoveDestination(account: bucketAccountId,
+                           original: original, receipt: retryReceipt, finish: false, expected: move, authorized: attemptIsCurrent) {
+                        // Selecting the original day clears selectedDiaryDate. Only
+                        // the initiating draft can cancel a provisional install.
+                        let returning = !dateMoved && retryStamp == move.newStamp && original.createdAt != paired.createdAt
+                        let retained = returning ? original : paired
+                        // The user may have edited again since the interruption.
+                        // Check the new proposal before retiring the exact old copy.
+                        // After Discard a new editor can still be showing the
+                        // former day. Never replay its unchanged fields over
+                        // the saved version. Apply the usual three-way merge.
+                        var base = retained
+                        if original.createdAt != paired.createdAt && retryStamp != move.newStamp {
+                            base = original
+                            base.updatedAt = original.updatedAt ?? original.createdAt
+                            base.createdAt = paired.createdAt
+                            if !dateMoved { proposal.createdAt = paired.createdAt }
+                        }
+                        guard let rebased = BearyEntrySyncStore.mergeEditProposal(
+                            original: base, proposal: proposal, current: retained),
+                              dateMoveGate?() != false, attemptIsCurrent() else { return false }
+                        proposal = rebased
+                        if !returning { plannedStamp = move.newStamp }
+                        guard let installed = BearyEntrySyncStore.checkedMoveDestination(account: bucketAccountId,
+                            original: original, receipt: retryReceipt, finish: true, expected: move,
+                            keepOriginal: returning, authorized: attemptIsCurrent)
+                        else { return false }
+                        baseline = installed
+                        resumed = true
+                    }
                     guard let source = BearyEntrySyncStore.RowSnapshot.capture(),
                           let current = BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
-                              original: original, source: source, authorized: attemptIsCurrent) else {
+                              original: baseline, source: source, authorized: attemptIsCurrent) else {
                         conflict = true
                         return false
                     }
-                    guard let merged = BearyEntrySyncStore.mergeEditProposal(original: original, proposal: updated, current: current),
+                    guard let merged = BearyEntrySyncStore.mergeEditProposal(original: baseline, proposal: proposal, current: current),
                           source.current(), attemptIsCurrent() else {
                         confirmedChange = source.current() && attemptIsCurrent()
-                            && current.id == original.id && !BearyEntrySyncStore.sameDisplayedRow(original, current)
+                            && current.id == original.id && !BearyEntrySyncStore.sameDisplayedRow(baseline, current)
                         conflict = true
                         return false
                     }
                     // Media/date and sidecar commits carry their original exact receipts.
                     // Never combine such work with a concurrent primary revision.
-                    if !BearyEntrySyncStore.sameDisplayedRow(original, current),
+                    if !BearyEntrySyncStore.sameDisplayedRow(baseline, current),
                        dateMoved || preparedVoice != nil || removeVoice || writeBook || songIntent != nil || attachments.hasChanges {
                         confirmedChange = true
                         conflict = true
@@ -1949,22 +1997,12 @@ extension BearyComposerViewController {
                     // after write preparation. The shared diary queue serializes these writes.
                     let admitsEdit = {
                         attemptIsCurrent() && source.current()
-                            && intentReceipt.map(BearyDraftStore.editCheckpointReceiptIsCurrent) != false
+                            && BearyDraftStore.editCheckpointReceiptIsCurrent(intentReceipt ?? retryReceipt)
                             && BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
-                                 original: original, source: source, authorized: attemptIsCurrent)
+                                 original: baseline, source: source, authorized: attemptIsCurrent)
                                .map({ BearyEntrySyncStore.sameDisplayedRow($0, current) }) == true
                     }
-                    // A missing destination is knowable before publishing the primary.
-                    // A strict read here never repairs or rewrites the book catalogue.
-                    // The writer still rechecks the assignment at commit time.
-                    if writeBook {
-                        guard let catalog = BearyDiaryBookStore.completeExportState(accountId: bucketAccountId),
-                              bookId.map({ id in catalog.books.contains { $0.id == id } }) ?? true else {
-                            bookUnavailable = true
-                            return false
-                        }
-                        guard admitsEdit() else { return false }
-                    }
+                    guard admitsEdit() else { return false }
                     // Back up the exact prior text before changing it. Failure
                     // leaves the primary and the edit checkpoint untouched.
                     if (current.content ?? "") != (merged.content ?? "") || (current.title ?? "") != (merged.title ?? "") {
@@ -1986,20 +2024,50 @@ extension BearyComposerViewController {
                         return true
                     }
                     let committed = BearyCommitCompletion.run(primary: {
+                    guard let priorMS = current.createdAt, let nextMS = merged.createdAt,
+                          let priorDay = BearyBeijingDay.dayKey(ofMs: priorMS, tzName: current.tzName),
+                          let nextDay = BearyBeijingDay.dayKey(ofMs: nextMS, tzName: merged.tzName)
+                    else { return false }
+                    if priorDay != nextDay {
+                        guard dateMoved, writerVoiceReplacement == nil, admitsEdit(),
+                              recordingReference?.beginPrimaryAttempt() != false else { return false }
+                        let moved = BearyEntrySyncStore.commitDayMove(account: bucketAccountId,
+                            current: current, proposal: merged, source: source,
+                            willWrite: { recordingReference?.noteWriteAttempt() },
+                            verified: { recordingReference?.noteVerifiedRows($0) },
+                            record: { move in
+                                guard admitsEdit(), dateMoveGate?() != false,
+                                      let receipt = BearyDraftStore.recordPendingEditPrimary(
+                                        move.newStamp, receipt: retryReceipt, move: move) else { return nil }
+                                intentReceipt = receipt
+                                plannedStamp = move.newStamp
+                                return receipt
+                            }, authorized: attemptIsCurrent)
+                        let recorded = recordingReference?.finishPrimaryAttempt() ?? true
+                        return moved && recorded
+                    }
+                    if resumed, recordingReference == nil, writerVoiceReplacement == nil {
+                        var comparable = merged
+                        comparable.updatedAt = current.updatedAt
+                        if BearyEntrySyncStore.sameDisplayedRow(comparable, current) {
+                            savedEntry = current
+                            return admitsEdit()
+                        }
+                    }
                     if preserveUnknownVoice {
                         guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
                             accountId: bucketAccountId, proposal: merged, admitsEdit: admitsEdit,
-                            primaryPreparedRows: preservePrimaryIntent) else { return false }
+                            primaryPreparedRows: preservePrimaryIntent, resumedMoveID: resumed ? entryId : nil) else { return false }
                         savedEntry = actual
                         return true
                     }
                     if let recordingReference {
                         guard recordingReference.beginPrimaryAttempt() else { return false }
                         let result = BearyEntrySyncStore.upsertEntry(
-                            accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved,
+                            accountId: bucketAccountId, entry: merged, removeFromOtherDays: false,
                             admitsEdit: admitsEdit, primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
                             primaryVerifiedRows: { recordingReference.noteVerifiedRows($0) },
-                            primaryPreparedRows: preservePrimaryIntent, editorVoiceReplacement: writerVoiceReplacement)
+                            primaryPreparedRows: preservePrimaryIntent, editorVoiceReplacement: writerVoiceReplacement, resumedMoveID: resumed ? entryId : nil)
                         let verifiedRecording = recordingReference.finishPrimaryAttempt()
                         return result && verifiedRecording
                     }
@@ -2010,11 +2078,11 @@ extension BearyComposerViewController {
                                 let matching = rows.filter { $0.id == entryId }
                                 verified = matching.count == 1
                                     && writerVoiceReplacement.matches(matching[0], dayKey: writerVoiceReplacement.dayKey)
-                            }, primaryPreparedRows: preservePrimaryIntent, editorVoiceReplacement: writerVoiceReplacement)
+                            }, primaryPreparedRows: preservePrimaryIntent, editorVoiceReplacement: writerVoiceReplacement, resumedMoveID: resumed ? entryId : nil)
                         return result && verified
                     }
-                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: dateMoved,
-                        admitsEdit: admitsEdit, primaryPreparedRows: preservePrimaryIntent)
+                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: merged, removeFromOtherDays: false,
+                        admitsEdit: admitsEdit, primaryPreparedRows: preservePrimaryIntent, resumedMoveID: resumed ? entryId : nil)
                 }, sidecars: [
                     { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
                     { BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
