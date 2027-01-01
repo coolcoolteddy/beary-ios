@@ -2289,7 +2289,26 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         title.translatesAutoresizingMaskIntoConstraints = false
         title.text = NSLocalizedString("composer.weather_picker_title", comment: "")
         BearySheetChrome.configureTitle(title)
-        view.addSubview(title)
+        let viewport = UIScrollView()
+        viewport.translatesAutoresizingMaskIntoConstraints = false
+        viewport.contentInsetAdjustmentBehavior = .never
+        viewport.delaysContentTouches = false
+        view.addSubview(viewport)
+        let content = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        viewport.addSubview(content)
+        NSLayoutConstraint.activate([
+            viewport.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            viewport.topAnchor.constraint(equalTo: view.topAnchor),
+            viewport.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            content.topAnchor.constraint(equalTo: viewport.contentLayoutGuide.topAnchor),
+            content.leadingAnchor.constraint(equalTo: viewport.contentLayoutGuide.leadingAnchor),
+            content.bottomAnchor.constraint(equalTo: viewport.contentLayoutGuide.bottomAnchor),
+            content.trailingAnchor.constraint(equalTo: viewport.contentLayoutGuide.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: viewport.frameLayoutGuide.widthAnchor),
+        ])
+        content.addSubview(title)
 
         let grid = UIStackView()
         grid.axis = .vertical
@@ -2298,7 +2317,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         // （2026-12-17 Li 真机：标题下空一大截）。
         grid.distribution = .fillEqually
         grid.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(grid)
+        content.addSubview(grid)
         for row in 0..<3 {
             let rowStack = UIStackView()
             rowStack.axis = .horizontal
@@ -2322,22 +2341,24 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
         clear.layer.cornerRadius = BearyCorners.single
         clear.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         clear.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+        clear.titleLabel?.numberOfLines = 0
         clear.bearyAddPressFeedback()
-        view.addSubview(clear)
+        content.addSubview(clear)
 
         NSLayoutConstraint.activate([
             // 顶距走全站标题口径（抓手区＋lg），不锚安全区：安全区顶随
             // 呈现状态变，量高公式对不上就会多出空块。
-            title.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            title.topAnchor.constraint(equalTo: content.topAnchor, constant: BearySheetChrome.titleTopInset),
+            title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: BearySpace.lg),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -BearySpace.lg),
             grid.topAnchor.constraint(equalTo: title.bottomAnchor, constant: BearySpace.lg),
-            grid.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            grid.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: BearySpace.lg),
+            grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -BearySpace.lg),
             clear.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: BearySpace.lg),
-            clear.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            clear.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            clear.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
-            clear.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            clear.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: BearySpace.lg),
+            clear.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -BearySpace.lg),
+            clear.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
+            clear.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -BearySpace.lg),
         ])
     }
 
@@ -2485,7 +2506,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
             for: self,
             fittingHeights: [titleHeight + gridHeight],
             bottomPadding: BearySheetChrome.titleTopInset + BearySpace.lg
-                + BearySpace.lg + 52 + BearySpace.lg,
+                + BearySpace.lg + BearySheetChrome.listRowMinHeight + BearySpace.lg,
             extraBottomInset: extraBottomInset
         )
     }

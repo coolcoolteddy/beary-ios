@@ -152,6 +152,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         // 确认钮吸底：不在滚动区内，内容再长也够得着；工厂档
         // 44 高／圆角 12，与同流程手动映射确认钮同档（N27）。
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
+        confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).bearyPriority998().isActive = true
         confirmButton.setTitle(NSLocalizedString("settings.import.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()

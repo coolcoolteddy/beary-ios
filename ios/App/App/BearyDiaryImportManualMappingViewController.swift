@@ -144,7 +144,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         aiRetryButton.accessibilityLabel = NSLocalizedString("settings.import.ai_retry", comment: "")
         aiRetryButton.addTarget(self, action: #selector(aiRetryButtonTapped), for: .touchUpInside)
         aiRetryButton.bearyAddPressFeedback()
-        aiRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        aiRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).isActive = true
 
         contactButton.translatesAutoresizingMaskIntoConstraints = false
         contactButton.setTitle(NSLocalizedString("onboarding.import.contact_action", comment: ""), for: .normal)
@@ -155,7 +155,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         contactButton.accessibilityLabel = NSLocalizedString("onboarding.import.contact_action", comment: "")
         contactButton.addTarget(self, action: #selector(contactButtonTapped), for: .touchUpInside)
         contactButton.bearyAddPressFeedback()
-        contactButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        contactButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).isActive = true
 
         // 分组卡：行间分隔线＋统一内边距，卡高贴内容（五行紧凑排列）。
         let grouped = BearySettingsUI.makeGroupCard(
@@ -173,6 +173,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         }
 
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
+        confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).bearyPriority998().isActive = true
         confirmButton.setTitle(NSLocalizedString("settings.import.manual_next", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()

@@ -24,8 +24,7 @@ import UIKit
 
 /// 暗格页度量（裸数值一律收这里，不散落各处）。
 private enum BearyDiaryVaultSheetMetrics {
-    /// 选项行最小高（44pt 命中目标之上，留余量；抽屉行 52 同档）。
-    static let rowMinHeight: CGFloat = 52
+    static let rowMinHeight = BearySheetChrome.listRowMinHeight
 }
 
 final class BearyDiaryVaultSheetViewController: UIViewController {
@@ -151,6 +150,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         retryButton.contentHorizontalAlignment = .leading
         retryButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: 0, bottom: BearySpace.md, right: 0)
         retryButton.addTarget(self, action: #selector(retryRemotePurgeTapped), for: .touchUpInside)
+        retryButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySheetChrome.listRowMinHeight)
 
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
@@ -219,8 +219,18 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         }
         currentActions = rows.map { $0.action }
         let busy = archiveBusy || deviceOnlyBusy
+        let detailed = rows.contains { !($0.desc ?? "").isEmpty }
+        let floor = detailed ? BearySheetChrome.listRowTwoLineMinHeight : BearyDiaryVaultSheetMetrics.rowMinHeight
         for (index, row) in rows.enumerated() {
-            cardStack.addArrangedSubview(makeActionRow(title: row.title, desc: row.desc, index: index, isEnabled: !busy))
+            let item = makeActionRow(title: row.title, desc: row.desc, index: index, isEnabled: !busy)
+            let sibling = cardStack.arrangedSubviews.first
+            cardStack.addArrangedSubview(item)
+            item.heightAnchor.constraint(greaterThanOrEqualToConstant: floor).isActive = true
+            if let sibling {
+                let equal = item.heightAnchor.constraint(equalTo: sibling.heightAnchor)
+                equal.priority = UILayoutPriority(rawValue: 990)
+                equal.isActive = true
+            }
         }
         sheetHeightCache.invalidate()
     }
@@ -260,9 +270,9 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         NSLayoutConstraint.activate([
             textStack.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             textStack.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            textStack.topAnchor.constraint(equalTo: button.topAnchor),
-            textStack.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyDiaryVaultSheetMetrics.rowMinHeight),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.sm),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
+            textStack.centerYAnchor.constraint(equalTo: button.centerYAnchor),
         ])
         return button
     }
