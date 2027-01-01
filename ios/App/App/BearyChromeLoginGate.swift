@@ -157,11 +157,11 @@ extension BearyChromeViewController {
             }
             SessionManager.shared.clearLocalCookies()
             SessionManager.shared.signOutLocally()
-            let epoch = BearyAPI.shared.authEpoch
+            let epoch = SessionManager.shared.currentAuthEpoch
             let generation = SessionManager.shared.currentSessionGeneration
             let finish: () -> Void = { [weak self] in
                 guard SessionManager.shared.currentUser == nil,
-                      BearyAPI.shared.authEpoch == epoch,
+                      SessionManager.shared.currentAuthEpoch == epoch,
                       SessionManager.shared.currentSessionGeneration == generation else { return }
                 self?.showPage(.timeline)
                 self?.showToast(message: NSLocalizedString("settings.account_delete.submitted", comment: ""))
