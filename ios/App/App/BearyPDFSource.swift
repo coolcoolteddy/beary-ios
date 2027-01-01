@@ -135,6 +135,8 @@ extension BearyEntrySyncStore {
             let id: String
             let date: String
             let time: Int
+            let tzName: String?
+            fileprivate(set) var bookName: String? = nil
             fileprivate let url: URL
             fileprivate let digest: SHA256.Digest
             fileprivate let range: Range<Int>
@@ -154,6 +156,9 @@ extension BearyEntrySyncStore {
         private let account: Int
         let rows: [Row]
         let skipped: Int
+        let includesMetadata: Bool
+        let includesStickers: Bool
+        private let stickerProof: BearyDiaryAttachmentStore.PDFStickerProof?
         let current: () -> Bool
 
         private static func bytes(_ url: URL) throws -> Data {
@@ -178,7 +183,8 @@ extension BearyEntrySyncStore {
             return data
         }
 
-        static func open(account: Int, valid: @escaping () -> Bool) throws -> Self {
+        static func open(account: Int, includeMetadata: Bool = true, includeStickers: Bool = true,
+                         valid: @escaping () -> Bool) throws -> Self {
             guard valid(), let snapshot = RowSnapshot.capture(),
                   let clear = BearyLocalClearDurableState.captureLocalMutation() else { throw invalid }
             guard let claim = BearyPeoplePublicationFence.shared.voiceClaim() else { throw invalid }
@@ -241,19 +247,40 @@ extension BearyEntrySyncStore {
                           try int("face_locked") == (fields["face_locked"] == nil ? nil : 0), try int("face_locked_at") == nil,
                           try int("archived") == (fields["archived"] == nil ? nil : 0), try int("archived_at") == nil,
                           let ms = try int("created_at"), ms > 0 else { return }
-                    formatter.timeZone = BearyBeijingDay.timeZone(tzName:try reader.read(fields,"tz_name",String.self))
+                    let timezone = try reader.read(fields,"tz_name",String.self)
+                    formatter.timeZone = BearyBeijingDay.timeZone(tzName:timezone)
                     let date = formatter.string(from:Date(timeIntervalSince1970:Double(ms)/1000))
-                    rows.append(Row(id:id,date:date,time:ms,url:url,digest:digest,range:range))
+                    rows.append(Row(id:id,date:date,time:ms,tzName:timezone,url:url,digest:digest,range:range))
                 }
             }
             guard ids.count == marker.entryCount, live() else { throw invalid }
+            let permitted = Set(rows.map(\.id))
+            let bookReceipt: BearyDiaryBookStore.InboxAssignmentProof?
+            if includeMetadata {
+                guard let books = BearyDiaryBookStore.pdfBookNames(accountId:account,
+                      entryIds:permitted,current:live) else { throw invalid }
+                for i in rows.indices { rows[i].bookName = books.names[rows[i].id] }
+                bookReceipt = books.receipt
+            } else { bookReceipt = nil }
+            let stickers: BearyDiaryAttachmentStore.PDFStickerProof?
+            if includeStickers {
+                guard live(), let proof = BearyDiaryAttachmentStore.capturePDFStickerProof(
+                    account:account,admittedIDs:permitted), proof.current else { throw invalid }
+                stickers = proof
+            } else { stickers = nil }
+            func admitted() -> Bool {
+                live() && bookReceipt?.isCurrent != false && stickers?.current != false
+            }
+            guard admitted() else { throw invalid }
             return Self(account:account,rows:rows.sorted { ($0.time,$0.id) < ($1.time,$1.id) },
-                        skipped:ids.count-rows.count,current:live)
+                        skipped:ids.count-rows.count,includesMetadata:includeMetadata,
+                        includesStickers:includeStickers,stickerProof:stickers,current:admitted)
         }
 
         // Retain only one container inside the store for consecutive rows.
         // No raw day buffers escape into the renderer.
-        func forEachEntry(_ selected: [Row], visit: (Row,Entry,[Photo]) throws -> Void) throws {
+        func forEachEntry(_ selected: [Row],
+                          visit: (Row,Entry,[Photo],[BearyDiaryAttachmentStore.PDFSticker]) throws -> Void) throws {
             var previous: URL?
             var data = Data()
             for row in selected {
@@ -273,7 +300,14 @@ extension BearyEntrySyncStore {
                         guard BearyCloudKitSync.isCanonicalPrivateMediaHash(key) else { throw PDFIssue.photo }
                         return Photo(hash:key,account:account,current:current)
                     }
-                    try visit(row,entry,photos)
+                    let stickers: [BearyDiaryAttachmentStore.PDFSticker]
+                    if includesStickers {
+                        guard let stickerProof, let originals = stickerProof.read(entryId:row.id,authorized:current)
+                        else { throw PDFIssue.photo }
+                        stickers = originals
+                    } else { stickers = [] }
+                    guard current() else { throw invalid }
+                    try visit(row,entry,photos,stickers)
                 }
             }
         }

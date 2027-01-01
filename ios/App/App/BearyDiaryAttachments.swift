@@ -2010,6 +2010,102 @@ enum BearyDiaryAttachmentStore {
     /// 本机同步全集：各篇 meta 活项（播种哈希/时间并写回）
     /// ＋墓碑。excludedEntryIds 为只留本机/已
     /// purge 篇，其附件与墓碑都不外发。
+    // PDF export can read only the exact admitted primary diary's explicit
+    // sticker attachments. Never inspect the sticker shelf, drafts, recovery
+    // copies, generic media cache or any network source.
+    struct PDFSticker {
+        let pose: DiaryStamp
+        let bytes: Data
+    }
+    struct PDFStickerProof {
+        fileprivate let account: Int
+        fileprivate let admittedIDs: Set<String>
+        fileprivate let revision: UUID
+        fileprivate let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        fileprivate let generation: Int
+
+        var current: Bool {
+            guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  BearyDiaryAttachmentStore.metaLock.try() else { return false }
+            defer { BearyDiaryAttachmentStore.metaLock.unlock() }
+            return BearyPaths.restoreAdmission.withAttachmentRead(matching: revision) { _ in
+                BearyDiaryAttachmentStore.syncCacheLock.withLock {
+                    BearyDiaryAttachmentStore.syncCacheGeneration == generation
+                }
+            } == true
+        }
+
+        func read(entryId: String, authorized: () -> Bool) -> [PDFSticker]? {
+            guard admittedIDs.contains(entryId), authorized(), current,
+                  BearyDiaryAttachmentStore.metaLock.try() else { return nil }
+            defer { BearyDiaryAttachmentStore.metaLock.unlock() }
+            let gate = BearyPaths.restoreAdmission
+            guard gate.beginAttachmentRead(matching: revision) != nil else { return nil }
+            defer { gate.endAttachmentRead() }
+            guard authorized(), current,
+                  let dir = BearyDiaryAttachmentStore.entryDirectory(entryId:entryId,accountId:account,
+                                                                      createRootDirectory:false) else { return nil }
+            let meta = dir.appendingPathComponent("meta.json")
+            func regularOrAbsent(_ url: URL, directory: Bool) -> Bool {
+                do {
+                    let values = try url.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey,.isDirectoryKey])
+                    return values.isSymbolicLink != true && (directory ? values.isDirectory == true : values.isRegularFile == true)
+                } catch let error as CocoaError {
+                    return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile
+                } catch { return false }
+            }
+            guard regularOrAbsent(dir,directory:true), regularOrAbsent(meta,directory:false),
+                  let stamp = BearyEditorPreparedFile.stamp(meta),
+                  let items = BearyDiaryAttachmentStore.completeExportAttachments(entryId:entryId,accountId:account),
+                  Set(items.map(\.id)).count == items.count,
+                  BearyEditorPreparedFile.stamp(meta) == stamp else { return nil }
+            var result: [PDFSticker] = [], total = 0
+            for item in items {
+                // The canonical placement filename is the only sticker role
+                // token. A malformed sticker marker is not an absent sticker.
+                guard item.fileName.hasPrefix(DiaryStamp.prefix) else { continue }
+                guard !item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix),
+                      let pose = item.diaryStamp, let hash = item.contentHash,
+                      BearyCloudKitSync.isCanonicalPrivateMediaHash(hash),
+                      item.size > 0, item.size < 8_000_000, result.count < 32,
+                      item.size <= (32 << 20)-total,
+                      BearyDiaryAttachmentStore.isAllowedStoredName(item.storedName,in:dir),
+                      item.storedName.lowercased().hasSuffix(".pdf"),
+                      authorized(), current else { return nil }
+                let url = dir.appendingPathComponent(item.storedName)
+                guard let values = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                      values.isRegularFile == true, values.isSymbolicLink != true, values.fileSize == item.size,
+                      let handle = try? FileHandle(forReadingFrom:url) else { return nil }
+                var data = Data()
+                do {
+                    defer { try? handle.close() }
+                    while data.count < item.size {
+                        guard authorized(), current,
+                              let chunk = try handle.read(upToCount:min(item.size-data.count,1 << 20)),
+                              !chunk.isEmpty else { return nil }
+                        data.append(chunk)
+                    }
+                    guard (try handle.read(upToCount:1) ?? Data()).isEmpty else { return nil }
+                } catch { return nil }
+                guard data.count == item.size, BearyCrypto.sha256Hex(data) == hash,
+                      authorized(), current else { return nil }
+                result.append(PDFSticker(pose:pose,bytes:data)); total += data.count
+            }
+            guard authorized(), current, BearyEditorPreparedFile.stamp(meta) == stamp else { return nil }
+            return result.sorted { $0.pose.z < $1.pose.z }
+        }
+    }
+    static func capturePDFStickerProof(account: Int, admittedIDs: Set<String>) -> PDFStickerProof? {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              let revision = BearyPaths.restoreAdmission.beginAttachmentRead() else { return nil }
+        defer { BearyPaths.restoreAdmission.endAttachmentRead() }
+        guard metaLock.try() else { return nil }
+        defer { metaLock.unlock() }
+        let receipt = PDFStickerProof(account:account,admittedIDs:admittedIDs,revision:revision,ticket:ticket,
+                                     generation:syncCacheLock.withLock { syncCacheGeneration })
+        return receipt.current ? receipt : nil
+    }
+
     struct TransportInventory {
         let account: Int
         let records: [BearyAttachmentSyncRecord]
