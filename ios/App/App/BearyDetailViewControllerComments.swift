@@ -2569,9 +2569,14 @@ extension BearyDetailViewController {
 
     /// 覆盖层跟正文框走（左右扩进页边距、顶扩 6pt 容段顶线）。
     func layoutAnnotationLineOverlay() {
-        annotationLineOverlay.frame = bodyLabel.bounds.insetBy(
+        let frame = bodyLabel.bounds.insetBy(
             dx: -annotationLineOverlay.sideInset,
             dy: -annotationLineOverlay.topInset)
+        // Content/range updates already invalidate the overlay, as does
+        // traitCollectionDidChange. Repeated unrelated layout passes must
+        // not redo all three selectionRects queries for every annotation.
+        guard annotationLineOverlay.frame != frame else { return }
+        annotationLineOverlay.frame = frame
         annotationLineOverlay.setNeedsDisplay()
     }
 
