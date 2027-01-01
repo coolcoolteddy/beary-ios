@@ -2807,6 +2807,56 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         XCTAssertTrue(viewModel.pairedDevices.isEmpty)
     }
 
+    func testCancelledJoinCannotCommitPairingOrCancelReplacement() {
+        let manager = makeManager(peerId: "cancelled-join")
+        let attempt = BearyLANJoinAttempt()
+        attempt.cancel()
+        var cancellationCount = 0
+        attempt.installCancellation { cancellationCount += 1 }
+        XCTAssertEqual(cancellationCount, 1)
+        XCTAssertFalse(attempt.commit {
+            XCTFail("cancelled attempt reached durable save")
+            return manager.savePairing(accountId: testAccountId, peerDeviceId: "old-peer",
+                peerDeviceName: nil, peerAccountId: testAccountId,
+                psk: BearyLANPairingManager.generatePSK())
+        })
+        XCTAssertFalse(manager.isPairingValid(accountId: testAccountId, peerDeviceId: "old-peer", peerAccountId: testAccountId))
+        let replacement = BearyLANJoinAttempt()
+        XCTAssertTrue(replacement.commit {
+            manager.savePairing(accountId: testAccountId, peerDeviceId: "new-peer",
+                peerDeviceName: nil, peerAccountId: testAccountId,
+                psk: BearyLANPairingManager.generatePSK())
+        })
+        replacement.cancel()
+        XCTAssertFalse(replacement.commit { XCTFail("committed twice"); return true })
+        XCTAssertTrue(manager.isPairingValid(accountId: testAccountId, peerDeviceId: "new-peer", peerAccountId: testAccountId))
+    }
+
+    func testLateCancelledJoinResultCannotReplaceNewFlow() {
+        let browser = BearyLANTestPairingBrowser()
+        let endpoint = BearyLANPairingEndpoint(endpoint: .service(
+            name: "Synthetic device", type: "_beary-pair._tcp", domain: "local.", interface: nil))
+        browser.cannedEndpoints = [endpoint]
+        var completions: [(Result<BearyLANPairingResult, BearyLANPairingError>) -> Void] = []
+        let viewModel = makeViewModel(manager: makeManager(peerId: "stale-flow"),
+            browser: browser, joinRunner: { _, _, _, completion in completions.append(completion) })
+        viewModel.startJoining()
+        viewModel.join(code: "123456")
+        XCTAssertEqual(completions.count, 1)
+        viewModel.cancelJoining()
+        completions[0](.failure(.timeout))
+        XCTAssertEqual(viewModel.flow, .idle)
+        viewModel.startJoining()
+        viewModel.join(code: "654321")
+        XCTAssertEqual(completions.count, 2)
+        completions[0](.success(BearyLANPairingResult(peerDeviceId: "old-peer",
+            peerDeviceName: "Old", peerAccountId: testAccountId)))
+        XCTAssertEqual(viewModel.flow, .joining(endpoint: endpoint))
+        completions[1](.success(BearyLANPairingResult(peerDeviceId: "new-peer",
+            peerDeviceName: "New", peerAccountId: testAccountId)))
+        XCTAssertEqual(viewModel.flow, .paired(deviceName: "New"))
+    }
+
     func testJoinRetryAfterFailureInSameSheet() {
         let browser = BearyLANTestPairingBrowser()
         browser.cannedEndpoints = [

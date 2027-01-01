@@ -348,7 +348,9 @@ final class BearyLANSyncViewModel {
     private let pairingManager: BearyLANPairingManager
     private let session: BearyLANSyncSessioning
     private let browserFactory: () -> BearyLANPairingBrowsing
-    private let joinRunner: BearyLANJoinRunner
+    private let joinRunner: BearyLANJoinRunner?
+    private var activeJoinAttempt: BearyLANJoinAttempt?
+    private var browseTimeoutID = UUID()
 
     private var browser: BearyLANPairingBrowsing?
     private var browseTimeoutWorkItem: DispatchWorkItem?
@@ -367,9 +369,7 @@ final class BearyLANSyncViewModel {
         self.session = session
         self.statusStore = statusStore
         self.browserFactory = browserFactory
-        self.joinRunner = joinRunner ?? { [weak pairingManager] code, endpoint, accountId, completion in
-            pairingManager?.join(code: code, endpoint: endpoint, accountId: accountId, completion: completion)
-        }
+        self.joinRunner = joinRunner
         session.onAvailabilityChanged = { [weak self] _ in
             self?.onMain { self?.emitStateChanged() }
         }
@@ -391,6 +391,18 @@ final class BearyLANSyncViewModel {
         refreshDevices()
     }
 
+    deinit {
+        activeJoinAttempt?.cancel()
+        browseTimeoutWorkItem?.cancel()
+        browser?.stop()
+    }
+
+    private func retireJoinAttempt() {
+        let attempt = activeJoinAttempt
+        activeJoinAttempt = nil
+        attempt?.cancel()
+    }
+
     // MARK: - 开关
 
     /// 开关翻档：开即起会话（监听+浏览）、关即停；游客用哨兵 -1 起会话，
@@ -399,6 +411,7 @@ final class BearyLANSyncViewModel {
         if isOn {
             session.start(accountId: effectiveAccountId)
         } else {
+            cancelJoining()
             session.stop()
             // 路由层自建的 LAN transport 是另一份实例：关开关须一并停掉，
             // 否则监听/浏览/自动同步照常（流程断点 10-3）。lanTransport
@@ -523,22 +536,28 @@ final class BearyLANSyncViewModel {
         guard flow == .idle else { return }
         let browser = browserFactory()
         self.browser = browser
-        browser.onEndpointsChanged = { [weak self] endpoints in
-            self?.onMain { self?.handleJoinEndpoints(endpoints) }
+        browser.onEndpointsChanged = { [weak self, weak browser] endpoints in
+            self?.onMain { [weak self, weak browser] in
+                guard let self, let browser, self.browser === browser else { return }
+                self.handleJoinEndpoints(endpoints)
+            }
         }
         // 先置 browsingJoin 再 start：浏览回调可能同步回包（测试假实现），
         // 晚置会把第一批设备丢掉。
         flow = .browsingJoin
         emitStateChanged()
+        guard self.browser === browser else { return }
         browser.start()
-        scheduleBrowseTimeout(seconds: Self.browseTimeoutSeconds)
+        if case .browsingJoin = flow { scheduleBrowseTimeout(seconds: Self.browseTimeoutSeconds) }
     }
 
     private func scheduleBrowseTimeout(seconds: TimeInterval) {
         browseTimeoutWorkItem?.cancel()
+        let id = UUID()
+        browseTimeoutID = id
         let timeout = DispatchWorkItem { [weak self] in
             self?.onMain { [weak self] in
-                guard let self, case .browsingJoin = self.flow else { return }
+                guard let self, self.browseTimeoutID == id, case .browsingJoin = self.flow else { return }
                 self.stopJoinBrowser()
                 self.flow = .failed(.noDeviceFound)
                 self.emitStateChanged()
@@ -552,6 +571,7 @@ final class BearyLANSyncViewModel {
     func cancelJoining() {
         switch flow {
         case .browsingJoin, .enteringCode, .joining, .failed:
+            retireJoinAttempt()
             pendingScannedPairing = nil
             stopJoinBrowser()
             flow = .idle
@@ -686,11 +706,17 @@ final class BearyLANSyncViewModel {
         }
         pendingScannedPairing = nil
         stopJoinBrowser()
+        retireJoinAttempt()
+        let attempt = BearyLANJoinAttempt()
+        activeJoinAttempt = attempt
         flow = .joining(endpoint: endpoint)
         emitStateChanged()
-        joinRunner(code, endpoint.endpoint, effectiveAccountId) { [weak self] result in
-            self?.onMain { [weak self] in
-                guard let self else { return }
+        guard activeJoinAttempt === attempt, case .joining = flow else { return }
+        let completion: (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void = { [weak self, weak attempt] result in
+            self?.onMain { [weak self, weak attempt] in
+                guard let self, let attempt, self.activeJoinAttempt === attempt,
+                      case .joining = self.flow else { return }
+                self.activeJoinAttempt = nil
                 switch result {
                 case .success(let pairing):
                     self.flow = .paired(deviceName: pairing.peerDeviceName)
@@ -710,13 +736,21 @@ final class BearyLANSyncViewModel {
                 }
             }
         }
+        if let joinRunner {
+            joinRunner(code, endpoint.endpoint, effectiveAccountId, completion)
+        } else {
+            pairingManager.join(code: code, endpoint: endpoint.endpoint, accountId: effectiveAccountId,
+                                attempt: attempt, completion: completion)
+        }
     }
 
     private func stopJoinBrowser() {
+        browseTimeoutID = UUID()
         browseTimeoutWorkItem?.cancel()
         browseTimeoutWorkItem = nil
-        browser?.stop()
+        let retiring = browser
         browser = nil
+        retiring?.stop()
     }
 
     // MARK: - 线程
