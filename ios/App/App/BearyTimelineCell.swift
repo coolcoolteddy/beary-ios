@@ -2121,7 +2121,8 @@ final class BearyTimelineCell: UITableViewCell {
     private func renderCommentCount(_ count: Int) {
         let attached = commentCountStack.superview === footStack
         if count > 0 {
-            let text = String(format: NSLocalizedString("timeline.comments.count", comment: ""), count)
+            let text = NSString.localizedStringWithFormat(
+                NSLocalizedString("timeline.comments.count", comment: "") as NSString, count) as String
             if commentCountLabel.text != text {
                 commentCountLabel.text = text
                 commentCountStack.accessibilityLabel = text
@@ -2418,7 +2419,9 @@ final class BearyTimelineCell: UITableViewCell {
     /// 共享转场源／目标同图同位才飞得起来；九宫格无位置、非本篇回 nil。
     var hasRecoveredPhotoWaiting: Bool {
         guard let entry = currentEntry, !entry.isFaceLocked, !entry.isArchived,
-              !thumbsScrollView.isHidden, window != nil else { return false }
+              !isLockFoamActive, window != nil else { return false }
+        if !inlineGridView.isHidden { return inlineGridView.hasRecoveredPhotoWaiting }
+        guard !thumbsScrollView.isHidden else { return false }
         return thumbImageViews.contains { $0.bearyHasVerifiedLocalPhotoWaiting }
             || thumbLiveViews.contains { $0?.isWaitingForLocalPair == true }
     }
@@ -2430,7 +2433,34 @@ final class BearyTimelineCell: UITableViewCell {
         guard let id = entry.id, currentEntry?.id == id, currentEntry?.updatedAt == entry.updatedAt,
               !entry.isFaceLocked, !entry.isArchived, !entry.isSample,
               currentEntry?.isFaceLocked == false, currentEntry?.isArchived == false,
-              !thumbsScrollView.isHidden, let window else { return }
+              !isLockFoamActive, let window else { return }
+        if !inlineGridView.isHidden {
+            guard entry.isContentExposable, currentEntry?.isContentExposable == true,
+                  BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
+                  let owner = footerRenderedOwner, owner.accountId == accountId,
+                  owner == BearyBookmarkStore.currentOwner(),
+                  let proof = BearyEntrySyncStore.RowSnapshot.capture(),
+                  let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+            let binding = lockBlurView.bindingGeneration
+            let keys = Geometry(entry).imageKeys
+            inlineGridView.retryRecoveredNormalPhotos(keys: keys, ownerIsCurrent: { [weak self] in
+                guard let self, self.footerRenderedOwner == owner,
+                      owner == BearyBookmarkStore.currentOwner(),
+                      BearyEntrySync.shared.displayAccountId == accountId,
+                      (SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId) == accountId,
+                      self.lockBlurView.bindingGeneration == binding, !self.isLockFoamActive,
+                      let current = self.currentEntry, current.id == id, current.updatedAt == entry.updatedAt,
+                      current.isContentExposable, !current.isSample,
+                      Geometry(current).imageKeys == keys,
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return false }
+                return true
+            }, eligible: { [weak self] in
+                guard let self, !self.inlineGridView.isHidden, self.window != nil else { return false }
+                return proof.current() && BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision
+            })
+            return
+        }
+        guard !thumbsScrollView.isHidden else { return }
         let hashes = Set(entry.images ?? [])
         for case let slot as BearyTimelineThumbImageView in thumbImageViews {
             guard let button = slot.retryButton as? BearyFeedRetryButton,
@@ -2782,6 +2812,7 @@ final class BearyTimelineCell: UITableViewCell {
             return
         }
         if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
+            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
             quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
             quoteCard.isHidden = false
             return
@@ -2789,7 +2820,7 @@ final class BearyTimelineCell: UITableViewCell {
         if let quote = entry.quote
             ?? entry.quoteId.flatMap({ BearyQuoteLocalResolver.cachedEntry(for: $0) }).flatMap(Quote.init(localEntry:)) {
             resolvedQuote = quote
-            renderTimelineQuoteCard(quote: quote)
+            renderTimelineQuoteCard(quote: quote, hostId: entry.id)
             return
         }
         guard let quoteId = entry.quoteId, !quoteId.isEmpty else { return }
@@ -2803,8 +2834,9 @@ final class BearyTimelineCell: UITableViewCell {
                   self.currentEntry?.quoteId == quoteId else { return }
             if case .found(let local) = result, let filled = Quote(localEntry: local) {
                 self.resolvedQuote = filled
-                self.renderTimelineQuoteCard(quote: filled)
+                self.renderTimelineQuoteCard(quote: filled, hostId: hostId)
             } else {
+                BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
                 self.quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
                 self.quoteCard.isHidden = false
             }
@@ -2812,14 +2844,17 @@ final class BearyTimelineCell: UITableViewCell {
         }
     }
 
-    private func renderTimelineQuoteCard(quote: Quote) {
+    private func renderTimelineQuoteCard(quote: Quote, hostId: String?) {
+        let expandKey = BearyQuoteExpandState.key(hostId: hostId, quoteId: quote.id)
         // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）。
         let quoteBody = (quote.content ?? "").trimmed
         switch BearyQuoteGate.quoteVisibility(quote: quote) {
         case .deleted:
+            BearyQuoteExpandState.forget(key: expandKey)
             quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
             quoteCard.isHidden = false
         case .lockedPlaceholder(let locked):
+            BearyQuoteExpandState.forget(key: expandKey)
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
             quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             quoteCard.isHidden = false
@@ -2836,7 +2871,8 @@ final class BearyTimelineCell: UITableViewCell {
                 allowThumbs: quote.isEffectivelyPublic || BearyQuoteGate.sourceIsMine(quote: quote),
                 authorHandle: quote.authorHandle,
                 sourceTappable: true,
-                quoteId: quote.id
+                quoteId: quote.id,
+                hostId: hostId
             )
             quoteCard.isHidden = false
         }

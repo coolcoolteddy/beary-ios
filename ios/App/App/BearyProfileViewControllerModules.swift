@@ -413,6 +413,37 @@ extension BearyProfileViewController {
     /// 本地完整 → 本地为准到齐，不打服务器；
     /// 非云路线不完整 → 只本地部分态，不打服务器；
     /// 云路线不完整 → 服务端 author 分页补齐（旧口径）。
+    // A brand-new archive may have no completion marker yet. Prove that
+    // both live and previous locations are absent/empty and no sync state
+    // exists. An unreadable directory, stray file or missing expected marker
+    // is never evidence of an empty review projection.
+    nonisolated private static func reviewArchiveIsPristine(accountId: Int) -> Bool {
+        guard !BearyPaths.restoreAdmission.blocked, let live = BearyEntrySyncStore.accountDir(accountId: accountId),
+              let previous = BearyEntrySyncStore.backupDir(accountId: accountId),
+              let staging = BearyEntrySyncStore.stagingDir(accountId: accountId),
+              let state = BearyEntrySyncStore.stateFileURL(accountId: accountId) else { return false }
+        func missing(_ error: NSError) -> Bool {
+            error.domain == NSCocoaErrorDomain &&
+                [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code)
+        }
+        func absentOrEmpty(_ url: URL) -> Bool {
+            do {
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attrs[.type] as? FileAttributeType == .typeDirectory else { return false }
+                return try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty
+            } catch { return missing(error as NSError) }
+        }
+        for url in [state, staging] {
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: url.path)
+                return false
+            } catch {
+                guard missing(error as NSError) else { return false }
+            }
+        }
+        return absentOrEmpty(live) && absentOrEmpty(previous)
+    }
+
     func loadLocalModulesCorpus(generation: Int, profileId: Int, localRecovery: Bool = false) {
         let photoTicket = BearyProfilePhotoSource()
         let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
@@ -421,22 +452,28 @@ extension BearyProfileViewController {
             && !modulesLoadFailed && modulesServerCorpus.isEmpty && photoSourceIsCurrent ? photoSource : nil
         let oldRevision = reviewPhotoRevision
         let oldLocal = oldSource == nil ? [] : modulesLocalCorpus
+        let localOnly = isGuestProfile
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
+            let pristineReceipt = localOnly ? BearyEntrySyncStore.RowSnapshot.capture() : nil
+            let completeEntries = BearyEntrySyncStore.loadAllEntries(
+                accountId: profileId, requireComplete: localOnly)
             let local = completeEntries
                 ?? BearyEntrySyncStore.loadReadableEntries(
                     accountId: profileId, requireCompletionMarker: false) ?? []
-            let localComplete = completeEntries != nil
+            let pristineEmpty = localOnly && local.isEmpty && pristineReceipt?.current() == true
+                && Self.reviewArchiveIsPristine(accountId: profileId)
             let photoTicketWithProof = photoTicket.readingPrimary(for: profileId)
             // Ordered full-field comparison, including protections and media.
             // Encoding is deliberately off-main; any failure takes the old
             // replacement path instead of treating incomplete evidence as equal.
-            let sameLocalCorpus = localComplete && oldSource != nil
+            let sameLocalCorpus = (completeEntries != nil || pristineEmpty) && oldSource != nil
                 && BearyReviewLocalCorpusComparison.matches(oldLocal, local)
             DispatchQueue.main.async { [weak self] in
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
                       profileId == strongSelf.modulesProfileId else { return }
+                let localComplete = completeEntries != nil
+                    || (pristineEmpty && pristineReceipt?.current() == true && photoTicket.isCurrent)
                 // Bind only the accepted local read, not whichever identity happens to render it.
                 if localRecovery {
                     guard photoTicket.isCurrent, !strongSelf.photoSourceIsCurrent, !strongSelf.modulesRetrying,
@@ -474,13 +511,13 @@ extension BearyProfileViewController {
                 strongSelf.modulesLocalCorpus = local
                 BearyDiaryPin.noteEntries(local)
                 if strongSelf.isGuestProfile {
-                    // 游客语料只有本地源：读完即到齐（空桶亦然，全卡隐藏、
-                    // 只剩地图行），不置失败／部分态、不给重试行。
+                    // Local-only review never starts a server read. A missing
+                    // or damaged archive is partial/failure, not confirmed empty.
                     strongSelf.modulesServerCorpus = []
                     strongSelf.mergeModulesCorpus()
-                    strongSelf.modulesCorpusComplete = true
-                    strongSelf.modulesCorpusPartial = false
-                    strongSelf.modulesLoadFailed = false
+                    strongSelf.modulesCorpusComplete = localComplete
+                    strongSelf.modulesCorpusPartial = !localComplete && !local.isEmpty
+                    strongSelf.modulesLoadFailed = !localComplete && local.isEmpty
                     strongSelf.modulesRetrying = false
                     strongSelf.renderModules()
                     return

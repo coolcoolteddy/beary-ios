@@ -142,6 +142,13 @@ enum BearyDesktop {
         UIDevice.current.userInterfaceIdiom == .pad && width >= 821
     }
 
+    /// A full-width diary follows the window breakpoint. A true split pane
+    /// may still be narrower than 821pt; it must have room for both margins.
+    @MainActor static func centerDiary(in view: UIView, paneWidth: CGFloat) -> Bool {
+        let windowWidth = view.window?.bounds.width ?? paneWidth
+        return isWide(windowWidth) && shouldCenter(columnWidth: columnWidth, inPaneWidth: paneWidth)
+    }
+
     /// 内容列居中谓词（栏宽口径，编辑／详情／邮箱登录共用一份）：
     /// 传本页实际占的栏宽（两栏右栏、整页即整窗），不是整窗宽——
     /// 右栏 632–820 时整窗早已 ≥821，旧 isWide 拿整窗断点比栏宽

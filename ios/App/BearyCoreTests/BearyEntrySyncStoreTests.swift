@@ -3442,6 +3442,43 @@ final class BearyEntrySyncStoreTests: XCTestCase {
 
     // MARK: - outbox 持久脏表（本地化批2支5）
 
+    func testOutboxRejectedFailureWriteRetainsOnlyInProcessRetryReceipt() {
+        let item = BearySyncOutbox.Item(entryId: "synthetic-e1", op: .save, attempts: 0,
+            nextRetryAtMs: 1000, lastError: nil, updatedAtMs: 1000)
+        let rejected = BearySyncOutbox.prepareFailure(items: [item], error: "synthetic-throttle",
+            nowMs: 2000, jitterUnit: 0.5, minimumDelaySeconds: 600) { candidate in
+            XCTAssertEqual(candidate.first?.attempts, 1)
+            XCTAssertEqual(candidate.first?.nextRetryAtMs, 602_000)
+            return false
+        }
+        XCTAssertEqual(rejected.matchedIDs, ["synthetic-e1"])
+        XCTAssertFalse(rejected.persisted)
+        XCTAssertEqual(rejected.automaticRetryAtMs, 602_000)
+        let blocked = BearySyncOutbox.prepareFailure(items: [item], error: "synthetic-full",
+            nowMs: 2000, jitterUnit: 0.5, blockedReason: "storageFull:icloud") { _ in false }
+        XCTAssertFalse(blocked.persisted)
+        XCTAssertNil(blocked.automaticRetryAtMs)
+        XCTAssertEqual(blocked.retryAtMs, Int.max)
+        let absent = BearySyncOutbox.prepareFailure(items: [item], entryIds: ["absent"],
+            error: "synthetic", nowMs: 2000, jitterUnit: 0.5) { _ in
+            XCTFail("no matching entry must not write")
+            return true
+        }
+        XCTAssertFalse(absent.persisted)
+        XCTAssertNil(absent.automaticRetryAtMs)
+        let persisted = BearySyncOutbox.prepareFailure(items: [item], error: "synthetic",
+            nowMs: 2000, jitterUnit: 0.5) { _ in true }
+        XCTAssertTrue(persisted.persisted)
+        XCTAssertEqual(persisted.automaticRetryAtMs, 32_000)
+    }
+
+    func testOutboxDelegateRejectedReceiptKeepsRetryAfterErrorRoundTrip() {
+        let classified = BearySyncFailure(kind: .throttled, retryAfterSeconds: 600,
+            failedEntryIds: ["synthetic-e1"], alreadyRecordedInOutbox: false,
+            delegateOutboxHandled: true, delegateRetryAtMs: 602_000)
+        XCTAssertEqual(APIError.syncFailure(classified).syncFailure, classified)
+    }
+
     func testOutboxUpsertPersistsAndPreservesAttemptsOnReseed() {
         XCTAssertTrue(BearySyncOutbox.upsert(accountId: testAccountId, entryId: "e1", op: .save, nowMs: 1000))
         _ = BearySyncOutbox.markFailure(accountId: testAccountId, error: "boom", nowMs: 2000, jitterUnit: 0.5)

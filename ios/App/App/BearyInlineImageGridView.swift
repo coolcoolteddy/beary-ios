@@ -146,6 +146,36 @@ final class BearyInlineImageGridView: UIView {
         return max(0, paneWidth - BearySpace.lg * 2)
     }
 
+    // Only an already-admitted timeline refresh may ask a mounted grid to
+    // revisit the exact missing local still. The other slots stay untouched.
+    var hasRecoveredPhotoWaiting: Bool {
+        !isHidden && window != nil && collectionView.visibleCells.contains {
+            ($0 as? BearyProfilePhotoCell)?.hasRecoveredLocalPhotoWaiting == true
+        }
+    }
+
+    func retryRecoveredNormalPhotos(keys: [String], ownerIsCurrent: @escaping () -> Bool,
+                                    eligible: @escaping () -> Bool) {
+        guard imageKeys == keys, !isHidden, window != nil, ownerIsCurrent(), eligible() else { return }
+        for case let cell as BearyProfilePhotoCell in collectionView.visibleCells {
+            guard let path = collectionView.indexPath(for: cell), imageKeys.indices.contains(path.item) else { continue }
+            let key = imageKeys[path.item]
+            guard cell.configuredImageKey == key else { continue }
+            cell.retryRecoveredLocalPhoto(key: key, ownerIsCurrent: { [weak self, weak cell] in
+                guard let self, let cell, ownerIsCurrent(),
+                      self.imageKeys == keys, self.collectionView.cellForItem(at: path) === cell,
+                      cell.configuredImageKey == key else { return false }
+                return true
+            }, eligible: { [weak self, weak cell] in
+                guard let self, let cell, let window = self.window, !self.isHidden,
+                      cell.convert(cell.bounds, to: window).intersects(window.bounds),
+                      cell.convert(cell.bounds, to: self.collectionView).intersects(self.collectionView.bounds)
+                else { return false }
+                return eligible()
+            })
+        }
+    }
+
     /// 灯箱关场回当前格：与图片条 thumbOrigin／imageSlotOrigin 同款语义——
     /// 格在视口内才给矩形与焦点视图，否则 nil、走淡出兜底。
     func origin(at index: Int) -> (frame: CGRect, element: UIView?)? {

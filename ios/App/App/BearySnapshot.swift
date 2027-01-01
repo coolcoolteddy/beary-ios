@@ -288,46 +288,84 @@ enum BearySnapshotCache {
                                     editClearTicket: BearyLocalClearDurableState.LocalMutationTicket?) {
         let capturedGeneration = generation(for: accountId)
         ioQueue.async {
-            _ = BearyLocalClearDurableState.withLocalMutation(editClearTicket) {
-                guard capturedGeneration == generation(for: accountId),
-                      let url = fileURL(accountId: accountId, entryId: entryId) else { return }
-                var record = Record(savedAt: Date().timeIntervalSince1970, snapshots: [],
-                                    pendingStarred: nil, pendingClear: nil)
-                if FileManager.default.fileExists(atPath: url.path) {
-                    // 文件在却读不出／解不出：不按空记录覆盖写回丢原
-                    // 快照与待同步账，本次不生成。
-                    guard url.isFileURL, let data = try? Data(contentsOf: url) else { return } // local-first: allow local snapshot JSON only
-                    let decoder = BearyJSON.decoder
-                    guard let existing = try? decoder.decode(Record.self, from: data)
-                    else { return }
-                    record = existing
-                }
-                let nowMs = Date.nowMs
-                let sorted = record.snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
-                if let latest = sorted.first,
-                   (latest.content ?? "") == content, (latest.title ?? "") == (title ?? "") {
-                    return
-                }
-                var localId = -nowMs
-                let existingIds = Set(record.snapshots.compactMap { $0.id })
-                while existingIds.contains(localId) { localId -= 1 }
-                var snapshot = BearyEntrySnapshot()
-                snapshot.id = localId
-                snapshot.entryId = entryId
-                snapshot.content = content
-                snapshot.title = title
-                snapshot.createdAt = nowMs
-                snapshot.starred = 0
-                record.snapshots = pruned([snapshot] + sorted, nowMs: nowMs)
-                record.savedAt = Date().timeIntervalSince1970
-                let encoder = BearyJSON.encoder
-                guard BearyStoreSchema.mayWrite(to: url),
-                      let data = BearyStoreSchema.encodeObject(record, encoder: encoder) else { return }
-                try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
-                try? data.writeAtomically(to: url)
-                enforceLimit(accountId: accountId)
-            }
+            _ = recordLocalSnapshotLocked(accountId: accountId, entryId: entryId, title: title, content: content,
+                capturedGeneration: capturedGeneration, editClearTicket: editClearTicket, authorized: { true }, didWrite: nil)
         }
+    }
+
+    /// The normal editor and MCP update call this from their existing serial
+    /// diary writer *before* replacing the primary text. A failed backup
+    /// is not a successful edit. The actual old text is verified on disk.
+    static func recordLocalSnapshotVerified(accountId: Int, entryId: String, title: String?, content: String,
+        editClearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+        authorized: () -> Bool, didWrite: (() -> Void)? = nil) -> Bool {
+        let capturedGeneration = generation(for: accountId)
+        return ioQueue.sync {
+            recordLocalSnapshotLocked(accountId: accountId, entryId: entryId, title: title, content: content,
+                capturedGeneration: capturedGeneration, editClearTicket: editClearTicket, authorized: authorized, didWrite: didWrite)
+        }
+    }
+
+    private static func recordLocalSnapshotLocked(accountId: Int, entryId: String, title: String?, content: String,
+        capturedGeneration: UInt64, editClearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+        authorized: () -> Bool, didWrite: (() -> Void)?) -> Bool {
+        BearyLocalClearDurableState.withLocalMutation(editClearTicket) {
+            func current() -> Bool {
+                capturedGeneration == generation(for: accountId) && authorized()
+            }
+            guard current(), !entryId.isEmpty,
+                  let url = fileURL(accountId: accountId, entryId: entryId),
+                  BearyStoreSchema.mayWrite(to: url) else { return false }
+            var record = Record(savedAt: Date().timeIntervalSince1970, snapshots: [],
+                                pendingStarred: nil, pendingClear: nil)
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attributes[.type] as? FileAttributeType == .typeRegular else { return false }
+                let data = try Data(contentsOf: url) // local-first: allow local snapshot JSON only
+                guard let existing = try? BearyJSON.decoder.decode(Record.self, from: data),
+                      existing.snapshots.allSatisfy({ $0.entryId == nil || $0.entryId == entryId }) else { return false }
+                record = existing
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                // Only actual absence is an empty record, never a protection or read failure.
+                guard !FileManager.default.fileExists(atPath: url.path) else { return false }
+            } catch { return false }
+            let nowMs = Date.nowMs
+            let sorted = record.snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let visible = pruned(sorted, nowMs: nowMs).filter {
+                record.pendingClear != true || ($0.id ?? 0) < 0
+            }
+            if let latest = visible.first, latest.entryId == entryId,
+               (latest.content ?? "") == content, (latest.title ?? "") == (title ?? "") {
+                return current()
+            }
+            var localId = -nowMs
+            let existingIds = Set(record.snapshots.compactMap { $0.id })
+            while existingIds.contains(localId) { localId -= 1 }
+            var snapshot = BearyEntrySnapshot()
+            snapshot.id = localId
+            snapshot.entryId = entryId
+            snapshot.content = content
+            snapshot.title = title
+            snapshot.createdAt = nowMs
+            snapshot.starred = 0
+            record.snapshots = pruned([snapshot] + sorted, nowMs: nowMs)
+            record.savedAt = Date().timeIntervalSince1970
+            guard let data = BearyStoreSchema.encodeObject(record, encoder: BearyJSON.encoder), current() else { return false }
+            do {
+                try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+                guard current(), BearyStoreSchema.mayWrite(to: url) else { return false }
+                try data.writeAtomically(to: url)
+                // The MCP ledger must know about each durable sub-commit,
+                // even if a later proof/write fails.
+                didWrite?()
+            } catch { return false }
+            enforceLimit(accountId: accountId)
+            guard current(), let actual = try? Data(contentsOf: url), // local-first: allow local snapshot JSON only
+                  actual == data, let verified = try? BearyJSON.decoder.decode(Record.self, from: actual),
+                  verified.snapshots.contains(snapshot) else { return false }
+            return true
+        } ?? false
     }
 
     /// 导出用同步读全部快照记录（后台队列调）：按文件逐个解码，

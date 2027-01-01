@@ -54,13 +54,10 @@ extension BearyDiaryCardCell {
 
         // F3：日记时间（2026-12-10 昵称行清理：feed 时间改绝对，与个人页同款
         // diaryAbsoluteTimeString，见 BearyVisibilityText）。
-        // 有效公开且有 publishedAt 时按发布时间，其余按创建时间。
-        // 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
-        if entry.isPublic == true, let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
-            timeLabel.text = absolute
-        } else {
-            timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: entry.createdAt ?? 0, timeZone: entry.diaryTimeZone)
-        }
+        // Feed-mode cells are now the private book/tag lists. Historical
+        // publication metadata is not the diary's date.
+        timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone)
+            ?? BearyDiaryCardCell.feedTimeString(ms: entry.createdAt ?? 0, timeZone: entry.diaryTimeZone)
         refreshMoreAccessibility()
 
         // F10：天气图标 15px（icon_wx_<weatherKey>，取不到图时隐藏、不留空）。

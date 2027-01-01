@@ -1404,10 +1404,15 @@ extension BearyTimelineViewController {
                 }, uniquingKeysWith: { first, _ in first })
                 for cell in waiting {
                     guard let id = cell.displayedEntryId, let owner = owners[id] else { continue }
+                    let source = footerSourceOwner.flatMap { source in
+                        source.accountId == photoRetryAccount && source == BearyBookmarkStore.currentOwner()
+                            && footerCorpusOwner(for: owner) == source ? source : nil
+                    }
+                    // The grid recovery uses the same proven owner as the
+                    // existing Live Photo recovery, before starting any read.
+                    if let source { cell.bindFooterSourceIfUnproved(source) }
                     cell.retryRecoveredNormalPhotos(entry: owner, accountId: photoRetryAccount, revision: revision)
-                    if let source = footerSourceOwner, source.accountId == photoRetryAccount,
-                       source == BearyBookmarkStore.currentOwner(), footerCorpusOwner(for: owner) == source {
-                        cell.bindFooterSourceIfUnproved(source)
+                    if let source {
                         cell.retryRecoveredNormalLivePhotos(entry: owner, owner: source, revision: revision)
                     }
                 }

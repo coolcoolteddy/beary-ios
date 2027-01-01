@@ -7,6 +7,90 @@ import CloudKit
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
 // 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
 final class BearyDraftSyncTests: XCTestCase {
+    func testLivePairAdmissionRollsBackOnlyUnadoptedStillOnVideoFailure() {
+        var writes: [String] = []
+        var deleted: [String] = []
+        let failed = BearyDraftImageStore.commitLivePair(saveStill: {
+            writes.append("still"); return "fixture.jpg"
+        }, saveVideo: { still in
+            XCTAssertEqual(still, "fixture.jpg"); writes.append("video"); return nil
+        }, discard: { deleted.append($0) })
+        XCTAssertNil(failed)
+        XCTAssertEqual(writes, ["still", "video"])
+        XCTAssertEqual(deleted, ["fixture.jpg"])
+        let noStill = BearyDraftImageStore.commitLivePair(saveStill: { nil }, saveVideo: { _ in
+            XCTFail("MOV cannot be written without a still"); return nil
+        }, discard: { _ in XCTFail("No file to discard") })
+        XCTAssertNil(noStill)
+        let good = BearyDraftImageStore.commitLivePair(saveStill: { "another.jpg" },
+            saveVideo: { still in XCTAssertEqual(still, "another.jpg"); return "another.mov" },
+            discard: { _ in XCTFail("Verified pair should not be discarded") })
+        XCTAssertEqual(good?.still, "another.jpg")
+        XCTAssertEqual(good?.video, "another.mov")
+    }
+
+    func testMaterializedPendingImageMatchedByLocalProjectionAndOccurrence() {
+        let hash = String(repeating: "a", count: 64)
+        let videoHash = String(repeating: "b", count: 64)
+        let a = BearyDraftImageItem(localFile: "a.jpg", serverKey: nil, state: .pending)
+        let b = BearyDraftImageItem(localFile: "b.jpg", serverKey: nil, state: .pending)
+        let c = BearyDraftImageItem(localFile: "c.jpg", serverKey: nil, state: .pending,
+                                   liveVideoFile: "c.mov")
+        let local = makeDraft(id: "same-draft", content: "local", updatedAt: 10, images: [a,b,c])
+        var projection = local
+        projection.images[0].serverKey = hash
+        projection.images[1].serverKey = hash
+        projection.images[2].serverKey = hash
+        projection.images[2].liveVideoKey = videoHash
+        let remoteImage = BearyDraftImageItem(localFile: nil, serverKey: hash, state: .uploaded)
+        let remote = makeDraft(id: "same-draft", content: "remote", updatedAt: 20, images: [remoteImage,remoteImage])
+        let result = BearyDraftSync.mergedDraft(remote: remote, local: local, materializedLocal: projection)
+        XCTAssertEqual(result.images.count, 3)
+        XCTAssertEqual(result.images.compactMap(\.localFile), ["a.jpg", "b.jpg", "c.jpg"])
+        XCTAssertEqual(result.images[0].serverKey, hash)
+        XCTAssertEqual(result.images[1].serverKey, hash)
+        XCTAssertNil(result.images[2].serverKey)
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remote)], localDrafts: [local],
+                                           materializedLocalRecords: [makeRecord(for: projection)])
+        XCTAssertEqual(outcome.upserts.count, 1)
+        XCTAssertEqual(outcome.upserts.first?.images.count, 3)
+        let withoutProof = BearyDraftSync.mergedDraft(remote: remote, local: local)
+        XCTAssertEqual(withoutProof.images.count, 5)
+        projection.updatedAt = 9
+        XCTAssertEqual(BearyDraftSync.mergedDraft(remote: remote, local: local, materializedLocal: projection).images.count, 5)
+    }
+
+    func testOriginalDraftSyncNeverSubstitutesSmallerPreview() {
+        let originalHash = String(repeating: "a", count: 64)
+        let previewHash = String(repeating: "b", count: 64)
+        var image = BearyDraftImageItem(localFile: "fixture.jpg", serverKey: nil,
+            state: .pending, uploadMode: "original", originalFile: "fixture.orig")
+        var previewCalls = 0
+        var originalCalls = 0
+        let preview: (String) -> String? = { name in
+            XCTAssertEqual(name, "fixture.jpg")
+            previewCalls += 1
+            return previewHash
+        }
+        let original: (String) -> String? = { name in
+            XCTAssertEqual(name, "fixture.orig")
+            originalCalls += 1
+            return originalHash
+        }
+        XCTAssertEqual(BearyDraftSync.materializedImageKey(image, cachePreview: preview, cacheOriginal: original), originalHash)
+        XCTAssertNil(BearyDraftSync.materializedImageKey(image, cachePreview: preview, cacheOriginal: { _ in nil }))
+        image.originalFile = nil
+        XCTAssertNil(BearyDraftSync.materializedImageKey(image, cachePreview: preview, cacheOriginal: original))
+        XCTAssertEqual(previewCalls, 0)
+        XCTAssertEqual(originalCalls, 1)
+        image.originalFile = "fixture.orig"
+        image.uploadMode = nil
+        XCTAssertNil(BearyDraftSync.materializedImageKey(image, cachePreview: preview, cacheOriginal: original))
+        image.uploadMode = "compressed"
+        XCTAssertEqual(BearyDraftSync.materializedImageKey(image, cachePreview: preview, cacheOriginal: original), previewHash)
+        XCTAssertEqual(previewCalls, 1)
+    }
+
     func testStickerGestureReflow() {
         var flow = StampReflow()
         flow.suspended = true

@@ -112,7 +112,10 @@ extension BearyLANSync {
                 guard let self else { return }
                 switch result {
                 case .success(let list):
-                    guard let dicts = BearyLANJSON.array(from: list.entries ?? []) else {
+                    // Enforce the reference-only projection at the actual
+                    // authenticated reply boundary, regardless of peer server.
+                    let projected = (list.entries ?? []).map(BearyEntrySyncStore.referenceOnlyLiveReplica)
+                    guard let dicts = BearyLANJSON.array(from: projected) else {
                         self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
                         return
                     }
@@ -130,7 +133,8 @@ extension BearyLANSync {
                 guard let self else { return }
                 switch result {
                 case .success(let entry):
-                    self.reply(to: message, payload: BearyLANJSON.dictionary(from: entry), errorCode: nil, on: connection)
+                    let projected = BearyEntrySyncStore.referenceOnlyLiveReplica(entry)
+                    self.reply(to: message, payload: BearyLANJSON.dictionary(from: projected), errorCode: nil, on: connection)
                 case .failure(let error):
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }

@@ -782,6 +782,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.providedDraftSaves = [:]
             self.draftSendCycle = nil
             self.lastSendErrors = [:]
+            self.lastSendOutboxPersisted = nil
+            self.lastSendOutboxRetryAtMs = nil
             self.outboxRestoredForEngine = false
             self.didPullOnce = false
             self.assetScannedTags = [:]
@@ -1949,6 +1951,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 删区）时本引擎的提交一律写不回去。stateLock 保护。
     private var checkpointClearEpoch = 0
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
+    private var lastSendOutboxPersisted: Bool?
+    private var lastSendOutboxRetryAtMs: Int?
     /// sendPending 串行队列：各腿并发调用时后到者排队等前一轮
     /// 发完，再查待发集决定是否再发（不合流到在途发送——后入队
     /// 的记录可能没被那轮带走，合流会假报已发）。
@@ -2880,7 +2884,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 $0.registerUpload(ids: pendingIds)
             }
             // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
-            stateLock.withLock { lastSendErrors = [:] }
+            stateLock.withLock {
+                lastSendErrors = [:]
+                lastSendOutboxPersisted = nil
+                lastSendOutboxRetryAtMs = nil
+            }
             do {
                 try requireEngine(engine)
                 try await engine.sendChanges()
@@ -2894,7 +2902,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 }
                 throw error
             }
-            let sendErrors = stateLock.withLock { lastSendErrors }
+            let (sendErrors, outboxPersisted, outboxRetryAtMs) = stateLock.withLock {
+                (lastSendErrors, lastSendOutboxPersisted, lastSendOutboxRetryAtMs)
+            }
             if !sendErrors.isEmpty {
                 // 分类失败按优先级抛（空间满 > 限流 > 附件
                 // 缺失 > 部分失败），逐条 id 带齐、delegate
@@ -2932,7 +2942,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                         }
                     }
                     failure.failedEntryIds = ids.sorted()
-                    failure.alreadyRecordedInOutbox = true
+                    failure.alreadyRecordedInOutbox = outboxPersisted == true
+                    failure.delegateOutboxHandled = outboxPersisted != nil
+                    failure.delegateRetryAtMs = outboxRetryAtMs
                     if failure.kind == .throttled {
                         failure.retryAfterSeconds = classified
                             .filter { $0.failure.kind == .throttled }
@@ -6020,25 +6032,42 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             plainIds.subtract(blockedIds)
             plainIds.subtract(throttledIds)
             let nowMs = Date.nowMs
+            var receipts: [(Set<String>, BearySyncOutbox.FailureReceipt)] = []
             if !blockedIds.isEmpty {
-                _ = BearySyncOutbox.markFailure(
+                let receipt = BearySyncOutbox.recordFailure(
                     accountId: accountId, entryIds: blockedIds,
                     error: "icloud storage full", nowMs: nowMs,
                     jitterUnit: Double.random(in: 0...1),
                     blockedReason: "storageFull:icloud")
+                receipts.append((blockedIds, receipt))
             }
             if !throttledIds.isEmpty {
-                _ = BearySyncOutbox.markFailure(
+                let receipt = BearySyncOutbox.recordFailure(
                     accountId: accountId, entryIds: throttledIds,
                     error: "icloud throttled", nowMs: nowMs,
                     jitterUnit: Double.random(in: 0...1),
                     minimumDelaySeconds: throttledRetryAfter)
+                receipts.append((throttledIds, receipt))
             }
             if !plainIds.isEmpty {
-                _ = BearySyncOutbox.markFailure(
+                let receipt = BearySyncOutbox.recordFailure(
                     accountId: accountId, entryIds: plainIds,
                     error: "icloud send failed", nowMs: nowMs,
                     jitterUnit: Double.random(in: 0...1))
+                receipts.append((plainIds, receipt))
+            }
+            if !receipts.isEmpty {
+                let persisted = receipts.allSatisfy { ids, receipt in
+                    receipt.persisted && receipt.matchedIDs == ids
+                }
+                let retry = receipts.compactMap { $0.1.automaticRetryAtMs }.min()
+                stateLock.withLock {
+                    guard engine === syncEngine else { return }
+                    lastSendOutboxPersisted = (lastSendOutboxPersisted ?? true) && persisted
+                    if let retry {
+                        lastSendOutboxRetryAtMs = min(lastSendOutboxRetryAtMs ?? retry, retry)
+                    }
+                }
             }
         case .accountChange:
             // Apple ID 变了：本 transport 的引擎与镜像全部作废；路由层丢弃

@@ -124,8 +124,21 @@ enum BearyDraftImageStore {
         return fullName + ".mov"
     }
 
-    /// B1：实况 mov 落盘（原子写；失败返回 nil，调用方按无视频文件降级，
-    /// 不静默谎称已存）。文件名由静图名派生，与静图一一对应。
+    /// New Live Photo admission requires both still/thumbnail and MOV.
+    /// The isolated new still name is not exposed to any draft until both
+    /// writes succeed. On MOV failure delete only this unadopted pair.
+    static func commitLivePair(saveStill: () -> String?, saveVideo: (String) -> String?,
+                               discard: (String) -> Void) -> (still: String, video: String)? {
+        guard let still = saveStill() else { return nil }
+        guard let video = saveVideo(still) else {
+            discard(still)
+            return nil
+        }
+        return (still, video)
+    }
+
+    /// B1：实况 mov 落盘（原子写；失败返回 nil，调用方不得以静图成功）。
+    /// 文件名由静图名派生，与静图一一对应。
     static func saveVideo(data: Data, forStill fullName: String) -> String? {
         saveVideo(data: data, forStill: fullName, accountId: BearyDraftStore.currentAccountId)
     }

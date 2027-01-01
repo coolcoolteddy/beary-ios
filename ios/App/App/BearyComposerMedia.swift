@@ -375,7 +375,24 @@ extension BearyComposerViewController {
               videoItem.map({ ObjectIdentifier($0) }) == presentation.replacementItem else { return nil }
         let current = currentVideoPickerPresentation(replacementItem: presentation.replacementItem,
             includeLocalPreviewScope: presentation.localPreviewScope != nil)
-        return presentation.acceptVideo(current: current, activeGeneration: &videoPickGeneration)
+        guard let scope = presentation.acceptVideo(current: current, activeGeneration: &videoPickGeneration) else { return nil }
+        pendingVideoPick = scope
+        updatePublishState()
+        return scope
+    }
+
+    // Keep the existing video until its replacement is ready. An old request
+    // must never unlock a newer selection or a different document.
+    var hasPendingVideoSelection: Bool {
+        guard let pendingVideoPick else { return false }
+        return pendingVideoPick == currentVideoPickScope()
+    }
+
+    private func finishVideoSelection(_ scope: BearyVideoPickScope) {
+        guard pendingVideoPick == scope else { return }
+        pendingVideoPick = nil
+        guard videoPickGeneration == scope.generation, editDocumentClearIsCurrent else { return }
+        updatePublishState()
     }
 
     func acceptsVideoPick(_ scope: BearyVideoPickScope) -> Bool {
@@ -396,6 +413,7 @@ extension BearyComposerViewController {
             guard let self = self else { return }
             guard let url = url, error == nil else {
                 DispatchQueue.main.async {
+                    defer { self.finishVideoSelection(scope) }
                     guard self.acceptsVideoPick(scope) else { return }
                     self.showToast(message: NSLocalizedString("composer.video.read_failed", comment: ""))
                 }
@@ -407,6 +425,7 @@ extension BearyComposerViewController {
                 try FileManager.default.copyItem(at: url, to: tmpURL)
             } catch {
                 DispatchQueue.main.async {
+                    defer { self.finishVideoSelection(scope) }
                     guard self.acceptsVideoPick(scope) else { return }
                     self.showToast(message: NSLocalizedString("composer.video.read_failed", comment: ""))
                 }
@@ -433,13 +452,17 @@ extension BearyComposerViewController {
         let origin = BearyVideoDiary.Origin(clear: editDocumentClearTicket)
         guard url.isFileURL, let file = BearyDraftImageStore.VideoFileFingerprint.read(url) else {
             if acceptsVideoPick(scope) { showToast(message: videoErrorMessage(.readFailed)) }
+            finishVideoSelection(scope)
             return
         }
         guard acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId), origin.epoch == scope.authEpoch else {
             file.discardIfCurrent(at: url)
+            finishVideoSelection(scope)
             return
         }
         BearyVideoDiary.duration(of: url) { [weak self] result in
+            var handedOff = false
+            defer { if !handedOff { self?.finishVideoSelection(scope) } }
             guard let self = self, self.acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId) else {
                 file.discardIfCurrent(at: url)
                 return
@@ -464,6 +487,7 @@ extension BearyComposerViewController {
                     self.showToast(message: NSLocalizedString(messageKey, comment: ""))
                     return
                 }
+                handedOff = true
                 self.proceedPickedVideo(url: url, scope: scope, source: .init(file: file, seconds: duration), origin: origin)
             }
         }
@@ -473,6 +497,7 @@ extension BearyComposerViewController {
     private func proceedPickedVideo(url: URL, scope: BearyVideoPickScope, source: BearyVideoDiary.Measurement, origin: BearyVideoDiary.Origin) {
         guard acceptsVideoPick(scope) else {
             source.file.discardIfCurrent(at: url)
+            finishVideoSelection(scope)
             return
         }
         guard wantsOriginalVideo else {
@@ -480,6 +505,8 @@ extension BearyComposerViewController {
             return
         }
         BearyVideoDiary.prepareOriginal(sourceURL: url) { [weak self] result in
+            var handedOff = false
+            defer { if !handedOff { self?.finishVideoSelection(scope) } }
             guard let self = self, self.acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId) else {
                 if case .success(let original) = result {
                     original.pickerStamp?.discardIfCurrent(at: original.fileURL)
@@ -506,6 +533,7 @@ extension BearyComposerViewController {
                     self.showToast(message: self.videoErrorMessage(.readFailed))
                     return
                 }
+                handedOff = true
                 self.finishPickedOriginalVideo(original: original, sourceURL: url, scope: scope, source: source, origin: origin)
             }
         }
@@ -515,6 +543,8 @@ extension BearyComposerViewController {
     /// 源 tmp 文件处理完即删。
     func compressPickedVideo(url: URL, scope: BearyVideoPickScope, source: BearyVideoDiary.Measurement, origin: BearyVideoDiary.Origin) {
         BearyVideoDiary.compressVideo(sourceURL: url) { [weak self] result in
+            var handedOff = false
+            defer { if !handedOff { self?.finishVideoSelection(scope) } }
             guard let self = self, self.acceptsVideoPick(scope), origin.current(for: scope.ownerAccountId) else {
                 if case .success(let compressed) = result {
                     compressed.discardTemporaryFile()
@@ -532,6 +562,7 @@ extension BearyComposerViewController {
                     self.showToast(message: self.videoErrorMessage(.readFailed))
                     return
                 }
+                handedOff = true
                 self.finishPickedVideo(compressed: compressed, scope: scope, from: .picked(source, origin))
             }
         }
@@ -575,6 +606,7 @@ extension BearyComposerViewController {
             compressed.discardTemporaryFile()
             let posterImage = saved.flatMap { _ in Self.decodedPosterImage(compressed.posterData) }
             DispatchQueue.main.async { [weak self] in
+                defer { self?.finishVideoSelection(scope) }
                 var installed = false
                 defer {
                     if !installed, let saved {
@@ -637,6 +669,7 @@ extension BearyComposerViewController {
         guard let output = original.pickerStamp else {
             source.file.discardIfCurrent(at: sourceURL)
             showToast(message: videoErrorMessage(.readFailed))
+            finishVideoSelection(scope)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -647,6 +680,7 @@ extension BearyComposerViewController {
             source.file.discardIfCurrent(at: sourceURL)
             let posterImage = saved.flatMap { _ in Self.decodedPosterImage(original.posterData) }
             DispatchQueue.main.async { [weak self] in
+                defer { self?.finishVideoSelection(scope) }
                 var installed = false
                 defer {
                     if !installed, let saved {
@@ -1174,7 +1208,7 @@ extension BearyComposerViewController {
     /// 新建态视频闲置待发布、uploading=false 不误拦，发布时由
     /// 发布中心上传；图片上传中仍可发、由发布中心后台续传）。
     func hasVideoUploading() -> Bool {
-        return videoItem?.uploading == true
+        return hasPendingVideoSelection || videoItem?.uploading == true
     }
 
     /// 已上传完的视频载荷（供新建快照／编辑 PUT）；新建态未预传

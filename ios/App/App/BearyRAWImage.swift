@@ -238,3 +238,82 @@ enum BearyRAWImage {
         return .up
     }
 }
+
+
+/// Shared original-image wire format and privacy checks (App and hostless core tests).
+enum BearyOriginalImageData {
+    /// 按 magic bytes 认图片格式（与服务端 sniffImageFormat 同口径）：
+    /// jpeg / png / webp / heic / heif / avif / gif / tiff / bmp / dng；认不出返 nil（调用方暂存重试，不回落压缩）。
+    /// DNG 先认（TIFF magic ＋ IFD0 的 DNGVersion tag；只认 magic 会把
+    /// TIFF/CR2/NEF/ARW 也放进来；BearyRAWImage.isDNG 只读文件头）。
+    static func mimeType(of data: Data) -> String? {
+        if BearyRAWImage.isDNG(data) { return "image/dng" }
+        guard data.count >= 12 else { return nil }
+        let bytes = [UInt8](data.prefix(12))
+        if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF { return "image/jpeg" }
+        if bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 { return "image/png" }
+        if bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 { return "image/gif" }
+        if (bytes[0] == 0x49 && bytes[1] == 0x49 && bytes[2] == 0x2A && bytes[3] == 0x00)
+            || (bytes[0] == 0x4D && bytes[1] == 0x4D && bytes[2] == 0x00 && bytes[3] == 0x2A) { return "image/tiff" }
+        if bytes[0] == 0x42 && bytes[1] == 0x4D { return "image/bmp" }
+        if bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 { return "image/webp" }
+        if bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70 {
+            let brand = String(bytes: bytes[8...11], encoding: .ascii) ?? ""
+            if ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "heif"].contains(brand) { return "image/heic" }
+            if ["mif1", "mif2"].contains(brand) { return "image/heif" }
+            if ["avif"].contains(brand) { return "image/avif" }
+        }
+        return nil
+    }
+
+    /// 原图可接受的格式集（原画质定版扩围）：jpeg / png / webp /
+    /// heic / heif / avif / gif / tiff / bmp ＋ dng（ProRAW）。
+    /// TIFF 系 RAW（CR2/NEF/ARW 等）按 tiff 原样存、原样发，字节
+    /// 不丢；认不出的格式仍原样存 .orig 暂存，发布时停单重试，
+    /// 绝不回落压缩（见各发布组装处）。
+    /// 编辑器与发布中心两处起传共用，改一处即同步）。
+    static let originalUploadMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/tiff", "image/bmp", "image/dng"]
+
+    /// 原图像素尺寸（不解码像素，只读图片头；读不到返 nil）。
+    /// DNG 也走这条——IFD0 的宽高可能是预览图的尺寸，主 RAW 在
+    /// SubIFD，不要手解析 TIFF 取尺寸（见 BearyRAWImage）。
+    /// 回的是显示方向尺寸：竖拍原图像素横置、orientation 5-8 须
+    /// 换位，与 UIImage.size／导入 originalPhoto 同口径——imgDims
+    /// 存显示宽高比，首帧定宽才不会把竖图按横图定宽。
+    static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return pixelSize(from: source)
+    }
+
+    /// 本机媒体文件像素尺寸（只读文件头、不整文件进内存）：
+    /// 入库补 dims 时量已落盘的哈希媒体用，口径同 pixelSize(of:)。
+    static func pixelSize(ofFileAt url: URL) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return pixelSize(from: source)
+    }
+
+    private static func pixelSize(from source: CGImageSource) -> (width: Int, height: Int)? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return (5...8).contains(orientation) ? (height, width) : (width, height)
+    }
+
+    /// 原图剥 GPS（只删定位，保留其他元数据；无 GPS 原样返回；剥失败返 nil）。
+    /// 口径同 #1426 实况视频（只删位置项、失败绝不发带 GPS 的原始字节）：
+    /// 注意：旧实现用 AddImageFromSource 拷源数据、不重编码像素，但它会把源图
+    /// 元数据原样合并进来，只删 key 删不掉 GPS（测试实证：剥完 GPS 字典原样还在）；
+    /// 新实现改走先解码再 AddImage，只删 GPS 字典，其余元数据原样保留，增益图显式加回去。
+    /// 代价是像素重编码（仅有 GPS 的图走这条路，无 GPS 原样返回），质量取 1.0。
+    /// HEIC 剥不了 GPS 时返 nil——调用方回落压缩，绝不发带定位的原图。
+    /// DNG 不走这条（先解码再重编码会丢 RAW）：走 BearyRAWImage 的
+    /// TIFF 层剥（指针条目＋GPS IFD＋外部数据清零，其余字节一字不动）。
+    static func strippedGPSData(_ data: Data) -> Data? {
+        if BearyRAWImage.isDNG(data) { return BearyRAWImage.strippedGPSData(data) }
+        // 实现见 BearyHDRGainMap.stripGPS：旧实现在这里既丢增益图
+        // （AddImageFromSource 默认不带它），又没真删掉 GPS；
+        // 新实现解码再写盘、增益图显式加回去，其余口径（只删 GPS、无 GPS 原样返回、
+        // 剥失败返 nil）一字不动。
+        return BearyHDRGainMap.stripGPS(data)
+    }
+}
