@@ -535,8 +535,9 @@ enum BearyBatchOperations {
                     }
                     DispatchQueue.main.async {
                         guard exit.isCurrent else { return }
-                        let creating = newTags.filter { !existing.contains($0.lowercased()) }
-                        if existing.count + creating.count > 10 {
+                        // A downgrade must not block reusing tags already in this library.
+                        let creating = Set(newTags.map { $0.lowercased() }).subtracting(existing)
+                        if !creating.isEmpty && existing.count + creating.count > 10 {
                             BearyPlusGate.presentPlusPage(from: host)
                             done(false)
                             return
