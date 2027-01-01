@@ -662,6 +662,11 @@ extension BearySettingsViewController {
         }
         if useEdgeDismiss {
             let settingsPageEdgeDismiss = BearyEdgeDismissController()
+            if sheetPresentationController != nil, vc.modalPresentationStyle == .fullScreen {
+                settingsPageEdgeDismiss.sheetHierarchyHost = self
+                vc.modalPresentationStyle = .overFullScreen
+                installFullScreenChildReturnObserver(on: vc)
+            }
             if let editVC = vc as? BearyEditProfileViewController {
                 settingsPageEdgeDismiss.shouldAllowInteractiveDismiss = { [weak editVC] in
                     editVC?.requestExit(interactive: true) ?? true

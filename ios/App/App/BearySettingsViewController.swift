@@ -269,8 +269,17 @@ final class BearySettingsViewController: UIViewController {
         handleUserChanged()
     }
 
+    private var settingsAppearanceGeneration = 0
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        settingsAppearanceGeneration &+= 1
+        refreshAfterChildReturn()
+    }
+
+    /// UIKit may keep an overFullScreen presenter's appearance active. Preserve
+    /// the existing return refresh without reloading on cancelled edge swipes.
+    private func refreshAfterChildReturn() {
         refreshRecovery()
         settingsLayoutLogged = false
         refreshAccountCard()
@@ -284,6 +293,30 @@ final class BearySettingsViewController: UIViewController {
             if let detail = currentPlusDetail { fillPlusDetail(detail: detail) }
             loadPlusDetailIfStale()
         }
+    }
+
+    func installFullScreenChildReturnObserver(on child: UIViewController) {
+        let ownerEpoch = SessionManager.shared.currentAuthEpoch
+        let ownerGeneration = SessionManager.shared.currentSessionGeneration
+        let appearance = settingsAppearanceGeneration
+        let observer = BearySettingsChildReturnObserver()
+        observer.didReturn = { [weak self] in
+            guard let self, self.viewIfLoaded?.window != nil,
+                  !self.isBeingDismissed, self.presentedViewController == nil,
+                  self.settingsAppearanceGeneration == appearance,
+                  SessionManager.shared.currentAuthEpoch == ownerEpoch,
+                  SessionManager.shared.currentSessionGeneration == ownerGeneration else { return }
+            self.refreshAfterChildReturn()
+        }
+        child.addChild(observer)
+        observer.view.frame = .zero
+        observer.view.isHidden = true
+        observer.view.isUserInteractionEnabled = false
+        observer.view.accessibilityElementsHidden = true
+        child.view.addSubview(observer.view)
+        observer.didMove(toParent: child)
+        child.view.accessibilityViewIsModal = true
+        view.endEditing(true)
     }
 
     @objc private func refreshRecovery() {
@@ -468,5 +501,37 @@ final class BearySettingsViewController: UIViewController {
             return BearyDeveloperMode.effectivePlus(detail.permanent == true || (detail.effectiveUntil ?? 0) > Date.nowMs)
         }
         return false
+    }
+}
+
+/// Appearance callbacks cover both UIKit's nonanimated close and the existing
+/// edge animator, without a second presentation or a timed retry.
+private final class BearySettingsChildReturnObserver: UIViewController {
+    var didReturn: (() -> Void)?
+    private var appeared = false
+    private var dismissalStarted = false
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        dismissalStarted = parent?.isBeingDismissed == true
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        appeared = true
+        dismissalStarted = false
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard appeared, let owner = parent,
+              dismissalStarted || owner.isBeingDismissed || owner.presentingViewController == nil else { return }
+        // UIKit finishes clearing the modal relationship after appearance callbacks.
+        DispatchQueue.main.async { [self, weak owner] in
+            guard owner?.presentingViewController == nil else { return }
+            let callback = self.didReturn
+            self.didReturn = nil
+            callback?()
+        }
     }
 }
