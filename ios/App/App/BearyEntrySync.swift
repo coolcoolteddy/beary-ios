@@ -468,6 +468,7 @@ final class BearyEntrySync {
     /// 一次日记同步的在途运行态：只在同步串行队列上读写；分页回调与收尾
     /// 凭对象身份 + 任务身份（epoch + 代次）双重校验，旧任务回包一律丢弃。
     final class DiarySyncRun {
+        var cloudSongIncomplete = false
         let accountId: Int
         let identity: BearySyncTaskIdentity
         /// Road for this round, resolved once at kick (never switched

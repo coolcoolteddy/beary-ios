@@ -4375,7 +4375,14 @@ enum BearyEntrySyncStore {
             && row.authorId == primary.authorId
     }
 
-    static func songSyncRows(_ entries: [Entry], accountId: Int) -> [Entry]? {
+    static func cloudSongParents(accountId: Int, ids: Set<String>) -> [Entry]? {
+        guard !ids.isEmpty else { return [] }
+        guard let dir = accountDir(accountId: accountId) else { return nil }
+        return strictReceiptEntries(in: dir, matching: ids, allowMissing: true)
+    }
+
+    static func songSyncRows(_ entries: [Entry], accountId: Int,
+                             forCloudPage: Bool = false) -> [Entry]? {
         let manager = SessionManager.shared
         let session = manager.currentSessionGeneration
         let auth = manager.currentAuthEpoch
@@ -4389,9 +4396,17 @@ enum BearyEntrySyncStore {
                 && recordIDs.contains($0.id ?? "") && counts[$0.id ?? ""]?.count == 1
         }
         guard !candidates.isEmpty else { return stripped }
+        // iCloud pushes before finishDiaryRun writes its completion marker.
+        // Use the same exact physical rows as inbound song receipts.
+        func parents() -> [Entry]? {
+            if forCloudPage {
+                return strictReceiptEntries(accountId: accountId, matching: Set(candidates.compactMap(\.id)))
+            }
+            return strictSyncOwners(accountId: accountId)
+        }
         guard let owner = BearyTombstonePropagation.CleanupAdmission.capture(accountId, scope: .transport),
               let source = RowSnapshot.capture(),
-              let live = strictSyncOwners(accountId: accountId),
+              let live = parents(),
               let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
               let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
                     expectedSequence: source.trash, expectedPublication: source.publication) else { return nil }
@@ -4435,6 +4450,7 @@ enum BearyEntrySyncStore {
     }
 
     static func mergeDayPage(accountId: Int, grouped: [String: [Entry]],
+                             onSongCollision: (() -> Void)? = nil,
                              songAdmission: (() -> Bool)? = nil) -> Bool {
         // 本地墓碑拦复活（批1止血支3）：已删进本地回收站／已彻底
         // 删除的篇，远端旧副本拉回时整篇跳过——删除先写本地墓碑、
@@ -4550,6 +4566,7 @@ enum BearyEntrySyncStore {
                 guard songAdmission(), owner.valid(accountId), source.current(), ownerCurrent(),
                       BearyLocalClearDurableState.withLocalMutation(ticket, {
                           BearyPublishedSongStore.mergeSync(admitted, accountId: accountId,
+                              onSongCollision: onSongCollision,
                               allowLegacyBinding: legacy, ownerCurrent: ownerCurrent)
                       }) == true, songAdmission(), owner.valid(accountId), source.current(), ownerCurrent() else { return false }
             }
@@ -8100,15 +8117,30 @@ enum BearyTrashSyncStore {
     /// bucket also needs a positive local owner row and the absence of
     /// competing ownership in the rollback copy. Read errors retain the
     /// pending terminal proof instead of discarding it.
-    private static func songPurgeTrashEvidenceLocked(items: [TrashItem], accountId: Int, entryID: String, peer: Bool) -> BearyEntrySyncStore.SongPurgeEvidence {
+    private static func songPurgeTrashEvidenceLocked(items: [TrashItem], accountId: Int, entryID: String, peer: Bool,
+                                                    liveCreatedAt: Int? = nil) -> BearyEntrySyncStore.SongPurgeEvidence {
         // The caller already owns trashFileLock and has the strict primary rows.
         guard let backup = backupFileURL(accountId: accountId) else { return .retry }
         func belongs(_ rows: [TrashItem]) -> Bool {
             let matching = rows.filter { $0.id == entryID }
-            return matching.count <= 1 && matching.allSatisfy { ownsPurgeItem($0, account: accountId, peer: peer) }
+            return matching.count <= 1 && matching.allSatisfy { item in
+                guard ownsPurgeItem(item, account: accountId, peer: peer) else { return false }
+                return liveCreatedAt.map { item.entrySnapshot?.createdAt == $0 } ?? true
+            }
         }
-        guard items.contains(where: { $0.id == entryID }), belongs(items) else { return .ambiguous }
+        if liveCreatedAt != nil {
+            guard !items.contains(where: { $0.id == entryID }) else { return .ambiguous }
+        } else {
+            guard items.contains(where: { $0.id == entryID }), belongs(items) else { return .ambiguous }
+        }
         let trashDir = backup.deletingLastPathComponent()
+        do {
+            guard try FileManager.default.attributesOfItem(atPath: trashDir.path)[.type] as? FileAttributeType == .typeDirectory else { return .ambiguous }
+        } catch let error as NSError where liveCreatedAt != nil && error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // The strict raw trash read already proved primary and rollback absent.
+            return .verified
+        } catch { return .retry }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: trashDir.path) else { return .retry }
         guard !names.contains(where: {
             $0.hasPrefix("trash.json.bad-") || $0.hasPrefix("trash.json.corrupt-") ||
@@ -8124,6 +8156,34 @@ enum BearyTrashSyncStore {
         guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(
             TrashItem.self, from: data, decoder: BearyJSON.decoder), belongs(rows) else { return .ambiguous }
         return .verified
+    }
+
+    // Establish only a signed continuation, never delete a song while
+    // the actual live row still exists. The same locked trash proof is
+    // checked again when the serialized writer confirms primary absence.
+    static func prepareLivePeerSongCleanup(_ row: Entry, accountId: Int, authorized: () -> Bool) -> Bool {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard let id = row.id, row.isSyncable,
+              BearyEntrySyncStore.ownsPurgeRow(row, id: id, account: accountId), authorized(),
+              let items = rawPurgeItems(accountId: accountId),
+              !items.contains(where: { $0.id == id }) else { return false }
+        guard let createdAt = row.createdAt, createdAt > 0 else { return true } // Historical ambiguity.
+        switch BearyPublishedSongStore.purgeRecordEvidence(entryID: id) {
+        case .absent: return true
+        case .unreadable, .present:
+            let namespace = BearyEntrySyncStore.songPurgeNamespaceEvidence()
+            if namespace == .retry { return false }
+            guard namespace == .verified else { return true }
+            switch songPurgeTrashEvidenceLocked(items: items, accountId: accountId, entryID: id,
+                                               peer: true, liveCreatedAt: createdAt) {
+            case .ambiguous: return true
+            case .retry: return false
+            case .verified:
+                return BearyTombstoneStore.rememberLiveSongCleanup(id, account: accountId,
+                    createdAt: createdAt, authorized: authorized)
+            }
+        }
     }
 
     static func rawPurgeItems(accountId: Int) -> [TrashItem]? {
@@ -8687,8 +8747,23 @@ enum BearyTrashSyncStore {
         guard var items = rawPurgeItems(accountId: accountId) else { return false }
         if let peer = purgePeer {
             guard authorized(), items.allSatisfy({ $0.id != entryId || ownsPurgeItem($0, account: accountId, peer: peer) }) else { return false }
-            if retireVerifiedSong, items.contains(where: { $0.id == entryId }) {
-                // finishTerminalPurge is the only caller opting in. It has
+            let hasTrashOwner = items.contains(where: { $0.id == entryId })
+            var liveCreatedAt: Int?
+            if retireVerifiedSong {
+                // An absent row or a plain old pending cleanup is still no
+                // song deletion grant. Only a verified live continuation is.
+                switch BearyTombstoneStore.liveSongCleanupProof(entryId, account: accountId) {
+                case .absent: break
+                case .invalid: return false
+                case .verified(let date):
+                    if hasTrashOwner {
+                        guard items.filter({ $0.id == entryId }).count == 1,
+                              items.first(where: { $0.id == entryId })?.entrySnapshot?.createdAt == date else { return false }
+                    } else { liveCreatedAt = date }
+                }
+            }
+            if retireVerifiedSong, hasTrashOwner || liveCreatedAt != nil {
+                // The shared verified terminal cleanup is opting in. It has
                 // already established primary/staging/backup absence under
                 // the diary writer; keep the current trash proof locked here.
                 // Recheck tombstone authorization outside the song lock;
@@ -8701,7 +8776,8 @@ enum BearyTrashSyncStore {
                     if namespace == .retry { return false }
                     if namespace == .verified {
                         if case .unreadable = evidence { return false }
-                        switch songPurgeTrashEvidenceLocked(items: items, accountId: accountId, entryID: entryId, peer: peer) {
+                        switch songPurgeTrashEvidenceLocked(items: items, accountId: accountId, entryID: entryId,
+                                                           peer: peer, liveCreatedAt: liveCreatedAt) {
                         case .ambiguous: break // Preserve unresolved historical ownership.
                         case .retry: return false
                         case .verified:

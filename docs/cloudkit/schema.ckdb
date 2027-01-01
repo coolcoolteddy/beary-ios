@@ -45,6 +45,7 @@ DEFINE SCHEMA
         pinnedAt INT64,
         emotes STRING,
         transcriptText STRING,
+        songMetadata BYTES,
         encPayload BYTES,
         image0 ASSET,
         image1 ASSET,

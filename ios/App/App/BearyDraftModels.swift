@@ -952,6 +952,7 @@ enum BearyPublishedSongStore {
     /// Called after exact day primary receipt and strict ordinary source check.
     /// The old v2 editor authority remains independent of peer versions.
     static func mergeSync(_ entries: [Entry], accountId: Int,
+                          onSongCollision: (() -> Void)? = nil,
                           allowLegacyBinding: Bool, ownerCurrent: () -> Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -965,7 +966,12 @@ enum BearyPublishedSongStore {
                 guard local.syncOwner == accountId || (local.syncOwner == nil && allowLegacyBinding) else { continue }
                 if let stamp = local.sync {
                     if stamp.counter == incoming.counter && stamp.operation == incoming.operation {
-                        guard stamp.song == incoming.song else { return false }
+                        // An inconsistent CloudKit identity must not discard the
+                        // rest of this page or replace a local song with a cancellation.
+                        if stamp.song != incoming.song {
+                            guard let onSongCollision else { return false }
+                            onSongCollision()
+                        }
                         continue
                     }
                     guard incoming.outranks(stamp) else { continue }

@@ -69,6 +69,7 @@ SYNC_FIELD_TYPES = {
     "video0": "DiaryEntry",
     "poster0": "DiaryEntry",
     "voice0": "DiaryEntry",
+    "songMetadata": "DiaryEntry",
     # Draft 媒体平行列表（attachDraftAssets 等）
     "mediaHashes": "Draft",
     "mediaAssets": "Draft",

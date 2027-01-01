@@ -1043,8 +1043,6 @@ enum BearyTombstonePropagation {
                                             ticket: BearyLocalClearDurableState.LocalMutationTicket, current: () -> Bool) -> Bool {
         guard current(), BearyTombstoneStore.pendingCleanup(accountId)?.contains(id) == true,
               BearyDiaryAttachmentStore.isValidSyncId(id),
-              let raw = BearyTrashSyncStore.rawPurgeItems(accountId: accountId),
-              raw.allSatisfy({ $0.id != id || BearyTrashSyncStore.ownsPurgeItem($0, account: accountId, peer: peer) }),
               BearyLocalClearDurableState.acceptsLocalMutation(ticket),
               BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId)?[id] == .purge else { return false }
         func authorized() -> Bool {
@@ -1052,11 +1050,24 @@ enum BearyTombstonePropagation {
                 BearyTombstoneStore.pendingCleanup(accountId)?.contains(id) == true && current()
         }
         return BearyLocalClearDurableState.withLocalMutation(ticket) {
-            guard BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
+            guard authorized(), let raw = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return false }
+            let matching = raw.filter { $0.id == id }
+            let effectivePeer: Bool
+            switch BearyTombstoneStore.liveSongCleanupProof(id, account: accountId) {
+            case .absent: effectivePeer = peer
+            case .invalid: return false
+            case .verified(let createdAt):
+                // A restarted local cleanup must retain the original peer's narrower authority.
+                guard matching.count <= 1,
+                      matching.allSatisfy({ $0.entrySnapshot?.createdAt == createdAt }) else { return false }
+                effectivePeer = true
+            }
+            guard matching.allSatisfy({ BearyTrashSyncStore.ownsPurgeItem($0, account: accountId, peer: effectivePeer) }),
+                BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
                 entryId: id,accountId: accountId,mayRemove: {
                     authorized()
                 }), current(), BearyLocalClearDurableState.acceptsLocalMutation(ticket),
-                BearyTrashSyncStore.removeItem(accountId: accountId,entryId: id, purgePeer: peer, authorized: authorized,
+                BearyTrashSyncStore.removeItem(accountId: accountId,entryId: id, purgePeer: effectivePeer, authorized: authorized,
                     retireVerifiedSong: true, songCurrent: { current() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) }),
                 let rows = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return false }
             return !rows.contains(where: { $0.id == id }) && current() &&
@@ -1234,7 +1245,18 @@ enum BearyTombstonePropagation {
               let proofs = BearyTombstoneStore.pendingCleanup(accountId), pending.isSubset(of: proofs),
               mergedIds.allSatisfy({ durable[$0] == .purge }),
               stillOwned(), BearyLocalClearDurableState.withLocalMutation(ticket, {
-                  owners.removeSyncable(mergedIds, current: {
+                  guard owners.unchanged() else { return false }
+                  // Retain the only live owner witness before consuming the
+                  // primary. No song bytes are removed until shared finish.
+                  for row in owners.rows {
+                      guard let id = row.id else { return false }
+                      guard mergedIds.contains(id), !expected.contains(id) else { continue }
+                      guard pending.contains(id), BearyTrashSyncStore.prepareLivePeerSongCleanup(
+                          row, accountId: accountId, authorized: {
+                              current() && BearyTrashSyncStore.currentWriteSequence() == snapshot.trash
+                          }) else { return false }
+                  }
+                  return owners.removeSyncable(mergedIds, current: {
                       current() && BearyTrashSyncStore.currentWriteSequence() == snapshot.trash
                   })
               }) == true else { return nil }

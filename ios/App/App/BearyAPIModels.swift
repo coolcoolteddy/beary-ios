@@ -535,6 +535,7 @@ struct EntryList: Decodable {
     /// 旧附加字段（已删模块：客户端不再渲染它；字段仅保留解码兼容，
     /// 服务端停发后自然为 nil）。
     var recentPublished: [Entry]?
+    var cloudSongIncomplete: Bool? = nil
 }
 
 

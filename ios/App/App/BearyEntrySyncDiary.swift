@@ -80,7 +80,8 @@ extension BearyEntrySync {
                         self.abandonDiaryRun(run, failed: false)
                         return
                     }
-                    let songAdmission: (() -> Bool)? = (run.transportKind == .lan) ? {
+                    let songAdmission: (() -> Bool)? = (run.transportKind == .lan ||
+                        (run.transportKind == .iCloud && BearyCloudKitRecord.songSchemaVerified)) ? {
                         self.diaryRuns[run.accountId] === run
                             && self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport)
                             && self.purgeGeneration(forAccountId: run.accountId) == run.purgeGeneration
@@ -89,9 +90,14 @@ extension BearyEntrySync {
                             && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
                     } : nil
                     guard BearyEntrySyncStore.mergeDayPage(accountId: run.accountId, grouped: grouped.grouped,
+                                                            onSongCollision: run.transportKind == .iCloud
+                                                                ? { run.cloudSongIncomplete = true } : nil,
                                                             songAdmission: songAdmission) else {
                         self.abandonDiaryRun(run, failed: true)
                         return
+                    }
+                    if run.transportKind == .iCloud && list.cloudSongIncomplete == true {
+                        run.cloudSongIncomplete = true
                     }
                     run.pageCount += 1
                     run.totalFetched += livePage.count
@@ -123,7 +129,9 @@ extension BearyEntrySync {
                         }
                         run.before = lastCreated
                         run.beforeId = lastId
-                        if !BearyEntrySyncStore.saveDiaryProgress(accountId: run.accountId, progress: run.progressSnapshot(writeSequence: self.diaryWriteSequence)) {
+                        if run.cloudSongIncomplete {
+                            BearyEntrySyncStore.clearDiaryProgress(accountId: run.accountId)
+                        } else if !BearyEntrySyncStore.saveDiaryProgress(accountId: run.accountId, progress: run.progressSnapshot(writeSequence: self.diaryWriteSequence)) {
                             BearyLog.debug(tag: "BearyEntrySync", message: "diary progress save failed, resume unavailable")
                         }
                         self.fetchDiaryPage(run: run)
@@ -293,7 +301,14 @@ extension BearyEntrySync {
                         _ = BearySyncOutbox.clear(
                             accountId: run.accountId, entryIds: disposition.stale, op: .save)
                     }
-                    if disposition.unconfirmed.isEmpty {
+                    if disposition.unconfirmed.isEmpty && run.cloudSongIncomplete {
+                        // Body receipts and completion stay valid. Retry songs from the
+                        // sidecar on the next kick without manufacturing a body save.
+                        self.syncedAccountIdThisLaunch = nil
+                        self.diaryFailedAccountId = run.accountId
+                        self.diaryFailureReasonText = NSLocalizedString(
+                            "settings.sync.failure_reason_generic", comment: "")
+                    } else if disposition.unconfirmed.isEmpty {
                         self.diaryFailedAccountId = nil
                         self.diaryFailureReasonText = nil
                         self.syncedAccountIdThisLaunch = run.accountId

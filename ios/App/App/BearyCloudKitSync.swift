@@ -883,6 +883,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.templateMirror = [:]
             self.profileAssetsMirror = nil
             self.withdrawnSaves.removeAll()
+            self.songFlights.removeAll()
+            self.songBatch.removeAll()
+            self.songReceipts.removeAll()
             self.deferredCommentOwners.removeAll()
             self.pendingSaves = [:]
             self.pendingDeletes = []
@@ -1866,6 +1869,50 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
     private var withdrawnSaves = Set<CKRecord.ID>()
+    private var songBatch: [CKRecord.ID: CKRecord] = [:]
+    // Only the final engine handoff grants a receipt. Never classify by the
+    // queued ID alone: a normal edit may have replaced that object.
+    private struct SongFlight {
+        let cycle: UUID
+        let outgoing: CKRecord
+        let version: BearyDiarySongSync
+    }
+    private var songFlights: [CKRecord.ID: SongFlight] = [:]
+    private var songReceipts = Set<CKRecord.ID>()
+
+    private func settleSongLocked(_ record: CKRecord, error: Error?, engine sender: CKSyncEngine) -> Bool {
+        let key = record.recordID
+        guard let flight = songFlights[key], draftSendCycle?.token == flight.cycle,
+              songBatch[key] === flight.outgoing else { return false }
+        songFlights.removeValue(forKey: key)
+        if pendingSaves[key] === flight.outgoing {
+            pendingSaves.removeValue(forKey: key)
+        } else if pendingSaves[key] != nil && !pendingDeletes.contains(key) {
+            sender.state.add(pendingRecordZoneChanges: [.saveRecord(key)])
+        }
+        if let error {
+            // Failures can carry a fresh CKRecord wrapper. Only trust the
+            // failed operation when both the base tag and version match.
+            if record === flight.outgoing ||
+                (record.recordChangeTag == flight.outgoing.recordChangeTag &&
+                 (record["songMetadata"] as? Data) == (flight.outgoing["songMetadata"] as? Data)) {
+                lastSendErrors[key] = error
+            } else {
+                lastSendErrors[key] = URLError(.badServerResponse)
+            }
+        } else if let id = entryId(from: key),
+                  case .valid(let actual) = BearyCloudKitRecord.songVersion(record),
+                  actual == flight.version,
+                  let parent = BearyCloudKitRecord.entry(from: record), parent.id == id,
+                  parent.createdAt == BearyCloudKitRecord.entry(from: flight.outgoing)?.createdAt {
+            setMirrorRecordLocked(kind: "entry", id: id, record: record)
+            noteCheckpointRecordLocked(record)
+            songReceipts.insert(key)
+        } else {
+            lastSendErrors[key] = URLError(.badServerResponse)
+        }
+        return true
+    }
     // Recomputed from durable mirrors + local store at every explicit exchange.
     private var deferredCommentOwners = Set<String>()
     var hasDeferredProfileComments: Bool { stateLock.withLock { !deferredCommentOwners.isEmpty } }
@@ -2939,10 +2986,54 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private func sendPending() async throws {
+        try await sendPending(songs: [:], songOwner: nil)
+    }
+
+    // Scoped to one serialized send. A conflict is reported via lastSendErrors;
+    // the next diary pass pulls a fresh server change tag before comparing again.
+    private func sendPending(songs: [CKRecord.ID: CKRecord], songOwner: DiaryBatchOwner?) async throws {
         try await sendQueue.run { [self] in
             try await ensureEngine()
             guard let engine = stateLock.withLock({ engine }) else { throw Self.accountGateError() }
             try requireEngine(engine)
+            if !songs.isEmpty {
+                guard songOwner?.current(self) == true, stateLock.withLock({
+                    guard self.engine === engine, draftSendCycle == nil, songs.keys.allSatisfy({
+                        pendingSaves[$0] == nil && !pendingDeletes.contains($0)
+                    }) else { return false }
+                    songReceipts.removeAll()
+                    songBatch = songs
+                    for (key, record) in songs {
+                        diaryBuilds.replaced(key)
+                        withdrawnSaves.remove(key)
+                        pendingSaves[key] = record
+                        engine.state.add(pendingRecordZoneChanges: [.saveRecord(key)])
+                    }
+                    return true
+                }) else { throw URLError(.cancelled) }
+            }
+            defer {
+                if !songs.isEmpty {
+                    stateLock.withLock {
+                        songFlights.removeAll()
+                        songBatch.removeAll()
+                        songReceipts.removeAll()
+                        for (key, record) in songs {
+                            guard pendingSaves[key] === record else {
+                                if self.engine === engine, pendingSaves[key] != nil && !pendingDeletes.contains(key) {
+                                    engine.state.add(pendingRecordZoneChanges: [.saveRecord(key)])
+                                }
+                                continue
+                            }
+                            diaryBuilds.replaced(key)
+                            pendingSaves.removeValue(forKey: key)
+                            if self.engine === engine {
+                                engine.state.remove(pendingRecordZoneChanges: [.saveRecord(key)])
+                            }
+                        }
+                    }
+                }
+            }
             guard hasPendingChanges() else { return }
             let queued = stateLock.withLock { Array(pendingDeletes) }
             let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
@@ -2976,6 +3067,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 }
                 return active
             }
+            if !songs.isEmpty && active.isEmpty { throw URLError(.cancelled) }
             guard !ready.isEmpty || !active.isEmpty else { return }
             let pendingDrafts = stateLock.withLock {
                 pendingSaves.keys.filter { draftId(from: $0) != nil && !pendingDeletes.contains($0) }
@@ -3063,6 +3155,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                     throw APIError.syncFailure(failure, underlying: best.error)
                 }
                 throw sendErrors.values.first!
+            }
+            if !songs.isEmpty && !stateLock.withLock({ Set(songs.keys) == songReceipts }) {
+                throw URLError(.badServerResponse)
             }
             // 发送确认的镜像＋新 token 推进检查点（资产没落稳
             // 时 commit 内部挡下，等 pullLatest 落稳再推）。
@@ -3781,14 +3876,45 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return complete
     }
 
-    private func mirrorEntries(admitting: Bool = false) throws -> [Entry] {
+    private func mirrorEntries(admitting: Bool = false, onInvalidSong: () -> Void = {}) throws -> [Entry] {
         let records = stateLock.withLock { Array(mirror.values) }
         var localById: [String: Entry] = [:]
         for entry in BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [] {
             if let id = entry.id { localById[id] = entry }
         }
-        let entries = try Self.validatedEntries(records: records, localById: localById,
+        var entries = try Self.validatedEntries(records: records, localById: localById,
                                          accountId: accountId, admitting: admitting)
+        if admitting && BearyCloudKitRecord.songSchemaVerified {
+            let excluded = stateLock.withLock { Set(trashMirror.keys).union(purgeMirror.keys) }
+            let byID = Dictionary(grouping: records, by: { $0.recordID.recordName })
+            let candidates = Set(records.compactMap { record -> String? in
+                guard record["songMetadata"] != nil else { return nil }
+                return entryId(from: record.recordID)
+            })
+            guard let physical = BearyEntrySyncStore.cloudSongParents(accountId: accountId, ids: candidates)
+            else { throw URLError(.cannotOpenFile) }
+            let parents = Dictionary(grouping: physical, by: { $0.id ?? "" })
+            for i in entries.indices {
+                entries[i].songMetadata = nil
+                let row = entries[i]
+                guard let id = row.id, candidates.contains(id), !excluded.contains(id),
+                      BearyDiarySongSync.admits(row, accountId: accountId),
+                      let matches = byID[BearyCloudKitRecord.entryRecordName(entryId: id)],
+                      matches.count == 1, let record = matches.first,
+                      record.recordID == recordID(for: id), !BearyCloudKitRecord.hasEncryptedPayload(record),
+                      let decoded = BearyCloudKitRecord.entry(from: record),
+                      decoded.id == id, decoded.createdAt == row.createdAt else { continue }
+                if let local = parents[id] {
+                    guard local.count == 1, BearyDiarySongSync.admits(local[0], accountId: accountId),
+                          local[0].createdAt == row.createdAt else { continue }
+                }
+                switch BearyCloudKitRecord.songVersion(record) {
+                case .valid(let version): entries[i].songMetadata = version
+                case .invalid: onInvalidSong()
+                case .absent: break
+                }
+            }
+        }
         // purge 恒胜纵深防御：墓碑在册的篇不进拉回集
         // （zone 旧副本删掉前也不复活）。
         let purgedIds = BearyTombstoneStore.ids(.purge, accountId: accountId)
@@ -4177,11 +4303,19 @@ extension BearyCloudKitSync {
                 // 篇数一多一轮同步要跑几十次引擎往返，缝线长
                 // 时间停在「正在同步」。续跑游标首拉时镜像未建
                 // （didPullOnce 为假）仍走整轮，不回空页截断。
+                var incomplete = false
                 if before == nil || !stateLock.withLock({ didPullOnce }) {
                     try await pushThenPull()
+                    if BearyCloudKitRecord.songSchemaVerified {
+                        do { try await publishSongs() }
+                        catch {
+                            guard admission.current(self), !Task.isCancelled else { throw error }
+                            incomplete = true
+                        }
+                    }
                 }
                 guard admission.current(self) else { throw URLError(.cancelled) }
-                let all = try mirrorEntries(admitting: true)
+                let all = try mirrorEntries(admitting: true) { incomplete = true }
                 let clamped = max(1, min(BearySyncTransportDefaults.pageLimit, limit))
                 let page: [Entry]
                 if let before, let beforeId {
@@ -4194,7 +4328,8 @@ extension BearyCloudKitSync {
                 }
                 guard admission.current(self) else { throw URLError(.cancelled) }
                 completion(.success(EntryList(entries: page, mailboxCount: nil, trashCount: nil,
-                                             tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
+                                             tlCounts: nil, deliveredTotal: nil, recentPublished: nil,
+                                             cloudSongIncomplete: incomplete)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
@@ -4811,6 +4946,94 @@ extension BearyCloudKitSync {
         }
         try await sendPending()
         try await pullLatest()
+    }
+
+    // The sidecar is durable. Never put a song-only change in the body
+    // outbox: replaying it from a stale local day could overwrite newer text.
+    private func cloudSongs() throws -> [String: Entry] {
+        guard let ids = BearyPublishedSongStore.syncRecordIDs(),
+              let local = BearyEntrySyncStore.cloudSongParents(accountId: accountId, ids: ids),
+              let rows = BearyEntrySyncStore.songSyncRows(local, accountId: accountId,
+                                                         forCloudPage: true) else {
+            throw URLError(.cannotOpenFile)
+        }
+        var result: [String: Entry] = [:]
+        for row in rows where row.songMetadata != nil {
+            if let id = row.id { result[id] = row }
+        }
+        return result
+    }
+
+    private func publishSongs() async throws {
+        let owner = DiaryBatchOwner(self)
+        guard owner.current(self) else { throw URLError(.cancelled) }
+        var changes: [CKRecord.ID: CKRecord] = [:]
+        var incomplete = false
+        for (id, row) in try cloudSongs() {
+            guard let value = row.songMetadata, value.isValid,
+                  let remote = mirrorRecord(for: id), remote.recordID == recordID(for: id),
+                  remote.recordChangeTag != nil, !BearyCloudKitRecord.hasEncryptedPayload(remote),
+                  !stateLock.withLock({ trashMirror[id] != nil || purgeMirror[id] != nil }),
+                  let parent = BearyCloudKitRecord.entry(from: remote),
+                  parent.id == id, parent.createdAt == row.createdAt,
+                  parent.isContentExposable else { continue }
+            switch BearyCloudKitRecord.songVersion(remote) {
+            case .absent: break
+            case .invalid: incomplete = true; continue
+            case .valid(let other):
+                if value.counter == other.counter && value.operation == other.operation && value != other {
+                    incomplete = true
+                }
+                guard value.outranks(other) else { continue }
+            }
+            guard let copy = remote.copy() as? CKRecord else { throw URLError(.cannotCreateFile) }
+            copy["songMetadata"] = try JSONEncoder().encode(value) as CKRecordValue
+            changes[copy.recordID] = copy
+        }
+        guard !changes.isEmpty else {
+            if incomplete { throw URLError(.badServerResponse) }
+            return
+        }
+        guard owner.current(self) else { throw URLError(.cancelled) }
+        do {
+            try await sendPending(songs: changes, songOwner: owner)
+        } catch {
+            // Do not install an unverified serverRecord or replay this copy.
+            if Self.isServerRecordChanged(error), owner.current(self) {
+                try await pullLatest()
+            }
+            throw error
+        }
+        try await pullLatest()
+        guard owner.current(self) else { throw URLError(.cancelled) }
+        for (key, sent) in changes {
+            guard let id = entryId(from: key), let current = mirrorRecord(for: id),
+                  case .valid(let expected) = BearyCloudKitRecord.songVersion(sent)
+            else { throw URLError(.badServerResponse) }
+            guard case .valid(let actual) = BearyCloudKitRecord.songVersion(current),
+                  actual == expected || actual.outranks(expected) else {
+                incomplete = true
+                continue
+            }
+        }
+        if incomplete { throw URLError(.badServerResponse) }
+    }
+
+    private func songsCurrent(_ records: [CKRecord.ID: CKRecord]) -> Bool {
+        guard !records.isEmpty else { return true }
+        guard BearyCloudKitRecord.songSchemaVerified, let rows = try? cloudSongs() else { return false }
+        return records.allSatisfy { key, record in
+            guard let id = entryId(from: key), let row = rows[id],
+                  case .valid(let value) = BearyCloudKitRecord.songVersion(record),
+                  value == row.songMetadata,
+                  let parent = BearyCloudKitRecord.entry(from: record),
+                  parent.id == id, parent.createdAt == row.createdAt else { return false }
+            return stateLock.withLock {
+                pendingSaves[key] === record && !pendingDeletes.contains(key) &&
+                    mirror[id]?.recordChangeTag == record.recordChangeTag &&
+                    trashMirror[id] == nil && purgeMirror[id] == nil
+            }
+        }
     }
 }
 
@@ -6054,6 +6277,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             let accepted = stateLock.withLock { () -> Bool in
                 guard engine === syncEngine else { return false }
                 for record in sent.savedRecords {
+                    if settleSongLocked(record, error: nil, engine: syncEngine) { continue }
                     if Self.isLegacyPurgeRecordName(
                         record.recordID.recordName) {
                         Self.noteLegacyPurgeRecordNames(
@@ -6081,6 +6305,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                     if let entryId = entryId(from: recordID) { settledDeleteIds.insert(entryId) }
                 }
                 for failed in sent.failedRecordSaves {
+                    if settleSongLocked(failed.record, error: failed.error, engine: syncEngine) { continue }
                     if draftId(from: failed.record.recordID) != nil {
                         settleDraftSave(failed.record, succeeded: false, syncEngine: syncEngine)
                     } else {
@@ -6117,7 +6342,12 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             // 恢复待发集并继续退避，不再只靠内存 pending）。
             // 真实进度分子：服务端已确认 saved／deleted 的记录；
             // 失败不计完成，比例停在真完成率。
-            let confirmedIds = Set(sent.savedRecords.map { $0.recordID.recordName })
+            let confirmedIds = stateLock.withLock {
+                Set(sent.savedRecords.compactMap { record -> String? in
+                    let key = record.recordID
+                    return songBatch[key] == nil || songReceipts.contains(key) ? key.recordName : nil
+                })
+            }
                 .union(sent.deletedRecordIDs.map { $0.recordName })
             if !confirmedIds.isEmpty {
                 BearyEntrySync.shared.noteSyncWork(accountId: accountId) {
@@ -6256,6 +6486,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                       active.engineID == ObjectIdentifier(syncEngine) else { return }
                 if active.finish(engine: syncEngine) {
                     sentAttachmentRecords.removeValue(forKey: active.token)
+                    songFlights = songFlights.filter { $0.value.cycle != active.token }
                     // Release only this engine/cycle's unfinished leases, never
                     // the pending records. Overlapping unidentified cycles
                     // do not settle; explicit sync can retry.
@@ -6573,6 +6804,14 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 list.append(.saveRecord(id))
             }
             for id in pendingDeletes { list.append(.deleteRecord(id)) }
+            if !songBatch.isEmpty {
+                // Reserve this send for exact song objects. Replacements remain
+                // in pendingSaves and the body outbox for their own send.
+                list = list.filter { change in
+                    guard case .saveRecord(let id) = change, let row = songBatch[id] else { return false }
+                    return pendingSaves[id] === row && songFlights[id] == nil
+                }
+            }
             diaryBuilds.begin(batch)
             return (list, cycle)
         }
@@ -6656,6 +6895,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             return id
         })
         let diaryDeletes = deletionIDs.filter { entryId(from: $0) != nil }
+        let sendingSongs = stateLock.withLock { songBatch.filter { diarySaves.contains($0.key) && pendingSaves[$0.key] === $0.value } }
+        guard songsCurrent(sendingSongs) else { return nil }
         let hasDiary = !diarySaves.isEmpty || !diaryDeletes.isEmpty
         if hasDiary {
             guard cycle != nil, owner.current(self), source?.current() == true else { return nil }
@@ -6684,6 +6925,12 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                                   self.draftSendCycle?.permits(engine: syncEngine, token: cycle) == true,
                                   self.diaryBuilds.unchanged(batch, ids: [recordID]),
                                   !self.pendingDeletes.contains(recordID) else { return nil }
+                            if !self.songBatch.isEmpty {
+                                guard let exact = sendingSongs[recordID],
+                                      self.pendingSaves[recordID] === exact,
+                                      self.songBatch[recordID] === exact else { return nil }
+                                return exact
+                            }
                             return self.pendingSaves[recordID]
                         }
                     }
@@ -6703,6 +6950,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             })
         // The helper itself can suspend after validation. Recheck the
         // original engine, owner, source and pending intent at handoff.
+        guard songsCurrent(sendingSongs) else {
+            releaseRejectedDraftBatch(syncEngine: syncEngine, cycle: cycle, batch: batch)
+            return nil
+        }
         let gate = BearyPaths.restoreAdmission
         let reader = attachments.isEmpty ? nil : gate.beginAttachmentRead()
         defer { if reader != nil { gate.endAttachmentRead() } }
@@ -6724,6 +6975,22 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 releaseRejectedDraftBatch(syncEngine: syncEngine, cycle: cycle, batch: batch)
                 return nil
             }
+        }
+        if !sendingSongs.isEmpty {
+            guard let cycle, owner.current(self), source?.current() == true,
+                  stateLock.withLock({
+                guard engine === syncEngine, draftSendCycle?.permits(engine: syncEngine, token: cycle) == true,
+                      diarySaves == Set(sendingSongs.keys) else { return false }
+                var flights: [CKRecord.ID: SongFlight] = [:]
+                for (id, sent) in sendingSongs {
+                    guard songBatch[id] === sent, pendingSaves[id] === sent,
+                          !pendingDeletes.contains(id), songFlights[id] == nil,
+                          case .valid(let version) = BearyCloudKitRecord.songVersion(sent) else { return false }
+                    flights[id] = SongFlight(cycle: cycle, outgoing: sent, version: version)
+                }
+                songFlights.merge(flights) { _, next in next }
+                return true
+            }) else { return nil }
         }
         handedOff = hasDiary
         return result

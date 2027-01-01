@@ -2783,6 +2783,42 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account), [])
     }
 
+    func testLiveSongCleanupContinuationRequiresSignedOrigin() throws {
+        let account = testAccountId
+        let id = UUID().uuidString
+        let record = BearyPurgeSyncRecord(entryId: id, purgedAt: 777, deviceId: "fixture")
+        XCTAssertEqual(BearyTombstoneStore.applyRemotePurges([record], accountId: account,
+            retaining: [id], authorized: { true }), [id])
+        if case .absent = BearyTombstoneStore.liveSongCleanupProof(id, account: account) {} else {
+            XCTFail("A plain old receipt must not grant song deletion")
+        }
+        XCTAssertFalse(BearyTombstoneStore.rememberLiveSongCleanup(id, account: account,
+            createdAt: 123, authorized: { false }))
+        XCTAssertTrue(BearyTombstoneStore.rememberLiveSongCleanup(id, account: account,
+            createdAt: 123, authorized: { true }))
+        if case .verified(let date) = BearyTombstoneStore.liveSongCleanupProof(id, account: account) {
+            XCTAssertEqual(date, 123)
+        } else { XCTFail("Expected an authentic live witness") }
+        let defaults = UserDefaults.standard
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasSuffix(".cleanup.v1") && defaults.dictionary(forKey: $0)?[id] != nil
+        })
+        let signed = try XCTUnwrap(defaults.dictionary(forKey: key))
+        XCTAssertEqual((signed[id] as? Data)?.count, 32, "Original receipt format is unchanged")
+        var corrupt = signed
+        let companion = "live-song|" + id
+        corrupt[companion] = Data([0])
+        defaults.set(corrupt, forKey: key)
+        XCTAssertTrue(BearyTombstoneStore.pendingCleanup(account)?.contains(id) == true)
+        if case .invalid = BearyTombstoneStore.liveSongCleanupProof(id, account: account) {} else {
+            XCTFail("A damaged witness must not grant song deletion")
+        }
+        defaults.set(signed, forKey: key)
+        XCTAssertTrue(BearyTombstoneStore.acknowledgeCleanup(id, account: account, authorized: { true }))
+        XCTAssertNil(defaults.dictionary(forKey: key)?[companion])
+        XCTAssertEqual(BearyTombstoneStore.pendingCleanup(account), [])
+    }
+
     func testCleanupDoesNotRepairEvidenceOrReuseRetiredAdmission() throws {
         let account = testAccountId
         let id = UUID().uuidString
