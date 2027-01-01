@@ -64,6 +64,8 @@ struct BearyPlusEntitlementSnapshot: Equatable {
     let willRenew: Bool
     let isTrial: Bool
     let hasBillingIssue: Bool
+    /// Display-only: the active entitlement may be lifetime even while a separate plan renews.
+    let hasRenewingPlusPlan: Bool
 
     /// 权益对应的档位。
     var plan: BearyPlusProduct? {
@@ -350,7 +352,8 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                 expirationDate: $0.expirationDate,
                 willRenew: $0.willRenew,
                 isTrial: $0.periodType == .trial,
-                hasBillingIssue: $0.billingIssueDetectedAt != nil)
+                hasBillingIssue: $0.billingIssueDetectedAt != nil,
+                hasRenewingPlusPlan: Self.hasRenewingPlusPlan(in: info, sandbox: $0.isSandbox))
         } : nil
         let purchasedID = BearyReceiptEvidence.purchasedID(
             activeID: snapshot?.productID,
@@ -366,6 +369,15 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         publish(Publication(ticket: ticket, sdk: sdkIdentity, snapshot: snapshot, purchasedID: purchasedID,
                             requestDate: info.requestDate, activeSale: activeSale(in: info),
                             knownIDs: knownIDs, subscriptionID: subscriptionID))
+    }
+
+    private static func hasRenewingPlusPlan(in info: CustomerInfo, sandbox: Bool) -> Bool {
+        [BearyPlusProduct.monthly, .yearly].contains { plan in
+            guard let sub = info.subscriptionsByProductIdentifier[plan.productID] else { return false }
+            return sub.productIdentifier == plan.productID && sub.store == .appStore
+                && sub.isSandbox == sandbox && sub.ownershipType == .purchased
+                && sub.refundedAt == nil && sub.isActive && sub.willRenew
+        }
     }
 
     private func activeSale(in info: CustomerInfo) -> BearySale? {

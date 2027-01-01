@@ -28,7 +28,9 @@
 		A32612280000000000000007 /* BearyIllustrations.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000006 /* BearyIllustrations.xcassets */; };
 		A32612280000000000000008 /* BearyIllustrations.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A32612280000000000000006 /* BearyIllustrations.xcassets */; };
 		11D3D72467EFA87064355AA3 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
+		B7D117BE2027000100000011 /* BookDrawer.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B7D117BE2027000100000012 /* BookDrawer.xcstrings */; };
 		C8A5D2B93606439FA9B1AF12 /* BearyTwilight.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */; };
+		BEBCE1AB5EB03D43D5A21A2A /* TodayPostcard.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = BEBCE1AB5EB03D43D5A21A2B /* TodayPostcard.xcstrings */; };
 		6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */; };
 		E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 471835DB5BDE5F7ECC34A331 /* AppIcon.icon */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
@@ -142,6 +144,7 @@
 		6841270DF122F81E324957F4 /* BearySearchPull.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447C586BF349AE48B58BCBE8 /* BearySearchPull.swift */; };
 		24A850E795934F841F8E37EB /* TodayPaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DE02210B4FE1ABF7E6C216 /* TodayPaper.swift */; };
 		A1A850E795934F841F8E37EB /* QuietLandscape.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2DE02210B4FE1ABF7E6C216 /* QuietLandscape.swift */; };
+		BEBCE1AB5EB03D43D5A21A1A /* TodayPostcard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEBCE1AB5EB03D43D5A21A1B /* TodayPostcard.swift */; };
 		3ACB07DD2D4BD466CF7EB385 /* BearyToday.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F289760E7F3BAB94925C57 /* BearyToday.swift */; };
 		AB54E7C9C20F47ED8DD9E640 /* BearyBottomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C142B233372492E86F54476 /* BearyBottomTabBar.swift */; };
 		CB0304786E254799ACCD44DD /* BearyBottomTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C142B233372492E86F54476 /* BearyBottomTabBar.swift */; };
@@ -1723,7 +1726,9 @@
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A32612280000000000000006 /* BearyIllustrations.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = BearyIllustrations.xcassets; sourceTree = "<group>"; };
 		1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		B7D117BE2027000100000012 /* BookDrawer.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = BookDrawer.xcstrings; sourceTree = "<group>"; };
 		C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = BearyTwilight.xcstrings; sourceTree = "<group>"; };
+		BEBCE1AB5EB03D43D5A21A2B /* TodayPostcard.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = TodayPostcard.xcstrings; sourceTree = "<group>"; };
 		AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		471835DB5BDE5F7ECC34A331 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -1743,6 +1748,7 @@
 		447C586BF349AE48B58BCBE8 /* BearySearchPull.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchPull.swift; sourceTree = "<group>"; };
 		38DE02210B4FE1ABF7E6C216 /* TodayPaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPaper.swift; sourceTree = "<group>"; };
 		A2DE02210B4FE1ABF7E6C216 /* QuietLandscape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuietLandscape.swift; sourceTree = "<group>"; };
+		BEBCE1AB5EB03D43D5A21A1B /* TodayPostcard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPostcard.swift; sourceTree = "<group>"; };
 		61F289760E7F3BAB94925C57 /* BearyToday.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyToday.swift; sourceTree = "<group>"; };
 		1C142B233372492E86F54476 /* BearyBottomTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBottomTabBar.swift; sourceTree = "<group>"; };
 		CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeLaunchVeil.swift; sourceTree = "<group>"; };
@@ -3282,6 +3288,7 @@
 				447C586BF349AE48B58BCBE8 /* BearySearchPull.swift */,
 				38DE02210B4FE1ABF7E6C216 /* TodayPaper.swift */,
 				A2DE02210B4FE1ABF7E6C216 /* QuietLandscape.swift */,
+				BEBCE1AB5EB03D43D5A21A1B /* TodayPostcard.swift */,
 				61F289760E7F3BAB94925C57 /* BearyToday.swift */,
 				1C142B233372492E86F54476 /* BearyBottomTabBar.swift */,
 				CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */,
@@ -3803,7 +3810,9 @@
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				A32612280000000000000006 /* BearyIllustrations.xcassets */,
 				1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */,
+				B7D117BE2027000100000012 /* BookDrawer.xcstrings */,
 				C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */,
+				BEBCE1AB5EB03D43D5A21A2B /* TodayPostcard.xcstrings */,
 				AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */,
 				471835DB5BDE5F7ECC34A331 /* AppIcon.icon */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -4967,7 +4976,9 @@
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				A32612280000000000000007 /* BearyIllustrations.xcassets in Resources */,
 				11D3D72467EFA87064355AA3 /* Localizable.xcstrings in Resources */,
+				B7D117BE2027000100000011 /* BookDrawer.xcstrings in Resources */,
 				C8A5D2B93606439FA9B1AF12 /* BearyTwilight.xcstrings in Resources */,
+				BEBCE1AB5EB03D43D5A21A2A /* TodayPostcard.xcstrings in Resources */,
 				6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */,
 				E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
@@ -5868,6 +5879,7 @@
 				6841270DF122F81E324957F4 /* BearySearchPull.swift in Sources */,
 				24A850E795934F841F8E37EB /* TodayPaper.swift in Sources */,
 				A1A850E795934F841F8E37EB /* QuietLandscape.swift in Sources */,
+				BEBCE1AB5EB03D43D5A21A1A /* TodayPostcard.swift in Sources */,
 				3ACB07DD2D4BD466CF7EB385 /* BearyToday.swift in Sources */,
 				CB0304786E254799ACCD44DD /* BearyBottomTabBar.swift in Sources */,
 				AB6F72B4957676B2DCB778CF /* BearyChromeLaunchVeil.swift in Sources */,

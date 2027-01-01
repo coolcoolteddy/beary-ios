@@ -13,8 +13,9 @@ extension BearyTwilightCopy {
 }
 
 extension BearyTwilightSurface where Plan == BearyPlusProduct {
-    init(s: Snapshot, opening: BearyTwilightOpening, send: @escaping @MainActor (Intent) -> Void) {
-        self.init(s: s, opening: opening, columnLimit: { width in
+    init(s: Snapshot, opening: BearyTwilightOpening, fillsPresentedSheetTop: Bool = false,
+         send: @escaping @MainActor (Intent) -> Void) {
+        self.init(s: s, opening: opening, fillsPresentedSheetTop: fillsPresentedSheetTop, columnLimit: { width in
             BearyDesktop.isWide(width) ? BearyDesktop.columnWidth : .infinity
         }, send: send)
     }
@@ -26,6 +27,9 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
 
     private static func benefitRow(_ benefit: PlusBenefit) -> Row {
         func l(_ key: String) -> String { BearyTwilightCopy.localized(key) }
+        func catalog(_ key: String) -> String {
+            BearyTwilightCopy.localized("catalog." + key)
+        }
         let title = benefit.title
         switch benefit.id {
         case "pin":
@@ -35,27 +39,28 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
         case "video_size":
             let limit = String(format: l("videoLimit"), Int(BearyPlusGate.freeVideoMaxDurationSeconds),
                                BearyPlusGate.freeVideoMaxBytes / (1024 * 1024))
-            return Row(title: title, free: limit, plus: l("unitUnlimited"))
+            return Row(title: catalog("video"), free: limit, plus: l("unitUnlimited"), note: catalog("videoNote"),
+                       freeNote: String(format: catalog("attachment"), Int(BearyPlusGate.freeAttachmentMaxBytes / (1024 * 1024))))
         case "image":
-            return Row(title: title, free: l("imageDefault"), plus: l("imageAll"))
+            return Row(title: catalog("image"), free: l("imageDefault"), plus: l("imageAll"))
         case "tags":
-            return Row(title: title, free: String(BearyPlusGate.freeTagLimit), plus: l("unitUnlimited"))
+            return Row(title: catalog("tags"), free: String(BearyPlusGate.freeTagLimit), plus: l("unitUnlimited"))
         case "diary_books":
-            return Row(title: title, free: String(format: l("extraBooks"), BearyPlusGate.freeDiaryBookLimit), plus: l("unitUnlimited"))
+            return Row(title: catalog("books"), free: String(format: l("extraBooks"), BearyPlusGate.freeDiaryBookLimit), plus: l("unitUnlimited"))
         case "transcribe":
             return Row(title: title, free: String(format: l("minutes"), BearyPlusGate.freeTranscriptMonthlyMinutes),
                        plus: String(format: l("minutes"), BearyPlusGate.plusTranscriptMonthlyMinutes))
         case "trash":
-            return Row(title: title, free: String(format: l("days"), BearyPlusGate.freeTrashRetentionDays),
+            return Row(title: catalog("trash"), free: String(format: l("days"), BearyPlusGate.freeTrashRetentionDays),
                        plus: String(format: l("days"), BearyPlusGate.plusTrashRetentionDays))
         case "app_icon":
             return Row(title: title, free: l("iconsFree"), plus: l("iconsPlus"))
         case "widget":
-            return Row(title: title, free: l("small"), plus: l("allSizes"))
+            return Row(title: catalog("widget"), free: l("small"), plus: l("allSizes"))
         case "snapshot_retention":
-            return Row(title: l("snapshot"), free: "—", plus: l("yes"), usesTick: true)
-        case "privacy_shield", "beta", "mcp":
-            return Row(title: title, free: "—", plus: l("yes"), usesTick: true)
+            return Row(title: catalog("record"), free: catalog("snapshotFree"), plus: catalog("star"), plusNote: catalog("ordinary"))
+        case "privacy_shield", "mcp":
+            return Row(title: title, free: "—", plus: l("yes"), usesTick: true, note: catalog(benefit.id == "mcp" ? "mcp" : "privacy"))
         default:
             // Support and future rows have no known quantitative comparison.
             return Row(title: title, free: "", plus: "", description: benefit.desc)
@@ -78,6 +83,7 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
             PlusBenefit(id: entry.layout.id, title: entry.copy.title, desc: entry.copy.desc,
                         icon: entry.copy.icon, order: entry.layout.order, visible: true)
         }
+        let current = benefits.filter { BearyPlusBenefitsProjection.isCurrentBenefit(id: $0.id) }
         let quotes = BearyPlusProduct.allCases.map { plan in
             BearyTwilightPaywall.Quote(id: plan,
                 title: BearyTwilightCopy.planTitle(plan),
@@ -86,7 +92,8 @@ extension BearyTwilightSurface where Plan == BearyPlusProduct {
         let title = member ? NSLocalizedString("plus.cta.subscribed_manage", comment: "")
                            : NSLocalizedString("plus.cta.subscribe", comment: "")
         let state = BearyTwilightPaywall.Snapshot(
-            visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
+            visible: current.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: current.count,
+            hasPlannedBenefits: current.count != benefits.count,
             quotes: quotes, selection: selection, loading: false, busy: false,
             confirming: false, guest: !member, comparisonLines: ([], false), restoreEmptyAt: emptyAt,
             member: member, lifetimeEntry: nil, title: title, enabled: false,

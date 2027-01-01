@@ -358,15 +358,12 @@ extension BearyChromeViewController {
             drawer?.selectedTagFilter = nil
         }
         drawer.onSelectTagFilter = { [weak self, weak drawer] tag in
-            guard let self = self else { return }
-            // 动效叠加修复（2026-12-21）：选标签内容更新延到抽屉
-            // 落定后——关闭横移与内容 ±12/筛选条/表头高变化同场
-            // 正是双推；先关抽屉，落定回调里再落筛选（状态回调
-            // 兜底见 pendingDrawerTagFilter 声明处）。
-            self.pendingDrawerTagFilter = .some(tag)
-            drawer?.close(animated: true) { [weak self] in
-                self?.applyPendingDrawerTagFilter()
-            }
+            guard let self, let drawer, drawer.isOpen, self.currentPage == .timeline else { return }
+            // Keep the drawer in place. The admitted tag changes the diary
+            // scope behind its existing interaction veil; there is no concurrent
+            // drawer-closing animation or touch penetration.
+            self.pendingDrawerTagFilter = nil
+            self.ensureTimelineVC().setTagFilter(tag)
         }
         drawer.onOpenFavorites = { [weak self] in self?.presentFavorites() }
         drawer.onOpenArchived = { [weak self] in self?.presentArchived() }

@@ -1321,7 +1321,7 @@ extension BearyPlantOnboardingViewController {
         picker.addTarget(self, action: #selector(datePickerChanged(_:)), for: .valueChanged)
         if let presentation = sheet.sheetPresentationController {
             presentation.detents = [.medium()]
-            presentation.prefersGrabberVisible = true
+            presentation.prefersGrabberVisible = false
         }
         present(sheet, animated: BearyMotion.animated(true))
     }

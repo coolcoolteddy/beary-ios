@@ -591,6 +591,12 @@ enum BearyScreenshotSeed {
         #if targetEnvironment(simulator)
         if annualInstant != nil { return annualRows() }
         #endif
+        #if DEBUG && targetEnvironment(simulator)
+        if isSeedEnabled, requestedPage == .timeline,
+           ProcessInfo.processInfo.arguments.contains("-BearyParity161"),
+           ProcessInfo.processInfo.arguments.contains("-BearyParity161Clip"),
+           ProcessInfo.processInfo.arguments.contains("-BearyFirstPaperClip") { return [] }
+        #endif
         let now = nowMs()
         let hour = 3_600_000
         var e1 = Entry()
@@ -936,6 +942,13 @@ enum BearyScreenshotSeed {
             let hash = BearyCrypto.sha256Hex(bytes)
             if BearyProfileAssetsStore.storeAssetData(bytes) == hash {
                 entries[2].images = [hash]
+                if ProcessInfo.processInfo.arguments.contains("-BearyParity161Clip"),
+                   let other = UIImage(named: "TodayInkpot")?.pngData() {
+                    let secondHash = BearyCrypto.sha256Hex(other)
+                    if secondHash != hash, BearyProfileAssetsStore.storeAssetData(other) == secondHash {
+                        for index in entries.indices { entries[index].images = [hash, secondHash] }
+                    }
+                }
             }
         }
         #endif
@@ -951,6 +964,20 @@ enum BearyScreenshotSeed {
             }
         }
         let bucket = BearyLocalBucket.bucket(userId: seedUserId)
+        #if DEBUG && targetEnvironment(simulator)
+        if entries.isEmpty, isSeedEnabled, requestedPage == .timeline,
+           ProcessInfo.processInfo.arguments.contains("-BearyParity161"),
+           ProcessInfo.processInfo.arguments.contains("-BearyParity161Clip"),
+           ProcessInfo.processInfo.arguments.contains("-BearyFirstPaperClip"),
+           SessionManager.shared.currentUser?.id == seedUserId {
+            // First-paper mode is launched only on a fresh, explicitly named
+            // simulator. Never delete rows or overwrite a nonempty projection.
+            guard (BearyEntrySyncStore.loadAllEntries(accountId: seedUserId, requireComplete: false)?.isEmpty ?? true),
+                  BearyEntrySyncStore.writeCompletion(accountId: seedUserId, entryCount: 0),
+                  BearyEntrySyncStore.loadAllEntries(accountId: seedUserId, requireComplete: true)?.isEmpty == true
+            else { return }
+        }
+        #endif
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
                                 counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
@@ -1267,8 +1294,93 @@ struct PDFSystemCopyControl: View {
 
 #if DEBUG && targetEnvironment(simulator)
 extension BearyScreenshotSeed {
+    @MainActor private static func parity161FirstPaper(chrome: BearyChromeViewController) {
+        let tmp = FileManager.default.temporaryDirectory
+        let words = "今天留下一点。"
+        func marker(_ name: String) {
+            try? Data().write(to: tmp.appendingPathComponent("BearyParity161Clip-" + name), options: .atomic)
+        }
+        func current() -> Bool {
+            SessionManager.shared.currentUser?.id == seedUserId && UIApplication.shared.applicationState == .active &&
+                !BearyAppLockManager.shared.isLocked && chrome.viewIfLoaded?.window != nil
+        }
+        func empty() -> Bool {
+            BearyEntrySyncStore.loadAllEntries(accountId: seedUserId, requireComplete: true)?.isEmpty == true
+        }
+        func wait(_ condition: @escaping @MainActor () -> Bool, until: TimeInterval,
+                  next: @escaping @MainActor () -> Void) {
+            guard current(), ProcessInfo.processInfo.systemUptime < until else { marker("failed"); return }
+            if condition() { next() } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { wait(condition, until: until, next: next) }
+            }
+        }
+        wait({ empty() && chrome.presentedViewController == nil }, until: ProcessInfo.processInfo.systemUptime + 30) {
+            chrome.showPage(.today)
+            wait({
+                guard chrome.currentPage == .today, let today = chrome.todayVC, today.isViewLoaded,
+                      let paper = today.tableView.tableHeaderView as? TodayPaper else { return false }
+                return empty() && paper.isConfirmedEmpty && paper.write.window != nil && paper.write.isEnabled
+            }, until: ProcessInfo.processInfo.systemUptime + 10) {
+                guard let today = chrome.todayVC, let paper = today.tableView.tableHeaderView as? TodayPaper,
+                      let win = paper.write.window else { marker("failed"); return }
+                // If needed, scroll the real table so the actual CTA is inside
+                // its viewport, which is also required by first-paper admission.
+                today.tableView.scrollRectToVisible(paper.write.convert(paper.write.bounds, to: today.tableView), animated: false)
+                today.tableView.layoutIfNeeded()
+                guard win.bounds.contains(paper.write.convert(paper.write.bounds, to: win)), empty() else { marker("failed"); return }
+                marker("first-ready")
+                wait({ FileManager.default.fileExists(atPath: tmp.appendingPathComponent("BearyParity161Clip-go-first").path) },
+                     until: ProcessInfo.processInfo.systemUptime + 12) {
+                    guard empty(), paper.isConfirmedEmpty, chrome.currentPage == .today,
+                          chrome.presentedViewController == nil else { marker("failed"); return }
+                    paper.write.sendActions(for: .touchUpInside)
+                    wait({
+                        guard let editor = chrome.presentedComposer(), editor.viewIfLoaded?.window != nil,
+                              editor.presentedViewController == nil, !editor.isBeingPresented else { return false }
+                        return editor.textView.textStorage.length == 0
+                    }, until: ProcessInfo.processInfo.systemUptime + 8) {
+                        guard let editor = chrome.presentedComposer(), empty() else { marker("failed"); return }
+                        editor.textView.insertText(words)
+                        wait({ editor.textView.text == words && editor.publishButton.isEnabled },
+                             until: ProcessInfo.processInfo.systemUptime + 5) {
+                            guard empty(), chrome.presentedComposer() === editor, editor.presentedViewController == nil else {
+                                marker("failed"); return
+                            }
+                            editor.publishButton.sendActions(for: .touchUpInside)
+                            // The actual first-paper animation, not merely a
+                            // newly visible row, must mount its named paper mask.
+                            func painted() -> BearyTimelineCell? {
+                                guard chrome.currentPage == .today, chrome.presentedViewController == nil,
+                                      let today = chrome.todayVC else { return nil }
+                                return today.tableView.visibleCells.compactMap { $0 as? BearyTimelineCell }.first {
+                                    $0.layer.mask?.name == "beary.today.firstWritten" && $0.displayedEntryId != nil
+                                }
+                            }
+                            wait({ painted() != nil }, until: ProcessInfo.processInfo.systemUptime + 20) {
+                                guard let cell = painted(), let id = cell.displayedEntryId else { marker("failed"); return }
+                                marker("first-mounted")
+                                wait({
+                                    guard chrome.presentedViewController == nil, cell.layer.mask?.name != "beary.today.firstWritten",
+                                          let rows = BearyEntrySyncStore.loadAllEntries(accountId: seedUserId, requireComplete: true),
+                                          rows.count == 1, let row = rows.first else { return false }
+                                    return row.id == id && row.authorId == seedUserId && row.content == words && row.isContentExposable
+                                }, until: ProcessInfo.processInfo.systemUptime + 8) { marker("first-finished") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor private static func parity161ClipStart(chrome: BearyChromeViewController) {
         let args = ProcessInfo.processInfo.arguments
+        if isSeedEnabled, requestedPage == .timeline,
+           ["-BearyScreenshotSeed", "-BearyParity161", "-BearyParity161Clip", "-BearyFirstPaperClip"]
+               .allSatisfy({ args.contains($0) }) {
+            parity161FirstPaper(chrome: chrome)
+            return
+        }
         if isSeedEnabled, requestedPage == .composer, args.contains("-BearyParity161Clip"),
            args.contains("-BearyParity161") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak chrome] in
@@ -1276,8 +1388,68 @@ extension BearyScreenshotSeed {
                       editor.presentedViewController == nil,
                       SessionManager.shared.currentUser?.id == seedUserId,
                       UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked else { return }
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent("BearyParity161Clip-editor")
-                try? Data().write(to: url, options: .atomic)
+                let tmp = FileManager.default.temporaryDirectory
+                func marker(_ name: String) {
+                    try? Data().write(to: tmp.appendingPathComponent("BearyParity161Clip-" + name), options: .atomic)
+                }
+                func current() -> Bool {
+                    SessionManager.shared.currentUser?.id == seedUserId &&
+                    UIApplication.shared.applicationState == .active && !BearyAppLockManager.shared.isLocked &&
+                    editor.viewIfLoaded?.window != nil && chrome?.presentedComposer() === editor &&
+                    !editor.isBeingDismissed && editor.textView.textStorage.length == 0
+                }
+                func later(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { action() }
+                }
+                func wait(_ condition: @escaping @MainActor () -> Bool, until: TimeInterval,
+                          next: @escaping @MainActor () -> Void) {
+                    guard current(), ProcessInfo.processInfo.systemUptime < until else { marker("failed"); return }
+                    if condition() { next() } else { later(0.08) { wait(condition, until: until, next: next) } }
+                }
+                func wind(_ view: UIView) -> UIButton? {
+                    guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
+                    if let button = view as? UIButton, button.isEnabled, button.window != nil,
+                       button.accessibilityLabel == "风" || button.currentTitle == "风" { return button }
+                    for child in view.subviews.reversed() {
+                        if let found = wind(child) { return found }
+                    }
+                    return nil
+                }
+                guard current(), editor.weatherChipButton.isEnabled, editor.weatherChipButton.window != nil else {
+                    marker("failed"); return
+                }
+                marker("editor")
+                wait({ FileManager.default.fileExists(atPath: tmp.appendingPathComponent("BearyParity161Clip-go-weather").path) },
+                     until: ProcessInfo.processInfo.systemUptime + 18) {
+                    let stack = editor.contentStack.layer
+                    let before = Set((stack.sublayers ?? []).map { ObjectIdentifier($0) })
+                    editor.weatherChipButton.sendActions(for: .touchUpInside)
+                    wait({ let top = editor.presentedViewController
+                           return top?.viewIfLoaded.flatMap { wind($0) } != nil },
+                         until: ProcessInfo.processInfo.systemUptime + 5) {
+                        guard let host = editor.presentedViewController?.viewIfLoaded, let pick = wind(host) else {
+                            marker("failed"); return
+                        }
+                        pick.sendActions(for: .touchUpInside)
+                        // Observe the actual production wind mounting its new render root.
+                        // Do not fabricate frames, hold the animation, or push metadata directly.
+                        func mounted() -> CALayer? {
+                            guard editor.selectedWeather == "wind" else { return nil }
+                            return stack.sublayers?.first(where: { root in
+                                !before.contains(ObjectIdentifier(root)) && root.superlayer === stack &&
+                                root.sublayers?.first?.sublayers?.count == 43
+                            })
+                        }
+                        wait({ mounted() != nil }, until: ProcessInfo.processInfo.systemUptime + 7) {
+                            guard let root = mounted() else { marker("failed"); return }
+                            marker("weather-mounted")
+                            wait({ root.superlayer == nil && editor.selectedWeather == "wind" },
+                                 until: ProcessInfo.processInfo.systemUptime + 7) {
+                                marker("weather-finished")
+                            }
+                        }
+                    }
+                }
             }
             return
         }
@@ -1327,6 +1499,154 @@ extension BearyScreenshotSeed {
             return nil
         }
 
+        // The simulator command may be delayed by a busy runner. Hold the real
+        // state until IO finishes, instead of labelling a later frame as it.
+        func capture(_ stage: String, valid: @escaping @MainActor () -> Bool,
+                     next: @escaping @MainActor () -> Void) {
+            guard !failed, valid() else { stop(); return }
+            let ack = tmp.appendingPathComponent("BearyParity161Clip-saved-" + stage)
+            guard !FileManager.default.fileExists(atPath: ack.path) else { stop(); return }
+            signal(stage)
+            let limit = ProcessInfo.processInfo.systemUptime + 12
+            func waitForFrame() {
+                guard !failed, ProcessInfo.processInfo.systemUptime < limit else { stop(); return }
+                guard FileManager.default.fileExists(atPath: ack.path) else {
+                    later(0.1, waitForFrame)
+                    return
+                }
+                guard valid() else { stop(); return }
+                next()
+            }
+            waitForFrame()
+        }
+
+        func visibleControl(_ id: String, under view: UIView) -> UIControl? {
+            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
+            if let control = view as? UIControl, control.accessibilityIdentifier == id,
+               control.isEnabled, let window = control.window,
+               control.convert(control.bounds, to: window).intersects(window.bounds) { return control }
+            for child in view.subviews.reversed() {
+                if let found = visibleControl(id, under: child) { return found }
+            }
+            return nil
+        }
+        func visibleView(_ id: String, under view: UIView) -> UIView? {
+            guard !view.isHidden, view.alpha > 0.01 else { return nil }
+            if view.accessibilityIdentifier == id, let window = view.window,
+               view.convert(view.bounds, to: window).intersects(window.bounds) { return view }
+            for child in view.subviews.reversed() {
+                if let found = visibleView(id, under: child) { return found }
+            }
+            return nil
+        }
+        func waitFor(_ valid: @escaping @MainActor () -> Bool, until: TimeInterval,
+                     next: @escaping @MainActor () -> Void) {
+            guard !failed, ProcessInfo.processInfo.systemUptime < until else { stop(); return }
+            if valid() { next() } else { later(0.15) { waitFor(valid, until: until, next: next) } }
+        }
+        func todayPaperDetail(next: @escaping @MainActor () -> Void) {
+            guard fixtureCurrent(), chrome.currentPage == .today, let today = chrome.todayVC,
+                  today.tableView.numberOfSections > 0, today.tableView.numberOfRows(inSection: 0) == 3 else { stop(); return }
+            let path = IndexPath(row: 0, section: 0)
+            today.tableView.scrollToRow(at: path, at: .middle, animated: false)
+            today.tableView.layoutIfNeeded()
+            guard let cell = today.tableView.cellForRow(at: path) as? BearyTimelineCell,
+                  let id = cell.displayedEntryId, expected.contains(id), cell.window != nil else { stop(); return }
+            today.tableView(today.tableView, didSelectRowAt: path)
+            func detail() -> BearyDetailViewController? {
+                guard !failed, SessionManager.shared.currentUser?.id == seedUserId,
+                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+                      let detail = chrome.presentedViewController as? BearyDetailViewController,
+                      detail.entry.id == id, detail.entry.authorId == seedUserId, detail.entry.isContentExposable,
+                      detail.viewIfLoaded?.window != nil, !detail.isBeingPresented, !detail.isBeingDismissed,
+                      detail.presentedViewController == nil else { return nil }
+                return detail
+            }
+            waitFor({ detail() != nil }, until: ProcessInfo.processInfo.systemUptime + 5) {
+                capture("paper-detail", valid: { detail() != nil }) {
+                    guard let shown = detail(), shown.closeButton.isEnabled,
+                          shown.closeButton.window != nil else { stop(); return }
+                    shown.closeButton.sendActions(for: .touchUpInside)
+                    waitFor({ fixtureCurrent() && chrome.currentPage == .today },
+                            until: ProcessInfo.processInfo.systemUptime + 5) {
+                        capture("paper-return", valid: { fixtureCurrent() && chrome.currentPage == .today }, next: next)
+                    }
+                }
+            }
+        }
+        func postcard(next: @escaping @MainActor () -> Void) {
+            guard fixtureCurrent(), chrome.currentPage == .today, let win = chrome.viewIfLoaded?.window else { stop(); return }
+            func closed() -> Bool {
+                fixtureCurrent() && visibleView("today.postcard", under: win) == nil &&
+                    visibleControl("today.postcard.dismiss", under: win) == nil &&
+                    visibleControl("today.landscape", under: win) != nil
+            }
+            waitFor({ closed() }, until: ProcessInfo.processInfo.systemUptime + 5) {
+                guard let landscape = visibleControl("today.landscape", under: win) else { stop(); return }
+                landscape.sendActions(for: .touchUpInside)
+                waitFor({ fixtureCurrent() && visibleView("today.postcard", under: win) != nil &&
+                    visibleControl("today.postcard.dismiss", under: win) != nil },
+                    until: ProcessInfo.processInfo.systemUptime + 4) {
+                    later(0.5) {
+                        capture("postcard-open", valid: {
+                            fixtureCurrent() && visibleView("today.postcard", under: win) != nil
+                        }) {
+                            guard let dismiss = visibleControl("today.postcard.dismiss", under: win) else { stop(); return }
+                            dismiss.sendActions(for: .touchUpInside)
+                            waitFor({ closed() },
+                                    until: ProcessInfo.processInfo.systemUptime + 4) {
+                                capture("postcard-closed", valid: { closed() }, next: next)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        func reviewPrintsReady() -> Bool {
+            guard fixtureCurrent(), chrome.currentPage == .me, let profile = chrome.profileVC,
+                  !profile.reviewMoment.isHidden, !profile.reviewMoment.photos.isHidden else { return false }
+            let prints = profile.reviewMoment.photos
+            return prints.ids.count == 2 && prints.prints.prefix(2).allSatisfy {
+                !$0.isHidden && $0.window != nil && $0.image(for: .normal) != nil
+            }
+        }
+
+        func bookButton(_ view: UIView) -> UIButton? {
+            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
+            if let control = view as? UIButton, control.isEnabled,
+               control.accessibilityLabel == NSLocalizedString("books.create", comment: ""),
+               let window = control.window,
+               control.convert(control.bounds, to: window).intersects(window.bounds) {
+                return control
+            }
+            for child in view.subviews.reversed() {
+                if let match = bookButton(child) { return match }
+            }
+            return nil
+        }
+
+        func openBookEditor() {
+            guard fixtureCurrent(), chrome.currentPage == .timeline,
+                  let drawer = chrome.timelineDrawerVC, drawer.isOpen,
+                  let host = drawer.viewIfLoaded, let create = bookButton(host) else { stop(); return }
+            create.sendActions(for: .touchUpInside)
+            later(1.0) {
+                guard !failed, SessionManager.shared.currentUser?.id == seedUserId,
+                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+                      let editor = (BearyPlusGate.topPresenter(from: drawer) as? BearyDiaryBookEditViewController)
+                        ?? (chrome.presentedViewController as? BearyDiaryBookEditViewController),
+                      editor.viewIfLoaded?.window != nil, !editor.isBeingDismissed,
+                      editor.presentedViewController == nil else { stop(); return }
+                capture("new-book", valid: {
+                    !failed && SessionManager.shared.currentUser?.id == seedUserId
+                        && UIApplication.shared.applicationState == .active
+                        && !BearyAppLockManager.shared.isLocked && editor.viewIfLoaded?.window != nil
+                        && !editor.isBeingDismissed && editor.presentedViewController == nil
+                        && (BearyPlusGate.topPresenter(from: drawer) === editor || chrome.presentedViewController === editor)
+                }, next: { signal("capture-complete") })
+            }
+        }
+
         func selectAndFold() {
             guard !failed, fixtureCurrent(), chrome.currentPage == .timeline,
                   let timeline = chrome.timelineVC, let batch = timeline.batchSelect,
@@ -1344,33 +1664,34 @@ extension BearyScreenshotSeed {
                     guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
                           let fold = button("batch.count", under: window),
                           fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
-                    signal("batch-three")
-                    let before = fold.accessibilityHint
-                    fold.sendActions(for: .touchUpInside)
-                    later(1.8) {
-                        guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
-                              let fold = button("batch.count", under: window),
-                              fold.accessibilityHint != before,
-                              fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
-                        signal("batch-folded")
+                    capture("batch-three", valid: { sessionCurrent() && batch.isActive && fold.window != nil && fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" }) {
+                        let before = fold.accessibilityHint
                         fold.sendActions(for: .touchUpInside)
                         later(1.8) {
                             guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
                                   let fold = button("batch.count", under: window),
-                                  fold.accessibilityHint == before,
-                                  let cancel = button("batch.done", under: window) else { stop(); return }
-                            cancel.sendActions(for: .touchUpInside)
-                            later(1.3) {
-                                guard !failed, sessionCurrent(), !batch.isActive,
-                                      !BearyBatchSelectController.isAnyActive else { stop(); return }
-                                signal("done")
-                                later(0.8) {
-                                    guard fixtureCurrent(), chrome.currentPage == .timeline,
-                                          chrome.timelineDrawerVC?.isOpen == false else { return }
-                                    chrome.didTapDrawerMenu()
-                                    later(0.9) {
-                                        if fixtureCurrent(), chrome.timelineDrawerVC?.isOpen == true {
-                                            signal("drawer")
+                                  fold.accessibilityHint != before,
+                                  fold.accessibilityLabel?.filter({ $0.isNumber }) == "3" else { stop(); return }
+                            capture("batch-folded", valid: { sessionCurrent() && batch.isActive && fold.window != nil && fold.accessibilityHint != before }) {
+                                fold.sendActions(for: .touchUpInside)
+                                later(1.8) {
+                                    guard !failed, sessionCurrent(), batch.isActive, let window = chrome.view.window,
+                                          let fold = button("batch.count", under: window),
+                                          fold.accessibilityHint == before,
+                                          let cancel = button("batch.done", under: window) else { stop(); return }
+                                    cancel.sendActions(for: .touchUpInside)
+                                    later(1.3) {
+                                        guard !failed, sessionCurrent(), !batch.isActive,
+                                              !BearyBatchSelectController.isAnyActive else { stop(); return }
+                                        capture("done", valid: { fixtureCurrent() && chrome.currentPage == .timeline && !batch.isActive }) {
+                                            later(0.8) {
+                                                guard fixtureCurrent(), chrome.currentPage == .timeline,
+                                                      chrome.timelineDrawerVC?.isOpen == false else { return }
+                                                chrome.didTapDrawerMenu()
+                                                later(0.9) {
+                                                    capture("drawer", valid: { fixtureCurrent() && chrome.timelineDrawerVC?.isOpen == true }, next: openBookEditor)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1398,9 +1719,25 @@ extension BearyScreenshotSeed {
             }
             let step = hops[i]
             chrome.showPage(step.page)
-            if i == 0 { later(0.8) { if sessionCurrent(), chrome.currentPage == .today { signal("today") } } }
-            if i == 1 { later(0.8) { if sessionCurrent(), chrome.currentPage == .me { signal("review") } } }
-            later(step.hold) { hop(i + 1, previous: step.page) }
+            if i < 2 {
+                let began = ProcessInfo.processInfo.systemUptime
+                later(0.8) {
+                    if i == 0 {
+                        capture("today", valid: { fixtureCurrent() && chrome.currentPage == .today }) {
+                            postcard { todayPaperDetail { hop(i + 1, previous: step.page) } }
+                        }
+                    } else {
+                        waitFor(reviewPrintsReady, until: ProcessInfo.processInfo.systemUptime + 7) {
+                            capture("review", valid: reviewPrintsReady) {
+                                let elapsed = ProcessInfo.processInfo.systemUptime - began
+                                later(max(0, step.hold - elapsed)) { hop(i + 1, previous: step.page) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                later(step.hold) { hop(i + 1, previous: step.page) }
+            }
         }
 
         let deadline = Date().addingTimeInterval(60)

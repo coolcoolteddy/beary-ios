@@ -720,9 +720,9 @@ enum BearyProfilePersonalLogic {
         entries: [Entry],
         isOwn: Bool,
         calendar: Calendar,
+        now: Date = Date(),
         completion: @escaping (WritingStats) -> Void
     ) {
-        let now = Date()
         // Fingerprinting visits all diary text; it belongs on the same worker queue
         // as the aggregate, including cache hits.
         writingStatsQueue.async {

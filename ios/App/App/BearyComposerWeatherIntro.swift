@@ -91,10 +91,22 @@ final class BearyComposerWeatherIntro {
         }
     }
 
+    private static func paperTop(width: CGFloat, hintWidth: CGFloat, hintBottom: CGFloat) -> CGFloat {
+        width >= hintWidth + 4 + paperWidth ? 34 : max(34, hintBottom + 4)
+    }
+
+    // The approved 120pt region is the ordinary one-line case. A wrapped
+    // prompt can legitimately leave free space farther down the same body.
+    // Extend only the transparent scene, never the art or the text layout.
+    static func requiredSceneHeight(width: CGFloat, hintWidth: CGFloat, hintBottom: CGFloat) -> CGFloat {
+        max(120, paperTop(width: width, hintWidth: hintWidth, hintBottom: hintBottom) + 76)
+    }
+
     static func paperFrame(in frame: CGRect, hintWidth: CGFloat, hintBottom: CGFloat) -> CGRect? {
-        guard frame.height >= 120, frame.width >= paperWidth else { return nil }
-        let y: CGFloat = frame.width >= hintWidth + 4 + paperWidth ? 34 : max(34, hintBottom + 4)
-        guard y + 76 <= 120 else { return nil }
+        // An unmeasured prompt may sit beside the artwork, never above it.
+        guard frame.width.isFinite, frame.height.isFinite, hintWidth.isFinite, frame.width >= paperWidth,
+              frame.height >= requiredSceneHeight(width: frame.width, hintWidth: hintWidth, hintBottom: hintBottom) else { return nil }
+        let y = paperTop(width: frame.width, hintWidth: hintWidth, hintBottom: hintBottom)
         return CGRect(x: frame.width - paperWidth, y: y, width: paperWidth, height: 76)
     }
 
@@ -129,7 +141,7 @@ final class BearyComposerWeatherIntro {
     }
 
     func play(_ prepared: Prepared, stagedWind: CALayer? = nil, in stack: CALayer, below body: CALayer,
-              frame: CGRect, hintWidth: CGFloat, hintBottom: CGFloat = 120,
+              frame: CGRect, hintWidth: CGFloat, hintBottom: CGFloat = .infinity,
               empty: Bool, today: Bool, active: Bool, reduceMotion: Bool, constrained: Bool,
               rightToLeft: Bool, dark: Bool) {
         guard let key = requested, prepared.key == key.rawValue else { return }
@@ -145,7 +157,8 @@ final class BearyComposerWeatherIntro {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let root = CALayer()
-        root.frame = CGRect(origin: frame.origin, size: CGSize(width: frame.width, height: 120))
+        root.frame = CGRect(origin: frame.origin, size: CGSize(width: frame.width,
+            height: Self.requiredSceneHeight(width: frame.width, hintWidth: hintWidth, hintBottom: hintBottom)))
         root.masksToBounds = true
         root.opacity = 0
         stack.insertSublayer(root, below: body)

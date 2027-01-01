@@ -64,11 +64,16 @@ extension BearyProfileViewController {
         let generation = modulesGeneration
         let profileId = modulesProfileId
         let accountKey = "profile:\(viewerUserIdValue ?? -1)"
+        let now = Date()
+        let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: visible)
+        let clock = BearyProfileStatsCache.ReviewClock(date: now, calendar: calendar)
+        statsReviewClock = visible.isEmpty ? nil : clock
         // 布局跳动批 14＋补修：有可见篇时统计卡恒占位——未命中不藏卡，旧数字
         // 原地保留、算完原地更新，不异步出现顶走下方模块。首帧无旧数字时
         // 空 label 不占行高（标签行定不了值行高），五处数值先空格占位一行，
         // 数字填入同高换字、整卡不变高。无可见篇才藏卡。
         statsCard.isHidden = visible.isEmpty
+        scheduleReviewStatsMidnight(now: now)
         for label in [statsTotalValueLabel, statsCharsValueLabel, statsMonthValueLabel, statsStreakValueLabel, statsRhythmValueLabel] where label.text?.isEmpty ?? true {
             label.text = " "
         }
@@ -77,12 +82,19 @@ extension BearyProfileViewController {
             entries: visible,
             isOwn: isOwnProfile,
             // 回顾口径：本月/连续/节奏按最新一篇时区（无日记用设备时区）。
-            calendar: BearyProfilePersonalLogic.reviewCalendar(entries: visible)
+            calendar: calendar,
+            now: now
         ) { [weak self] stats in
             guard let self = self, self.statsRequest == request,
                   self.modulesGeneration == generation, self.modulesProfileId == profileId,
                   SessionManager.shared.currentSessionGeneration == sessionGeneration,
                   BearyAPI.shared.authEpoch == authEpoch else { return } // local-first: allow local authentication epoch read; no request
+            // A worker can finish just after midnight in the review calendar
+            // even if neither Beijing nor the viewer's date has changed.
+            guard clock.isCurrent(at: Date()) else {
+                self.checkBeijingDayRollover()
+                return
+            }
             self.applyWritingStats(stats, visible: visible, syncContainerVisibility: true)
         }
     }
@@ -101,6 +113,8 @@ extension BearyProfileViewController {
         randomBookmarkMarker.clearBinding()
         randomBookmarkMarker.updateAccessibilityValue(on: randomContentStack)
         statsRequest += 1
+        statsReviewClock = nil
+        cancelReviewStatsMidnight()
         cachedStatsSnapshot = nil
         showingCachedStats = false
         statsCard.isHidden = true

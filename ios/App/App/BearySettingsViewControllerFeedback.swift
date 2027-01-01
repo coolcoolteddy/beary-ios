@@ -121,8 +121,10 @@ extension BearySettingsViewController {
 
     @objc func openPlusPage() {
         let page = BearyPlusPageViewController(isPlus: isPlusMember, sharedLoad: plusDetailLoad)
-        page.modalPresentationStyle = .fullScreen
-        page.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        if !page.configurePhoneSheet(from: self) {
+            page.modalPresentationStyle = .fullScreen
+            page.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        }
         presentSettingsPage(page)
     }
 

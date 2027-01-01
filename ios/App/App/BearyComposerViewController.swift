@@ -407,6 +407,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// Only the admitted detail → editor sheet pair installs this hook. Its
     /// return value confirms that the editor itself, not a child modal, closed.
     var onDetailPaperSheetDidClose: (() -> Bool)?
+    // Purely visual, one-shot receipt for the actual Today composer sheet exit.
+    var onTodayFirstPaperSheetClosed: ((Bool) -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         // 先收键盘再关页面（Li 2026-12-21 定 A）：键盘还立着时
@@ -2049,6 +2051,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || parent?.isBeingDismissed == true || navigationController?.isBeingDismissed == true {
+            let callback = onTodayFirstPaperSheetClosed
+            onTodayFirstPaperSheetClosed = nil
+            callback?(publishedCurrentDraft)
             SceneDelegate.composerClosedForLanguageRefresh()
         }
         if DiaryStamp.enabled, isBeingDismissed || isMovingFromParent { stampBoard.reset() }
@@ -2439,7 +2444,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 天气只作正文背后的短暂装饰，不加入 arrangedSubviews，不参与排版或触摸。
     private var weatherIntroFrame: CGRect {
         var frame = textView.frame
-        frame.size.height = min(frame.height, 120)
+        let hint = placeholderLabel.frame
+        frame.size.height = min(frame.height, BearyComposerWeatherIntro.requiredSceneHeight(
+            width: frame.width, hintWidth: hint.maxX, hintBottom: hint.maxY))
         return frame
     }
 
@@ -2500,20 +2507,27 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return { [weak self] in
             guard let self, self.weatherPickerTicket == ticket else { return }
             self.weatherPickerTicket = nil
-            guard self.selectedWeather == key, self.weatherContextIsCurrent(in: scope),
+            guard self.selectedWeather == key, let artworkKey = self.weatherIntroArtworkKey,
+                  self.weatherContextIsCurrent(in: scope),
                   self.weatherPresentationIsClear(allowPickerDismissal: true) else {
                 self.stopWeatherIntro()
                 return
             }
-            self.weatherIntro.request(key, offscreen: false)
+            self.weatherIntro.request(artworkKey, offscreen: false)
             self.playWeatherIntroIfReady(afterPicker: true)
         }
+    }
+
+    // Keep the persisted/provider key separate from the presentation key.
+    // The metadata chip and picker already choose the moon for recorded clear nights.
+    private var weatherIntroArtworkKey: String? {
+        selectedWeather == "sun" ? clearSkyArtwork : selectedWeather
     }
 
     private func requestWeatherIntro() {
         stopWeatherIntro()
         guard weatherIntro.allowsAutomaticPlayback(in: draftDocumentIdentity.generation),
-              let key = selectedWeather, BearyText.isValidWeatherKey(key),
+              let key = weatherIntroArtworkKey, BearyText.isValidWeatherKey(key),
               !composerDidAppear || weatherIntroVisible else { return }
         let scope = currentMetadataScope()
         guard acceptsMetadata(scope), scope.diaryDay == scope.today else { return }
@@ -2572,7 +2586,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     private func playWeatherIntroIfReady(afterPicker: Bool = false) {
         guard weatherIntroDelay == nil, let key = weatherIntro.pending, weatherIntroVisible, didAutoFocus else { return }
-        guard let scope = weatherIntroContext?.scope, selectedWeather == key, BearyText.isValidWeatherKey(key),
+        guard let scope = weatherIntroContext?.scope, weatherIntroArtworkKey == key, BearyText.isValidWeatherKey(key),
               weatherContextIsCurrent(in: scope), weatherPresentationIsClear(allowPickerDismissal: afterPicker) else {
             stopWeatherIntro()
             return
@@ -2588,7 +2602,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 // Every iteration revalidates the admitted key and document.
                 for _ in 0..<12 {
                     guard !Task.isCancelled else { return }
-                    guard self?.weatherIntro.pending == key, self?.selectedWeather == key,
+                    guard self?.weatherIntro.pending == key, self?.weatherIntroArtworkKey == key,
                           self?.weatherContextIsCurrent(in: scope) == true,
                           self?.weatherPresentationIsClear(allowPickerDismissal: afterPicker) == true else {
                         self?.stopWeatherIntro()
@@ -2599,7 +2613,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 }
             } catch { return }
             guard !Task.isCancelled else { return }
-            guard self?.weatherIntro.pending == key, self?.selectedWeather == key,
+            guard self?.weatherIntro.pending == key, self?.weatherIntroArtworkKey == key,
                   self?.weatherAllowed(in: scope) == true, self?.weatherFitsViewport == true else {
                 self?.stopWeatherIntro()
                 return
@@ -2608,7 +2622,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             guard !Task.isCancelled else { return }
             var stagedWind: CALayer?
             if let prepared, prepared.key == "wind" {
-                guard self?.weatherIntro.pending == key, self?.selectedWeather == key,
+                guard self?.weatherIntro.pending == key, self?.weatherIntroArtworkKey == key,
                       self?.weatherAllowed(in: scope) == true, self?.weatherFitsViewport == true else {
                     self?.stopWeatherIntro()
                     return
@@ -2623,7 +2637,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
             guard !Task.isCancelled, let self else { return }
             self.weatherIntroDelay = nil
-            guard let prepared, self.weatherIntro.pending == key, self.selectedWeather == key,
+            guard let prepared, self.weatherIntro.pending == key, self.weatherIntroArtworkKey == key,
                   self.weatherAllowed(in: scope), self.weatherFitsViewport else {
                 self.stopWeatherIntro()
                 return

@@ -84,9 +84,17 @@ struct BearyReviewWeek {
 
 final class BearyReviewWeekRail: UIView {
     private let targets = (0..<7).map { _ in UIButton(type: .custom) }
-    weak var flight: WeekInkFlight? { didSet { setNeedsDisplay() } }
+    weak var flight: WeekInkFlight? {
+        didSet {
+            // The cross-page flight owns the same circle pixels.
+            if flight != nil { cancelLocalMarker() }
+            setNeedsDisplay()
+        }
+    }
     func landing(_ source: BearyCalendarDay, week: BearyReviewWeek) -> (Int, CGPoint, CGFloat)? {
         guard days.count == 7 else { return nil }
+        // Tab-flight endpoints are the settled real node, not two orange overlays.
+        cancelLocalMarker()
         for (i, day) in days.enumerated() where i == selected {
             guard week.days.indices.contains(i), week.days[i].date == day.date,
                   week.days[i].calendar == day.calendar, week.days[i].ids.first == day.ids.first else { return nil }
@@ -113,6 +121,55 @@ final class BearyReviewWeekRail: UIView {
     private var days: [BearyReviewWeek.Day] = []
     private var selected = 0
     private var initialSlot: Int?
+    private let localMarker = UIView(frame: CGRect(x: 0, y: 0, width: 39, height: 39))
+    private let localStamp = UIImageView(frame: CGRect(x: 9, y: 9, width: 21, height: 21))
+    private var localMarkerGeneration = 0
+    private var localMarkerBounds = CGRect.zero
+
+    @objc private func cancelLocalMarker() {
+        localMarkerGeneration &+= 1
+        localMarker.layer.removeAllAnimations()
+        localStamp.image = nil
+        localMarker.removeFromSuperview()
+        setNeedsDisplay()
+    }
+
+    // PaperFinal changeDate(): a selected day's real marker travels along a
+    // short arc; live scrubbing has no arc and a 96ms settle. An interrupted
+    // move starts at its actual presentation position, never the old slot.
+    private func moveLocalMarker(from origin: CGPoint, to slot: Int, stamp: UIImage) {
+        let target = nodeCenter(slot)
+        let dx = origin.x - target.x
+        let dy = origin.y - target.y
+        let distance = hypot(dx, dy)
+        guard distance > 0.5 else { return }
+        let live = initialSlot != nil
+        let arc: CGFloat = live ? 0 : min(2.4, distance * 0.025)
+        let duration: CFTimeInterval = live ? 0.096 : min(0.208, 0.153 + Double(distance) * 0.00024)
+        let generation = localMarkerGeneration
+        localMarkerBounds = bounds
+        localStamp.image = stamp
+        localMarker.center = target
+        addSubview(localMarker)
+        setNeedsDisplay()
+        let flight = CAKeyframeAnimation(keyPath: "position")
+        flight.values = [NSValue(cgPoint: origin),
+                         NSValue(cgPoint: CGPoint(x: target.x + dx * 0.48, y: target.y + dy * 0.48 - arc)),
+                         NSValue(cgPoint: target)]
+        flight.keyTimes = [0, 0.52, 1]
+        flight.duration = duration
+        flight.timingFunction = CAMediaTimingFunction(controlPoints: 0.21, 0.33, 0.21, 1)
+        flight.fillMode = .both
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.localMarkerGeneration == generation else { return }
+                self.cancelLocalMarker()
+            }
+        }
+        localMarker.layer.add(flight, forKey: "beary.review.node")
+        CATransaction.commit()
+    }
     var onPick: ((Int) -> Void)?
     var onOpenSelected: (() -> Void)?
     private var digitHeight: CGFloat { min(29, BearyDynamicType.secondaryFont().lineHeight) }
@@ -123,6 +180,17 @@ final class BearyReviewWeekRail: UIView {
         isOpaque = false
         backgroundColor = .clear
         contentMode = .redraw
+        localMarker.backgroundColor = BearyColors.orange
+        localMarker.layer.cornerRadius = localMarker.bounds.width / 2
+        localMarker.isUserInteractionEnabled = false
+        localMarker.accessibilityElementsHidden = true
+        localStamp.contentMode = .scaleAspectFit
+        localStamp.isUserInteractionEnabled = false
+        localMarker.addSubview(localStamp)
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelLocalMarker),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelLocalMarker),
+            name: UIApplication.willResignActiveNotification, object: nil)
         for (slot, target) in targets.enumerated() {
             target.tag = slot
             target.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
@@ -133,13 +201,31 @@ final class BearyReviewWeekRail: UIView {
         addGestureRecognizer(pan)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
             (rail: BearyReviewWeekRail, _: UITraitCollection) in
+            rail.cancelLocalMarker()
             rail.invalidateIntrinsicContentSize()
             rail.setNeedsDisplay()
         }
     }
     required init?(coder: NSCoder) { nil }
 
-    func set(_ days: [BearyReviewWeek.Day], selected: Int) {
+    func set(_ days: [BearyReviewWeek.Day], selected: Int, animate: Bool = false) {
+        // Motion is admitted only within the same current, verified week. A
+        // replacement source, a blank day or a revoked projection settles
+        // immediately; no outgoing diary image/body is retained.
+        let sameWeek = self.days.count == 7 && days.count == 7 &&
+            zip(self.days, days).allSatisfy {
+                $0.0.date == $0.1.date && $0.0.calendar == $0.1.calendar &&
+                $0.0.ids == $0.1.ids && $0.0.photos == $0.1.photos
+            }
+        let canMove = animate && BearyMotion.animated(true) && UIView.areAnimationsEnabled &&
+            !UIAccessibility.isVoiceOverRunning && window != nil && bounds.width > 0 &&
+            sameWeek && self.selected != selected && self.days.indices.contains(self.selected) &&
+            !self.days[self.selected].ids.isEmpty && days.indices.contains(selected) && !days[selected].ids.isEmpty &&
+            flight == nil
+        let origin = canMove ? (localMarker.superview === self
+            ? localMarker.layer.presentation()?.position ?? localMarker.center
+            : nodeCenter(self.selected)) : nil
+        cancelLocalMarker()
         self.days = days
         flight?.releaseInk()
         self.selected = selected
@@ -160,10 +246,19 @@ final class BearyReviewWeekRail: UIView {
             targets.forEach { $0.cancelTracking(with: nil) }
         }
         setNeedsDisplay()
+        if let origin, let image = Self.stamp(for: days[selected]) {
+            moveLocalMarker(from: origin, to: selected, stamp: image)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { cancelLocalMarker() }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if localMarker.superview === self, localMarkerBounds != bounds { cancelLocalMarker() }
         let step = bounds.width / 7
         for (slot, target) in targets.enumerated() {
             target.frame = CGRect(x: CGFloat(slot) * step, y: 0, width: step, height: bounds.height)
@@ -198,7 +293,7 @@ final class BearyReviewWeekRail: UIView {
         context.translateBy(x: 0, y: 14)
         BearyReviewInk.path(days.map { $0.ids.count }, width: bounds.width, in: context)
         for (i, day) in days.enumerated() {
-            let ringInFlight = flight?.slot == i
+            let ringInFlight = flight?.slot == i || (localMarker.superview === self && i == selected)
             let active = i == selected
             let c = CGPoint(x: (CGFloat(i) + 0.5) * bounds.width / 7, y: BearyReviewInk.lift[i])
             if ringInFlight {

@@ -931,7 +931,7 @@ enum BearyBookmarkSyncStore {
         let current = table[entryId] != nil
         let bookmarked = desired ?? !current
         guard current != bookmarked else { return .unchanged(current) }
-        let now = Date.nowMs
+        guard let now = nextLocalStamp(previous: table[entryId] ?? removed[entryId]) else { return .failed }
         if bookmarked {
             table[entryId] = now
             removed.removeValue(forKey: entryId)
@@ -942,6 +942,85 @@ enum BearyBookmarkSyncStore {
         guard mayCommit?() ?? true,
               saveTables(live: table, removed: removed, accountId: accountId) else { return .failed }
         return .changed(bookmarked)
+    }
+
+    /// Keep local LWW versions distinct even for two actions in the same
+    /// millisecond or after the device clock moves backwards.
+    private static func nextLocalStamp(previous: Int?) -> Int? {
+        guard let previous else { return Date.nowMs }
+        guard previous < Int.max else { return nil }
+        return max(Date.nowMs, previous + 1)
+    }
+
+    struct BatchReceipt: Equatable {
+        let entryId: String
+        let bookmarked: Bool
+        let writtenAt: Int
+    }
+
+    /// An empty receipt is a successful no-op. A nil receipt means no
+    /// verified transaction; never show a successful batch in that case.
+    static func setBatchBookmarked(entryIds: [String], accountId: Int, bookmarked: Bool,
+                                   admission: UUID, mayCommit: () -> Bool) -> [BatchReceipt]? {
+        let result: [BatchReceipt]? = withStateLock {
+            guard admission == clearGeneration, mayCommit(),
+                  !entryIds.isEmpty, entryIds.allSatisfy({ !$0.isEmpty }),
+                  var live = strictTable(forKey: key(accountId: accountId)),
+                  var removed = strictTable(forKey: removedKey(accountId: accountId)) else { return nil }
+            var receipts = [BatchReceipt]()
+            for id in Set(entryIds).sorted() {
+                guard let current = confirmedLiveState(entryId: id, live: live, removed: removed) else { return nil }
+                guard current != bookmarked else { continue }
+                guard let stamp = nextLocalStamp(previous: live[id] ?? removed[id]) else { return nil }
+                if bookmarked {
+                    live[id] = stamp
+                    removed.removeValue(forKey: id)
+                } else {
+                    live.removeValue(forKey: id)
+                    removed[id] = stamp
+                }
+                receipts.append(BatchReceipt(entryId: id, bookmarked: bookmarked, writtenAt: stamp))
+            }
+            guard mayCommit(), receipts.isEmpty || saveTables(live: live, removed: removed, accountId: accountId) else { return nil }
+            return receipts
+        }
+        if let result, !result.isEmpty { publishChange() }
+        return result
+    }
+
+    /// Reverse only the exact versions committed by this batch. Later
+    /// local or remote changes are not undone. All eligible inverses share
+    /// one verified transaction; report conflicts as (partial) failure.
+    static func undoBatchBookmarks(_ receipts: [BatchReceipt], accountId: Int,
+                                   admission: UUID, mayCommit: () -> Bool) -> Bool {
+        let result: (allRestored: Bool, changed: Bool) = withStateLock {
+            guard admission == clearGeneration, mayCommit(),
+                  var live = strictTable(forKey: key(accountId: accountId)),
+                  var removed = strictTable(forKey: removedKey(accountId: accountId)) else { return (false, false) }
+            var allRestored = true
+            var changed = false
+            for receipt in receipts {
+                let id = receipt.entryId
+                guard confirmedLiveState(entryId: id, live: live, removed: removed) == receipt.bookmarked,
+                      (receipt.bookmarked ? live[id] : removed[id]) == receipt.writtenAt else {
+                    allRestored = false
+                    continue
+                }
+                guard let stamp = nextLocalStamp(previous: receipt.writtenAt) else { return (false, false) }
+                if receipt.bookmarked {
+                    live.removeValue(forKey: id)
+                    removed[id] = stamp
+                } else {
+                    live[id] = stamp
+                    removed.removeValue(forKey: id)
+                }
+                changed = true
+            }
+            guard mayCommit(), !changed || saveTables(live: live, removed: removed, accountId: accountId) else { return (false, false) }
+            return (allRestored, changed)
+        }
+        if result.changed { publishChange() }
+        return result.allRestored
     }
 
     /// Atomic display/sync snapshot of both tables, not two unrelated reads.

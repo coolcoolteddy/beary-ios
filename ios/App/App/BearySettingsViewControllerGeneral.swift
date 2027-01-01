@@ -600,7 +600,7 @@ extension BearySettingsViewController {
                 BearyTheme.apply(mode: option.mode, window: self.view.window)
                 self.refreshPersonalizeRowDetails()
             }, isSelected: mode == option.mode)
-        })
+        }, illustration: .theme)
     }
 
     /// 语言改底部选择框（图片排版同款，选中橙勾），不再占子页；
