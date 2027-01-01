@@ -157,8 +157,19 @@ extension BearyChromeViewController {
             }
             SessionManager.shared.clearLocalCookies()
             SessionManager.shared.signOutLocally()
-            vc?.dismiss(animated: BearyMotion.animated(true)) {
+            let epoch = SessionManager.shared.currentAuthEpoch
+            let generation = SessionManager.shared.currentSessionGeneration
+            let finish: () -> Void = { [weak self] in
+                guard SessionManager.shared.currentUser == nil,
+                      SessionManager.shared.currentAuthEpoch == epoch,
+                      SessionManager.shared.currentSessionGeneration == generation else { return }
                 self?.showPage(.timeline)
+                self?.showToast(message: NSLocalizedString("settings.account_delete.submitted", comment: ""))
+            }
+            if let vc, vc.viewIfLoaded?.window != nil, !vc.isBeingDismissed {
+                vc.dismiss(animated: BearyMotion.animated(true), completion: finish)
+            } else {
+                finish()
             }
         }
         // 在途标记兜底清：present 若被系统丢弃（顶层正转场等）完成
