@@ -293,11 +293,11 @@ extension BearyEntrySync {
                         self.diaryFailureReasonText = NSLocalizedString(
                             "settings.sync.failure_reason_generic", comment: "")
                         let nowMs = Date.nowMs
-                        if let retryAtMs = BearySyncOutbox.markFailure(
+                        if let retryAtMs = BearySyncOutbox.recordFailure(
                             accountId: run.accountId, entryIds: disposition.unconfirmed,
                             error: "diary save not confirmed by fetch",
                             nowMs: nowMs, jitterUnit: Double.random(in: 0...1),
-                            clearBlockedReason: false),
+                            clearBlockedReason: false).automaticRetryAtMs,
                            retryAtMs != Int.max,
                            !BearySyncOutbox.load(accountId: run.accountId).contains(where: {
                                disposition.unconfirmed.contains($0.entryId)
@@ -364,7 +364,15 @@ extension BearyEntrySync {
             // 表里现成的下次重试时刻排定时器。
             let nowMs = Date.nowMs
             let roadKey = run.transportKind == .lan ? "lan" : "icloud"
-            if let failure, failure.alreadyRecordedInOutbox {
+            if let failure, failure.delegateOutboxHandled {
+                // Delegate already classified each record. Incomplete disk
+                // receipts are not reported as recorded, nor are successful
+                // classifications counted twice. Use its real computed
+                // retry time even if the retry metadata could not be saved.
+                if let retryAtMs = failure.delegateRetryAtMs {
+                    scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
+                }
+            } else if let failure, failure.alreadyRecordedInOutbox {
                 let ids = Set(failure.failedEntryIds)
                 let pending = BearySyncOutbox.load(accountId: run.accountId)
                     .filter { ids.isEmpty || ids.contains($0.entryId) }
@@ -376,7 +384,7 @@ extension BearyEntrySync {
             } else if let failure {
                 switch failure.kind {
                 case .storageFull:
-                    _ = BearySyncOutbox.markFailure(
+                    _ = BearySyncOutbox.recordFailure(
                         accountId: run.accountId,
                         entryIds: failure.failedEntryIds.isEmpty
                             ? nil : Set(failure.failedEntryIds),
@@ -386,34 +394,34 @@ extension BearyEntrySync {
                 case .paused:
                     break
                 case .throttled:
-                    if let retryAtMs = BearySyncOutbox.markFailure(
+                    if let retryAtMs = BearySyncOutbox.recordFailure(
                         accountId: run.accountId, error: "sync throttled",
                         nowMs: nowMs, jitterUnit: Double.random(in: 0...1),
-                        minimumDelaySeconds: failure.retryAfterSeconds),
+                        minimumDelaySeconds: failure.retryAfterSeconds).automaticRetryAtMs,
                        retryAtMs != Int.max {
                         scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
                     }
                 case .assetMissing, .partial:
                     if !failure.failedEntryIds.isEmpty,
-                       let retryAtMs = BearySyncOutbox.markFailure(
+                       let retryAtMs = BearySyncOutbox.recordFailure(
                         accountId: run.accountId,
                         entryIds: Set(failure.failedEntryIds),
                         error: "sync partial failure",
-                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1)),
+                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1)).automaticRetryAtMs,
                        retryAtMs != Int.max {
                         scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
                     }
                 case .unreachable:
-                    if let retryAtMs = BearySyncOutbox.markFailure(
+                    if let retryAtMs = BearySyncOutbox.recordFailure(
                         accountId: run.accountId, error: "diary sync round failed",
-                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1)),
+                        nowMs: nowMs, jitterUnit: Double.random(in: 0...1)).automaticRetryAtMs,
                        retryAtMs != Int.max {
                         scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
                     }
                 }
-            } else if let retryAtMs = BearySyncOutbox.markFailure(
+            } else if let retryAtMs = BearySyncOutbox.recordFailure(
                 accountId: run.accountId, error: "diary sync round failed",
-                nowMs: nowMs, jitterUnit: Double.random(in: 0...1)),
+                nowMs: nowMs, jitterUnit: Double.random(in: 0...1)).automaticRetryAtMs,
                       retryAtMs != Int.max {
                 scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
             }

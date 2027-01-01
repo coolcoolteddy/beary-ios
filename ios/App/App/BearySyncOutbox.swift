@@ -210,18 +210,56 @@ enum BearySyncOutbox {
     /// blocked、回 Int.max 哨兵（调用方只拦不排定时器）。
     /// 非 blocked 的新失败清旧 blocked——手动重试后失败
     /// 原因已变，不再按旧原因停摆。
+    struct FailureReceipt: Equatable {
+        let matchedIDs: Set<String>
+        let persisted: Bool
+        let retryAtMs: Int?
+        // A disk failure cannot count as a durable retry record. The computed
+        // time is still useful to schedule one guarded in-process retry.
+        let automaticRetryAtMs: Int?
+    }
+
     @discardableResult
     static func markFailure(accountId: Int, entryIds: Set<String>? = nil,
                             error: String, nowMs: Int, jitterUnit: Double,
                             minimumDelaySeconds: Double? = nil,
                             blockedReason: String? = nil,
                             clearBlockedReason: Bool = true) -> Int? {
+        let receipt = recordFailure(accountId: accountId, entryIds: entryIds, error: error,
+            nowMs: nowMs, jitterUnit: jitterUnit, minimumDelaySeconds: minimumDelaySeconds,
+            blockedReason: blockedReason, clearBlockedReason: clearBlockedReason)
+        return receipt.persisted ? receipt.retryAtMs : nil
+    }
+
+    @discardableResult
+    static func recordFailure(accountId: Int, entryIds: Set<String>? = nil,
+                              error: String, nowMs: Int, jitterUnit: Double,
+                              minimumDelaySeconds: Double? = nil,
+                              blockedReason: String? = nil,
+                              clearBlockedReason: Bool = true) -> FailureReceipt {
         lock.lock()
         defer { lock.unlock() }
-        var items = loadLocked(accountId: accountId)
+        return prepareFailure(items: loadLocked(accountId: accountId), entryIds: entryIds,
+            error: error, nowMs: nowMs, jitterUnit: jitterUnit, minimumDelaySeconds: minimumDelaySeconds,
+            blockedReason: blockedReason, clearBlockedReason: clearBlockedReason) {
+            saveLocked(accountId: accountId, items: $0)
+        }
+    }
+
+    // Pure candidate calculation with the actual persistence receipt supplied
+    // by the locked caller; allows synthetic rejected-write regression cases.
+    static func prepareFailure(items original: [Item], entryIds: Set<String>? = nil,
+                               error: String, nowMs: Int, jitterUnit: Double,
+                               minimumDelaySeconds: Double? = nil, blockedReason: String? = nil,
+                               clearBlockedReason: Bool = true,
+                               persist: ([Item]) -> Bool) -> FailureReceipt {
+        var items = original
         var earliest: Int?
+        var automatic: Int?
+        var matched = Set<String>()
         for index in items.indices {
             if let entryIds, !entryIds.contains(items[index].entryId) { continue }
+            matched.insert(items[index].entryId)
             items[index].attempts += 1
             var delaySeconds = backoffSeconds(attempts: items[index].attempts, jitterUnit: jitterUnit)
             if let minimumDelaySeconds {
@@ -233,15 +271,18 @@ enum BearySyncOutbox {
                 items[index].blockedReason = blockedReason
             }
             items[index].updatedAtMs = nowMs
+            if items[index].blockedReason == nil {
+                automatic = min(automatic ?? items[index].nextRetryAtMs, items[index].nextRetryAtMs)
+            }
             if blockedReason != nil {
                 earliest = Int.max
             } else if earliest != Int.max {
                 earliest = min(earliest ?? items[index].nextRetryAtMs, items[index].nextRetryAtMs)
             }
         }
-        guard earliest != nil else { return nil }
-        _ = saveLocked(accountId: accountId, items: items)
-        return earliest
+        let persisted = !matched.isEmpty && persist(items)
+        return FailureReceipt(matchedIDs: matched, persisted: persisted,
+                              retryAtMs: earliest, automaticRetryAtMs: automatic)
     }
 
     /// 成功确认摘表：只摘 id 与 op 都对得上的项（save 成功不摘
@@ -253,8 +294,7 @@ enum BearySyncOutbox {
         defer { lock.unlock() }
         var items = loadLocked(accountId: accountId)
         items.removeAll { $0.op == op && entryIds.contains($0.entryId) }
-        _ = saveLocked(accountId: accountId, items: items)
-        return items.isEmpty
+        return saveLocked(accountId: accountId, items: items) && items.isEmpty
     }
 
     /// 清单桶时清表（随单桶一并删，见 purgeAccount）。脏表是
