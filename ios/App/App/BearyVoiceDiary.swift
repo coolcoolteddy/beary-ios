@@ -750,10 +750,8 @@ final class BearyVoiceRecorder: NSObject {
     }
 
     private func beginRecordingAdmitted(generation: UInt64) {
-        let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .default, options: [])
-            try session.setActive(true)
+            try BearySoundPlayer.activateRecordingSession()
         } catch {
             queueFinish(.failure(.sessionFailed), generation: generation)
             return
@@ -2659,7 +2657,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         updateProgress(seconds: 0)
         // 播放中被停（离页／复用）：会话类别还原 .ambient，不留
         // .playback 让后续音效不跟静音键；没在播不碰会话。
-        if wasPlaying { BearySoundPlayer.restoreAmbientSession() }
+        if wasPlaying { BearySoundPlayer.restoreAmbientSession(afterPlayback: true) }
     }
 
     /// 复用清理：停播＋隐藏，调用方再配新文件。
@@ -2700,7 +2698,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             player.pause()
             updateProgress(seconds: player.currentTime)
             stopObservingPlaybackScope()
-            BearySoundPlayer.restoreAmbientSession()
+            BearySoundPlayer.restoreAmbientSession(afterPlayback: true)
             setPlaying(false, animated: true)
             progressTimer?.invalidate()
             progressTimer = nil
@@ -2765,11 +2763,9 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             stopPlayback()
             return false
         }
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            // Keep existing fallback: a local AVAudioPlayer may still play.
+        guard BearySoundPlayer.activateVoicePlaybackUnlessRecording() else {
+            setPlaying(false, animated: false)
+            return false
         }
         if selectedPlayer.currentTime >= duration {
             selectedPlayer.currentTime = 0
@@ -2785,7 +2781,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             selectedPlayer.stop()
             selectedPlayer.delegate = nil
             player = nil
-            BearySoundPlayer.restoreAmbientSession()
+            BearySoundPlayer.restoreAmbientSession(afterPlayback: true)
             setPlaying(false, animated: true)
             showPlaybackFailure()
             return false
@@ -2883,7 +2879,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         progressTimer = nil
         player.currentTime = 0
         updateProgress(seconds: 0)
-        BearySoundPlayer.restoreAmbientSession()
+        BearySoundPlayer.restoreAmbientSession(afterPlayback: true)
     }
 }
 
