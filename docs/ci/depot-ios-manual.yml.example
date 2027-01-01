@@ -1,0 +1,73 @@
+# Stage only. Install at .depot/workflows/ios.yml only after a verified Mac run,
+# an independent review of the exact integrated tree, and confirmation of trigger costs.
+name: iOS build (Depot fallback)
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        type: string
+        required: true
+        description: Reviewed main parent (40 characters)
+      head:
+        type: string
+        required: true
+        description: Exact integration commit (40 characters)
+      tree:
+        type: string
+        required: true
+        description: Reviewed integration tree (40 characters)
+      capture:
+        description: Capture the existing baseline UI clip on a new synthetic simulator
+        type: boolean
+        default: false
+concurrency:
+  group: beary-manual-${{ inputs.head }}
+  cancel-in-progress: false
+jobs:
+  build-test:
+    runs-on: depot-macos-26
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Test the exact reviewed integration
+        env:
+          BEARY_DISPOSABLE_MAC: '1'
+          BEARY_OUTPUT: ${{ runner.temp }}/beary-acceptance
+          BASE: ${{ inputs.base }}
+          HEAD_ID: ${{ inputs.head }}
+          TREE: ${{ inputs.tree }}
+          CAPTURE: ${{ inputs.capture }}
+        run: |
+          set -euo pipefail
+          args=(--base "$BASE" --head "$HEAD_ID" --tree "$TREE")
+          if [[ "$CAPTURE" == true ]]; then args+=(--capture); fi
+          python3 scripts/run-beary-batch-mac.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beary-mac-receipt
+          path: ${{ runner.temp }}/beary-acceptance/receipt.json
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beary-simulator-app
+          path: ${{ runner.temp }}/beary-acceptance/derived/Build/Products/Debug-iphonesimulator/App.app
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: inputs.capture
+        with:
+          name: paper-native-evidence
+          path: |
+            ${{ runner.temp }}/beary-acceptance/paper-clip/*.png
+            ${{ runner.temp }}/beary-acceptance/paper-clip/native.mov
+            ${{ runner.temp }}/beary-acceptance/paper-clip/commit.txt
+          if-no-files-found: error
+          retention-days: 2
