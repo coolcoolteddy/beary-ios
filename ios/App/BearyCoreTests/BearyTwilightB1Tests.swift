@@ -115,6 +115,19 @@ final class BearyTwilightB1Tests: XCTestCase {
         }
     }
 
+    @MainActor func testLifetimeOwnershipIsNotPlanSelection() {
+        let opening = BearyTwilightOpening()
+        let choice = wall(opening, selection: 2).s
+        XCTAssertFalse(choice.lifetimeActive)
+        XCTAssertNotNil(choice.summary)
+        var member = wall(opening, member: true, selection: 1).s
+        XCTAssertFalse(member.lifetimeActive)
+        XCTAssertNotNil(member.summary)
+        member.lifetimeActive = true
+        XCTAssertNil(member.summary)
+        XCTAssertNil(member.priceStatus)
+    }
+
     /// Observe the parent independently of the hosting controller. Only UIKit drives both.
     @MainActor private final class TestPage: UIViewController {
         private(set) var appeared = false

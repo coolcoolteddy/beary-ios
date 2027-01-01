@@ -40,6 +40,7 @@ enum BearyTwilightCopy {
         "monthly": "plus.twilight.monthly",
         "yearly": "plus.twilight.yearly",
         "lifetime": "plus.twilight.lifetime",
+        "lifetimeActive": "plus.twilight.lifetimeActive",
         "unitUnlimited": "plus.twilight.unitUnlimited",
         "videoLimit": "plus.twilight.videoLimit",
         "imageDefault": "plus.twilight.imageDefault",
@@ -88,6 +89,8 @@ enum BearyTwilightCopy {
         // A second empty restore must scroll back even if the result is still visible.
         let restoreEmptyAt: Date?
         let member: Bool
+        // Confirmed access, never the currently selected purchase option.
+        var lifetimeActive: Bool = false
         let lifetimeEntry: String?
         let title: String
         let enabled: Bool
@@ -100,7 +103,7 @@ enum BearyTwilightCopy {
             return missingPriceKey
         }
         var summary: (lead: String, emphasized: Bool, rest: String)? {
-            guard let lead = comparisonLines.lines.first else { return nil }
+            guard !lifetimeActive, let lead = comparisonLines.lines.first else { return nil }
             return (lead, comparisonLines.trialLead, comparisonLines.lines.dropFirst().map { " · " + $0 }.joined())
         }
     }
@@ -407,12 +410,16 @@ enum BearyTwilightCopy {
                 Text(verbatim: note).font(.footnote).foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
             }
-            let links = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            links {
-                if !s.member { link("plus.restore", .restore).disabled(s.busy).frame(maxWidth: .infinity) }
-                link("plus.paywall.terms", .terms).frame(maxWidth: .infinity).layoutPriority(stacked ? 0 : 1)
-                link("plus.legal_privacy", .privacy).frame(maxWidth: .infinity)
-            }
+            legalLinks(stacked: stacked)
+        }
+    }
+
+    private func legalLinks(stacked: Bool) -> some View {
+        let links = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return links {
+            if !s.member { link("plus.restore", .restore).disabled(s.busy).frame(maxWidth: .infinity) }
+            link("plus.paywall.terms", .terms).frame(maxWidth: .infinity).layoutPriority(stacked ? 0 : 1)
+            link("plus.legal_privacy", .privacy).frame(maxWidth: .infinity)
         }
     }
 
@@ -451,6 +458,30 @@ enum BearyTwilightCopy {
         }
     }
 
+    private func managementLinks(_ layout: Layout) -> some View {
+        let links = layout.stacked || layout.narrow ? AnyLayout(VStackLayout(spacing: 0))
+                                                   : AnyLayout(HStackLayout(spacing: Metrics.gap))
+        return links {
+            link("plus.manage_subscription", .manage)
+            link("plus.refund.title", .refund)
+        }.disabled(s.busy)
+    }
+
+    private var lifetimeStatus: some View {
+        VStack(spacing: Metrics.gap) {
+            HStack(spacing: Metrics.gap) {
+                Image(systemName: "checkmark").foregroundStyle(accent).accessibilityHidden(true)
+                Text(verbatim: l("lifetimeActive")).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.headline).accessibilityElement(children: .combine)
+            .accessibilityIdentifier("plus.lifetime.active")
+            if !s.disclosure.text.isEmpty {
+                Text(verbatim: s.disclosure.text).font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.top, BearySpace.md).padding(.bottom, BearySpace.xs)
+    }
+
     private func content(_ layout: Layout, compact: Bool) -> some View {
         VStack(spacing: 0) {
             measured(.introduction, VStack(spacing: 0) {
@@ -467,18 +498,20 @@ enum BearyTwilightCopy {
                         .padding(.top, layout.rows ? 0 : 14)
                 }
             })
-            status
-            if layout.inline {
+            if s.lifetimeActive {
+                lifetimeStatus
+            } else {
+                status
+            }
+            if !s.lifetimeActive && layout.inline {
                 measured(.plans, planSection(layout))
                 if layout.scrollCTA { measured(.action, cta) }
                 measured(.disclosure, details(stacked: layout.stacked || layout.narrow))
             }
-            let links = layout.stacked || layout.narrow ? AnyLayout(VStackLayout(spacing: 0))
-                                                       : AnyLayout(HStackLayout(spacing: Metrics.gap))
-            links {
-                link("plus.manage_subscription", .manage)
-                link("plus.refund.title", .refund)
-            }.disabled(s.busy)
+            managementLinks(layout)
+            if s.lifetimeActive {
+                legalLinks(stacked: layout.stacked || layout.narrow)
+            }
         }.padding(.horizontal, compact ? 16 : 25).padding(.bottom, 6).background(paper)
     }
 
@@ -516,7 +549,7 @@ enum BearyTwilightCopy {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !layout.scrollCTA {
+            if !s.lifetimeActive && !layout.scrollCTA {
                 footer(layout, compact: compact, columnMax: columnMax)
                     .offset(y: frame.rise)
                     .allowsHitTesting(progress == 1).accessibilityHidden(progress < 1)

@@ -32,8 +32,8 @@ final class BearyPlusPageViewController: UIViewController {
         membershipState == .storeSubscription || membershipState == .serverGrant
     }
     /// 永久档已开通（服务端 plusUntil 达永久阈值，或 RevenueCat 权益
-    /// 商品为永久档，viewDidLoad 异步核回）：不显购买付费墙，CTA 只
-    /// 报已开通永久、续费行只写一次付清；管理订阅链接保留（永久与订阅并存时
+    /// 商品为永久档，viewDidLoad 异步核回）：只报一次开通状态，不显套餐、
+    /// 省钱说明或购买按钮。管理订阅链接保留（永久与订阅并存时
     /// 仍须能去系统侧取消订阅）。永久入口同撤（showsLifetimeEntry 已含此门）。
     private var isLifetimeValue = false
     /// 子页（Plus 权益明细／法律文字）的 EdgeDismiss 强持有
@@ -86,6 +86,11 @@ final class BearyPlusPageViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
         opening.allowsIdle = BearyMotion.allowsPersistentAnimation
+        // Show already verified permanent access on the first frame, even offline.
+        // Do not turn an unresolved subscriber into a purchase offer.
+        if pageOwner == .current, hasLifetimeAccess(plan: BearyRevenueCat.shared.entitlementSnapshot?.plan) {
+            updateMembership()
+        }
         let child = BearyTwilightHost(rootView: makeWall())
         hosting = child
         addChild(child)
@@ -163,6 +168,7 @@ final class BearyPlusPageViewController: UIViewController {
             // member 只表商店会员（订阅／永久）：服务端授予态按非商店
             // 会员渲染，恢复购买入口与价格未到提示才显；渲染层不动。
             member: membershipState == .storeSubscription || membershipState == .lifetime,
+            lifetimeActive: membershipState == .lifetime,
             lifetimeEntry: showsLifetimeEntry && !isConfirmingEntitlement
                 && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
             title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
@@ -249,6 +255,13 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func renewalDisclosure() -> (text: String, definite: Bool, note: String?) {
+        if membershipState == .lifetime {
+            // A lifetime purchase does not cancel an existing App Store subscription.
+            let snapshot = BearyRevenueCat.shared.entitlementSnapshot
+            let renewing = snapshot?.hasRenewingPlusPlan == true
+            let warn = renewing || keepCancelHintAfterLifetime
+            return (warn ? NSLocalizedString("plus.lifetime_cancel_hint", comment: "") : "", false, nil)
+        }
         guard !isPlusValue else {
             // 到期行粗体墨色（预览定版）；判定不出（快照未到、
             // 扣款问题让位系统 sheet 等）回落原取消提示灰字，
@@ -352,11 +365,16 @@ final class BearyPlusPageViewController: UIViewController {
         updateMembership()
     }
 
+    private func hasLifetimeAccess(plan: BearyPlusProduct?) -> Bool {
+        let session = SessionManager.shared
+        let permanent = (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
+        return session.isLoggedIn && (permanent || plan == .lifetime)
+    }
+
     private func updateMembership() {
         let session = SessionManager.shared
         let plan = BearyRevenueCat.shared.entitlementSnapshot?.plan
-        let permanent = (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
-        isLifetimeValue = session.isLoggedIn && (permanent || plan == .lifetime)
+        isLifetimeValue = hasLifetimeAccess(plan: plan)
         isPlusValue = supplementalGrant || session.isPlus || isLifetimeValue
         ownedSubscriptionPlan = isPlusValue && !isLifetimeValue
             && (plan == .monthly || plan == .yearly) ? plan : nil
