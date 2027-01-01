@@ -6,7 +6,10 @@ production functions and actual token sequences, ignoring comments/whitespace.
 When refactoring a route, update this contract alongside its native acceptance.
 """
 from pathlib import Path
+import json
+import os
 import re
+import subprocess
 import sys
 
 APP = Path(__file__).resolve().parent.parent / "ios/App/App"
@@ -149,6 +152,109 @@ def check_button(group, members, name, selector):
         need(members, f"{name}Row", f"Settings {name} included in mounted group")
 
 
+# Only these approved Settings sheets have a blocking illustration contract.
+# Scope by function AND real presentation call, never by a loose substring.
+SHEET_ART = {
+    "General": {
+        "weekStartTapped": "calendar",
+        "imageLayoutRowTapped": "film",
+        "openThemeSettingsPage": "theme",
+        "openLanguageSettingsPage": "compass",
+    },
+    "Layout": {
+        "uploadQualityRowTapped": "camera",
+        "showImportExportChoices": "suitcase",
+        "showExportFormats": "binder",
+    },
+}
+
+
+def check_art_asset(name):
+    directory = APP / "BearyIllustrations.xcassets" / f"beary_art_{name}.imageset"
+    try:
+        images = json.loads((directory / "Contents.json").read_text(encoding="utf-8"))["images"]
+        # Most drawings are universal; only these two have separate dark assets.
+        variants = ("light", "dark") if name in ("calendar", "theme") else ("light",)
+        expected = {(v, f"{i}x") for v in variants for i in (1, 2, 3)}
+        for image in images:
+            variant = next((a["value"] for a in image.get("appearances", [])
+                            if a.get("appearance") == "luminosity"), "light")
+            slot = (variant, image.get("scale"))
+            if slot not in expected or image.get("idiom") != "universal":
+                continue
+            filename = image.get("filename")
+            if filename and Path(filename).name == filename:
+                asset = directory / filename
+                if asset.is_file() and asset.stat().st_size:
+                    expected.remove(slot)
+        if expected:
+            ERRORS.append(f"Sheet .{name}: missing illustration files {sorted(expected)} in {directory.name}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        ERRORS.append(f"Sheet .{name}: invalid or missing asset catalog: {exc}")
+
+
+def check_sheet_art(general, layout):
+    call = tokens("BearyConfirmSheet.show(")
+    for section, source in (("General", general), ("Layout", layout)):
+        for method, art in SHEET_ART[section].items():
+            body = block(source, f"func {method}(")
+            pos = locate(body, call)
+            label = f"Settings {method}: expected illustration .{art}"
+            if pos < 0:
+                ERRORS.append(label + " on BearyConfirmSheet.show")
+                continue
+            opening = pos + len(call) - 1
+            end = end_of(body, opening)
+            # Ignore similarly named arguments in nested actions or closures.
+            args = []
+            i = opening + 1
+            while i < end:
+                if body[i] in ("(", "[", "{"):
+                    i = end_of(body, i) + 1
+                else:
+                    args.append(body[i])
+                    i += 1
+            if locate(args + [","], tokens(f"illustration: .{art},")) < 0:
+                ERRORS.append(label)
+            check_art_asset(art)
+    print("Design Lint: checked 7 Settings sheet illustrations and their asset files.")
+
+
+def warn_new_sheet_styles():
+    """Review hints only. Do not gate unregistered, secondary or system dialogs."""
+    event = os.environ.get("GITHUB_EVENT_PATH")
+    if not event or os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+        return
+    try:
+        base = json.loads(Path(event).read_text(encoding="utf-8"))["pull_request"]["base"]["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", base):
+            raise ValueError("invalid PR base")
+        diff = subprocess.check_output(
+            ["git", "diff", "--no-ext-diff", "--no-color", "-U0", base, "HEAD", "--", "ios/App/App/*.swift"],
+            cwd=APP.parents[2], text=True, errors="replace")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        print("::warning::Design Lint could not read PR changes for optional review.")
+        return
+    path = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:]
+        elif line.startswith("@@ "):
+            number = int(line.split("+", 1)[1].split()[0].split(",")[0])
+        elif path and line.startswith("+"):
+            code = line[1:].strip()
+            if not code.startswith(("//", "/*", "*")):
+                hint = None
+                if re.search(r"\bBearyConfirmSheet\s*\.\s*show\s*\(", code):
+                    hint = "Review custom sheet illustration; unapproved and secondary sheets are advisory only."
+                elif re.search(r"\b(?:UIColor|Color)\s*\(\s*(?:red|white|hue|hex)\s*:", code):
+                    hint = "Check color against design tokens; preserve approved artwork and appearance variants."
+                if hint:
+                    safe = path.replace("%", "%25").replace(",", "%2C").replace(":", "%3A")
+                    print(f"::warning file={safe},line={number}::Design Lint: {hint}")
+            number += 1
+
+
 def main():
     today = read("BearyToday.swift")
     need(block(today, "func ensureToday("), "page.settings = { [weak self] in self?.presentSettings() }",
@@ -237,6 +343,8 @@ def main():
         need(tappable, f"button.{edge}Anchor.constraint(equalTo: wrap.{edge}Anchor)",
              "Button covers whole interactive row")
 
+    check_sheet_art(general, layout)
+    warn_new_sheet_styles()
     if ERRORS:
         print("\n".join(ERRORS), file=sys.stderr)
         raise SystemExit(1)
