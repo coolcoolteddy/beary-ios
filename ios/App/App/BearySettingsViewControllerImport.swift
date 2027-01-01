@@ -95,7 +95,7 @@ private final class BearyBackupRecoveryPicker: UIStackView, UITableViewDataSourc
         addArrangedSubview(table)
         updateHeader()
         for name in [UIApplication.willResignActiveNotification,
-                     Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange,
+                     Notification.Name.bearyUserDidChange, .bearyAuthEpochDidChange,
                      BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
                      .bearyPeoplePrivacySourcesDidChange, .bearyPeopleExposureDidChange,
                      .bearyLocalEntriesDidChange] {
