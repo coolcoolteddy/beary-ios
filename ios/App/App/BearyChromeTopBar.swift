@@ -1922,6 +1922,9 @@ extension BearyChromeViewController {
         if case .handoffDraft(let target) = route {
             guard target.isCurrent else { return }
             pendingDeepLinkRoutes.append(route, owner: target.routeOwner)
+        } else if case .reminderEditor(let intent) = route {
+            guard intent.isCurrent else { return }
+            pendingDeepLinkRoutes.append(route, owner: intent.routeOwner)
         } else {
             pendingDeepLinkRoutes.append(route)
         }
@@ -1934,6 +1937,14 @@ extension BearyChromeViewController {
             if !BearyAppLockManager.shared.isLocked,
                let current = splitComposerVC ?? presentedComposer(),
                current.satisfiesHandoffTarget(target) { return }
+            if isComposerPresented() {
+                enqueuePendingDeepLink(route)
+                schedulePendingDeepLinkRetry()
+                return
+            }
+        }
+        if case .reminderEditor(let intent) = route {
+            guard intent.isCurrent else { return }
             if isComposerPresented() {
                 enqueuePendingDeepLink(route)
                 schedulePendingDeepLinkRetry()
@@ -1976,9 +1987,13 @@ extension BearyChromeViewController {
             schedulePendingDeepLinkRetry()
             return
         }
-        if let next = pendingDeepLinkRoutes.firstReadyRoute, case .handoffDraft = next, isComposerPresented() {
-            schedulePendingDeepLinkRetry()
-            return
+        if let next = pendingDeepLinkRoutes.firstReadyRoute, isComposerPresented() {
+            switch next {
+            case .handoffDraft, .reminderEditor:
+                schedulePendingDeepLinkRetry()
+                return
+            default: break
+            }
         }
         let today = BearyDailyReminderProjection.DayScope(now: Date(), calendar: .current)
         guard let route = pendingDeepLinkRoutes.popReady(owner: owner, today: today) else { return }
@@ -2003,7 +2018,9 @@ extension BearyChromeViewController {
                                      expectedReminderOwner: BearyReminderRouteQueue<BearyRoute>.Owner? = nil) {
         switch target {
         case .write:
-            openRouteWhenReady(.editor)
+            guard let intent = BearyReminderDraftIntent.current(),
+                  expectedReminderOwner == nil || expectedReminderOwner == intent.routeOwner else { return }
+            openRouteWhenReady(.reminderEditor(intent))
         case .dailyReminder:
             // 今天已写就落时间线今日，不再无条件进空白编辑器
             // （排程后在别处写了／锁屏迟点都覆盖）。
@@ -2032,6 +2049,7 @@ extension BearyChromeViewController {
     private func openDailyReminder(expectedOwner: BearyReminderRouteQueue<BearyRoute>.Owner?) {
         let owner = BearyLocalNotifications.currentReminderRouteOwner()
         guard expectedOwner == nil || expectedOwner == owner,
+              let intent = BearyReminderDraftIntent.current(), intent.routeOwner == owner,
               let ticket = pendingDeepLinkRoutes.reserve(owner: owner) else { return }
         // Reservation can prune an older stale head; honor an already-ready
         // predecessor rather than make it wait for this new proof.
@@ -2042,7 +2060,7 @@ extension BearyChromeViewController {
         // One maximum wait per ticket. Timeout consumes the same pending slot
         // with the conservative writing route; late disk receipts do nothing.
         DispatchQueue.main.asyncAfter(deadline: .now() + BearyDailyReminderProjection.routeProofTimeout) { [weak self] in
-            self?.finishDailyReminder(ticket, written: false, capturedDay: capturedDay)
+            self?.finishDailyReminder(ticket, written: false, capturedDay: capturedDay, intent: intent)
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let written = BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
@@ -2050,22 +2068,23 @@ extension BearyChromeViewController {
                     BearyEntrySyncStore.dayFileURL(accountId: owner.accountId, dayKey: key))
             }
             DispatchQueue.main.async { [weak self] in
-                self?.finishDailyReminder(ticket, written: written, capturedDay: capturedDay)
+                self?.finishDailyReminder(ticket, written: written, capturedDay: capturedDay, intent: intent)
             }
         }
     }
 
     private func finishDailyReminder(_ ticket: BearyReminderRouteQueue<BearyRoute>.Ticket,
-                                     written: Bool, capturedDay: BearyDailyReminderProjection.DayScope) {
+                                     written: Bool, capturedDay: BearyDailyReminderProjection.DayScope,
+                                     intent: BearyReminderDraftIntent) {
         guard UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows })
             .contains(where: { $0.rootViewController === self }) else { return }
         let owner = BearyLocalNotifications.currentReminderRouteOwner()
         let today = BearyDailyReminderProjection.DayScope(now: Date(), calendar: .current)
-        let positive = written && capturedDay.dayKey != nil && capturedDay == today
-        let route: BearyRoute = positive ? .timeline : .editor
+        let positive = intent.isCurrent && written && capturedDay.dayKey != nil && capturedDay == today
+        let route: BearyRoute = positive ? .timeline : .reminderEditor(intent)
         let proof: BearyReminderRouteQueue<BearyRoute>.DayProof? = positive
-            ? .init(scope: capturedDay, fallback: .editor) : nil
+            ? .init(scope: capturedDay, fallback: .reminderEditor(intent)) : nil
         let resolution = pendingDeepLinkRoutes.resolve(ticket, owner: owner, route: route, dayProof: proof)
         // Removing a stale head may release the next valid ordinary route.
         // A proof's duplicate/late receipt never resolves or drains a slot.

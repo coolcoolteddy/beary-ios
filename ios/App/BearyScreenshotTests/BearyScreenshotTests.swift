@@ -2305,7 +2305,8 @@ final class BearyScreenshotTests: XCTestCase {
     private func checkEnglishAnnual(january: Bool, resumeProbe: Bool = false, shareProbe: Bool = false) {
         let args = ["-BearyAnnualEnglish2026", "-beary_app_language", "en",
                     "-beary_developer_mode_enabled", "YES", "-beary_developer_mode_plus_override_mode", "forceOn"]
-        let app=launch(page:"timeline",seeded:true,language:"en",extraArgs:args + (january ? ["-AnnualJanuary","-AnnualImageFailure"] : []) + (shareProbe ? ["-AnnualSharePauseProbe"] : []))
+        let fixtureArgs = args + (january ? ["-AnnualJanuary","-AnnualImageFailure"] : []) + (shareProbe ? ["-AnnualSharePauseProbe"] : [])
+        var app=launch(page:"timeline",seeded:true,language:"en",extraArgs:fixtureArgs)
         let prefix=january ? "annual-en-jan" : "annual-en-dec"
         func find(_ label: String) -> XCUIElement {
             app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@",label)).firstMatch
@@ -2324,10 +2325,15 @@ final class BearyScreenshotTests: XCTestCase {
         let entrance=app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@","2026 Year in Review")).firstMatch
         waitFor(app,entrance,name:prefix+"-entrance",timeout:60)
         tapVisible(entrance,"-open")
-        let report=app.buttons.matching(NSPredicate(format:"label == %@","2026 Annual Report")).firstMatch
-        waitFor(app,report,name:prefix+"-button",timeout:30)
-        XCTAssertEqual(report.identifier,"annual.report.capsule")
-        tapVisible(report,"-report")
+        // Verify the real ordinary yearly review remains while its report
+        // entry is gone. Exercise the historical album in a separate seed run.
+        waitFor(app,app.staticTexts["Year in Review"],name:prefix+"-ordinary",timeout:30)
+        XCTAssertFalse(app.buttons["annual.report.capsule"].waitForExistence(timeout:3))
+        XCTAssertFalse(app.buttons["2026 Annual Report"].exists)
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"annual.reader.page").firstMatch.exists)
+        capture(app,name:prefix+"-no-report")
+        app.terminate()
+        app=launch(page:"annualreport",seeded:true,language:"en",extraArgs:fixtureArgs + ["-BearyAnnualAlbumFixture"])
         let cover=app.descendants(matching:.any).matching(identifier:"annual.reader.page").firstMatch
         waitFor(app,cover,name:prefix+"-cover",timeout:60)
         XCTAssertTrue(cover.label.contains("Page 1 of 17. Annual Report"))
@@ -2427,7 +2433,8 @@ final class BearyScreenshotTests: XCTestCase {
         let language = chinese ? "zh-Hans" : "en"
         let args = ["-BearyAnnualEnglish2026", "-beary_app_language", language,
                     "-beary_developer_mode_enabled", "YES", "-beary_developer_mode_plus_override_mode", plus ? "forceOn" : "forceOff"]
-        let app = launch(page:"timeline",seeded:true,language:language,ax3:large,extraArgs:args+flags+(large ? ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityXL"] : []))
+        let fixtureArgs = args+flags+(large ? ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityXL"] : [])
+        var app = launch(page:"timeline",seeded:true,language:language,ax3:large,extraArgs:fixtureArgs)
         defer { app.terminate() }
         let prefix = "annual-"+language+(plus ? "-plus" : "-free")+(flags.first ?? "-dec")
         let tab = app.buttons[chinese ? "回顾" : "Review"]
@@ -2446,24 +2453,14 @@ final class BearyScreenshotTests: XCTestCase {
         for _ in 0..<10 where !card.isHittable { app.swipeUp() }
         waitForHittable(app,card,name:prefix+"-card-tap")
         card.tap()
-        let report = app.buttons["annual.report.capsule"]
-        if flags.contains("-AnnualLockedOnly") {
-            waitFor(app,app.staticTexts["Year in Review"],name:prefix+"-fancy")
-            XCTAssertFalse(report.waitForExistence(timeout:3))
-            capture(app,name:prefix+"-no-report")
-            return
-        }
-        waitFor(app,report,name:prefix+"-capsule",timeout:30)
-        for _ in 0..<6 where !report.isHittable { app.swipeUp() }
-        waitForHittable(app,report,name:prefix+"-capsule-tap")
-        XCTAssertEqual(report.label,chinese ? "2026 年度报告" : "2026 Annual Report")
-        XCTAssertEqual(app.buttons.matching(identifier:"annual.report.capsule").count,1)
-        XCTAssertGreaterThanOrEqual(report.frame.height,44)
-        XCTAssertGreaterThanOrEqual(report.frame.width,44)
-        XCTAssertGreaterThanOrEqual(report.frame.minX,0)
-        XCTAssertLessThanOrEqual(report.frame.maxX,app.frame.maxX+0.5)
-        capture(app,name:prefix+"-capsule")
-        report.tap()
+        waitFor(app,app.staticTexts[chinese ? "年度回顾" : "Year in Review"],name:prefix+"-fancy")
+        XCTAssertFalse(app.buttons["annual.report.capsule"].waitForExistence(timeout:3))
+        XCTAssertFalse(app.buttons[chinese ? "2026 年度报告" : "2026 Annual Report"].exists)
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"annual.reader.page").firstMatch.exists)
+        capture(app,name:prefix+"-no-report")
+        if flags.contains("-AnnualLockedOnly") { return }
+        app.terminate()
+        app=launch(page:"annualreport",seeded:true,language:language,ax3:large,extraArgs:fixtureArgs + ["-BearyAnnualAlbumFixture"])
         let menu = chinese ? "章节目录" : "Contents"
         if large {
             waitFor(app,app.tables.cells[menu],name:prefix+"-large-menu",timeout:60)

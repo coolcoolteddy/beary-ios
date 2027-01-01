@@ -207,6 +207,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         subtitleLabel.text = NSLocalizedString("wishwall.subtitle", comment: "")
 
         startButton.translatesAutoresizingMaskIntoConstraints = false
+        startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).bearyPriority998().isActive = true
         startButton.setTitle(NSLocalizedString("wishwall.start", comment: ""), for: .normal)
         startButton.addTarget(self, action: #selector(startTapped), for: .touchUpInside)
         startButton.bearyAddPressFeedback()

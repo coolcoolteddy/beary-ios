@@ -322,6 +322,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.sm
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
+        confirmButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).bearyPriority998().isActive = true
         confirmButton.setTitle(NSLocalizedString("tag_picker.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
@@ -633,7 +634,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             button.setTitleColor(BearyColors.gray, for: .normal)
             button.titleLabel?.font = BearyDynamicType.secondaryFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).isActive = true
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             button.addAction(UIAction { [weak self] _ in self?.closeChildForm() }, for: .touchUpInside)
         }

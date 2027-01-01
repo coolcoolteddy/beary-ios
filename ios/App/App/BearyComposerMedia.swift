@@ -168,6 +168,7 @@ extension BearyComposerViewController {
     @objc func didTapAddFile() {
         guard editDocumentClearIsCurrent, !isPublishing, !isClosing,
               !isDraftExitSaving, !editOriginFrozen, !editDocumentCloseRequested,
+              attachmentImportBatch == nil,
               !isPublishOriginMismatch(), presentedViewController == nil else { return }
         // Only advertise media that can be added to this document now.
         // Keep the existing extension allowlists and the callback checks:
@@ -185,54 +186,134 @@ extension BearyComposerViewController {
         present(picker, animated: BearyMotion.animated(true))
     }
 
-    /// 单份文件入库结果：批量添加时调用方凭它汇总失败数，
-    /// Plus 撞门单独记（汇总后统一说明＋跳 Plus 页）。
-    enum AttachmentAddResult {
-        case added
-        case failed
+    private enum AttachmentPreparation {
+        case prepared(BearyDiaryAttachmentStore.PreparedDraftFile)
+        case failed(String)
         case plusGated
     }
 
-    /// 单份文件入库：先给分得清的 toast（类型／单文件上限），
-    /// 再由 store 做最终校验与拷贝（双重校验，防并发误判）。
-    /// 成功即进附件列、刷新行、排一次草稿保存。quiet 时不弹
-    /// 单份 toast／不跳 Plus 页，失败由批量调用方汇总一句。
-    @discardableResult
-    func addAttachmentFile(url: URL, quiet: Bool = false) -> AttachmentAddResult {
-        guard editDocumentClearIsCurrent else { return .failed }
-        let clearTicket = editDocumentClearTicket
+    // The document picker is asCopy. Prepare its local copy on a worker;
+    // only the existing short publish/rename is allowed on main, after
+    // rechecking the exact originating editor, account and clear ticket.
+    private nonisolated static func prepareAttachmentFile(url: URL, isPlus: Bool,
+        clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> AttachmentPreparation {
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return .failed("attachment.add_failed") }
         let fileName = url.lastPathComponent
-        guard BearyDiaryAttachmentStore.isAllowedExtension(fileName) else {
-            if !quiet { showToast(message: NSLocalizedString("attachment.unsupported", comment: "")) }
-            return .failed
-        }
-        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        guard BearyDiaryAttachmentStore.isAllowedExtension(fileName) else { return .failed("attachment.unsupported") }
         guard let size = BearyDiaryAttachmentStore.regularFileSize(at: url), size > 0 else {
-            if !quiet { showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
-            return .failed
+            return .failed("attachment.add_failed")
         }
-        // 附件免费单份 10MB、Plus 不限（2026-12-11 Li 定）；存量大附件
-        // 不删、照常可用，只拦新增。撞门先 toast 说明再跳 Plus 页。
-        if size > BearyPlusGate.freeAttachmentMaxBytes,
-           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            if !quiet { presentPlusPageAfterAttachmentToast() }
-            return .plusGated
+        if !isPlus, size > BearyPlusGate.freeAttachmentMaxBytes { return .plusGated }
+        if !isPlus, size > BearyDiaryAttachmentStore.maxSingleFileBytes { return .failed("attachment.too_large") }
+        guard let prepared = BearyDiaryAttachmentStore.prepareDraftFile(sourceURL: url, fileName: fileName,
+            isPlus: isPlus), BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else {
+            return .failed("attachment.add_failed")
         }
+        return .prepared(prepared)
+    }
+
+    private func addAttachmentFiles(_ urls: [URL], presentation: BearyVideoPickerPresentation,
+        isBatch: Bool, initialFailed: Int, initialPlusGated: Int) {
+        guard !urls.isEmpty else {
+            reportAttachmentBatch(isBatch: isBatch, failedCount: initialFailed, plusGatedCount: initialPlusGated)
+            return
+        }
+        guard attachmentImportBatch == nil, editDocumentClearIsCurrent, !isPublishing, !isClosing,
+              !isDraftExitSaving, !editOriginFrozen, !editDocumentCloseRequested, !isPublishOriginMismatch(),
+              currentVideoPickerPresentation(replacementItem: presentation.replacementItem) == presentation else { return }
+        let batchID = UUID()
+        attachmentImportBatch = batchID
+        updatePublishState()
+        let clearTicket = editDocumentClearTicket
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         let isPlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
-        if !isPlus, size > BearyDiaryAttachmentStore.maxSingleFileBytes {
-            if !quiet { showToast(message: NSLocalizedString("attachment.too_large", comment: "")) }
-            return .failed
+        let owner = BearyBookmarkStore.currentOwner()
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
+        let scopeCurrent = {
+            BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+                && BearyBookmarkStore.currentOwner() == owner
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && SessionManager.shared.currentAuthEpoch == authEpoch
         }
-        guard let item = BearyDiaryAttachmentStore.saveDraftFile(sourceURL: url, fileName: fileName,
-            accountId: accountId, isPlus: isPlus, clearTicket: clearTicket) else {
-            if !quiet { showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
-            return .failed
+
+        @MainActor func stillCurrent(_ editor: BearyComposerViewController) -> Bool {
+            editor.attachmentImportBatch == batchID && editor.editDocumentClearIsCurrent
+                && !editor.isPublishing && !editor.isClosing && !editor.isDraftExitSaving
+                && !editor.editOriginFrozen && !editor.editDocumentCloseRequested
+                && !editor.isPublishOriginMismatch() && !editor.isBeingDismissed
+                && !editor.isMovingFromParent && !editor.closeAfterKeyboardScheduled
+                && !editor.publishedCurrentDraft && !editor.initialHandoffRejected
+                && scopeCurrent()
+                && editor.currentVideoPickerPresentation(replacementItem: presentation.replacementItem) == presentation
         }
-        guard editDocumentClearIsCurrent else { return .failed }
-        attachmentItems.append(item)
-        refreshAttachmentRow()
-        scheduleDraftSave()
-        return .added
+
+        @MainActor func next(_ editor: BearyComposerViewController, _ index: Int, failed: Int, plusGated: Int) {
+            guard editor.attachmentImportBatch == batchID else { return }
+            guard stillCurrent(editor) else {
+                editor.attachmentImportBatch = nil
+                editor.updatePublishState()
+                return
+            }
+            guard index < urls.count else {
+                editor.attachmentImportBatch = nil
+                editor.updatePublishState()
+                editor.reportAttachmentBatch(isBatch: isBatch, failedCount: failed, plusGatedCount: plusGated)
+                return
+            }
+            let url = urls[index]
+            // At most one staged file; a multi-file pick cannot accumulate an
+            // entire second copy of all files in private temporary storage.
+            editor.attachmentImportQueue.async { [weak editor] in
+                let preparation: AttachmentPreparation = scopeCurrent()
+                    ? BearyComposerViewController.prepareAttachmentFile(url: url, isPlus: isPlus, clearTicket: clearTicket)
+                    : .failed("attachment.add_failed")
+                DispatchQueue.main.async { [weak editor] in
+                    guard let editor, editor.attachmentImportBatch == batchID else { return }
+                    guard stillCurrent(editor) else {
+                        editor.attachmentImportBatch = nil
+                        editor.updatePublishState()
+                        return
+                    }
+                    var failed = failed
+                    var plusGated = plusGated
+                    switch preparation {
+                    case .failed(let key):
+                        failed += 1
+                        if !isBatch { editor.showToast(message: NSLocalizedString(key, comment: "")) }
+                    case .plusGated:
+                        plusGated += 1
+                        if !isBatch { editor.presentPlusPageAfterAttachmentToast() }
+                    case .prepared(let prepared):
+                        // Membership can expire during a long copy. Do not
+                        // publish a newly disallowed large file after admission.
+                        let currentPlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+                        if !currentPlus && Int64(prepared.item.size) > BearyPlusGate.freeAttachmentMaxBytes {
+                            plusGated += 1
+                            if !isBatch { editor.presentPlusPageAfterAttachmentToast() }
+                        } else if let item = prepared.publish(accountId: accountId, clearTicket: clearTicket,
+                            authorized: { stillCurrent(editor) }) {
+                            // The move and append are one main-thread delivery;
+                            // no closed/replaced document can acquire the file.
+                            guard stillCurrent(editor) else {
+                                editor.attachmentImportBatch = nil
+                                editor.updatePublishState()
+                                return
+                            }
+                            editor.attachmentItems.append(item)
+                            editor.refreshAttachmentRow()
+                            editor.scheduleDraftSave()
+                            editor.updatePublishState()
+                        } else {
+                            failed += 1
+                            if !isBatch { editor.showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
+                        }
+                    }
+                    next(editor, index + 1, failed: failed, plusGated: plusGated)
+                }
+            }
+        }
+        next(self, 0, failed: initialFailed, plusGated: initialPlusGated)
     }
 
     /// 免费超 10MB：先 toast 说明上限，再跳 Plus 页（说明先看清，
@@ -371,7 +452,8 @@ extension BearyComposerViewController {
     }
 
     func acceptVideoSelection(from presentation: BearyVideoPickerPresentation) -> BearyVideoPickScope? {
-        guard editDocumentClearIsCurrent, !isPublishing, !isPublishOriginMismatch(),
+        guard editDocumentClearIsCurrent, !isPublishing, !isClosing, !isDraftExitSaving,
+              !isDraftBoxPresenting, !isPublishOriginMismatch(),
               videoItem.map({ ObjectIdentifier($0) }) == presentation.replacementItem else { return nil }
         let current = currentVideoPickerPresentation(replacementItem: presentation.replacementItem,
             includeLocalPreviewScope: presentation.localPreviewScope != nil)
@@ -386,6 +468,26 @@ extension BearyComposerViewController {
     var hasPendingVideoSelection: Bool {
         guard let pendingVideoPick else { return false }
         return pendingVideoPick == currentVideoPickScope()
+    }
+
+    // A selection is not a draft attachment until its local pair is installed.
+    // Offer an escape if the file provider stalls. Never discard an installed clip
+    // or close the editor on behalf of a delayed choice.
+    func canLeavePendingVideoSelection() -> Bool {
+        guard let scope = pendingVideoPick, scope == currentVideoPickScope() else { return true }
+        guard presentedViewController == nil else { return false }
+        BearyConfirmSheet.show(from: self, title: "",
+            message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.cancel_upload", comment: ""), style: .destructive) { [weak self] in
+                    guard let self, self.editDocumentClearIsCurrent,
+                          self.pendingVideoPick == scope, self.currentVideoPickScope() == scope else { return }
+                    self.videoPickGeneration &+= 1
+                    self.pendingVideoPick = nil
+                    self.updatePublishState()
+                },
+            ])
+        return false
     }
 
     private func finishVideoSelection(_ scope: BearyVideoPickScope) {
@@ -1895,8 +1997,9 @@ extension BearyComposerViewController {
         // 单选保持原口径（具体原因 toast／Plus 说明）。
         let isBatch = urls.count > 1
         var failedCount = 0
-        var plusGatedCount = 0
+        let plusGatedCount = 0
         var didRouteVideo = false
+        var attachmentURLs: [URL] = []
         for url in urls {
             if ["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) {
                 if videoItem != nil || didRouteVideo {
@@ -1938,16 +2041,14 @@ extension BearyComposerViewController {
                 }
                 try? FileManager.default.removeItem(at: url)
             } else {
-                switch addAttachmentFile(url: url, quiet: isBatch) {
-                case .added:
-                    break
-                case .failed:
-                    failedCount += 1
-                case .plusGated:
-                    plusGatedCount += 1
-                }
+                attachmentURLs.append(url)
             }
         }
+        addAttachmentFiles(attachmentURLs, presentation: presentation,
+            isBatch: isBatch, initialFailed: failedCount, initialPlusGated: plusGatedCount)
+    }
+
+    private func reportAttachmentBatch(isBatch: Bool, failedCount: Int, plusGatedCount: Int) {
         guard isBatch else { return }
         if plusGatedCount > 0 {
             // 有超免费上限的：说明 toast＋跳 Plus 页（汇总失败数并入同一句）。

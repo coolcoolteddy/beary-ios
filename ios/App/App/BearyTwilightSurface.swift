@@ -108,6 +108,137 @@ enum BearyTwilightCopy {
     }
 }
 
+// Only the existing crown image owns the foil. The mask is the PNG's
+// real alpha (not its hit rectangle), aligned to the aspect-fit image.
+// The image remains the host's original unlock-animation anchor.
+@MainActor private final class BearyTwilightCrownView: UIView {
+    let image = UIImageView(image: UIImage(named: "TwilightCrown"))
+    private let foil = CALayer()
+    private let alphaMask = CALayer()
+    private let sweep = CAGradientLayer()
+    private var lastTrigger: Int
+    private let animationKey = "twilight.crown.foil"
+
+    init(trigger: Int) {
+        lastTrigger = trigger
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        image.contentMode = .scaleAspectFit
+        image.frame = bounds
+        image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(image)
+        foil.masksToBounds = true
+        foil.opacity = 0
+        alphaMask.contents = image.image?.cgImage
+        alphaMask.contentsScale = image.image?.scale ?? 1
+        alphaMask.contentsGravity = .resizeAspect
+        foil.mask = alphaMask
+        // Each point sees warm gold, a pale highlight, then a hint
+        // of cyan as the diagonal sweeps left to right. Keep texture
+        // visible beneath the translucent stops (no background tint).
+        let cyan = UIColor(red: 160.0/255.0, green: 237.0/255.0, blue: 252.0/255.0, alpha: 1)
+        let gold = UIColor(red: 1, green: 201.0/255.0, blue: 116.0/255.0, alpha: 1)
+        sweep.colors = [
+            cyan.withAlphaComponent(0).cgColor,
+            cyan.withAlphaComponent(0.10).cgColor,
+            cyan.withAlphaComponent(0.42).cgColor,
+            UIColor.white.withAlphaComponent(0.62).cgColor,
+            gold.withAlphaComponent(0.46).cgColor,
+            gold.withAlphaComponent(0.10).cgColor,
+            gold.withAlphaComponent(0).cgColor
+        ]
+        sweep.locations = [0, 0.16, 0.37, 0.50, 0.63, 0.84, 1]
+        foil.addSublayer(sweep)
+        image.layer.addSublayer(foil)
+        NotificationCenter.default.addObserver(self, selector: #selector(motionGateChanged(_:)),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(motionGateChanged(_:)),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    // Stop immediately on the main thread; a notification delivered from
+    // another queue must not write UIKit/Core Animation state off-main.
+    @objc nonisolated private func motionGateChanged(_ notification: Notification) {
+        if Thread.isMainThread { MainActor.assumeIsolated { stopFoil() } }
+        else { DispatchQueue.main.async { [weak self] in self?.stopFoil() } }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard foil.frame != image.bounds else { return }
+        stopFoil()
+        let size = image.bounds.size
+        let bandWidth = size.width * 0.92
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        foil.frame = image.bounds
+        alphaMask.frame = foil.bounds
+        sweep.bounds = CGRect(x: 0, y: 0, width: bandWidth, height: size.height)
+        // The preview's light follows x + .34y: a slanted band,
+        // rather than a horizontal wash or a pulsing white crown.
+        let tilt = size.height > 0 ? 0.34 * bandWidth / size.height : 0
+        sweep.startPoint = CGPoint(x: 0, y: 0.5 - tilt / 2)
+        sweep.endPoint = CGPoint(x: 1, y: 0.5 + tilt / 2)
+        sweep.position = CGPoint(x: size.width * 1.65, y: size.height / 2)
+        CATransaction.commit()
+    }
+
+    func updateFoil(trigger: Int, allowed: Bool) {
+        let changed = lastTrigger != trigger
+        lastTrigger = trigger  // consume blocked taps; never replay them
+        guard allowed, window != nil, !UIAccessibility.isReduceMotionEnabled,
+              UIApplication.shared.applicationState == .active else { stopFoil(); return }
+        guard changed else { return }
+        layoutIfNeeded()
+        let size = foil.bounds.size
+        guard size.width > 0, size.height > 0, alphaMask.contents != nil else { return }
+        // One named, non-repeating CA animation; another tap replaces
+        // it rather than stacking highlights or adding delayed work.
+        stopFoil()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // The final model state is fully transparent. The temporary
+        // opacity animation exists only while the single sweep is running.
+        foil.opacity = 0
+        sweep.position = CGPoint(x: size.width * 1.65, y: size.height / 2)
+        CATransaction.commit()
+        let flash = CABasicAnimation(keyPath: "position.x")
+        flash.fromValue = size.width * -0.65
+        flash.toValue = size.width * 1.65
+        flash.duration = 0.65
+        flash.timingFunction = CAMediaTimingFunction(name: .linear)
+        let visible = CABasicAnimation(keyPath: "opacity")
+        visible.fromValue = 1
+        visible.toValue = 1
+        visible.duration = flash.duration
+        // Both animations have the same transaction, duration, and name
+        // on their respective layers. Default removal returns to opacity 0.
+        CATransaction.begin()
+        sweep.add(flash, forKey: animationKey)
+        foil.add(visible, forKey: animationKey)
+        CATransaction.commit()
+    }
+
+    func stopFoil() {
+        sweep.removeAnimation(forKey: animationKey)
+        foil.removeAnimation(forKey: animationKey)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        foil.opacity = 0
+        CATransaction.commit()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopFoil() }
+    }
+}
+
+
 /// A value projection of the existing host. No SDK, account or transaction objects.
 @MainActor struct BearyTwilightSurface<Plan: Hashable>: View {
     enum Intent {
@@ -188,21 +319,18 @@ enum BearyTwilightCopy {
     }
     private struct Crown: UIViewRepresentable {
         let floats: Bool
+        let foilTrigger: Int
+        let foilAllowed: Bool
         let bind: @MainActor (UIView) -> Void
 
-        func makeUIView(context: Context) -> UIView {
-            let container = UIView()
-            container.isUserInteractionEnabled = false
-            let image = UIImageView(image: UIImage(named: "TwilightCrown"))
-            image.contentMode = .scaleAspectFit
-            image.frame = container.bounds
-            image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            container.addSubview(image)
-            bind(image)
+        func makeUIView(context: Context) -> BearyTwilightCrownView {
+            let container = BearyTwilightCrownView(trigger: foilTrigger)
+            bind(container.image)
             return container
         }
 
-        func updateUIView(_ uiView: UIView, context: Context) {
+        func updateUIView(_ uiView: BearyTwilightCrownView, context: Context) {
+            uiView.updateFoil(trigger: foilTrigger, allowed: foilAllowed)
             let key = "twilight.float"
             guard floats else {
                 uiView.layer.removeAnimation(forKey: key)
@@ -223,7 +351,8 @@ enum BearyTwilightCopy {
             uiView.layer.add(drift, forKey: key)
         }
 
-        static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
+        static func dismantleUIView(_ uiView: BearyTwilightCrownView, coordinator: ()) {
+            uiView.stopFoil()
             uiView.layer.removeAnimation(forKey: "twilight.float")
         }
     }
@@ -282,7 +411,9 @@ enum BearyTwilightCopy {
                     .opacity(frame.mark)
                     .accessibilityLabel("Beary Plus").accessibilityAddTraits(.isHeader)
                 Button { if !still { bounce += 1 } } label: {
-                    Crown(floats: opening.floats(reduceMotion: still, active: scene == .active)) { send(.anchor($0)) }
+                    Crown(floats: opening.floats(reduceMotion: still, active: scene == .active),
+                          foilTrigger: bounce,
+                          foilAllowed: !still && scene == .active && opening.visible) { send(.anchor($0)) }
                         .frame(width: height < 170 ? 58 : 94, height: height < 170 ? 54 : 88)
                         .rotationEffect(.degrees(3)).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(l("crown")).accessibilityHidden(still)

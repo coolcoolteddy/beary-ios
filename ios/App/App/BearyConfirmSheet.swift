@@ -15,6 +15,52 @@ import UIKit
 // （secondaryFont）；按钮走 BearyButton 工厂（常规 16 semibold）。无 ×。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+@MainActor
+enum BearySettingsActionSizing {
+    static let single: CGFloat = BearySheetChrome.listRowMinHeight
+    static let detailed: CGFloat = BearySheetChrome.listRowTwoLineMinHeight
+    // All app-owned action sheets use the same independently scrolling action area.
+    // Keep the frame fit below Dynamic Type's label compression priority.
+    static func scrollableActions(_ stack: UIStackView, in host: UIView) -> UIScrollView {
+        let viewport = UIScrollView()
+        viewport.translatesAutoresizingMaskIntoConstraints = false
+        viewport.contentInsetAdjustmentBehavior = .never
+        viewport.delaysContentTouches = false
+        host.addSubview(viewport)
+        viewport.addSubview(stack)
+        let content = viewport.contentLayoutGuide
+        let fit = viewport.heightAnchor.constraint(equalTo: stack.heightAnchor)
+        fit.priority = UILayoutPriority(rawValue: 740)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.widthAnchor.constraint(equalTo: viewport.frameLayoutGuide.widthAnchor),
+            viewport.heightAnchor.constraint(lessThanOrEqualTo: stack.heightAnchor),
+            fit,
+        ])
+        let floor = viewport.heightAnchor.constraint(greaterThanOrEqualToConstant: single)
+        floor.priority = UILayoutPriority(rawValue: 985)
+        floor.isActive = true
+        return viewport
+    }
+
+    static func preferVisibleHeader(_ scrollView: UIScrollView) {
+        let floor = scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: single)
+        floor.priority = UILayoutPriority(rawValue: 980)
+        floor.isActive = true
+    }
+
+    // Input sheets can be squeezed by a keyboard. Text and the original
+    // minimum tap area have priority over this extra vertical padding.
+    static func preferSingleHeight(_ row: UIView) {
+        let preferred = row.heightAnchor.constraint(greaterThanOrEqualToConstant: single)
+        preferred.priority = UILayoutPriority(rawValue: 970)
+        preferred.isActive = true
+    }
+}
+
 enum BearyConfirmSheet {
 
     struct Action {
@@ -40,6 +86,8 @@ enum BearyConfirmSheet {
         /// 有值时图标单独按此色 tint、标题仍走行字色。收藏行用：
         /// 已收藏传 bookmarkGold，未收藏传 nil（空心＋ink 不着色）。
         let iconTintColor: UIColor?
+        /// Only the appearance picker previews the new style before dismissal.
+        var previewStyle: UIUserInterfaceStyle? = nil
         init(title: String, subtitle: String? = nil, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil, iconTintColor: UIColor? = nil) {
             self.title = title
             self.subtitle = subtitle
@@ -118,6 +166,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private var resolved = false
 
     private var illustration: BearyIllustration?
+    private var themeMarks: [Int: UIImageView] = [:]
+    private var finishThemePreview: (() -> Void)?
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let heightCache = BearySystemSheet.HeightCache()
@@ -246,7 +296,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             row.spacing = BearySpace.md
             row.alignment = .center
             row.bearySwitchToggle = toggleSwitch
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySwitchStyle.rowMinHeight).isActive = true
+            let toggleFloor = (toggle.subtitle ?? "").isEmpty ? BearySettingsActionSizing.single : BearySettingsActionSizing.detailed
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: max(toggleFloor, BearySwitchStyle.rowMinHeight)).isActive = true
             // 卡内留白：上下 12、左右 16（内容不贴卡边）。
             row.isLayoutMarginsRelativeArrangement = true
             row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
@@ -318,6 +369,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             // 单钮不吃栈的多余高度（去拉伸，见上）：余高走按钮组
             // 下方弹性出口，钮高不动；最小高与内边距同由组件自带，
             // 大字号随字长高。
+            button.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
             buttonStack.addArrangedSubview(button)
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
@@ -329,23 +382,55 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 let card = BearyGroupedSheetCardView()
                 // 卡高由行数定，不吃栈的多余高度（去拉伸，见上）。
                 card.setContentHuggingPriority(.required, for: .vertical)
+                // Align sibling choices even if only one of them has a subtitle.
+                var firstRoomyRow: UIView?
+                let minimum = group.contains { !($0.subtitle ?? "").isEmpty } ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
                 for action in group {
                     let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
-                    let row = BearySheetCardView.makeActionRow(title: action.title, subtitle: action.subtitle, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
+                    let previewsTheme = illustration == .theme && action.previewStyle != nil
+                    let index = flatIndex
+                    var captureMark: ((UIImageView) -> Void)?
+                    if previewsTheme {
+                        captureMark = { [weak self] mark in self?.themeMarks[index] = mark }
+                    }
+                    let row = BearySheetCardView.makeActionRow(
+                        title: action.title, subtitle: action.subtitle, textColor: textColor,
+                        isSelected: action.isSelected, isEnabled: action.isEnabled,
+                        iconName: action.iconName, iconTintColor: action.iconTintColor,
+                        selectionMark: captureMark)
                     row.tag = flatIndex
                     flatIndex += 1
-                    row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
+                    let tap = previewsTheme ? #selector(themeTapped(_:event:)) : #selector(actionTapped(_:))
+                    row.addTarget(self, action: tap, for: .touchUpInside)
                     row.bearyAddPressFeedback()
                     let defaultHeight = BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg)
-                    let roomyTheme = illustration == .theme &&
-                        !traitCollection.preferredContentSizeCategory.isAccessibilityCategory &&
-                        traitCollection.verticalSizeClass != .compact
-                    card.addRow(row, height: roomyTheme ? max(56, defaultHeight) : defaultHeight)
+                    card.addRow(row, height: max(minimum, defaultHeight))
+                    // Match the tallest sibling, without imposing one height on
+                    // unrelated groups or preventing Dynamic Type from wrapping.
+                    if let first = firstRoomyRow {
+                        let match = row.heightAnchor.constraint(equalTo: first.heightAnchor)
+                        match.priority = UILayoutPriority(rawValue: 990)
+                        match.isActive = true
+                    } else {
+                        firstRoomyRow = row
+                    }
+                    row.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
                 }
                 buttonStack.addArrangedSubview(card)
             }
         }
-        view.addSubview(buttonStack)
+        // Keep short controls stationary. On a short screen the action list
+        // itself can scroll instead of pushing its last choices offscreen.
+        let actionArea: UIView
+        if !orderedActions.isEmpty {
+            actionArea = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+            if hasTitle || hasMessage || toggleCard != nil {
+                BearySettingsActionSizing.preferVisibleHeader(scrollView)
+            }
+        } else {
+            view.addSubview(buttonStack)
+            actionArea = buttonStack
+        }
         bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
         bottomSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
@@ -395,7 +480,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         }
         // 滚动区底边贴按钮组顶边（999：容器封顶压短 sheet 时先断这条，
         // 按钮组仍贴底可见，滚动区塌短、内容纵滚，不动按钮高）。
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionArea.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 滚动区高贴内容高（2026-12-16 Li 真机：说明与选项卡中间
@@ -406,7 +491,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 950 断、滚动区塌短纵滚，按钮组仍贴底不溢出，长内容
         // 口径不变。
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
-        scrollHeight.priority = UILayoutPriority(rawValue: 950)
+        scrollHeight.priority = UILayoutPriority(rawValue: 730)
         scrollHeight.isActive = true
         // 按钮组贴底走弹性出口：出口底钉安全区底减底边距、顶贴
         // 按钮组底，常态高 0。detent 偏高时余高全进出口（hugging
@@ -415,11 +500,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 不断底锚，即 2026-12-21 编辑内容卡过高根因。封顶压短
         // 时出口塌到 0、按钮组贴底不溢出，短缺由滚动区塌短吸收。
         NSLayoutConstraint.activate([
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            bottomSpacer.topAnchor.constraint(equalTo: buttonStack.bottomAnchor),
-            bottomSpacer.leadingAnchor.constraint(equalTo: buttonStack.leadingAnchor),
-            bottomSpacer.trailingAnchor.constraint(equalTo: buttonStack.trailingAnchor),
+            actionArea.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            actionArea.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            bottomSpacer.topAnchor.constraint(equalTo: actionArea.bottomAnchor),
+            bottomSpacer.leadingAnchor.constraint(equalTo: actionArea.leadingAnchor),
+            bottomSpacer.trailingAnchor.constraint(equalTo: actionArea.trailingAnchor),
             bottomSpacer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
@@ -471,6 +556,99 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
     @objc private func toggleValueChanged(_ sender: UISwitch) {
         sheetToggle?.onChange?(sender.isOn)
+    }
+
+    /// The old cover is only this picker (never a window or a diary). The real
+    /// preference still commits once in the original post-dismissal callback.
+    @objc private func themeTapped(_ sender: UIButton, event: UIEvent?) {
+        guard !resolved, finishThemePreview == nil, !isBeingDismissed,
+              orderedActions.indices.contains(sender.tag) else { return }
+        let action = orderedActions[sender.tag]
+        guard !action.isSelected, let choice = action.previewStyle,
+              let scene = view.window?.windowScene, scene.activationState == .foregroundActive,
+              BearyMotion.animated(true), !UIAccessibility.isReduceMotionEnabled,
+              !UIAccessibility.isVoiceOverRunning, !view.bounds.isEmpty else {
+            actionTapped(sender)
+            return
+        }
+        let target = choice == .unspecified ? scene.traitCollection.userInterfaceStyle : choice
+        guard target != .unspecified, target != view.traitCollection.userInterfaceStyle,
+              let cover = view.snapshotView(afterScreenUpdates: false) else {
+            actionTapped(sender)
+            return
+        }
+        let touches = event?.touches(for: sender)
+        let point = touches?.first?.location(in: view)
+            ?? sender.convert(CGPoint(x: sender.bounds.midX, y: sender.bounds.midY), to: view)
+        cover.frame = view.bounds
+        cover.isUserInteractionEnabled = true
+        cover.accessibilityElementsHidden = true
+        let previousModal = isModalInPresentation
+        isModalInPresentation = true
+        let originalStyle = overrideUserInterfaceStyle
+        view.addSubview(cover)
+        let center = cover.convert(point, from: view)
+        let bounds = cover.bounds
+        let radius = hypot(max(center.x, bounds.width - center.x),
+                           max(center.y, bounds.height - center.y)) + 1
+        func outside(_ r: CGFloat) -> CGPath {
+            let path = UIBezierPath(rect: bounds)
+            path.append(UIBezierPath(ovalIn: CGRect(x: center.x - r, y: center.y - r,
+                                                     width: 2 * r, height: 2 * r)))
+            return path.cgPath
+        }
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.fillRule = .evenOdd
+        let reveal = CABasicAnimation(keyPath: "path")
+        reveal.fromValue = outside(0.1)
+        let finalPath = outside(radius)
+        reveal.toValue = finalPath
+        reveal.duration = 0.42
+        reveal.timingFunction = CAMediaTimingFunction(controlPoints: 0.24, 0.62, 0.37, 1)
+        UIView.performWithoutAnimation {
+            self.overrideUserInterfaceStyle = target
+            for (index, mark) in self.themeMarks { mark.isHidden = index != sender.tag }
+            self.view.layoutIfNeeded()
+        }
+        finishThemePreview = { [weak self, weak scene] in
+            guard let self else { return }
+            self.finishThemePreview = nil
+            NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: scene)
+            cover.layer.mask = nil
+            cover.removeFromSuperview()
+            self.isModalInPresentation = previousModal
+            guard self.viewIfLoaded?.window != nil, !self.isBeingDismissed,
+                  self.presentingViewController != nil, self.presentedViewController == nil else {
+                self.overrideUserInterfaceStyle = originalStyle
+                for (index, mark) in self.themeMarks {
+                    mark.isHidden = !self.orderedActions[index].isSelected
+                }
+                return
+            }
+            self.actionTapped(sender)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(themeSceneLeaving(_:)),
+                                               name: UIScene.willDeactivateNotification, object: scene)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self, weak cover] in
+            guard cover?.superview != nil else { return }
+            self?.finishThemePreview?()
+        }
+        mask.path = finalPath
+        cover.layer.mask = mask
+        mask.add(reveal, forKey: "beary.theme.iris")
+        CATransaction.commit()
+    }
+
+    @objc private func themeSceneLeaving(_ note: Notification) {
+        finishThemePreview?()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        finishThemePreview?()
     }
 
     @objc private func actionTapped(_ sender: UIButton) {
@@ -680,6 +858,9 @@ private final class BearyCenterDialogViewController: UIViewController {
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.md
+        let minimum = dialogActions.contains { !($0.subtitle ?? "").isEmpty }
+            ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
+        var firstAction: UIView?
         for (index, action) in dialogActions.enumerated() {
             let button: BearyButton
             switch action.style {
@@ -698,13 +879,28 @@ private final class BearyCenterDialogViewController: UIViewController {
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
             buttonStack.addArrangedSubview(button)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: minimum).isActive = true
+            if let first = firstAction {
+                let match = button.heightAnchor.constraint(equalTo: first.heightAnchor)
+                match.priority = UILayoutPriority(rawValue: 990)
+                match.isActive = true
+            } else {
+                firstAction = button
+            }
         }
-        cardView.addSubview(buttonStack)
+        let actionArea: UIView
+        if !dialogActions.isEmpty {
+            actionArea = BearySettingsActionSizing.scrollableActions(buttonStack, in: cardView)
+            if hasTitle || hasMessage { BearySettingsActionSizing.preferVisibleHeader(scrollView) }
+        } else {
+            cardView.addSubview(buttonStack)
+            actionArea = buttonStack
+        }
 
         let widthCap = cardView.widthAnchor.constraint(equalToConstant: 340)
         widthCap.priority = UILayoutPriority(rawValue: 999)
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
-        scrollHeight.priority = UILayoutPriority(rawValue: 999)
+        scrollHeight.priority = UILayoutPriority(rawValue: 730)
         NSLayoutConstraint.activate([
             cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -716,16 +912,16 @@ private final class BearyCenterDialogViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.xxl),
             scrollView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.xxl),
             scrollView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.xxl),
-            scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor, constant: -BearySpace.lg),
+            scrollView.bottomAnchor.constraint(equalTo: actionArea.topAnchor, constant: -BearySpace.lg),
             scrollHeight,
             scrollContentView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             scrollContentView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
             scrollContentView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
             scrollContentView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             scrollContentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-            buttonStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.xxl),
-            buttonStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.xxl),
-            buttonStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.xxl),
+            actionArea.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.xxl),
+            actionArea.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.xxl),
+            actionArea.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.xxl),
         ])
         var above: UIView?
         if hasTitle {

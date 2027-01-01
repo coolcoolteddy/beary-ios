@@ -1045,6 +1045,7 @@ extension BearyComposerViewController {
 
 
     @objc func didTapDraftBox() {
+        guard attachmentImportBatch == nil else { showToast(message: BearyRepeatedCopy.saving); return }
         // 编辑态 pill 已隐藏（与日记本钮同口径），此处只作防御守卫：
         // 其他路径误调也不开箱、不 toast。
         if isEditMode { return }
@@ -1056,6 +1057,7 @@ extension BearyComposerViewController {
         }
         // presented 守卫 + 在途标记（E4-3）：连点不叠开两个草稿箱。
         if presentedViewController != nil || isDraftBoxPresenting { return }
+        guard canLeavePendingVideoSelection() else { return }
         // 未选字时不能按空稿直接开箱，或预先分配切稿身份。
         if hasMarkedText {
             showToast(message: NSLocalizedString("composer.marked_text_unfinished", comment: ""))
@@ -1071,7 +1073,9 @@ extension BearyComposerViewController {
                 self.showToast(message: BearyRepeatedCopy.publishing)
                 return
             }
+            guard self.attachmentImportBatch == nil else { return }
             if self.presentedViewController != nil || self.isDraftBoxPresenting { return }
+            guard self.canLeavePendingVideoSelection() else { return }
             // A page sheet need not call viewWillDisappear. No remote
             // edit may land between the exit save and the user's selection.
             self.stopWeatherIntro()
@@ -1159,6 +1163,7 @@ extension BearyComposerViewController {
     /// 当前篇留在箱里不删；取消与发布逻辑不在这里，不动。
     func openBlankDraftFromBox() {
         if isEditMode { return }
+        guard canLeavePendingVideoSelection() else { return }
         // P0-2：发布在途不切篇，等回包后再切。
         if isPublishing {
             showToast(message: BearyRepeatedCopy.publishing)
@@ -1226,6 +1231,10 @@ extension BearyComposerViewController {
         replaceDraftDocument(with: nil, accountId: nil, preservingUndoDraftId: preservingUndoDraftId)
     }
 
+    func startBlankDraftForReminder() {
+        replaceDraftDocument(with: nil, accountId: composerOriginAccountId)
+    }
+
     /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
     /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
     private func beginDraftDocumentReplacement() {
@@ -1233,6 +1242,7 @@ extension BearyComposerViewController {
         retireRealtimeEditor()
         invalidateHandoffDonation(clearProof: true)
         draftDocumentIdentity.replace()
+        attachmentImportBatch = nil
         editorEditVersion += 1
         draftTimer?.invalidate()
         draftTimer = nil
@@ -1385,6 +1395,8 @@ extension BearyComposerViewController {
 
     func loadDraftFromBox(_ draft: BearyDraft) {
         if isEditMode { return }
+        guard canLeavePendingVideoSelection() else { return }
+        guard attachmentImportBatch == nil else { showToast(message: BearyRepeatedCopy.saving); return }
         // P0-2：发布在途不切篇，等回包后再切——在途发布成功后只清提交的那篇，
         // 切篇本身须等回包，否则清理与新篇状态交错。
         if isPublishing {

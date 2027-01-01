@@ -1506,12 +1506,12 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         // 弹窗首帧 detent 偏高时余高曾全压到开始钮上，钮被拉成
         // 高条、圆角随高变大超过钮宽一半，橙底不渲染、白字压白
         // 底整颗看不见，高度落定才出现（Li 2026-12-23 真机复现，
-        // #4274 只降定高优先级未治拉伸）。最小高与原定高一致。
-        startButton.bearyApplyUnifiedButtonRules(minimumHeight: 52)
-        cancelButton.bearyApplyUnifiedButtonRules(minimumHeight: 56)
-        doneButton.bearyApplyUnifiedButtonRules(minimumHeight: 56)
-        transcribeButton.bearyApplyUnifiedButtonRules(minimumHeight: 48)
-        retryButton.bearyApplyUnifiedButtonRules(minimumHeight: 52)
+        // #4274 只降定高优先级未治拉伸）。与其他弹窗操作共用单行下限。
+        startButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySheetChrome.listRowMinHeight)
+        cancelButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySheetChrome.listRowMinHeight)
+        doneButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySheetChrome.listRowMinHeight)
+        transcribeButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySheetChrome.listRowMinHeight)
+        retryButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySheetChrome.listRowMinHeight)
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.color = BearyColors.onBrand
@@ -1547,8 +1547,19 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         for lastInState in [startButton, recordingButtonsRow, recordedStack, retryButton] {
             contentStack.setCustomSpacing(0, after: lastInState)
         }
-        view.addSubview(contentStack)
+        // Keep the voice controls reachable when a short detent cannot fit
+        // both captions, the waveform and the full-size action row.
+        let viewport = UIScrollView()
+        viewport.translatesAutoresizingMaskIntoConstraints = false
+        viewport.contentInsetAdjustmentBehavior = .never
+        viewport.delaysContentTouches = false
+        view.addSubview(viewport)
+        viewport.addSubview(contentStack)
         NSLayoutConstraint.activate([
+            viewport.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            viewport.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            viewport.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             listeningDot.widthAnchor.constraint(equalToConstant: 8),
             listeningDot.heightAnchor.constraint(equalToConstant: 8).bearyPriority998(),
             cancelButton.widthAnchor.constraint(equalToConstant: 56),
@@ -1561,17 +1572,14 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             recordedStack.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
             recordingButtonsRow.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor, constant: BearySpace.xxl),
             recordingButtonsRow.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor, constant: -BearySpace.xxl),
-            contentStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.xxl),
-            contentStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xxl),
-            contentStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xxl),
-            contentStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            contentStack.topAnchor.constraint(equalTo: viewport.contentLayoutGuide.topAnchor, constant: BearySpace.xxl),
+            contentStack.leadingAnchor.constraint(equalTo: viewport.contentLayoutGuide.leadingAnchor, constant: BearySpace.xxl),
+            contentStack.trailingAnchor.constraint(equalTo: viewport.contentLayoutGuide.trailingAnchor, constant: -BearySpace.xxl),
+            contentStack.widthAnchor.constraint(equalTo: viewport.frameLayoutGuide.widthAnchor, constant: -BearySpace.xxl * 2),
+            contentStack.bottomAnchor.constraint(equalTo: viewport.contentLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            startButton.widthAnchor.constraint(lessThanOrEqualTo: contentStack.widthAnchor),
+            retryButton.widthAnchor.constraint(lessThanOrEqualTo: contentStack.widthAnchor),
         ])
-        // 底锚等式 900（原只有 <= 不等式，量高欠定，高度扫查 A 类）：
-        // detent 偏高先断本条、余高落栈下方；不等式 required 兜底
-        // 封顶压短时内容不溢出。底空白 8＋安全区 16＝24 统一口径。
-        let stackBottom = contentStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
-        stackBottom.priority = UILayoutPriority(rawValue: 900)
-        stackBottom.isActive = true
         applyState(.idle, animated: false)
     }
 
@@ -1618,8 +1626,8 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         // bottomPadding＝顶距 xxl 24＋底边距 8，底空白 8＋16＝24
         // （原 xxxl+sm 含底距 16，底空白 32）。录好了加防塌下限
-        // 208（顶 24＋标题约 24＋距 16＋播放卡 56＋距 16＋转文字
-        // 48＋底空白 24）：过渡期量到塌陷值不自锁成一条，真机
+        // 216（顶 24＋标题约 24＋距 16＋播放卡 56＋距 16＋转文字
+        // 56＋底空白 24）：过渡期量到塌陷值不自锁成一条，真机
         // 实测塌到约 55 只剩标题；内容真高超过下限时下限不生效。
         // 带缓存量高（与 #4266 六弹窗同口径）：状态切换在
         // applyState 末尾 invalidate 后重量，字号变化在
@@ -1640,7 +1648,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.xxl * 2)],
             bottomPadding: BearySpace.xxxl,
             extraBottomInset: extraBottomInset,
-            minimumHeight: state == .recorded ? 208 : 0
+            minimumHeight: state == .recorded ? 160 + BearySheetChrome.listRowMinHeight : 0
         )
     }
 

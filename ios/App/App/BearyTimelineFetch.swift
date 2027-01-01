@@ -729,15 +729,7 @@ extension BearyTimelineViewController {
     /// 本地存档时间线口径：暗格篇不进时间线（与服务器 scope=timeline
     /// 不含暗格同口径），createdAt DESC、id DESC 与服务器排序一致。
     private func retiredLocalEntries(userId: Int) -> [Entry] {
-        Self.timelineLocalOrder(BearyEntrySyncStore.loadReadableEntries(accountId: userId) ?? [])
-    }
-
-    private static func timelineLocalOrder(_ all: [Entry]) -> [Entry] {
-        all.filter { !$0.isArchived }
-            .sorted {
-                if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
-                return ($0.id ?? "") > ($1.id ?? "")
-            }
+        BearyEntrySyncStore.loadReadableEntries(accountId: userId)?.filter { !$0.isArchived } ?? []
     }
 
     private func loadTimelineLocalFirstPage(seq: Int, userId: Int, authEpoch: Int,
@@ -749,7 +741,9 @@ extension BearyTimelineViewController {
             let reusedRevision: Int?
             if let completeSnapshot, let snapshotRevision, snapshotRevision > 0,
                BearyEntrySyncStore.archiveRevision(accountId: SessionManager.localAccountId) == snapshotRevision {
-                local = Self.timelineLocalOrder(completeSnapshot)
+                // Both archive readers already return identical descending
+                // cursor order after resolving duplicate IDs.
+                local = completeSnapshot.filter { !$0.isArchived }
                 reusedRevision = snapshotRevision
             } else {
                 local = self?.retiredLocalEntries(userId: userId) ?? []
@@ -824,7 +818,9 @@ extension BearyTimelineViewController {
         }
     }
 
-    private func loadTimelineLocalNextPage(userId: Int) {
+    private func loadTimelineLocalNextPage(userId: Int, completeSnapshot: [Entry]? = nil,
+                                           snapshotRevision: Int? = nil,
+                                           snapshotProof: BearyEntrySyncStore.RowSnapshot? = nil) {
         guard let last = timelineEntries.last,
               let lastId = last.id, let lastCreated = last.createdAt else {
             timelineLoadingMore = false
@@ -834,6 +830,14 @@ extension BearyTimelineViewController {
         let limit = pageLimit
         let nextPageSeq = timelineFirstPageSeq
         let sourceOwner = BearyBookmarkStore.currentOwner()
+        let version = timelineEntriesVersion
+        guard let bucket = BearyLocalBucket.confirmedBucket(),
+              let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)),
+              sourceOwner.accountId == userId else {
+            timelineLoadingMore = false
+            updateChrome()
+            return
+        }
         // 首页卡修（2026-12-22）：本地分页落表走插行 diff（与服务器页
         // applyTimelineNextPage 同口径），不再整表 reloadData——可见行
         // 全部重配/重测高/图片 Lottie 重建正是滚动中一顿的来源。
@@ -842,28 +846,44 @@ extension BearyTimelineViewController {
         let oldSections = currentSections()
         dayDiskReadQueue.async { [weak self] in
             let knownIds = Set(displayed.compactMap { $0.id })
-            let local = self?.retiredLocalEntries(userId: userId) ?? []
-            // 已按时间和 ID 降序。多找到一条即可确认有下一页，主队列只接收本页。
-            var nextRows: [Entry] = []
-            var hasMore = false
-            for entry in local {
-                guard let createdAt = entry.createdAt, let entryId = entry.id,
-                      !knownIds.contains(entryId),
-                      createdAt < lastCreated || (createdAt == lastCreated && entryId < lastId) else { continue }
-                if nextRows.count == limit {
-                    hasMore = true
-                    break
-                }
-                nextRows.append(entry)
+            let local: [Entry]
+            let reusedRevision: Int?
+            if let completeSnapshot, let snapshotRevision, snapshotRevision > 0,
+               snapshotProof?.current() == true,
+               BearyEntrySyncStore.archiveRevision(accountId: SessionManager.localAccountId) == snapshotRevision {
+                local = completeSnapshot
+                reusedRevision = snapshotRevision
+            } else {
+                local = BearyEntrySyncStore.loadReadableEntries(accountId: userId) ?? []
+                reusedRevision = nil
             }
+            let page = BearyEntrySyncStore.retiredTimelinePage(orderedArchive: local,
+                beforeCreatedAt: lastCreated, beforeId: lastId, limit: limit, seenIds: knownIds)
+            let nextRows = page.entries
+            let hasMore = !page.exhaustedArchive
             DispatchQueue.main.async { [nextRows, hasMore] in
-                guard let strongSelf = self else { return }
+                guard let strongSelf = self,
+                      nextPageSeq == strongSelf.timelineFirstPageSeq,
+                      sourceOwner == BearyBookmarkStore.currentOwner() else { return }
                 strongSelf.timelineLoadingMore = false
                 guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
-                      nextPageSeq == strongSelf.timelineFirstPageSeq,
-                      (SessionManager.shared.currentUser?.id == userId
-                        || (SessionManager.shared.currentUser == nil
-                            && userId == SessionManager.localAccountId)) else { return }
+                      (SessionManager.shared.currentUser?.id == userId || (SessionManager.shared.currentUser == nil && userId == SessionManager.localAccountId)),
+                      authority.admits(strongSelf.timelineReadContext(bucket)),
+                      strongSelf.timelineEntriesVersion == version,
+                      strongSelf.timelineEntries.last?.id == lastId,
+                      strongSelf.timelineEntries.last?.createdAt == lastCreated else {
+                    strongSelf.updateChrome()
+                    return
+                }
+                if let reusedRevision,
+                   (snapshotProof?.current() != true ||
+                    BearyEntrySyncStore.archiveRevision(accountId: SessionManager.localAccountId) != reusedRevision) {
+                    // Only the optimization was invalidated. Resample once
+                    // through the original reader, not another complete probe.
+                    strongSelf.timelineLoadingMore = true
+                    strongSelf.loadTimelineLocalNextPage(userId: userId)
+                    return
+                }
                 strongSelf.timelineEntries.append(contentsOf: nextRows)
                 if sourceOwner.accountId == userId {
                     strongSelf.registerFooterCorpus(entries: nextRows, owner: sourceOwner)
@@ -924,19 +944,38 @@ extension BearyTimelineViewController {
             loadTimelineLocalNextPage(userId: uid)
             return
         }
+        let owner = BearyBookmarkStore.currentOwner()
+        let version = timelineEntriesVersion
+        guard let bucket = BearyLocalBucket.confirmedBucket(),
+              let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)) else {
+            timelineLoadingMore = false
+            updateChrome()
+            return
+        }
         dayDiskReadQueue.async { [weak self] in
-            let localComplete = BearyEntrySyncStore.loadAllEntries(
-                accountId: SessionManager.localAccountId) != nil
+            let revision = BearyEntrySyncStore.archiveRevision(accountId: SessionManager.localAccountId)
+            let proof = BearyEntrySyncStore.RowSnapshot.capture()
+            let localComplete = BearyEntrySyncStore.loadAllEntries(accountId: SessionManager.localAccountId)
+            let stable = proof?.current() == true && revision > 0
+                && BearyEntrySyncStore.archiveRevision(accountId: SessionManager.localAccountId) == revision
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard nextPageSeq == self.timelineFirstPageSeq,
-                      SessionManager.shared.currentUser?.id == uid,
-                      self.timelineEntries.last?.id == lastEntryIdValue else {
+                guard let self, nextPageSeq == self.timelineFirstPageSeq,
+                      owner == BearyBookmarkStore.currentOwner() else { return }
+                guard SessionManager.shared.currentUser?.id == uid,
+                      authority.admits(self.timelineReadContext(bucket)),
+                      self.timelineEntriesVersion == version,
+                      self.timelineEntries.last?.id == lastEntryIdValue,
+                      self.timelineEntries.last?.createdAt == lastCreated else {
                     self.timelineLoadingMore = false
+                    self.updateChrome()
                     return
                 }
-                if localComplete {
-                    self.loadTimelineLocalNextPage(userId: uid)
+                if let localComplete {
+                    let reuse = stable && proof?.current() == true
+                    self.loadTimelineLocalNextPage(userId: uid,
+                        completeSnapshot: reuse ? localComplete : nil,
+                        snapshotRevision: reuse ? revision : nil,
+                        snapshotProof: reuse ? proof : nil)
                 } else {
                     self.fetchTimelineNextPageFromServer(
                         lastCreated: lastCreated,

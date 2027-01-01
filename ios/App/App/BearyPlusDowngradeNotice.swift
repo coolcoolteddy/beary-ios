@@ -205,9 +205,14 @@ final class BearyPlusDowngradeSheetViewController: UIViewController, BearySystem
         gotItButton.addTarget(self, action: #selector(gotItTapped), for: .touchUpInside)
         gotItButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(gotItButton)
-        view.addSubview(buttonStack)
+        renewButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
+        let equalHeight = gotItButton.heightAnchor.constraint(equalTo: renewButton.heightAnchor)
+        equalHeight.priority = UILayoutPriority(rawValue: 990)
+        equalHeight.isActive = true
+        let actionScroll = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
 
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
@@ -220,9 +225,9 @@ final class BearyPlusDowngradeSheetViewController: UIViewController, BearySystem
             bodyLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             bodyLabel.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            actionScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 
@@ -246,7 +251,8 @@ final class BearyPlusDowngradeSheetViewController: UIViewController, BearySystem
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         BearySystemSheet.applyFittingContentSize(
             for: self,
-            contentViews: [scrollContentView, buttonStack],
+            segments: [BearySystemSheet.FittingSegment(scrollContentView),
+                       BearySystemSheet.FittingSegment(buttonStack, widthInset: 32)],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )

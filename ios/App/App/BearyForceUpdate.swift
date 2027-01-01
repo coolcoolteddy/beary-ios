@@ -232,6 +232,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
     // p3-27：更新说明走滚动区（照公告 sheet），长文＋大字号时
     // 说明在区内滚、按钮贴底不动，不再被 88% 封顶挤压裁切。
     private let notesScrollView = UIScrollView()
+    private let scrollContentView = UIView()
     private let notesContentView = UIView()
     private let notesTitleLabel = UILabel()
     private let notesBodyLabel = UILabel()
@@ -254,12 +255,21 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         super.viewDidLoad()
         view.backgroundColor = .clear
 
+        // The explanation can itself exceed a short sheet at large text sizes.
+        // Keep the title/body/optional notes in one scroll viewport; the two
+        // existing actions remain fixed at the bottom.
+        notesScrollView.translatesAutoresizingMaskIntoConstraints = false
+        notesScrollView.contentInsetAdjustmentBehavior = .never
+        view.addSubview(notesScrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        notesScrollView.addSubview(scrollContentView)
+
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.required_title", comment: "")
         // 强更阻断属后果确认，保留 15 semibold 墨色小标题。
         BearySheetChrome.configureConsequenceTitle(titleLabel)
         titleLabel.numberOfLines = 0
-        view.addSubview(titleLabel)
+        scrollContentView.addSubview(titleLabel)
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.text = message.nonBlank ?? NSLocalizedString("force_update.too_old_body", comment: "")
@@ -268,13 +278,11 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         bodyLabel.textColor = BearyColors.gray
         bodyLabel.textAlignment = .center
         bodyLabel.numberOfLines = 0
-        view.addSubview(bodyLabel)
+        scrollContentView.addSubview(bodyLabel)
 
         if let notes = notes {
-            notesScrollView.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(notesScrollView)
             notesContentView.translatesAutoresizingMaskIntoConstraints = false
-            notesScrollView.addSubview(notesContentView)
+            scrollContentView.addSubview(notesContentView)
 
             BearySheetNotes.install(titleLabel: notesTitleLabel, bodyLabel: notesBodyLabel, notes: notes, in: notesContentView, centered: false)
         }
@@ -291,54 +299,55 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         topSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
         BearySheetSizing.pinSpacerHeightToZeroForFitting(topSpacer)
         buttonStack.addArrangedSubview(topSpacer)
-        updateButton.setContentHuggingPriority(.required, for: .vertical)
+        updateButton.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
         buttonStack.addArrangedSubview(updateButton)
         continueButton.translatesAutoresizingMaskIntoConstraints = false
         continueButton.setTitle(NSLocalizedString("force_update.continue_local", comment: ""), for: .normal)
         continueButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         continueButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        continueButton.titleLabel?.numberOfLines = 0
+        continueButton.titleLabel?.lineBreakMode = .byWordWrapping
         continueButton.setTitleColor(BearyColors.gray, for: .normal)
         continueButton.addTarget(self, action: #selector(continueTapped), for: .touchUpInside)
         continueButton.bearyAddPressFeedback()
-        continueButton.setContentHuggingPriority(.required, for: .vertical)
+        continueButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySettingsActionSizing.single)
         buttonStack.addArrangedSubview(continueButton)
-        continueButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        view.addSubview(buttonStack)
+        updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
+        let equalHeight = continueButton.heightAnchor.constraint(equalTo: updateButton.heightAnchor)
+        equalHeight.priority = UILayoutPriority(rawValue: 990)
+        equalHeight.isActive = true
+        let actionScroll = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(notesScrollView)
+
+        let scrollBottom = notesScrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
+        scrollBottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: notesScrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
 
         NSLayoutConstraint.activate([
             // 标题顶距 16（强更可下滑关闭，抓手由系统 sheet 显示）。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 16),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: 16),
+            titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+            titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
 
             bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
-            bodyLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            bodyLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            bodyLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+            bodyLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             // 按钮贴底固定（==）：滚动结构下底锚须钉死，封顶压缩时
             // 先断滚动区底边（999），按钮不浮起、不被挤出（公告同款）。
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            actionScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         if notes != nil {
-            // SheetScrollPin 把滚动区顶钉到容器顶，这里标题／正文固定
-            // 在滚动区上方，故手写同款 pin（顶改挂正文下方）。
-            let scrollBottom = notesScrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor, constant: -24)
-            scrollBottom.priority = UILayoutPriority(rawValue: 999)
             NSLayoutConstraint.activate([
-                notesScrollView.topAnchor.constraint(equalTo: bodyLabel.bottomAnchor, constant: 24),
-                notesScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                notesScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                scrollBottom,
-                notesContentView.topAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.topAnchor),
-                notesContentView.bottomAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.bottomAnchor),
-                notesContentView.leadingAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.leadingAnchor),
-                notesContentView.trailingAnchor.constraint(equalTo: notesScrollView.contentLayoutGuide.trailingAnchor),
-                notesContentView.widthAnchor.constraint(equalTo: notesScrollView.frameLayoutGuide.widthAnchor),
+                notesContentView.topAnchor.constraint(equalTo: bodyLabel.bottomAnchor, constant: 24),
+                notesContentView.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor),
+                notesContentView.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor),
+                notesContentView.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -24),
             ])
         } else {
-            buttonStack.topAnchor.constraint(equalTo: bodyLabel.bottomAnchor, constant: 24).isActive = true
+            bodyLabel.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -24).isActive = true
         }
         // 宽屏（≥821）不另收窄：sheet 宽由 BearySystemSheet.present 按 600 居中定。
     }
@@ -359,23 +368,11 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
     /// 滚动区无固有高：标题／说明／滚动内容／按钮分别 fitting 相加
     /// （公告 sheet 同款），封顶 0.88 仍由容器做，超高时说明滚动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        // 段距：顶 lg＋标题＋md＋说明＋xxl＋（更新说明＋xxl）＋
-        // 按钮组＋内容底边距＋底安全区；标签段扣 32、说明段同宽，分段
-        // 合成与柔性更新同走一处（收口第 2 项）。
-        var segments: [BearySystemSheet.FittingSegment] = [
-            BearySystemSheet.FittingSegment(titleLabel, widthInset: BearySpace.xxxl),
-            BearySystemSheet.FittingSegment(bodyLabel, widthInset: BearySpace.xxxl),
-        ]
-        var bottomPadding = BearySpace.lg + BearySpace.md + BearySpace.xxl + BearySystemSheet.contentBottomPadding
-        if notes != nil {
-            segments.append(BearySystemSheet.FittingSegment(notesContentView))
-            bottomPadding += BearySpace.xxl
-        }
-        segments.append(BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.xxxl))
         BearySystemSheet.applyFittingContentSize(
             for: self,
-            segments: segments,
-            bottomPadding: bottomPadding,
+            segments: [BearySystemSheet.FittingSegment(scrollContentView),
+                       BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.xxxl)],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )
     }
@@ -433,6 +430,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         BearySheetChrome.configureTitle(titleLabel)
         titleLabel.numberOfLines = 0
         notesScrollView.translatesAutoresizingMaskIntoConstraints = false
+        notesScrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(notesScrollView)
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         notesScrollView.addSubview(scrollContentView)
@@ -459,6 +457,11 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         laterRow.addTarget(self, action: #selector(laterTapped), for: .touchUpInside)
         laterRow.bearyAddPressFeedback()
         card.addRow(laterRow)
+        updateRow.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+        laterRow.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+        let equalHeight = updateRow.heightAnchor.constraint(equalTo: laterRow.heightAnchor)
+        equalHeight.priority = UILayoutPriority(rawValue: 990)
+        equalHeight.isActive = true
         let topSpacer = UIView()
         topSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         topSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
@@ -466,9 +469,10 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         buttonStack.addArrangedSubview(topSpacer)
         card.setContentHuggingPriority(.required, for: .vertical)
         buttonStack.addArrangedSubview(card)
-        view.addSubview(buttonStack)
+        let actionScroll = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(notesScrollView)
 
-        let scrollBottom = notesScrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = notesScrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: notesScrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
@@ -476,10 +480,10 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
             titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
             titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             // 按钮组贴底固定（==），理由同强制版滚动结构。
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            actionScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         if notes != nil {
             NSLayoutConstraint.activate([

@@ -1228,11 +1228,11 @@ final class BearySheetCardView: UIView {
     /// （收藏已收藏态传 bookmarkGold）；nil 时图标随字色。
     /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
     /// actions，流程不动）。
-    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil) -> BearyHit44Button {
+    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil, selectionMark: ((UIImageView) -> Void)? = nil) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
-        // 行自带统一规则：最小高 44 地板，副题／大字号靠 label 内边距
-        // 约束自适应长高；addRow 的 height 只在要更高地板时才传。
-        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyButtonStyle.primaryPill(.ink).height)
+        // Shared action rows use the same floors even outside confirmation sheets.
+        let rowFloor = (subtitle ?? "").isEmpty ? BearySheetChrome.listRowMinHeight : BearySheetChrome.listRowTwoLineMinHeight
+        button.bearyApplyUnifiedButtonRules(minimumHeight: rowFloor)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = subtitle.map { title + "，" + $0 } ?? title
         button.isEnabled = isEnabled
@@ -1261,11 +1261,19 @@ final class BearySheetCardView: UIView {
             subtitleLabel.textColor = BearyColors.gray
             subtitleLabel.numberOfLines = 0
             button.addSubview(subtitleLabel)
+            // Center both lines as a unit. A wrapped subtitle must not create
+            // a matching empty area above the title.
+            let block = UILayoutGuide()
+            button.addLayoutGuide(block)
             constraints.append(contentsOf: [
-                label.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: -BearySpace.sm),
+                block.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+                block.trailingAnchor.constraint(equalTo: label.trailingAnchor),
+                block.topAnchor.constraint(equalTo: label.topAnchor),
+                block.bottomAnchor.constraint(equalTo: subtitleLabel.bottomAnchor),
+                block.centerYAnchor.constraint(equalTo: button.centerYAnchor),
                 subtitleLabel.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 2),
                 subtitleLabel.leadingAnchor.constraint(equalTo: label.leadingAnchor),
-                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -16),
+                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: isSelected || selectionMark != nil ? -39 : -16),
                 subtitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
             ])
         } else {
@@ -1288,8 +1296,11 @@ final class BearySheetCardView: UIView {
         } else {
             constraints.append(label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16))
         }
-        if isSelected, let checkImage = BearyIconImages.image(named: "icon_check", pointSize: 15) {
+        if isSelected || selectionMark != nil,
+           let checkImage = BearyIconImages.image(named: "icon_check", pointSize: 15) {
             let checkView = UIImageView(image: checkImage)
+            checkView.isHidden = !isSelected
+            selectionMark?(checkView)
             checkView.translatesAutoresizingMaskIntoConstraints = false
             checkView.contentMode = .scaleAspectFit
             checkView.tintColor = textColor

@@ -610,6 +610,11 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
             scopeOptions.append(row)
             contentStack.addArrangedSubview(row.control)
         }
+        if let first = scopeOptions.first?.control {
+            for row in scopeOptions.dropFirst() {
+                row.control.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true
+            }
+        }
 
         let lanNote = UILabel()
         lanNote.text = NSLocalizedString("settings.delete_data.lan_note", comment: "")
@@ -632,25 +637,29 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
         deleteButton.backgroundColor = BearyColors.red
         deleteButton.clipsToBounds = true
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteButton.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
+        deleteButton.bearyApplyUnifiedButtonRules(minimumHeight: BearySettingsActionSizing.single)
         deleteButton.bearyAddPressFeedback()
         deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
-        view.addSubview(deleteButton)
+        let actionStack = UIStackView(arrangedSubviews: [deleteButton])
+        actionStack.translatesAutoresizingMaskIntoConstraints = false
+        actionStack.axis = .vertical
+        let actionScroll = BearySettingsActionSizing.scrollableActions(actionStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            scrollView.bottomAnchor.constraint(equalTo: deleteButton.topAnchor, constant: -BearySpace.lg),
+            scrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor, constant: -BearySpace.lg),
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
             contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-            deleteButton.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            deleteButton.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            deleteButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            actionScroll.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            actionScroll.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            actionScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
         refreshSelection()
     }
@@ -739,7 +748,7 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
             radio.widthAnchor.constraint(equalToConstant: 22),
             radio.heightAnchor.constraint(equalToConstant: 22),
             radio.leadingAnchor.constraint(equalTo: control.leadingAnchor, constant: BearySpace.lg),
-            radio.topAnchor.constraint(equalTo: control.topAnchor, constant: BearySpace.lg),
+            radio.topAnchor.constraint(equalTo: textStack.topAnchor),
             radio.bottomAnchor.constraint(lessThanOrEqualTo: control.bottomAnchor, constant: -BearySpace.lg),
             dot.widthAnchor.constraint(equalToConstant: 12),
             dot.heightAnchor.constraint(equalToConstant: 12),
@@ -747,9 +756,10 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
             dot.centerYAnchor.constraint(equalTo: radio.centerYAnchor),
             textStack.leadingAnchor.constraint(equalTo: radio.trailingAnchor, constant: BearySpace.md),
             textStack.trailingAnchor.constraint(equalTo: control.trailingAnchor, constant: -BearySpace.lg),
-            textStack.topAnchor.constraint(equalTo: control.topAnchor, constant: BearySpace.lg),
-            textStack.bottomAnchor.constraint(equalTo: control.bottomAnchor, constant: -BearySpace.lg),
-            control.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: control.topAnchor, constant: BearySpace.lg),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: control.bottomAnchor, constant: -BearySpace.lg),
+            textStack.centerYAnchor.constraint(equalTo: control.centerYAnchor),
+            control.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.detailed),
         ])
         control.isAccessibilityElement = true
         control.accessibilityTraits = .button

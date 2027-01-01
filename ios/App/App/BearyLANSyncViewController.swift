@@ -1042,8 +1042,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.lg
         buttonStack.addArrangedSubview(actionButton)
+        BearySettingsActionSizing.preferSingleHeight(actionButton)
         actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: actionButton.style.height).isActive = true
-        view.addSubview(buttonStack)
+        let actionScroll = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
 
         // 亮码态不跟键盘；输码态的按钮组由 keyboardAvoidance 按停靠键盘顶升。
         keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop, lift in
@@ -1061,10 +1063,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             self.scrollView.scrollRectToVisible(fieldRect.insetBy(dx: 0, dy: -BearySpace.md), animated: false)
         }
 
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
-        let buttonBottom = buttonStack.bottomAnchor.constraint(
+        let buttonBottom = actionScroll.bottomAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.bottomAnchor,
             constant: -BearySystemSheet.contentBottomPadding
         )
@@ -1080,8 +1082,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             contentStack.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
             contentStack.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             buttonBottom,
         ])
         refresh()
@@ -1143,7 +1145,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         BearySystemSheet.applyFittingContentSize(
             for: self,
-            contentViews: [scrollContentView, buttonStack],
+            segments: [BearySystemSheet.FittingSegment(scrollContentView),
+                       BearySystemSheet.FittingSegment(buttonStack, widthInset: BearySpace.lg * 2)],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )

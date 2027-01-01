@@ -303,11 +303,14 @@ extension BearyTimelineViewController {
             return
         }
         guard let snap = snap, !snap.entries.isEmpty else {
-            // 游客本地日记：从未登录过的游客空快照时直接落本地 −1 桶的日记（不走 reloadTimeline，
-            // 否则首拉 401 会把空表判失败）；无本地日记时走旧全量路径。
-            if SessionManager.shared.currentUser == nil,
-               !SessionManager.shared.hasPriorSession,
-               !BearySampleDiaries.localGuestEntries().isEmpty {
+            // Normal first-page loading now resolves the local route before
+            // any server request, and reads the archive on dayDiskReadQueue.
+            // No provisional full archive read is needed when the cache is empty.
+            // The screenshot seed explicitly skips that terminal read; retain
+            // its original local fallback with a single read.
+            if BearyScreenshotSeed.isSeedEnabled,
+               SessionManager.shared.currentUser == nil,
+               !SessionManager.shared.hasPriorSession {
                 self.applyGuestLocalTimeline()
             } else {
                 self.reloadTimeline()
@@ -375,10 +378,8 @@ extension BearyTimelineViewController {
         loadTimelineFirstPage(completion: { [weak self] in self?.flushDeferredTimelineSecondary() })
     }
 
-    /// 游客本地日记：把本地 −1 桶日记按缓存快照同款口径落表（当日面板顶上
-    /// 今天的日记、其余按日分组见 buildSections），随后同样走静默首拉对齐——
-    /// 游客首拉必 401，失败分支有游客守卫（见 fetchTimelineFirstPageFull），
-    /// 本地行不被清掉、不亮失败条。
+    /// Screenshot seed fallback only: normal empty-cache entry uses the
+    /// existing terminal local first-page reader instead of a provisional paint.
     func applyGuestLocalTimeline() {
         if oldestPaperFirst {
             loadTimelineFirstPage(force: true)

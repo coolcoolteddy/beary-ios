@@ -558,7 +558,9 @@ enum BearyScreenshotSeed {
     // Only the explicitly requested, offline annual UI test has a fixed reference date.
     static var annualInstant: Date? {
         let args = ProcessInfo.processInfo.arguments
-        guard isSeedEnabled, requestedPage == .timeline, args.contains("-BearyAnnualEnglish2026") else { return nil }
+        let annualAlbumFixture = requestedPage == .annualreport && args.contains("-BearyAnnualAlbumFixture")
+        guard isSeedEnabled, (requestedPage == .timeline || annualAlbumFixture),
+              args.contains("-BearyAnnualEnglish2026") else { return nil }
         if args.contains("-AnnualFebruary") { return ISO8601DateFormatter().date(from:"2027-02-15T12:00:00Z") }
         let stamp = args.contains("-AnnualJanuary") ? "2026-12-31T16:01:00Z" : "2026-12-31T15:59:00Z"
         return ISO8601DateFormatter().date(from: stamp)

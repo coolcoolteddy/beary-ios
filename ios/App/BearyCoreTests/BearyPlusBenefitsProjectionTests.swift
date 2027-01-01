@@ -1,6 +1,39 @@
+import Foundation
 import XCTest
 
 final class BearyPlusBenefitsProjectionTests: XCTestCase {
+    func testEmptyOrPlannedOnlyDisclosureCannotOfferPurchase() {
+        XCTAssertFalse(BearyPlusBenefitsProjection.canOfferPurchase(currentBenefitCount: 0))
+        XCTAssertTrue(BearyPlusBenefitsProjection.canOfferPurchase(currentBenefitCount: 1))
+    }
+
+    func testFallbackNeverRelistsExplicitlyRemovedProduct() {
+        let fetched: Set<String> = ["monthly", "yearly", "lifetime"]
+        XCTAssertEqual(BearyPlusBenefitsProjection.fallbackProductIDs(fetched: fetched, lastOffering: nil), fetched)
+        XCTAssertEqual(BearyPlusBenefitsProjection.fallbackProductIDs(fetched: fetched, lastOffering: ["yearly"]), ["yearly"])
+        XCTAssertTrue(BearyPlusBenefitsProjection.fallbackProductIDs(fetched: fetched, lastOffering: []).isEmpty)
+        XCTAssertTrue(BearyPlusBenefitsProjection.fallbackProductIDs(fetched: [], lastOffering: ["yearly"]).isEmpty)
+    }
+
+    func testMissingChangedOrDifferentSelectionRequiresAnotherTap() {
+        typealias Quote = BearyPlusBenefitsProjection.DisplayedQuote
+        func quote(id: String = "yearly", revision: UInt64 = 7, amount: Decimal = 9,
+                   regular: Decimal = 9, trial: String? = nil) -> Quote {
+            .init(productID: id, catalogRevision: revision, regularAmount: regular, effectiveAmount: amount,
+                  currencyCode: "TST", regularDisplay: String(describing: regular),
+                  effectiveDisplay: String(describing: amount), trialText: trial)
+        }
+        let shown = quote()
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(nil, current: shown))
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: nil))
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: quote(id: "monthly")))
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: quote(revision: 8)))
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: quote(amount: 8)))
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: quote(regular: 12)))
+        XCTAssertFalse(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: quote(trial: "sample")))
+        XCTAssertTrue(BearyPlusBenefitsProjection.matchesDisplayedQuote(shown, current: shown))
+    }
+
     func testCoverBenefitRetainsItsSingleSlotAcrossAllFifteenBenefits() {
         let ids = ["video_size", "image", "privacy_shield", "pin", "chart", "tags", "trash", "beta",
                    "snapshot_retention", "diary_books", "mcp", "support", "transcribe", "app_icon", "widget"]

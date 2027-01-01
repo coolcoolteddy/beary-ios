@@ -1010,7 +1010,11 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
         // 「写一笔」动作直达编辑器（今天已写也进编辑器，与提醒
         // 点按的已写落时间线分开）；划掉通知不路由，其余只认默认点按。
         if response.actionIdentifier == Self.writeActionIdentifier {
-            DispatchQueue.main.async { Self.openTarget(.write) }
+            DispatchQueue.main.async {
+                let owner = Self.currentReminderRouteOwner()
+                guard owner.accountId == accountId, owner.authEpoch == tapEpoch else { return }
+                Self.openTarget(.write, expectedReminderOwner: owner)
+            }
             return
         }
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }

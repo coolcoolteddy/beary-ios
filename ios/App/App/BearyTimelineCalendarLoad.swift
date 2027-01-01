@@ -872,6 +872,8 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
     private let titleLabel = UILabel()
     private let datePicker = UIDatePicker()
     private let doneButton = BearyButton.sheetPrimary()
+    private let scrollView = UIScrollView()
+    private let scrollContentView = UIView()
 
     init(initialDate: Date, maximumDate: Date, timeZone: TimeZone = BearyBeijingDay.calendar.timeZone) {
         self.initialDate = initialDate
@@ -888,10 +890,17 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         super.viewDidLoad()
         BearySheetChrome.applyTopCorners(to: view)
 
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(scrollContentView)
+
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("timeline.date_picker.title", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
-        view.addSubview(titleLabel)
+        titleLabel.numberOfLines = 0
+        scrollContentView.addSubview(titleLabel)
 
         datePicker.translatesAutoresizingMaskIntoConstraints = false
         datePicker.datePickerMode = .date
@@ -906,7 +915,7 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         datePicker.maximumDate = maximumDate
         datePicker.date = initialDate
         datePicker.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "")
-        view.addSubview(datePicker)
+        scrollContentView.addSubview(datePicker)
 
         doneButton.translatesAutoresizingMaskIntoConstraints = false
         doneButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
@@ -917,28 +926,34 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         buttonRow.axis = .horizontal
         buttonRow.spacing = BearySpace.md
         buttonRow.distribution = .fillEqually
-        view.addSubview(buttonRow)
+        let actionScroll = BearySettingsActionSizing.scrollableActions(buttonRow, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
 
+        // Keep the native wheels intact; when the sheet is capped in landscape
+        // or large text, the title/wheels scroll while Done stays reachable.
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
+        scrollBottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
+            titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
             datePicker.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
-            datePicker.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            datePicker.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            datePicker.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
-            buttonRow.topAnchor.constraint(equalTo: datePicker.bottomAnchor, constant: BearySpace.md),
-            buttonRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            buttonRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: doneButton.style.height),
+            datePicker.centerXAnchor.constraint(equalTo: scrollContentView.centerXAnchor),
+            datePicker.leadingAnchor.constraint(greaterThanOrEqualTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
+            datePicker.trailingAnchor.constraint(lessThanOrEqualTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
+            datePicker.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.md),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single),
         ])
         // 底锚等式 900＋不等式 required 兜底（ConfirmSheet 同款）：
         // 原只有 <= 不等式，整 view fitting 欠定且公式再加
         // padding+safe 双计，真机完成钮下多约 55 空白。
-        let buttonBottom = buttonRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
+        let buttonBottom = actionScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
         buttonBottom.priority = UILayoutPriority(rawValue: 900)
         buttonBottom.isActive = true
-        buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding).isActive = true
+        actionScroll.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding).isActive = true
     }
 
     override func viewDidLayoutSubviews() {
@@ -952,9 +967,9 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         // （整 view 底锚已含底边距与安全区）。底空白 8＋16＝24。
         BearySystemSheet.applyFittingContentSize(
             for: self,
-            contentViews: [titleLabel, datePicker, doneButton],
-            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.sm + BearySpace.md
-                + BearySystemSheet.contentBottomPadding,
+            segments: [BearySystemSheet.FittingSegment(scrollContentView),
+                       BearySystemSheet.FittingSegment(doneButton, widthInset: BearySpace.lg * 2)],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )
     }
