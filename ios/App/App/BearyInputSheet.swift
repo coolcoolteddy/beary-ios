@@ -139,7 +139,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
             clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
             clearRow.bearyAddPressFeedback()
             clearCard.addRow(clearRow)
-            if BearySettingsActionSizing.applies(to: self) { BearySettingsActionSizing.preferSingleHeight(clearRow) }
+            BearySettingsActionSizing.preferSingleHeight(clearRow)
             buttonStack.addArrangedSubview(clearCard)
         }
         let confirmButton = BearyButton.sheetPrimary()
@@ -147,17 +147,18 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         confirmButton.setTitle(NSLocalizedString("common.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
-        if BearySettingsActionSizing.applies(to: self) { BearySettingsActionSizing.preferSingleHeight(confirmButton) }
+        BearySettingsActionSizing.preferSingleHeight(confirmButton)
         buttonStack.addArrangedSubview(confirmButton)
-        view.addSubview(buttonStack)
+        let actionArea = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
 
         // 滚动区底边贴按钮组顶边（999：横屏小屏键盘顶过低、按钮组本身已超出
         // 封顶高时先断这条，按钮组仍贴底可见，滚动区塌到 0 高，不动按钮高）。
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionArea.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 按钮组底边：贴安全区底边 -16；停靠键盘时由 keyboardAvoidance 按键盘顶升改常量。
-        let buttonBottom = buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
+        let buttonBottom = actionArea.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
         buttonStackBottomConstraint = buttonBottom
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
@@ -171,8 +172,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
             fieldContainer.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             fieldContainer.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            actionArea.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            actionArea.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             buttonBottom,
         ])
 
@@ -223,13 +224,22 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     /// 16 留白）＋按钮组高＋底边 8＋安全区底边分别相加；与改前总高一致，
     /// 超高时表单在滚动区内纵向滚动、按钮组贴底不动（系统 sheet 封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        BearySystemSheet.applyCachedFittingContentSize(
-            for: self, cache: heightCache,
+        let width = BearySystemSheet.sheetWidth(for: self)
+        let measured = heightCache.fittingHeight(
+            width: width,
             contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 10000 + CGFloat(messageLabel.text?.count ?? 0),
-            segments: [BearySystemSheet.FittingSegment(scrollContentView), BearySystemSheet.FittingSegment(buttonStack)],
-            bottomPadding: BearySystemSheet.contentBottomPadding,
-            extraBottomInset: extraBottomInset
-        )
+            safeBottom: view.safeAreaInsets.bottom
+        ) {
+            let content = BearySystemSheet.fittingHeights(
+                for: [BearySystemSheet.FittingSegment(scrollContentView)], sheetWidth: width)
+            let actions = BearySheetSizing.stackedFittingHeight(
+                arrangedSubviews: buttonStack.arrangedSubviews, spacing: buttonStack.spacing,
+                width: max(width - 32, 0))
+            return (content + [actions]).reduce(0) { $0 + ceil($1) }
+        }
+        BearySystemSheet.applyComposedContentSize(
+            for: self, fittingHeights: [measured], bottomPadding: BearySystemSheet.contentBottomPadding,
+            extraBottomInset: extraBottomInset)
     }
 
     @objc private func confirmTapped() {

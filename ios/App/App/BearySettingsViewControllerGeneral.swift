@@ -659,7 +659,6 @@ extension BearySettingsViewController {
         // 设置页路编辑资料例外：容器路编辑资料（SceneDelegate.presentEditProfile）
         // 的手势接了 requestExit 未保存拦截；本路若不接，边缘滑会绕过未保存
         // 确认直接关页，故同款接上（无改动时返回 true，手势照常）。
-        BearySettingsActionSizing.mark(vc)
         vc.loadViewIfNeeded()
         // 审计补漏（#829 回归）：仅原转场为 fadeRise 的子页改走 EdgeDismiss。
         // 登录页自带底 sheet 转场（BearyLoginSheet：尺寸/拖动条/点遮罩关闭），

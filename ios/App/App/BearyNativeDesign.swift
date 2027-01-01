@@ -897,12 +897,9 @@ enum BearySheetChrome {
     static let listTopPadding: CGFloat = 6
     static let listBottomPadding: CGFloat = 8
     static let listRowElementSpacing: CGFloat = 8
-    /// 列表行最小高两档（2026-12-15 界面不一致第四组统一）：单行 44
-    /// （标签／呼出菜单）、标题＋副行两行 56（地点／模板）；均为最小高，
-    /// 大字号下按 scaled 字号长高不裁字。抽屉行 52、快照行 64 是带
-    /// 图标／缩略图的专属行，不归此两档。
-    static let listRowMinHeight: CGFloat = 44
-    static let listRowTwoLineMinHeight: CGFloat = 56
+    /// 弹窗选项和操作共用最小高度；有副标题时整组按双行档，大字继续撑高。
+    static let listRowMinHeight: CGFloat = 56
+    static let listRowTwoLineMinHeight: CGFloat = 68
 
     /// 旧入口保留（内容 VC viewDidLoad 调用）：圆角由系统
     /// cornerConfiguration／preferredCornerRadius 定

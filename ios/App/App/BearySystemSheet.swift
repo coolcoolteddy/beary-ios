@@ -82,10 +82,6 @@ enum BearySystemSheet {
             }
             return false
         }
-        // UIKit presentation and the preflight sizing immediately below are synchronous.
-        MainActor.assumeIsolated {
-            if BearySettingsActionSizing.applies(to: presenter) { BearySettingsActionSizing.mark(sheet) }
-        }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
         // 玻璃半透、透出背后内容；改走实色 sheetBackground（浅纯白／深 surface1，2026-12-16 统一弹窗底）。
         sheet.view.backgroundColor = BearyColors.sheetBackground
@@ -1234,9 +1230,9 @@ final class BearySheetCardView: UIView {
     /// actions，流程不动）。
     static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil, selectionMark: ((UIImageView) -> Void)? = nil) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
-        // 行自带统一规则：最小高 44 地板，副题／大字号靠 label 内边距
-        // 约束自适应长高；addRow 的 height 只在要更高地板时才传。
-        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyButtonStyle.primaryPill(.ink).height)
+        // Shared action rows use the same floors even outside confirmation sheets.
+        let rowFloor = (subtitle ?? "").isEmpty ? BearySheetChrome.listRowMinHeight : BearySheetChrome.listRowTwoLineMinHeight
+        button.bearyApplyUnifiedButtonRules(minimumHeight: rowFloor)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = subtitle.map { title + "，" + $0 } ?? title
         button.isEnabled = isEnabled
@@ -1265,11 +1261,19 @@ final class BearySheetCardView: UIView {
             subtitleLabel.textColor = BearyColors.gray
             subtitleLabel.numberOfLines = 0
             button.addSubview(subtitleLabel)
+            // Center both lines as a unit. A wrapped subtitle must not create
+            // a matching empty area above the title.
+            let block = UILayoutGuide()
+            button.addLayoutGuide(block)
             constraints.append(contentsOf: [
-                label.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: -BearySpace.sm),
+                block.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+                block.trailingAnchor.constraint(equalTo: label.trailingAnchor),
+                block.topAnchor.constraint(equalTo: label.topAnchor),
+                block.bottomAnchor.constraint(equalTo: subtitleLabel.bottomAnchor),
+                block.centerYAnchor.constraint(equalTo: button.centerYAnchor),
                 subtitleLabel.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 2),
                 subtitleLabel.leadingAnchor.constraint(equalTo: label.leadingAnchor),
-                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -16),
+                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: isSelected || selectionMark != nil ? -39 : -16),
                 subtitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
             ])
         } else {

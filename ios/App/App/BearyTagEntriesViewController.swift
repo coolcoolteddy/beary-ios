@@ -1042,8 +1042,7 @@ final class BearyTagEntriesViewController: UIViewController {
                                   BearyEntrySyncStore.sameDisplayedRow(live, entry) else { return }
                             handler()
                         }, isEnabled: action.isEnabled, isSelected: action.isSelected,
-                        iconName: action.iconName, iconTintColor: action.iconTintColor,
-                        prefersRoomyActions: action.prefersRoomyActions)
+                        iconName: action.iconName, iconTintColor: action.iconTintColor)
                 }
             } : originalGroups
             // 审计-时间线同款守卫：已有弹窗时不叠页。
