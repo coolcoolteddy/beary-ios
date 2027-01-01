@@ -1158,12 +1158,60 @@ enum BearyBackupPackage {
         return localBytes + centralBytes + 22
     }
 
+    static func classicStoredZipCanFitEntries(_ count: Int) -> Bool {
+        count >= 0 && count <= maxClassicZipEntries
+    }
+
+    /// Metadata-only lower bound. Each addition fits UInt32 independently,
+    /// so the sum cannot overflow UInt64. No file content is read here.
+    struct ClassicStoredZipPreflight {
+        private(set) var localBytes: UInt64 = 0
+        private(set) var centralBytes: UInt64 = 0
+
+        mutating func include(nameBytes: Int, payloadBytes: UInt64) -> Bool {
+            guard nameBytes >= 0, nameBytes <= Int(UInt16.max),
+                  payloadBytes <= UInt64(UInt32.max) else { return false }
+            let local = localBytes + 30 + UInt64(nameBytes) + payloadBytes
+            let central = centralBytes + 46 + UInt64(nameBytes)
+            guard BearyBackupPackage.classicStoredZipArchiveBytes(
+                localBytes: local, centralBytes: central) != nil else { return false }
+            localBytes = local
+            centralBytes = central
+            return true
+        }
+    }
+
+    private static func preflightStoredZip(_ files: [(name: String, source: ZipSource)]) -> Bool {
+        guard classicStoredZipCanFitEntries(files.count) else { return false }
+        var budget = ClassicStoredZipPreflight()
+        for file in files {
+            let size: UInt64
+            switch file.source {
+            case .data(let data):
+                size = UInt64(data.count)
+            case .verifiedMetadata(let metadata):
+                guard file.name == metadata.record.path, metadata.record.bytes >= 0 else { return false }
+                size = UInt64(metadata.record.bytes)
+            case .file(let url):
+                // Only stat the same path. The actual writer still opens O_NOFOLLOW,
+                // checks the descriptor and performs both full fingerprint reads.
+                var info = stat()
+                guard Darwin.lstat(url.path, &info) == 0,
+                      info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+                      info.st_size >= 0 else { return false }
+                size = UInt64(info.st_size)
+            }
+            guard budget.include(nameBytes: file.name.utf8.count, payloadBytes: size) else { return false }
+        }
+        return true
+    }
+
     /// Shared stored ZIP writer for backup and Markdown export. Only this
     /// attempt's sibling staging file is removed on failure. A prior output
     /// or link at the final name is never replaced.
     static func writeZip(files: [(name: String, source: ZipSource)], to zipURL: URL,
                          io: ZipIO = ZipIO()) -> Bool {
-        guard files.count <= maxClassicZipEntries else { return false }
+        guard preflightStoredZip(files) else { return false }
         var existing = stat()
         guard Darwin.lstat(zipURL.path, &existing) != 0, errno == ENOENT else { return false }
         let staging = zipURL.deletingLastPathComponent()

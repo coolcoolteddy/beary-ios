@@ -977,6 +977,37 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: UInt64.max, centralBytes: UInt64.max))
     }
 
+    func testClassicStoredZipPreflightExactSectionBoundaries() {
+        let maximum = UInt64(UInt32.max)
+        XCTAssertTrue(BearyBackupPackage.classicStoredZipCanFitEntries(65534))
+        XCTAssertFalse(BearyBackupPackage.classicStoredZipCanFitEntries(65535))
+        var boundary = BearyBackupPackage.ClassicStoredZipPreflight()
+        XCTAssertTrue(boundary.include(nameBytes: 1, payloadBytes: maximum - 31))
+        XCTAssertEqual(boundary.localBytes, maximum)
+        XCTAssertFalse(boundary.include(nameBytes: 1, payloadBytes: 0))
+        XCTAssertEqual(boundary.localBytes, maximum)
+        var oversized = BearyBackupPackage.ClassicStoredZipPreflight()
+        XCTAssertFalse(oversized.include(nameBytes: 1, payloadBytes: maximum + 1))
+        XCTAssertFalse(oversized.include(nameBytes: Int(UInt16.max) + 1, payloadBytes: 0))
+    }
+
+    func testZipPreflightRejectsLaterMissingSourceBeforeAnyReadOrWrite() throws {
+        let source = writeFile("preflight-source", "synthetic")
+        let missing = tempDir.appendingPathComponent("missing")
+        let destination = tempDir.appendingPathComponent("preflight.zip")
+        var reads = 0
+        var writes = 0
+        let io = BearyBackupPackage.ZipIO(read: { _, _ in reads += 1; return nil },
+                                          write: { _, _ in writes += 1 })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: [
+            ("first", .file(source)), ("second", .file(missing))
+        ], to: destination, io: io))
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(writes, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [source.lastPathComponent])
+    }
+
     func testZipOutputWriteSyncAndCloseFailuresNeverPublishOrChangeSource() throws {
         let source = writeFile("zip-source", "synthetic original")
         let original = try Data(contentsOf: source)
