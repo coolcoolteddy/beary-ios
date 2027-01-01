@@ -616,24 +616,53 @@ final class BearyDraftSync {
     /// （localFile/liveVideoFile/posterFile）；本地独有的待传项（无 serverKey、
     /// 只在本机存在）追加保留，不丢本地未上传的工作；已上传但远端列表里没有的
     /// 图按远端为准（不复活，字节在服务端还在，引用可由远端版本决定）。
-    static func mergedDraft(remote: BearyDraft, local: BearyDraft) -> BearyDraft {
+    static func mergedDraft(remote: BearyDraft, local: BearyDraft,
+                            materializedLocal: BearyDraft? = nil) -> BearyDraft {
         var out = remote
-        var localByKey: [String: BearyDraftImageItem] = [:]
-        for item in local.images {
-            if let key = item.serverKey {
-                localByKey[key] = item
-            }
+        // Only the locally generated outgoing projection of this exact
+        // version can identify a pending item before the stored key exists.
+        // Never infer that identity from untrusted remote content or text.
+        let projected = materializedLocal.flatMap {
+            $0.draftId == local.draftId && $0.clientReq == local.clientReq &&
+                updatedAtMs(of: $0) == updatedAtMs(of: local) &&
+                $0.images.count == local.images.count ? $0.images : nil
         }
+        var consumed = Set<Int>()
         var images: [BearyDraftImageItem] = []
         for item in remote.images {
-            if let key = item.serverKey, let localItem = localByKey[key] {
-                images.append(localItem)
-            } else {
+            guard let key = item.serverKey,
+                  let index = local.images.indices.first(where: { index in
+                      guard !consumed.contains(index) else { return false }
+                      let candidate = local.images[index]
+                      if let stored = candidate.serverKey {
+                          return stored == key &&
+                              (candidate.liveVideoKey ?? projected?[index].liveVideoKey) == item.liveVideoKey
+                      }
+                      return BearyCloudKitSync.isContentHash(key) &&
+                          projected?[index].serverKey == key &&
+                          projected?[index].liveVideoKey == item.liveVideoKey &&
+                          // A missing local live component is not equivalent
+                          // to a remote still photo.
+                          (candidate.liveVideoFile == nil || item.liveVideoKey != nil)
+                  }) else {
                 images.append(item)
+                continue
             }
+            consumed.insert(index)
+            var matched = local.images[index]
+            if matched.serverKey == nil {
+                // Byte-backed outgoing projection was accepted with this
+                // key; keep its local filenames for editing/preview.
+                matched.serverKey = key
+                matched.state = .uploaded
+            }
+            if matched.liveVideoKey == nil { matched.liveVideoKey = item.liveVideoKey }
+            images.append(matched)
         }
-        for item in local.images where item.serverKey == nil {
-            images.append(item)
+        // Match by occurrence, not by a set of hashes: intentionally repeated
+        // images and unmatched local pending work must survive.
+        for index in local.images.indices where local.images[index].serverKey == nil && !consumed.contains(index) {
+            images.append(local.images[index])
         }
         out.images = images
         if let remoteVideo = out.video {
@@ -706,8 +735,10 @@ final class BearyDraftSync {
     /// 一批远端记录与本地草稿合并（last-write-wins 按 updatedAt 毫秒；
     /// 同毫秒内容键字典序大者胜：远端胜覆盖、本地胜 forcePush
     /// 带出去，两台设备必收敛同一版；内容键相同不动）。
-    static func merge(records: [BearyDraftSyncRecord], localDrafts: [BearyDraft]) -> BearyDraftSyncMergeOutcome {
+    static func merge(records: [BearyDraftSyncRecord], localDrafts: [BearyDraft],
+                      materializedLocalRecords: [BearyDraftSyncRecord] = []) -> BearyDraftSyncMergeOutcome {
         var outcome = BearyDraftSyncMergeOutcome()
+        let localProjections = Dictionary(grouping: materializedLocalRecords.filter { $0.deleted == 0 }, by: \.draftId)
         var localById: [String: BearyDraft] = [:]
         for draft in localDrafts {
             localById[draft.draftId] = draft
@@ -748,7 +779,10 @@ final class BearyDraftSync {
                             outcome.forcePushIds.insert(copy.draftId)
                         }
                     }
-                    outcome.upserts.append(mergedDraft(remote: remote, local: local))
+                    let projection = localProjections[local.draftId].flatMap { rows in
+                        rows.count == 1 ? draft(from: rows[0]) : nil
+                    }
+                    outcome.upserts.append(mergedDraft(remote: remote, local: local, materializedLocal: projection))
                 } else if tieKey(of: record) == tieKey(of: local),
                           record.updatedAt == localMs,
                           local.syncBaseUpdatedAt.map({ Int64(($0 * 1000).rounded()) }) != record.updatedAt {
@@ -812,10 +846,29 @@ final class BearyDraftSync {
     /// 文件不动；读不到字节的项原样出集（元数据先行，字节
     /// 下轮重试，不因一份坏文件拦整条草稿）。大文件流式装入
     /// （installMediaFile），不整份进内存。
+    static func materializedImageKey(
+        _ item: BearyDraftImageItem,
+        cachePreview: (String) -> String?,
+        cacheOriginal: (String) -> String?
+    ) -> String? {
+        if let key = item.serverKey { return key }
+        if item.uploadMode == "original" {
+            // The original mode is deliberate. Never silently export the
+            // smaller preview when its full-quality bytes are unavailable.
+            return item.originalFile.flatMap(cacheOriginal)
+        }
+        // A pending photo with an original but no chosen quality must not be
+        // permanently assigned the preview key before the choice is made.
+        if item.uploadMode == nil, item.originalFile != nil { return nil }
+        return item.localFile.flatMap(cachePreview)
+    }
+
     static func materializedForSync(
         _ draft: BearyDraft, accountId: Int
     ) -> (draft: BearyDraft, voiceHash: String?) {
+        guard !draft.deviceOnly else { return (draft, nil) }
         var out = draft
+        let clearTicket = BearyLocalClearDurableState.captureLocalMutation()
         func cacheFile(_ url: URL?) -> String? {
             guard let url, FileManager.default.fileExists(atPath: url.path),
                   let hash = BearyDiaryAttachmentStore.fileHash(at: url)
@@ -827,11 +880,28 @@ final class BearyDraftSync {
             return BearyCloudKitSync.localMediaFileURL(forKey: hash) != nil
                 ? hash : nil
         }
+        func cacheOriginal(_ name: String) -> String? {
+            // Reuse the publishing path's privacy and image validation. Raw
+            // original bytes may include GPS and must never enter sync cache.
+            guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+                  let raw = BearyDraftImageStore.originalData(for: name, accountId: accountId),
+                  let stripped = BearyOriginalImageData.strippedGPSData(raw),
+                  let mime = BearyOriginalImageData.mimeType(of: stripped),
+                  BearyOriginalImageData.originalUploadMimeTypes.contains(mime),
+                  let size = BearyOriginalImageData.pixelSize(of: stripped),
+                  size.width > 0, size.height > 0,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+            else { return nil }
+            let key = BearyCloudKitSync.cacheMediaData(stripped, editorClearTicket: clearTicket)
+            guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+                  BearyCloudKitSync.localMediaFileURL(forKey: key) != nil else { return nil }
+            return key
+        }
         for index in out.images.indices {
             if out.images[index].serverKey == nil,
-               let name = out.images[index].localFile,
-               let hash = cacheFile(BearyDraftImageStore.fileURL(
-                   for: name, accountId: accountId)) {
+               let hash = materializedImageKey(out.images[index], cachePreview: { name in
+                   cacheFile(BearyDraftImageStore.fileURL(for: name, accountId: accountId, createDirectory: false))
+               }, cacheOriginal: cacheOriginal) {
                 out.images[index].serverKey = hash
                 out.images[index].state = .uploaded
             }
@@ -1026,7 +1096,8 @@ final class BearyDraftSync {
             let merged = Self.mergedSet(local: snapshot.records, remote: remote)
                 .map { BearyClockClamp.draftRecord($0) }
             guard applyExchangeResult(.unproven(merged), accountId: accountId,
-                expectedVersion: snapshot.version, lease: snapshot.lease, owner: owner),
+                expectedVersion: snapshot.version, lease: snapshot.lease,
+                materializedLocalRecords: snapshot.records, owner: owner),
                   owner.isCurrent() else { return nil }
             return merged
         }
@@ -1037,6 +1108,7 @@ final class BearyDraftSync {
     @discardableResult
     private func applyExchangeResult(_ receipt: BearyDraftExchangeReceipt, accountId: Int,
                                      expectedVersion: UInt64, lease: BearyDraftDeletionLease,
+                                     materializedLocalRecords: [BearyDraftSyncRecord],
                                      owner: BearyDraftExchangeOwner) -> Bool {
         guard owner.accountId == accountId, owner.isCurrent() else { return false }
         let now = Int64((Date().timeIntervalSince1970 * 1000).rounded())
@@ -1051,7 +1123,8 @@ final class BearyDraftSync {
         let localDrafts = snapshot.drafts
         let tombstones = records.filter { $0.deleted != 0 }
         let live = records.filter { $0.deleted == 0 }
-        let outcome = Self.merge(records: live, localDrafts: localDrafts)
+        let outcome = Self.merge(records: live, localDrafts: localDrafts,
+                                 materializedLocalRecords: materializedLocalRecords)
         var deletedIds = outcome.deletedIds
         let localById = Dictionary(localDrafts.map { ($0.draftId, $0) }, uniquingKeysWith: { first, _ in first })
         for tombstone in tombstones {
@@ -1339,7 +1412,8 @@ final class BearyDraftSync {
                 case .success(let receipt):
                     let applied = identity.commit(transport: transport) {
                         guard self.applyExchangeResult(receipt, accountId: accountId,
-                            expectedVersion: snapshot.version, lease: snapshot.lease, owner: owner) else { return false }
+                            expectedVersion: snapshot.version, lease: snapshot.lease,
+                            materializedLocalRecords: snapshot.records, owner: owner) else { return false }
                         // An isolated CloudKit record can leave a pending
                         // deletion despite a successful local projection.
                         // Do not display full completion for that cloud leg.
