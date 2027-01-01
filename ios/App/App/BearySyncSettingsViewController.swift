@@ -39,6 +39,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     /// 删除数据进行中：行尾显「正在删除…」、点按不重入。
     private var isDeletingData = false
+    private var cloudDeleteVerification: UUID?
+    private var isVerifyingCloudDelete: Bool { cloudDeleteVerification != nil }
 
     /// 每次探测单独持有结果，退出页面、重探或同账号重登后旧回包失效。
     private final class AccountProbe {
@@ -295,6 +297,11 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             detailLabel.text = NSLocalizedString("settings.delete_data.deleting", comment: "")
             arranged.append(detailLabel)
             rowAccessibility += "，" + (detailLabel.text ?? "")
+        } else if BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint {
+            let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+            detailLabel.text = NSLocalizedString("settings.sync.delete_cloud_data.checkpoint_pending", comment: "")
+            arranged.append(detailLabel)
+            rowAccessibility += "，" + (detailLabel.text ?? "")
         } else if BearySettingsViewController.hasUnresolvedLocalClear {
             let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
             detailLabel.text = NSLocalizedString("settings.clear_local_data.failed", comment: "")
@@ -315,7 +322,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     }
 
     @objc func deleteDataRowTapped() {
-        guard !isDeletingData else { return }
+        guard !isDeletingData, !isVerifyingCloudDelete else { return }
         let intent = BearySettingsViewController.prepareLocalClearIntent()
         let sheet = BearyDeleteDataSheetViewController(onDelete: { [weak self] scope in
             self?.requestDeleteData(scope: scope, intent: intent)
@@ -330,9 +337,24 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     private func requestDeleteData(scope: BearyDeleteDataScope,
                                    intent: BearyLocalClearIntent?,
                                    forceConfirmation: Bool = false) {
+        if scope != .local, BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint {
+            if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+            showCloudCheckpointCleanupRequired()
+            return
+        }
+        // Capture the selected cloud identity once, before any secondary
+        // confirmation or device authentication. Never reacquire it later.
+        let cloudAuthority = scope == .local ? nil : BearyCloudKitSync.CloudDeleteAuthority.capture()
+        if scope != .local, cloudAuthority == nil {
+            if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+            showCloudDeleteError(BearyCloudKitSync.CloudDataDeleteError.iCloudUnavailable, retryScope: scope)
+            return
+        }
         guard scope != .cloud else {
-            if let intent = intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
-            performDeleteData(scope: scope)
+            if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+            verifyCloudDeleteAction(authority: cloudAuthority) { [weak self] in
+                self?.performDeleteData(scope: .cloud, cloudAuthority: cloudAuthority)
+            }
             return
         }
         guard let intent = intent, BearySettingsViewController.isCurrentLocalClearIntent(intent) else {
@@ -340,30 +362,77 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             return
         }
         if intent.requiresFreshConfirmation || forceConfirmation {
-            confirmNewLocalDeleteAfterFailure(scope: scope, intent: intent)
+            confirmNewLocalDeleteAfterFailure(scope: scope, intent: intent, cloudAuthority: cloudAuthority)
         } else {
-            verifyThenPerformDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: false)
+            verifyThenPerformDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: false,
+                                        cloudAuthority: cloudAuthority)
+        }
+    }
+
+    /// Cloud-only deletion and partial-cleanup retry use the existing owner
+    /// authentication. A rejected, cancelled, detached or stale reply never
+    /// dispatches a destructive action.
+    private func verifyCloudDeleteAction(authority: BearyCloudKitSync.CloudDeleteAuthority?,
+                                         action: @escaping () -> Void) {
+        guard !isDeletingData, !isVerifyingCloudDelete else { return }
+        if let authority, !authority.isCurrent {
+            showCloudDeleteError(BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged, retryScope: .cloud)
+            return
+        }
+        let probe = AccountProbe()
+        let verification = UUID()
+        cloudDeleteVerification = verification
+        let reason = NSLocalizedString("settings.sync.delete_cloud_data.verify_reason", comment: "")
+        BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
+            guard let self, self.cloudDeleteVerification == verification else { return }
+            self.cloudDeleteVerification = nil
+            guard success, probe.isCurrent, self.viewIfLoaded?.window != nil,
+                  !self.isBeingDismissed, !self.isMovingFromParent,
+                  authority?.isCurrent != false else {
+                if self.viewIfLoaded?.window != nil {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
+                }
+                return
+            }
+            action()
         }
     }
 
     /// 明确选择后再做设备验证，核账号代次/操作代次，旧回包不启动新清除。
     private func verifyThenPerformDeleteData(scope: BearyDeleteDataScope,
                                              intent: BearyLocalClearIntent,
-                                             acknowledgedUnresolved: Bool) {
+                                             acknowledgedUnresolved: Bool,
+                                             cloudAuthority: BearyCloudKitSync.CloudDeleteAuthority?) {
         guard BearySettingsViewController.isCurrentLocalClearIntent(intent),
               !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
             showDeleteDataFailed(key: "settings.clear_local_data.verify_failed", retryScope: scope)
             return
         }
+        if scope == .both, cloudAuthority?.isCurrent != true {
+            BearySettingsViewController.cancelLocalClearIntent(intent)
+            showCloudDeleteError(BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged, retryScope: .both)
+            return
+        }
+        let cloudProbe = scope == .both ? AccountProbe() : nil
         let reason = String(format: NSLocalizedString("settings.clear_local_data.verify_reason", comment: ""), BearyAppLockSettings.biometryName)
         BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
-            guard let self else { return }
-            guard success, BearySettingsViewController.isCurrentLocalClearIntent(intent) else {
+            guard let self else {
                 BearySettingsViewController.cancelLocalClearIntent(intent)
-                BearyToast.show(in: self.view, message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
                 return
             }
-            self.performDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: acknowledgedUnresolved)
+            guard success, BearySettingsViewController.isCurrentLocalClearIntent(intent),
+                  scope != .both || (cloudProbe?.isCurrent == true
+                    && cloudAuthority?.isCurrent == true
+                    && self.viewIfLoaded?.window != nil
+                    && !self.isBeingDismissed && !self.isMovingFromParent) else {
+                BearySettingsViewController.cancelLocalClearIntent(intent)
+                if self.viewIfLoaded?.window != nil {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
+                }
+                return
+            }
+            self.performDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: acknowledgedUnresolved,
+                                   cloudAuthority: cloudAuthority)
         }
     }
 
@@ -372,8 +441,19 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     /// 失败都不继续下一步。
     private func performDeleteData(scope: BearyDeleteDataScope,
                                    intent: BearyLocalClearIntent? = nil,
-                                   acknowledgedUnresolved: Bool = false) {
+                                   acknowledgedUnresolved: Bool = false,
+                                   cloudAuthority: BearyCloudKitSync.CloudDeleteAuthority? = nil) {
         guard !isDeletingData else { return }
+        if scope != .local, cloudAuthority?.isCurrent != true {
+            if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+            showCloudDeleteError(BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged, retryScope: scope)
+            return
+        }
+        if scope != .local, BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint {
+            if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+            showCloudCheckpointCleanupRequired()
+            return
+        }
         if scope != .cloud {
             guard let intent = intent, BearySettingsViewController.isCurrentLocalClearIntent(intent),
                   !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
@@ -395,11 +475,14 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
                 }
             }
         case .cloud:
-            deleteCloudData { [weak self] error in
+            guard let cloudAuthority else { self.finishDeletingData(); return }
+            deleteCloudData(authority: cloudAuthority) { [weak self] error in
                 guard let self else { return }
                 self.finishDeletingData()
                 if let error {
                     self.showCloudDeleteError(error, retryScope: .cloud)
+                } else if !cloudAuthority.isCurrent {
+                    self.showCloudDeleteError(BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged, retryScope: .cloud)
                 } else {
                     self.showDeleteDataDone(key: "settings.sync.delete_cloud_data.done")
                     // 开关还开着就照常踢一轮：新容器建区，本机数据
@@ -410,11 +493,23 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
                 }
             }
         case .both:
-            deleteCloudData { [weak self] error in
+            guard let cloudAuthority else {
+                if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+                self.finishDeletingData()
+                return
+            }
+            deleteCloudData(authority: cloudAuthority) { [weak self] error in
                 guard let self else { return }
                 if let error {
+                    if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
                     self.finishDeletingData()
                     self.showCloudDeleteError(error, retryScope: .both)
+                    return
+                }
+                guard cloudAuthority.isCurrent else {
+                    if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+                    self.finishDeletingData()
+                    self.showCloudDeleteError(BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged, retryScope: .both)
                     return
                 }
                 self.clearLocalData(intent: intent, acknowledgedUnresolved: acknowledgedUnresolved) { [weak self] failures in
@@ -456,14 +551,17 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
                     // 云端未成功、原本机授权也已过时，重新选择范围与验证。
                     self.deleteDataRowTapped()
                 case .cloud:
-                    self.performDeleteData(scope: .cloud)
+                    // New explicit scope selection also prevents an old retry
+                    // from targeting a replacement iCloud account.
+                    self.deleteDataRowTapped()
                 }
             }
         )
     }
 
     private func confirmNewLocalDeleteAfterFailure(scope: BearyDeleteDataScope,
-                                                   intent: BearyLocalClearIntent) {
+                                                   intent: BearyLocalClearIntent,
+                                                   cloudAuthority: BearyCloudKitSync.CloudDeleteAuthority?) {
         guard !isDeletingData else { return }
         let title = scope == .both
             ? NSLocalizedString("settings.delete_data.option.both.title", comment: "")
@@ -473,7 +571,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             : NSLocalizedString("settings.clear_local_data.retry_new_message", comment: "")
         BearyConfirmSheet.show(from: self, title: title, message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive) { [weak self] in
-                self?.verifyThenPerformDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: true)
+                self?.verifyThenPerformDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: true,
+                                                  cloudAuthority: cloudAuthority)
             },
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel) {
                 BearySettingsViewController.cancelLocalClearIntent(intent)
@@ -483,9 +582,44 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         })
     }
 
+    private func showCloudCheckpointCleanupRequired() {
+        BearyToast.show(in: view,
+            message: NSLocalizedString("settings.sync.delete_cloud_data.checkpoint_pending", comment: ""),
+            actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
+                self?.verifyCloudDeleteAction(authority: nil) { [weak self] in
+                    self?.retryCloudCheckpointCleanup()
+                }
+            })
+    }
+
+    private func retryCloudCheckpointCleanup() {
+        guard !isDeletingData, BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint else { return }
+        isDeletingData = true
+        render()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let completed = BearyCloudKitSync.retryCloudDeleteCheckpointCleanup()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.finishDeletingData()
+                if completed {
+                    self.showDeleteDataDone(key: "settings.sync.delete_cloud_data.checkpoint_done")
+                } else {
+                    self.showCloudCheckpointCleanupRequired()
+                }
+            }
+        }
+    }
+
     private func showCloudDeleteError(_ error: Error, retryScope: BearyDeleteDataScope) {
         if let deleteError = error as? BearyCloudKitSync.CloudDataDeleteError,
-           deleteError == .iCloudUnavailable {
+           deleteError == .checkpointCleanupRequired {
+            showCloudCheckpointCleanupRequired()
+        } else if let deleteError = error as? BearyCloudKitSync.CloudDataDeleteError,
+                  deleteError == .iCloudAuthorityChanged {
+            // Never offer a one-tap repeat against a potentially new account.
+            BearyToast.show(in: view, message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
+        } else if let deleteError = error as? BearyCloudKitSync.CloudDataDeleteError,
+                  deleteError == .iCloudUnavailable {
             BearyToast.show(
                 in: view,
                 message: NSLocalizedString("settings.sync.delete_cloud_data.unavailable", comment: "")
@@ -498,18 +632,26 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     /// 删云端：删前先停引擎，在途 iCloud 轮次作废、缓存 transport
     /// 全丢（镜像／墓碑镜像随 stop 清空），删到一半不许推回重建；
     /// 局域网 transport 不动。开关保持，下次同步当新容器。
-    private func deleteCloudData(completion: @escaping (Error?) -> Void) {
-        // The cloud delete already requires an iCloud identity. Fail before
-        // retiring live transports; the actual delete rechecks its authority.
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            completion(BearyCloudKitSync.CloudDataDeleteError.iCloudUnavailable)
+    private func deleteCloudData(authority: BearyCloudKitSync.CloudDeleteAuthority,
+                                 completion: @escaping (Error?) -> Void) {
+        // Use the identity captured at scope selection, not a new token.
+        // Fail before retiring live transports; the actual delete rechecks.
+        guard authority.isCurrent else {
+            completion(BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged)
+            return
+        }
+        guard !BearyICloudAccountGate.hasPendingCloudDeleteCheckpoint else {
+            completion(BearyCloudKitSync.CloudDataDeleteError.checkpointCleanupRequired)
             return
         }
         BearySyncRouter.invalidateICloudRuns()
         BearySyncRouter.dropAllICloudTransports()
         Task {
             do {
-                try await BearyCloudKitSync.deleteCloudData()
+                guard authority.isCurrent else {
+                    throw BearyCloudKitSync.CloudDataDeleteError.iCloudAuthorityChanged
+                }
+                try await BearyCloudKitSync.deleteCloudData(authority: authority)
                 await MainActor.run { completion(nil) }
             } catch {
                 await MainActor.run { completion(error) }

@@ -174,6 +174,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 静默投递（无横幅、无声音），开发者模式的通知测试与 21:00 写日记提醒在用 App 时
         // 都看不到。SceneDelegate 随场景存活，直接作 delegate；只管展示方式，不动排程与权限。
         UNUserNotificationCenter.current().delegate = self
+        // Install the saved language before constructing any localized notification categories.
+        BearyAppLanguage.installBundleOverrideIfNeeded()
         // 长按通知「写一笔」动作类别：启动即注册，杀后台后长按也认。
         BearyLocalNotifications.registerCategories()
         // 离线 outbox（审阅 #3）：冷启动起连接监控，离线→在线自动补发排队意图。
@@ -324,7 +326,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // deep link 只认启动意图）；旧根的通知订阅随旧根释放而失效。
         // 场景自身 block 订阅由本连接代次与 token 明确管理。
         // 文案走 Localizable.xcstrings＋Bundle 覆盖，重建根界面刷新。
-        BearyAppLanguage.installBundleOverrideIfNeeded()
         observeSceneNotification(BearyAppLanguage.didChangeNotification, generation: observationGeneration) { owner in
             owner.languageRefreshPending = true
             owner.applyPendingLanguageRefresh()

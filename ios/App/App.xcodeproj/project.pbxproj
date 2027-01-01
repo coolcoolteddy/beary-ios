@@ -582,6 +582,7 @@
 		EEA9248AA5C59FFDD45B26CB /* BearyDetailViewControllerHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DE28604C78E01E44BC8CF50 /* BearyDetailViewControllerHelpers.swift */; };
 		55CD10AD69AEDE2A9DF9469B /* BearyDetailViewControllerLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C2F9D0FA3108977BABEEE5 /* BearyDetailViewControllerLayout.swift */; };
 		C49C9888C0AA9F23FDC19B23 /* BearyDetailViewControllerComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40BB55D522F3ABB73EAE54EF /* BearyDetailViewControllerComments.swift */; };
+		92312B735F44547362992420 /* BearyAnnotationRendering.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCC81DF6E0E0168CBE2C29EF /* BearyAnnotationRendering.swift */; };
 		CCCD940902D505C86580D24D /* BearyDetailViewControllerFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9793DD5A679630950703FC31 /* BearyDetailViewControllerFetch.swift */; };
 		DB79281289D40E151A752A90 /* BearyDetailViewControllerRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B0634941CB84F3560A502D /* BearyDetailViewControllerRender.swift */; };
 		408B726A193E0C47A1E57CE7 /* BearyDetailViewControllerUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144D59948CD148B8555EA907 /* BearyDetailViewControllerUpdate.swift */; };
@@ -2168,6 +2169,7 @@
 		7DE28604C78E01E44BC8CF50 /* BearyDetailViewControllerHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewControllerHelpers.swift; sourceTree = "<group>"; };
 		49C2F9D0FA3108977BABEEE5 /* BearyDetailViewControllerLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewControllerLayout.swift; sourceTree = "<group>"; };
 		40BB55D522F3ABB73EAE54EF /* BearyDetailViewControllerComments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewControllerComments.swift; sourceTree = "<group>"; };
+		CCC81DF6E0E0168CBE2C29EF /* BearyAnnotationRendering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnotationRendering.swift; sourceTree = "<group>"; };
 		9793DD5A679630950703FC31 /* BearyDetailViewControllerFetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewControllerFetch.swift; sourceTree = "<group>"; };
 		15B0634941CB84F3560A502D /* BearyDetailViewControllerRender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewControllerRender.swift; sourceTree = "<group>"; };
 		144D59948CD148B8555EA907 /* BearyDetailViewControllerUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewControllerUpdate.swift; sourceTree = "<group>"; };
@@ -3657,6 +3659,7 @@
 				7DE28604C78E01E44BC8CF50 /* BearyDetailViewControllerHelpers.swift */,
 				49C2F9D0FA3108977BABEEE5 /* BearyDetailViewControllerLayout.swift */,
 				40BB55D522F3ABB73EAE54EF /* BearyDetailViewControllerComments.swift */,
+				CCC81DF6E0E0168CBE2C29EF /* BearyAnnotationRendering.swift */,
 				9793DD5A679630950703FC31 /* BearyDetailViewControllerFetch.swift */,
 				15B0634941CB84F3560A502D /* BearyDetailViewControllerRender.swift */,
 				144D59948CD148B8555EA907 /* BearyDetailViewControllerUpdate.swift */,
@@ -6234,6 +6237,7 @@
 				EEA9248AA5C59FFDD45B26CB /* BearyDetailViewControllerHelpers.swift in Sources */,
 				55CD10AD69AEDE2A9DF9469B /* BearyDetailViewControllerLayout.swift in Sources */,
 				C49C9888C0AA9F23FDC19B23 /* BearyDetailViewControllerComments.swift in Sources */,
+				92312B735F44547362992420 /* BearyAnnotationRendering.swift in Sources */,
 				CCCD940902D505C86580D24D /* BearyDetailViewControllerFetch.swift in Sources */,
 				DB79281289D40E151A752A90 /* BearyDetailViewControllerRender.swift in Sources */,
 				408B726A193E0C47A1E57CE7 /* BearyDetailViewControllerUpdate.swift in Sources */,

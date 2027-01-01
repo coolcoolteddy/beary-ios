@@ -226,6 +226,7 @@ final class BearySettingsViewController: UIViewController {
     /// 存储空间行尾用量（后台测量后填，见 buildStorageDataSection）。
     /// 上传画质行尾文案（选择框选完当场刷新）。
     var uploadQualityDetailLabel: UILabel?
+    weak var uploadQualityRowButton: UIButton?
 
     init() {
         super.init(nibName: nil, bundle: nil)

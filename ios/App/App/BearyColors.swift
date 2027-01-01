@@ -314,6 +314,7 @@ enum BearyCorners {
 /// 同收本枚举，不另立 BearySpacing。原在 BearyNativeCommon.swift，
 /// R3-23 P3-01 移入本文件（双 target 共用，与 BearyCorners 同因）。
 enum BearySpace {
+    static let attachmentStatusGap: CGFloat = 2
     static let weekPrintGap: CGFloat = 18
     static let todayDateGap: CGFloat = 5
     // Annual accessible-reader inset, distinct from the paper scene geometry.
