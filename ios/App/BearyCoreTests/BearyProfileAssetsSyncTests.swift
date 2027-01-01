@@ -1821,6 +1821,46 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertTrue(BearyBookmarkSyncStore.removedTable(accountId: account)[id] != nil)
     }
 
+    func testBatchBookmarkReceiptsPreserveUnchangedAndNewerVersions() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        typealias Store = BearyBookmarkSyncStore
+        let account = -1
+        let admission = Store.remoteAdmission()
+        let prefix = UUID().uuidString
+        let old = prefix + "-old"
+        let fresh = prefix + "-fresh"
+        let edited = prefix + "-edited"
+        XCTAssertEqual(Store.setBookmarked(entryId: old, accountId: account, bookmarked: true), .changed(true))
+        let original = Store.bookmarks(accountId: account)[old]
+        XCTAssertNil(Store.setBatchBookmarked(entryIds: [fresh, edited], accountId: account,
+            bookmarked: true, admission: admission, mayCommit: { false }))
+        var checks = 0
+        XCTAssertNil(Store.setBatchBookmarked(entryIds: [fresh, edited], accountId: account,
+            bookmarked: true, admission: admission, mayCommit: { checks += 1; return checks == 1 }))
+        XCTAssertNil(Store.setBatchBookmarked(entryIds: [fresh], accountId: account,
+            bookmarked: true, admission: UUID(), mayCommit: { true }))
+        XCTAssertEqual(Store.bookmarks(accountId: account), [old: try XCTUnwrap(original)])
+        let receipts = try XCTUnwrap(Store.setBatchBookmarked(entryIds: [old, fresh, edited, fresh],
+            accountId: account, bookmarked: true, admission: admission, mayCommit: { true }))
+        XCTAssertEqual(Set(receipts.map(\.entryId)), Set([fresh, edited]))
+        XCTAssertEqual(Store.bookmarks(accountId: account)[old], original)
+        XCTAssertEqual(Store.setBookmarked(entryId: edited, accountId: account, bookmarked: false), .changed(false))
+        XCTAssertEqual(Store.setBookmarked(entryId: edited, accountId: account, bookmarked: true), .changed(true))
+        let newer = Store.bookmarks(accountId: account)[edited]
+        XCTAssertFalse(Store.undoBatchBookmarks(receipts, accountId: account, admission: admission, mayCommit: { true }))
+        XCTAssertNil(Store.bookmarks(accountId: account)[fresh])
+        XCTAssertEqual(Store.bookmarks(accountId: account)[old], original)
+        XCTAssertEqual(Store.bookmarks(accountId: account)[edited], newer)
+        let removals = try XCTUnwrap(Store.setBatchBookmarked(entryIds: [old, fresh], accountId: account,
+            bookmarked: false, admission: admission, mayCommit: { true }))
+        XCTAssertEqual(removals.map(\.entryId), [old])
+        XCTAssertTrue(Store.undoBatchBookmarks(removals, accountId: account, admission: admission, mayCommit: { true }))
+        XCTAssertTrue(Store.bookmarks(accountId: account)[old] != nil)
+        XCTAssertNil(Store.bookmarks(accountId: account)[fresh])
+        XCTAssertFalse(Store.undoBatchBookmarks(removals, accountId: account, admission: admission, mayCommit: { true }))
+    }
+
     func testBookmarkPublicationVerifiesBothPrimaryAndRecoveryKeysAndRollsBack() {
         let desired: [(String, [String: Int])] = [
             ("live", ["new": 42]), ("removed", ["prior": 43]),
