@@ -151,9 +151,53 @@ enum BearyDiaryBookFilter {
     case book(BearyDiaryBook)
 }
 
+// The approved Book-Paper palette is shared by the actual cover and its
+// editor. Legacy depth artwork is projected to a stable colour without
+// rewriting the catalogue or its sync history.
+enum BearyBookCoverPalette {
+    static let solidHexes = [
+        "#F3E7D7", "#F2B562", "#E8862E", "#C75B39",
+        "#9E2B25", "#6B7F4E", "#2F4632", "#2A9D8F",
+        "#4A7FA5", "#23405E", "#6E5A7E", "#B56576",
+        "#E5989B", "#F4C6A5", "#A8C3BC",
+    ]
+
+    static func normalizedSolidHex(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var value = raw.trimmed.uppercased()
+        if value.hasPrefix("#") { value.removeFirst() }
+        guard value.count == 6, UInt64(value,radix:16) != nil else { return nil }
+        return "#"+value
+    }
+
+    static func stableSolidHex(bookID: String) -> String {
+        // FNV-1a over the original stable ID: independent of app launch,
+        // device, language, theme or Swift's randomized Hasher seed.
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in bookID.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
+        }
+        return solidHexes[Int(hash % UInt64(solidHexes.count))]
+    }
+}
+
 // Display-only. Never persist a translation or infer a default from its colour,
 // position, or name alone. Custom notebooks may legitimately share these names.
 extension BearyDiaryBook {
+    // Only real ProfileCoverTheme depth scenes participate. Halloween and
+    // Spring are distinct wallpaper effects; the default is not depth art.
+    var bearyLegacyDepthSolidHex: String? {
+        guard let theme = BearyProfileViewController.FestivalTheme(rawValue:coverTheme),
+              theme.coverTheme != nil else { return nil }
+        return BearyBookCoverPalette.stableSolidHex(bookID:id)
+    }
+
+    /// Call only after a real custom image is unavailable. A valid explicit
+    /// user colour always wins; the projected fallback never changes data.
+    var bearyDisplaySolidHex: String? {
+        BearyBookCoverPalette.normalizedSolidHex(customCoverColorHex) ?? bearyLegacyDepthSolidHex
+    }
+
     private var seededCoverKey: String? {
         switch id {
         case BearyDiaryBookStore.defaultLifeBookId: return "books.default.life"
@@ -178,7 +222,8 @@ extension BearyDiaryBook {
     var bearyCoverDisplayFontID: String? {
         if let coverFont { return coverFont }
         guard seededCoverKey != nil, customCoverImageFileName == nil,
-              customCoverImageKey == nil, coverTheme == "none" || customCoverColorHex != nil else { return nil }
+              customCoverImageKey == nil,
+              coverTheme == "none" || customCoverColorHex != nil || bearyLegacyDepthSolidHex != nil else { return nil }
         return BearyLanguageResolver.isChinese ? "songti" : "new_york"
     }
 }
@@ -449,6 +494,7 @@ final class BearyDiaryBookCoverView: UIView {
         let signature = [String(accountId), book.id, title, book.coverTheme,
                          fontID ?? "",
                          book.customCoverColorHex ?? "",
+                         book.bearyDisplaySolidHex ?? "",
                          book.customCoverImageKey ?? "",
                          book.customCoverImageFileName ?? "",
                          allowsRemoteCoverDownload ? "cloud" : "local"].joined(separator: "|")
@@ -487,7 +533,7 @@ final class BearyDiaryBookCoverView: UIView {
                 }
             }
         }
-        if let hex = book.customCoverColorHex, let color = Self.color(fromHex: hex) {
+        if let hex = book.bearyDisplaySolidHex, let color = Self.color(fromHex: hex) {
             backgroundColor = color
             applyCoverName(name: title, fontId: fontID, style: .onSolid(color), raisedTitle: true)
             return
