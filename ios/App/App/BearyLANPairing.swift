@@ -822,23 +822,85 @@ final class BearyLANPairingManager {
         code: String,
         endpoint: NWEndpoint,
         accountId: Int,
+        attempt: BearyLANJoinAttempt = BearyLANJoinAttempt(),
         completion: @escaping (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void
     ) {
         guard BearyLANPairingPolicy.isWellFormedCode(code) else {
             completion(.failure(.malformedCode))
             return
         }
+        guard attempt.isPending else { completion(.failure(.handshakeFailed)); return }
         let session = BearyLANPairingSession(manager: self, accountId: accountId, code: code)
         lock.lock()
         activeSessions.append(session)
         lock.unlock()
         session.onFinished = { [weak self, weak session] in
+            attempt.settle()
             guard let self, let session else { return }
             self.lock.lock()
             self.activeSessions.removeAll { $0 === session }
             self.lock.unlock()
         }
-        session.join(endpoint: endpoint, completion: completion)
+        // Cancellation revokes permission synchronously; network objects are
+        // then closed on the same serial queue as the handshake callbacks.
+        attempt.installCancellation { [weak session] in
+            BearyLANSync.queue.async { [weak session] in session?.cancel() }
+        }
+        BearyLANSync.queue.async {
+            session.join(endpoint: endpoint, attempt: attempt, completion: completion)
+        }
+    }
+}
+
+/// The UI can revoke admission immediately even while a network callback is
+/// already queued. The durable store write and cancellation share this exact
+/// gate: a completed write wins only if it preceded cancellation.
+final class BearyLANJoinAttempt {
+    private enum State: Equatable { case pending, cancelled, settled }
+    private let lock = NSLock()
+    private var state = State.pending
+    private var cancellation: (() -> Void)?
+
+    var isPending: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return state == .pending
+    }
+
+    func installCancellation(_ action: @escaping () -> Void) {
+        lock.lock()
+        if state == .pending {
+            cancellation = action
+            lock.unlock()
+        } else {
+            let cancelled = state == .cancelled
+            lock.unlock()
+            if cancelled { action() }
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        guard state == .pending else { lock.unlock(); return }
+        state = .cancelled
+        let action = cancellation
+        cancellation = nil
+        lock.unlock()
+        action?()
+    }
+
+    func commit(_ write: () -> Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard state == .pending else { return false }
+        let stored = write()
+        state = .settled
+        cancellation = nil
+        return stored
+    }
+
+    func settle() {
+        lock.lock(); defer { lock.unlock() }
+        if state == .pending { state = .settled }
+        cancellation = nil
     }
 }
 
@@ -1977,10 +2039,12 @@ final class BearyLANPairingSession {
     /// join half of the handshake.
     func join(
         endpoint: NWEndpoint,
+        attempt: BearyLANJoinAttempt = BearyLANJoinAttempt(),
         completion: @escaping (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void
     ) {
-        guard let manager else {
+        guard let manager, attempt.isPending else {
             completion(.failure(.handshakeFailed))
+            finish()
             return
         }
         let parameters = Self.pairingParameters(
@@ -1997,7 +2061,7 @@ final class BearyLANPairingSession {
         var spakeSession: BearyLANSPAKE2.Session?
         var output: BearyLANSPAKE2.Output?
         connection.onMessage = { [weak self, weak manager] message in
-            guard let self, let manager else { return }
+            guard let self, let manager, attempt.isPending else { return }
             switch message.kind {
             case BearyLANMessage.Kind.pairShare where output == nil:
                 // The display share + confirmation. A wrong typed
@@ -2054,10 +2118,14 @@ final class BearyLANPairingSession {
                 // compatibility. Absent or guest reads as 0.
                 let peerAccountId = payload["accountId"] as? Int ?? 0
                 let peerDeviceName = payload["peerDeviceName"] as? String
-                guard manager.savePairing(
-                    accountId: self.accountId, peerDeviceId: peerDeviceId,
-                    peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
-                ) else {
+                guard attempt.commit({
+                    self.lock.lock(); defer { self.lock.unlock() }
+                    guard !self.finished else { return false }
+                    return manager.savePairing(
+                        accountId: self.accountId, peerDeviceId: peerDeviceId,
+                        peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
+                    )
+                }) else {
                     completeOnce(.failure(.handshakeFailed))
                     self.finish()
                     return
@@ -2078,7 +2146,7 @@ final class BearyLANPairingSession {
             self?.finish()
         }
         connection.onReady = { [weak self] in
-            guard let self else { return }
+            guard let self, attempt.isPending else { return }
             guard let session = BearyLANSPAKE2.start(
                 code: self.code, isJoiner: true
             ) else {

@@ -394,6 +394,9 @@ enum BearyBackupPackage {
                 throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
                     debugDescription: "Oversize conflict text section"))
             }
+            if let issue = value.collections.collectionLimitIssue {
+                throw VerifyFailure.collectionLimitExceeded(issue)
+            }
         }
     }
 
@@ -502,6 +505,7 @@ enum BearyBackupPackage {
 
     enum VerifyFailure: Error, Equatable {
         case manifestUnreadable
+        case collectionLimitExceeded(BearyExportCollections.CollectionLimitIssue)
         case unsupportedFormat
         case unsupportedVersion(Int)
         case encryptedUnsupported

@@ -713,6 +713,16 @@ enum BearyDiaryAttachmentStore {
     }
 
     /// 草稿附件文件 URL（白名单校验＋目录前缀校验；不合规为 nil）。
+    /// Restore the saved attachment references, not only the locally available bytes.
+    /// A reference remains editor content until the user explicitly removes it.
+    static func draftReferencesForEditor(_ items: [BearyDiaryAttachment]) -> [BearyDiaryAttachment] {
+        var seen = Set<String>()
+        return items.filter { item in
+            (item.diaryStamp != nil || isValidStoredNameShape(item.storedName))
+                && seen.insert(item.id).inserted
+        }
+    }
+
     static func draftFileURL(for item: BearyDiaryAttachment, accountId: Int?) -> URL? {
         guard let dir = draftDirectory(forAccount: accountId),
               isAllowedStoredName(item.storedName, in: dir) else { return nil }

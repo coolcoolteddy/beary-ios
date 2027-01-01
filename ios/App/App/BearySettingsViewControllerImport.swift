@@ -271,13 +271,21 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0) {
+            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0 && result?.collectionLimitIssue == nil) {
                 result?.cleanupTempFiles()
                 let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
                    let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
                     structure = BearyDiaryImport.inspectUnrecognized(data: data, fileName: url.lastPathComponent)
                 }
+            }
+            // Decide whether text can be segmented before showing any AI
+            // consent or analysis UI. Work on the existing parse queue once.
+            let segmentInput: BearyDiaryImportDesensitize.Desensitized?
+            if accountId != SessionManager.localAccountId, let lines = structure?.textLines {
+                segmentInput = BearyDiaryImportDesensitize.completeAutomaticInput(lines: lines)
+            } else {
+                segmentInput = nil
             }
             // 外部打开的 Inbox 副本：解析／结构探测已同步读完
             // （zip 解到临时目录、.md 读进内存），下游只用结果
@@ -306,12 +314,19 @@ final class BearyDiaryImportCoordinator: NSObject {
                     result?.cleanupTempFiles()
                     return
                 }
+                if let result = result, let issue = result.collectionLimitIssue {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    self.showCollectionLimit(issue)
+                    return
+                }
                 // 真备份包：校验没过整包拒绝明说；校验过先明说
                 // 范围与计数、确认后合并恢复（不进导入预览）。
                 if let result = result, result.backupInvalid {
                     result.cleanupTempFiles()
                     self.resetDiaryImportState()
-                    presenter.showToast(message: NSLocalizedString("settings.backup.invalid", comment: ""))
+                    presenter.showToast(message: NSLocalizedString(result.budgetExceeded
+                        ? "settings.import.budget_exceeded" : "settings.backup.invalid", comment: ""))
                     return
                 }
                 if let result = result, let package = result.backup {
@@ -411,6 +426,9 @@ final class BearyDiaryImportCoordinator: NSObject {
                 // 不因曾经同意过而默认自动发送。
                 if !structure.allowsCloudAnalysis || accountId == SessionManager.localAccountId || SessionManager.shared.cloudSessionExpired {
                     self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+                } else if structure.textLines != nil && segmentInput == nil {
+                    self.presentManualMapping(structure: structure, suggestion: nil,
+                        noteKey: "settings.import.ai_text_too_long", accountId: accountId)
                 } else {
                     BearyConfirmSheet.show(
                         from: presenter,
@@ -420,8 +438,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                             BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.ai_consent_confirm", comment: ""), style: .default, handler: { [weak self] in
                                 guard let self = self else { return }
                                 BearyDiaryImportAnalyze.recordConsent(accountId: accountId)
-                                if structure.textLines != nil {
-                                    self.analyzeThenSegment(structure: structure, accountId: accountId)
+                                if let segmentInput {
+                                    self.analyzeThenSegment(structure: structure, input: segmentInput, accountId: accountId)
                                 } else {
                                     self.analyzeThenMap(structure: structure, accountId: accountId)
                                 }
@@ -507,6 +525,10 @@ final class BearyDiaryImportCoordinator: NSObject {
             result.cleanupTempFiles()
             guard let self = self else { return }
             self.resetDiaryImportState()
+            if let issue = report.collectionLimitIssue {
+                self.showCollectionLimit(issue)
+                return
+            }
             var parts: [String] = [
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
                        self.backupCount("settings.backup.diary_count", report.diaries),
@@ -649,15 +671,18 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 确认（预览里看到的是本地原文，不是 AI 回的内容）；切篇一篇都建
     /// 不出来、低置信度、或 AI 不可用／限流／断网时，回落手动对字段页
     /// （roles 可预填 segment 的映射建议，日期行即分界）。绝不编造日期。
-    private func analyzeThenSegment(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
-        guard let textLines = structure.textLines else {
-            presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+    private func analyzeThenSegment(structure: BearyDiaryImport.UnrecognizedStructure,
+                                    input desensitized: BearyDiaryImportDesensitize.Desensitized,
+                                    accountId: Int) {
+        guard let textLines = structure.textLines, !desensitized.wasTruncated,
+              desensitized.sentLines.count == textLines.count else {
+            presentManualMapping(structure: structure, suggestion: nil,
+                noteKey: "settings.import.ai_text_too_long", accountId: accountId)
             return
         }
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
         let generation = flowGeneration
         presentRecognizingPage(state: .analyzing)
-        let desensitized = BearyDiaryImportDesensitize.desensitize(lines: textLines)
         BearyDiaryImportAnalyze.segment(
             fileKind: structure.fileKind,
             structure: desensitized.structure,
@@ -766,6 +791,28 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 预览页确认后：后台串行导，行副文案显示进度；完成 toast 说清完整度
     /// （导入／跳过含解析跳过／失败／未导照片），部分失败不吞失败篇数。
     /// 整批失败（0 篇导入且无跳过）才报失败重试。
+    private func showCollectionLimit(_ issue: BearyExportCollections.CollectionLimitIssue) {
+        let section: String
+        switch issue.section {
+        case .comments: section = NSLocalizedString("settings.import.collection_limit.comments", comment: "")
+        case .snapshotGroups: section = NSLocalizedString("settings.import.collection_limit.snapshot_groups", comment: "")
+        case .snapshots: section = NSLocalizedString("settings.import.collection_limit.snapshots", comment: "")
+        case .books: section = NSLocalizedString("settings.import.collection_limit.books", comment: "")
+        case .bookAssignments: section = NSLocalizedString("settings.import.collection_limit.book_assignments", comment: "")
+        case .bookmarks: section = NSLocalizedString("settings.import.collection_limit.bookmarks", comment: "")
+        }
+        let actual = NumberFormatter.localizedString(from: NSNumber(value: issue.count), number: .decimal)
+        let maximum = NumberFormatter.localizedString(from: NSNumber(value: issue.limit), number: .decimal)
+        let message = String(format: NSLocalizedString("settings.import.collection_limit.message", comment: ""),
+                             section, actual, maximum)
+        BearyDevLastTransfer.record(message)
+        guard let presenter else { return }
+        BearyConfirmSheet.show(from: presenter,
+            title: NSLocalizedString("settings.import.collection_limit.title", comment: ""),
+            message: message,
+            actions: [BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .default, handler: {})])
+    }
+
     private func runDiaryImport(result: BearyDiaryImport.ParseResult, accountId: Int) {
         guard diaryImportAccountStillCurrent(accountId) else {
             result.cleanupTempFiles()
@@ -782,6 +829,10 @@ final class BearyDiaryImportCoordinator: NSObject {
             if outcome.cancelledAccountSwitched {
                 BearyDevLastTransfer.record(NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
                 self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+                return
+            }
+            if let issue = outcome.collectionLimitIssue {
+                self.showCollectionLimit(issue)
                 return
             }
             let skipped = outcome.skipped + result.skippedEntries

@@ -44,6 +44,28 @@ enum BearySoundPlayer {
     /// 池满才丢弃，不长期无界增长。单音最长 0.4s，并发数极小。
     private static var activePlayers: [AVAudioPlayer] = []
     private static var sessionConfigured = false
+    private static let sessionLock = NSLock()
+    private enum SoundSuppression: Error { case microphoneBusy }
+
+    private static var microphoneCategory: Bool {
+        let category = AVAudioSession.sharedInstance().category
+        return category == .playAndRecord || category == .record
+    }
+
+    // Serialize the background sound warm-up with the recorder's category
+    // transition. Never keep the lock for the duration of the recording.
+    static func activateRecordingSession() throws {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default, options: [])
+        do {
+            try session.setActive(true)
+        } catch {
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+            throw error
+        }
+    }
     /// 打断监听是否已注册（随 ensureAudioSession 首次配置注册一次；静态持有 token 防注销）。
     private static var interruptionObserver: NSObjectProtocol?
 
@@ -163,7 +185,7 @@ enum BearySoundPlayer {
 
     static func play(_ sound: BearySound) {
         _ = playbackLifecycleObservers
-        guard isEnabled, UIApplication.shared.applicationState == .active,
+        guard isEnabled, UIApplication.shared.applicationState == .active, !microphoneCategory,
               let request = admitPlayback(sound) else { return }
         // 首次播放时顺带触发全部音效后台预热（只调度一次，本身极轻）。
         schedulePrewarmIfNeeded()
@@ -190,7 +212,7 @@ enum BearySoundPlayer {
 
     /// 主线程播放已就绪播放器：强持有到播完，播完回池（池满丢弃）。
     private static func startPlaying(_ player: AVAudioPlayer, for sound: BearySound, request: PlaybackRequest) {
-        guard isCurrentPlayback(request, for: sound) else {
+        guard !microphoneCategory, isCurrentPlayback(request, for: sound) else {
             returnPlayerToPool(player, for: sound)
             return
         }
@@ -217,7 +239,7 @@ enum BearySoundPlayer {
         poolQueue.async {
             guard let player = takePooledPlayer(for: sound) ?? buildPlayer(for: sound) else { return }
             DispatchQueue.main.async {
-                guard isCurrentPlayback(request, for: sound) else {
+                guard !microphoneCategory, isCurrentPlayback(request, for: sound) else {
                     returnPlayerToPool(player, for: sound)
                     return
                 }
@@ -240,6 +262,10 @@ enum BearySoundPlayer {
     /// 系统空操作），盖住语音停播停用会话后音效不再出声的窗口。
     /// 只做会话配置，无文件 IO，留在调用线程与旧行为一致。
     private static func ensureAudioSession() throws {
+        // A failed or delayed sound is disposable; an active recording is not.
+        guard sessionLock.try() else { throw SoundSuppression.microphoneBusy }
+        defer { sessionLock.unlock() }
+        guard !microphoneCategory else { throw SoundSuppression.microphoneBusy }
         let session = AVAudioSession.sharedInstance()
         if !sessionConfigured || session.category != .ambient
             || !session.categoryOptions.contains(.mixWithOthers) {
@@ -253,7 +279,24 @@ enum BearySoundPlayer {
     /// 语音录制／回放收尾统一还原：类别落回 .ambient（音效重新跟随
     /// 静音键）再停用会话并通知其他 App 恢复。语音各停录／停播／
     /// 暂停／失败路径共用，不再只 setActive(false) 留下漂移的类别。
-    static func restoreAmbientSession() {
+    static func activateVoicePlaybackUnlessRecording() -> Bool {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        guard !microphoneCategory else { return false }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+        } catch {
+            // Preserve the existing AVAudioPlayer fallback on non-recording routes.
+        }
+        return true
+    }
+
+    static func restoreAmbientSession(afterPlayback: Bool = false) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        if afterPlayback && microphoneCategory { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.ambient, options: [.mixWithOthers])
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -278,7 +321,7 @@ enum BearySoundPlayer {
                 try ensureAudioSession()
             } catch {
                 // 复位失败把门控打回未配置，下次播放 ensure 必重设类别，不永久静默。
-                sessionConfigured = false
+                sessionLock.withLock { sessionConfigured = false }
             }
         }
     }
@@ -286,7 +329,7 @@ enum BearySoundPlayer {
     /// 建播放器：Bundle 寻址 + 解码准备。只允许在后台队列（预热/补池/
     /// 未命中后台建）调用；点按主线程与池命中路径绝不经过这里。
     private static func buildPlayer(for sound: BearySound) -> AVAudioPlayer? {
-        guard let url = Bundle.main.url(forResource: sound.rawValue, withExtension: "wav") else { return nil }
+        guard !microphoneCategory, let url = Bundle.main.url(forResource: sound.rawValue, withExtension: "wav") else { return nil }
         do {
             let player = try AVAudioPlayer(contentsOf: url)
             player.prepareToPlay()

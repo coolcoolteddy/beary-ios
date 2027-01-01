@@ -91,6 +91,35 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(previewCalls, 1)
     }
 
+    func testLegacySlotRetryUsesIdentityNotMatchingDiaryText() {
+        typealias Import = BearyDraftStore.LegacyImport
+        let snapshot = Data("synthetic legacy format bytes".utf8)
+        let v1 = BearyDraftStore.legacySlotIdentity(snapshot, format: "v1")
+        let v2 = BearyDraftStore.legacySlotIdentity(snapshot, format: "v2")
+        XCTAssertNotEqual(v1, v2)
+        XCTAssertNotNil(UUID(uuidString: v1))
+        XCTAssertEqual(v1, BearyDraftStore.legacySlotIdentity(snapshot, format: "v1"))
+        let first = BearyDraft(draftId: v1, content: "same", images: [], clientReq: "nfixtureV1",
+            updatedAt: 1, quoteImages: [], quoteDeleted: false)
+        var unrelated = first
+        unrelated.draftId = UUID().uuidString
+        unrelated.clientReq = "notherDiary"
+        XCTAssertFalse(Import.provesV1(first, in: [unrelated]))
+        XCTAssertFalse(Import.provesV1(first, in: []))
+        XCTAssertTrue(Import.provesV1(first, in: [first, unrelated]))
+        var olderV2 = first
+        olderV2.draftId = v2
+        olderV2.clientReq = "nfixtureV2"
+        var installed = olderV2
+        installed.draftId = UUID().uuidString // previous releases generated random IDs
+        XCTAssertTrue(Import.provesV2(olderV2, in: [installed, unrelated]))
+        installed.content = "different at same time"
+        XCTAssertFalse(Import.provesV2(olderV2, in: [installed]))
+        installed.updatedAt = 2
+        XCTAssertTrue(Import.provesV2(olderV2, in: [installed]))
+        XCTAssertFalse(Import.provesV2(olderV2, in: [unrelated]))
+    }
+
     func testStickerGestureReflow() {
         var flow = StampReflow()
         flow.suspended = true
@@ -2605,6 +2634,45 @@ final class BearyRecordingRecoveryTests: XCTestCase {
         else { XCTAssertEqual(outcome.upserts.first?.voice?.voiceId, draft.voice?.voiceId) }
         return BearyDraftStore.applySyncedDrafts(upserts: outcome.upserts, deletedIds: outcome.deletedIds,
             files: files, expectedVersion: files.version())
+    }
+
+    func testEmptyDraftDeletePreservesExactlyTheUndoAttachmentBytes() throws {
+        let payload = Data("%PDF-1.4 synthetic undo fixture".utf8)
+        let item = BearyDiaryAttachment(id: UUID().uuidString, fileName: "pending.pdf",
+            storedName: UUID().uuidString + ".pdf", size: payload.count, mimeType: "application/pdf")
+        let other = BearyDiaryAttachment(id: UUID().uuidString, fileName: "other.pdf",
+            storedName: UUID().uuidString + ".pdf", size: payload.count, mimeType: "application/pdf")
+        let retainedURL = root.appendingPathComponent(item.storedName)
+        let otherURL = root.appendingPathComponent(other.storedName)
+        try payload.write(to: retainedURL)
+        try payload.write(to: otherURL)
+        var row = BearyDraft(draftId: UUID().uuidString, content: "", title: nil,
+            images: [], clientReq: BearyDraftStore.newClientReq(), updatedAt: 1,
+            weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
+            quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil, quoteCreatedAt: nil,
+            quoteContent: nil, quoteImages: [], quoteIsPublic: nil, quoteDeleted: false)
+        row.attachments = [item, other]
+        try write([row])
+        let files = temporaryDraftFiles()
+        func cleanup(_ items: [BearyDiaryAttachment]) {
+            for attachment in items { try? fm.removeItem(at: root.appendingPathComponent(attachment.storedName)) }
+        }
+        // Real last-row CRUD delete (the pre-fix path passes both files to cleanup).
+        XCTAssertTrue(BearyDraftStore.delete(draftId: row.draftId, matchingFingerprint: nil,
+            preservingAttachment: item, files: files, onDelete: {}, removeAttachments: cleanup))
+        XCTAssertFalse(fm.fileExists(atPath: store.path))
+        XCTAssertEqual(try Data(contentsOf: retainedURL), payload)
+        XCTAssertFalse(fm.fileExists(atPath: otherURL.path))
+        // Undo recreates a draft row using the existing file identity.
+        row.draftId = UUID().uuidString
+        row.attachments = [item]
+        XCTAssertTrue(BearyDraftStore.save(row, files: files))
+        XCTAssertEqual(files.load()?.first?.attachments?.first?.id, item.id)
+        XCTAssertEqual(try Data(contentsOf: retainedURL), payload)
+        // Ordinary deletion/clear does not preserve bytes.
+        XCTAssertTrue(BearyDraftStore.delete(draftId: row.draftId, matchingFingerprint: nil,
+            files: files, onDelete: {}, removeAttachments: cleanup))
+        XCTAssertFalse(fm.fileExists(atPath: retainedURL.path))
     }
 
     func testDeleteRejectsUncommittedLegacyDraftUntilMigrationSucceeds() throws {

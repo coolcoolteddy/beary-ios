@@ -75,6 +75,7 @@ enum BearyBackup {
         var deferredAttachmentDeletes = 0
         var incompleteStickerLibrary = false
         var failed: Int = 0
+        var collectionLimitIssue: BearyExportCollections.CollectionLimitIssue? = nil
         /// 恢复中途账号已切、后续段未再写入（已写入部分是幂等
         /// 合并、计数如实，界面须明说已取消不冒充完整恢复）。
         var cancelled: Bool = false
@@ -1098,7 +1099,12 @@ enum BearyBackup {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let payload = try? decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value else {
+        let payload: Payload
+        do {
+            payload = try decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value
+        } catch BearyBackupPackage.VerifyFailure.collectionLimitExceeded(let issue) {
+            return .failure(.collectionLimitExceeded(issue))
+        } catch {
             return .failure(.manifestUnreadable)
         }
         return .success(RestorePackage(
@@ -1134,6 +1140,16 @@ enum BearyBackup {
                 && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
         }
         restoreQueue.async {
+            // Directly constructed RestorePackage objects also pass the
+            // same admission check, off-main and before journal recovery.
+            if let issue = package.payload.collections.collectionLimitIssue {
+                var report = RestoreReport()
+                report.failed = 1
+                report.collectionLimitIssue = issue
+                let rejected = report
+                DispatchQueue.main.async { completion(rejected) }
+                return
+            }
             let (restored, pendingSettings) = restoreSync(
                 package, accountId: accountId, draftTicket: draftTicket, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {
@@ -2303,7 +2319,7 @@ enum BearyBackup {
                 collections, accountId: accountId, entryIdMap: [:])
             report.collections = applied.total
             report.missingMedia += applied.missingCommentImages
-            if applied.booksSaveFailed { report.failed += 1 }
+            if applied.booksSaveFailed || applied.capacityExceeded { report.failed += 1 }
         }
 
         // Opt-in conflict text is an independent local-only list. Verify the
