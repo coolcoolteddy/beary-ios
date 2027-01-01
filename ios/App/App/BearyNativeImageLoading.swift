@@ -396,7 +396,106 @@ enum BearyDiskCacheBudget {
 enum BearyOwnMediaStore {
     private static let lock = NSLock()
     private static var registryCache: [Int: Set<String>] = [:]
+    private static var registryTicket: BearyLocalClearDurableState.LocalMutationTicket?
+    private static var unsavedRevocations: [Int: Set<String>] = [:]
     private static var videoDownloadsInFlight: Set<String> = []
+
+    // Registration still commits synchronously, but on the existing media
+    // request's worker. Only admission and pending-key hints use this short
+    // lock; a UI request must never take the registry's disk-write lock.
+    private static let registrationQueue = DispatchQueue(label: "beary.own-media.registration", qos: .userInitiated)
+    private static let receiptLock = NSLock()
+    private static var retirement: UInt64 = 0
+    private static var keyRetirements: [String: UInt64] = [:]
+    private static var pendingKeys: [Int: [String: Int]] = [:]
+
+    struct RenderReceipt {
+        fileprivate let accountId: Int?
+        fileprivate let session: Int
+        fileprivate let auth: Int
+        fileprivate let clear: BearyLocalClearDurableState.LocalMutationTicket
+        fileprivate let privacy: BearyBookmarkStore.CardPrivacyProof?
+        fileprivate let requiresPrivacyProof: Bool
+        fileprivate let retirement: UInt64
+        fileprivate let keys: [String: UInt64]
+    }
+
+    private static func mediaKeys(entry: Entry) -> Set<String> {
+        Set(((entry.images ?? []) + [entry.videoPosterKey, entry.videoKey].compactMap { $0 }).filter { !$0.isEmpty })
+    }
+
+    private static func captureReceipt(accountId: Int?, keys: Set<String>,
+                                       requiresPrivacyProof: Bool = true) -> RenderReceipt? {
+        guard let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              BearyImageLoader.shared.currentAccountId == accountId else { return nil }
+        let session = SessionManager.shared.currentSessionGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let privacy = accountId.flatMap { BearyBookmarkStore.CardPrivacyProof.current(accountId: $0) }
+        receiptLock.lock()
+        defer { receiptLock.unlock() }
+        return RenderReceipt(accountId: accountId, session: session, auth: auth, clear: clear,
+            privacy: privacy, requiresPrivacyProof: requiresPrivacyProof, retirement: retirement,
+            keys: Dictionary(uniqueKeysWithValues: keys.map { ($0, keyRetirements[$0] ?? 0) }))
+    }
+
+    /// Original render admission may not be renewed by a delayed worker.
+    /// A missing publication proof never authorizes a new durable registration.
+    static func receiptCurrent(_ receipt: RenderReceipt, durable: Bool = false) -> Bool {
+        guard BearyImageLoader.shared.currentAccountId == receipt.accountId,
+              SessionManager.shared.currentSessionGeneration == receipt.session,
+              SessionManager.shared.currentAuthEpoch == receipt.auth,
+              BearyLocalClearDurableState.acceptsLocalMutation(receipt.clear),
+              receipt.privacy?.isCurrent() != false,
+              !durable || !receipt.requiresPrivacyProof || receipt.accountId == nil || receipt.privacy != nil else { return false }
+        receiptLock.lock()
+        defer { receiptLock.unlock() }
+        return receipt.retirement == retirement && receipt.keys.allSatisfy {
+            (keyRetirements[$0.key] ?? 0) == $0.value
+        }
+    }
+
+    private static func retireKeys(_ keys: [String]) {
+        receiptLock.lock()
+        defer { receiptLock.unlock() }
+        for key in keys { keyRetirements[key, default: 0] &+= 1 }
+    }
+
+    private static func retireBucket() {
+        receiptLock.lock()
+        defer { receiptLock.unlock() }
+        retirement &+= 1
+        keyRetirements.removeAll()
+    }
+
+    private static func changePending(accountId: Int, keys: Set<String>, by delta: Int) {
+        // Caller holds receiptLock.
+        for key in keys {
+            let count = (pendingKeys[accountId]?[key] ?? 0) + delta
+            if count <= 0 {
+                pendingKeys[accountId]?[key] = nil
+            } else {
+                pendingKeys[accountId, default: [:]][key] = count
+            }
+        }
+        if pendingKeys[accountId]?.isEmpty == true { pendingKeys[accountId] = nil }
+    }
+
+    /// Only the raw-data worker waits, never a UIKit renderer or its cache hint.
+    static func awaitRenderingRegistration(for url: URL, accountId: Int?) {
+        guard !Thread.isMainThread, let accountId, let parsed = imageKey(for: url) else { return }
+        receiptLock.lock()
+        let pending = pendingKeys[accountId]?[parsed.key] != nil
+        receiptLock.unlock()
+        if pending { registrationQueue.sync {} }
+    }
+
+    private static func prepareRegistryLocked(_ ticket: BearyLocalClearDurableState.LocalMutationTicket) {
+        if registryTicket != ticket {
+            registryTicket = ticket
+            registryCache.removeAll()
+            if !BearyLocalClearDurableState.hasUnresolved { unsavedRevocations.removeAll() }
+        }
+    }
 
     static func directory(accountId: Int) -> URL? {
         BearyPaths.appSupport?
@@ -423,25 +522,52 @@ enum BearyOwnMediaStore {
                String.self, from: data, decoder: JSONDecoder())?.items {
             keys = Set(decoded)
         }
+        keys.subtract(unsavedRevocations[accountId] ?? [])
         registryCache[accountId] = keys
         return keys
     }
 
-    private static func saveRegistryLocked(accountId: Int) {
+    @discardableResult
+    private static func saveRegistryLocked(accountId: Int, keys: Set<String>) -> Bool {
         guard let dir = directory(accountId: accountId),
-              let url = registryURL(accountId: accountId) else { return }
-        try? FileManager.ensureDirectory(at: dir)
-        let keys = Array(registryCache[accountId] ?? []).sorted()
-        if BearyStoreSchema.mayWrite(to: url),
-           let data = BearyStoreSchema.encodeArray(keys, encoder: JSONEncoder()) {
-            try? data.writeAtomically(to: url)
-        }
+              let url = registryURL(accountId: accountId),
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeArray(keys.sorted(), encoder: JSONEncoder()) else { return false }
+        do {
+            try FileManager.ensureDirectory(at: dir)
+            try data.writeAtomically(to: url)
+            unsavedRevocations.removeValue(forKey: accountId)
+            return true
+        } catch { return false }
     }
 
     static func isRegistered(key: String, accountId: Int) -> Bool {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
         lock.lock()
         defer { lock.unlock() }
-        return registeredKeysLocked(accountId: accountId).contains(key)
+        guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return false }
+        prepareRegistryLocked(ticket)
+        let contains = registeredKeysLocked(accountId: accountId).contains(key)
+        return contains && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+    }
+
+    /// Geometry/quality hint, not authorization to read bytes. Unknown selects
+    /// the one-pass background path, so a queued durable registration cannot
+    /// block the UI or trigger a falsely missing/480px-only presentation.
+    static func imagePresenceHint(forImageURL url: URL, accountId: Int?) -> Bool? {
+        guard let accountId, let parsed = imageKey(for: url),
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        guard registryTicket == ticket, let keys = registryCache[accountId] else { return nil }
+        if !keys.contains(parsed.key) {
+            receiptLock.lock()
+            let pending = pendingKeys[accountId]?[parsed.key] != nil
+            receiptLock.unlock()
+            return pending ? nil : false
+        }
+        guard let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId) else { return false }
+        return FileManager.default.fileExists(atPath: file.path)
     }
 
     /// 登记本人篇目媒体（图／封面／视频 key）：非本人篇不登记；已转
@@ -450,32 +576,73 @@ enum BearyOwnMediaStore {
     /// 缩略图两变体，迁后读命中不再看缓存 TTL）；缓存里没有的等网络
     /// 取回时由加载器落入本库。调用方在渲染本人篇时调，重复登记幂等。
     static func register(entry: Entry, accountId: Int?) {
-        guard let accountId = accountId else { return }
-        var keys = entry.images ?? []
-        if let poster = entry.videoPosterKey, !poster.isEmpty { keys.append(poster) }
-        if let video = entry.videoKey, !video.isEmpty { keys.append(video) }
-        keys = keys.filter { !$0.isEmpty }
+        guard let accountId else { return }
+        let keys = mediaKeys(entry: entry)
         guard !keys.isEmpty else { return }
         if entry.isArchived {
-            evict(keys: keys, accountId: accountId)
+            evict(keys: Array(keys), accountId: accountId)
             return
         }
-        lock.lock()
-        var registered = registeredKeysLocked(accountId: accountId)
-        let before = registered.count
-        registered.formUnion(keys)
-        registryCache[accountId] = registered
-        if registered.count != before { saveRegistryLocked(accountId: accountId) }
-        lock.unlock()
-        // 封面同为图片 key，纯视频篇的封面缓存字节一并迁入持久库。
+        // Explicit synchronous restore keeps its existing authorization;
+        // only deferred rendering requires a captured publication proof.
+        guard let receipt = captureReceipt(accountId: accountId, keys: keys,
+                                           requiresPrivacyProof: false) else { return }
+        performRegistration(entry: entry, keys: keys, receipt: receipt)
+    }
+
+    /// The old immediate revoke remains immediate. Ordinary rendering queues
+    /// only its original admitted media keys; callback is on the worker.
+    static func registerForRendering(entry: Entry, accountId: Int?,
+                                     ready: ((RenderReceipt?) -> Void)? = nil) {
+        let keys = mediaKeys(entry: entry)
+        guard !keys.isEmpty || ready != nil else { return }
+        if entry.isArchived, let accountId { evict(keys: Array(keys), accountId: accountId) }
+        guard let receipt = captureReceipt(accountId: accountId, keys: keys) else {
+            if let ready { registrationQueue.async { ready(nil) } }
+            return
+        }
+        // Publish pending + enqueue under one short lock; the raw barrier
+        // cannot observe a pending key whose worker was not enqueued yet.
+        receiptLock.lock()
+        if let accountId { changePending(accountId: accountId, keys: keys, by: 1) }
+        registrationQueue.async {
+            if !entry.isArchived { performRegistration(entry: entry, keys: keys, receipt: receipt) }
+            receiptLock.lock()
+            if let accountId { changePending(accountId: accountId, keys: keys, by: -1) }
+            receiptLock.unlock()
+            ready?(receiptCurrent(receipt) ? receipt : nil)
+        }
+        receiptLock.unlock()
+    }
+
+    private static func performRegistration(entry: Entry, keys: Set<String>, receipt: RenderReceipt) {
+        guard let accountId = receipt.accountId, !keys.isEmpty,
+              receiptCurrent(receipt, durable: true) else { return }
+        let durable = BearyLocalClearDurableState.withLocalMutation(receipt.clear) { () -> Bool in
+            lock.lock()
+            defer { lock.unlock() }
+            guard receiptCurrent(receipt, durable: true) else { return false }
+            prepareRegistryLocked(receipt.clear)
+            var registered = registeredKeysLocked(accountId: accountId)
+            let before = registered.count
+            registered.formUnion(keys)
+            // Same file/format and atomic durability boundary. Publish nothing
+            // new on a failed write or a stale source.
+            if registered.count != before || unsavedRevocations[accountId] != nil {
+                guard saveRegistryLocked(accountId: accountId, keys: registered) else { return false }
+            }
+            registryCache[accountId] = registered
+            return true
+        }
+        guard durable == true else { return }
         migrateCachedImages(keys: (entry.images ?? []) + (entry.videoPosterKey.map { [$0] } ?? []),
-                            accountId: accountId)
+                            accountId: accountId, receipt: receipt)
     }
 
     /// 存量迁移：图片磁盘缓存（Caches/BearyImageCache/<账号>）里已有
     /// 的本人图复制进持久库；目标已有不覆盖，源文件保留（逐出口径
     /// 两处一起删）。后台执行，不挡渲染。
-    private static func migrateCachedImages(keys: [String], accountId: Int) {
+    private static func migrateCachedImages(keys: [String], accountId: Int, receipt: RenderReceipt) {
         let keys = keys.filter { !$0.isEmpty }
         guard !keys.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
@@ -487,9 +654,22 @@ enum BearyOwnMediaStore {
                           let dest = fileURL(key: key, thumb: thumb, accountId: accountId),
                           !FileManager.default.fileExists(atPath: dest.path) else { continue }
                     let source = cacheDir.appendingPathComponent(BearyCrypto.sha256Hex(url.absoluteString))
-                    guard let data = try? Data(contentsOf: source), !data.isEmpty else { continue }
-                    try? FileManager.ensureDirectory(at: dest.deletingLastPathComponent())
-                    try? data.writeAtomically(to: dest)
+                    guard receiptCurrent(receipt, durable: true),
+                          let data = try? Data(contentsOf: source), !data.isEmpty else { continue }
+                    // Large bytes stage outside the registry lock; the
+                    // original admitted clear ticket covers staging+install.
+                    _ = BearyLocalClearDurableState.withLocalMutation(receipt.clear) {
+                        let staging = dest.appendingPathExtension("tmp-\(UUID().uuidString)")
+                        defer { try? FileManager.default.removeItem(at: staging) }
+                        guard receiptCurrent(receipt, durable: true),
+                              (try? data.writeAtomically(to: staging)) != nil else { return }
+                        lock.lock()
+                        defer { lock.unlock() }
+                        guard receiptCurrent(receipt, durable: true),
+                              registryCache[accountId]?.contains(key) == true,
+                              !FileManager.default.fileExists(atPath: dest.path) else { return }
+                        try? FileManager.replaceItemOrMove(at: staging, to: dest)
+                    }
                 }
             }
         }
@@ -519,6 +699,24 @@ enum BearyOwnMediaStore {
         return data
     }
 
+    /// Presentation cache fast path may return nil while a durable writer
+    /// is busy. The ordinary asynchronous loader still performs the checked
+    /// read; share/export and other exact reads retain their old API.
+    static func dataForPresentation(forImageURL url: URL, accountId: Int?) -> Data? {
+        guard let accountId, let parsed = imageKey(for: url),
+              let receipt = captureReceipt(accountId: accountId, keys: [parsed.key]),
+              lock.try() else { return nil }
+        let registered = registryTicket == receipt.clear
+            && registryCache[accountId]?.contains(parsed.key) == true
+            && receiptCurrent(receipt)
+        lock.unlock()
+        guard registered, receiptCurrent(receipt),
+              let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId),
+              let data = try? Data(contentsOf: file), !data.isEmpty,
+              receiptCurrent(receipt) else { return nil }
+        return data
+    }
+
     static func hasImage(forImageURL url: URL, accountId: Int?) -> Bool {
         guard let accountId = accountId, let parsed = imageKey(for: url),
               isRegistered(key: parsed.key, accountId: accountId),
@@ -526,13 +724,33 @@ enum BearyOwnMediaStore {
         return FileManager.default.fileExists(atPath: file.path)
     }
 
+    /// Capture on creation of the original raw request, not in its network
+    /// completion. The same receipt governs any delayed own-media cache write.
+    static func imageWriteReceipt(forImageURL url: URL, accountId: Int?) -> RenderReceipt? {
+        guard accountId != nil, let parsed = imageKey(for: url) else { return nil }
+        return captureReceipt(accountId: accountId, keys: [parsed.key])
+    }
+
     /// 网络取回的本人图落入持久库：未登记（他人图）不落，口径不变。
-    static func store(data: Data, forImageURL url: URL, accountId: Int?) {
-        guard let accountId = accountId, let parsed = imageKey(for: url),
-              isRegistered(key: parsed.key, accountId: accountId),
+    static func store(data: Data, forImageURL url: URL, accountId: Int?, receipt: RenderReceipt?) {
+        guard let accountId, let parsed = imageKey(for: url),
+              let receipt, receipt.accountId == accountId, receipt.keys[parsed.key] != nil,
+              receiptCurrent(receipt, durable: true), isRegistered(key: parsed.key, accountId: accountId),
               let file = fileURL(key: parsed.key, thumb: parsed.thumb, accountId: accountId) else { return }
-        try? FileManager.ensureDirectory(at: file.deletingLastPathComponent())
-        try? data.writeAtomically(to: file)
+        // No new durable admission on a late callback. Stage the complete
+        // bytes under the original clear receipt; final rename shares the
+        // same registry lock as eviction and purge.
+        _ = BearyLocalClearDurableState.withLocalMutation(receipt.clear) {
+            let staging = file.appendingPathExtension("tmp-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: staging) }
+            guard receiptCurrent(receipt, durable: true),
+                  (try? data.writeAtomically(to: staging)) != nil else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            guard receiptCurrent(receipt, durable: true), registryTicket == receipt.clear,
+                  registryCache[accountId]?.contains(parsed.key) == true else { return }
+            try? FileManager.replaceItemOrMove(at: staging, to: file)
+        }
     }
 
     /// 本人视频的持久文件（按 videoKey 定址）：已登记且文件在才回，
@@ -548,9 +766,17 @@ enum BearyOwnMediaStore {
     /// 本人视频按 videoKey 落盘：签名链接只作本次下载地址、不落盘；
     /// 已落盘／在途不重复下；失败不留半截文件，下次渲染再试（签名
     /// 已过期时由播放失败路径重拉条目换新签名，见视频视图）。
-    static func persistVideo(videoKey: String, remoteURL: URL, accountId: Int?) {
+    static func persistVideoFromRendering(videoKey: String, remoteURL: URL,
+                                          accountId: Int?, receipt: RenderReceipt) {
+        registrationQueue.async {
+            persistVideo(videoKey: videoKey, remoteURL: remoteURL, accountId: accountId, receipt: receipt)
+        }
+    }
+
+    private static func persistVideo(videoKey: String, remoteURL: URL, accountId: Int?, receipt: RenderReceipt) {
         // 中央门（16 主要3）：调用方漏检也下载不了站外地址。
-        guard BearyImageURLs.allowedMediaURL(remoteURL.absoluteString) != nil,
+        guard receipt.accountId == accountId, receipt.keys[videoKey] != nil, receiptCurrent(receipt, durable: true),
+              BearyImageURLs.allowedMediaURL(remoteURL.absoluteString) != nil,
               let accountId = accountId, isRegistered(key: videoKey, accountId: accountId),
               videoFileURL(videoKey: videoKey, accountId: accountId) == nil,
               let dest = fileURL(key: videoKey, thumb: false, accountId: accountId) else { return }
@@ -572,14 +798,17 @@ enum BearyOwnMediaStore {
             lock.unlock()
             guard let tempURL = tempURL,
                   let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  isRegistered(key: videoKey, accountId: accountId) else { return }
-            try? FileManager.ensureDirectory(at: dest.deletingLastPathComponent())
-            let staging = dest.appendingPathExtension("tmp-\(UUID().uuidString)")
-            do {
-                try FileManager.default.moveItem(at: tempURL, to: staging)
-                try FileManager.replaceItemOrMove(at: staging, to: dest)
-            } catch {
-                try? FileManager.default.removeItem(at: staging)
+                  receiptCurrent(receipt, durable: true) else { return }
+            _ = BearyLocalClearDurableState.withLocalMutation(receipt.clear) {
+                let staging = dest.appendingPathExtension("tmp-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: staging) }
+                guard receiptCurrent(receipt, durable: true),
+                      (try? FileManager.default.moveItem(at: tempURL, to: staging)) != nil else { return }
+                lock.lock()
+                defer { lock.unlock() }
+                guard receiptCurrent(receipt, durable: true),
+                      registryCache[accountId]?.contains(videoKey) == true else { return }
+                try? FileManager.replaceItemOrMove(at: staging, to: dest)
             }
         }.resume()
     }
@@ -589,12 +818,22 @@ enum BearyOwnMediaStore {
     static func evict(keys: [String], accountId: Int) {
         let keys = keys.filter { !$0.isEmpty }
         guard !keys.isEmpty else { return }
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         lock.lock()
-        var registered = registeredKeysLocked(accountId: accountId)
-        registered.subtract(keys)
-        registryCache[accountId] = registered
-        saveRegistryLocked(accountId: accountId)
-        lock.unlock()
+        defer { lock.unlock() }
+        retireKeys(keys)
+        // A retired old scope cannot install after this same-lock revoke.
+        if let ticket {
+            _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                prepareRegistryLocked(ticket)
+                var registered = registeredKeysLocked(accountId: accountId)
+                registered.subtract(keys)
+                registryCache[accountId] = registered
+                if !saveRegistryLocked(accountId: accountId, keys: registered) {
+                    unsavedRevocations[accountId, default: []].formUnion(keys)
+                }
+            }
+        }
         for key in keys {
             for thumb in [false, true] {
                 if let file = fileURL(key: key, thumb: thumb, accountId: accountId) {
@@ -607,10 +846,19 @@ enum BearyOwnMediaStore {
     /// 整桶逐出（切号旧号／注销）：目录与登记缓存一起清。
     static func purge(accountId: Int) {
         lock.lock()
-        registryCache[accountId] = nil
-        lock.unlock()
+        defer { lock.unlock() }
+        retireBucket()
+        registryCache.removeAll()
         if let dir = directory(accountId: accountId) {
-            try? FileManager.default.removeItem(at: dir)
+            do {
+                try FileManager.default.removeItem(at: dir)
+                unsavedRevocations.removeAll()
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                unsavedRevocations.removeAll()
+            } catch {
+                // Preserve negative state if the original purge did not
+                // remove the physical registry. No wider sweep is attempted.
+            }
         }
     }
 }
@@ -1174,7 +1422,8 @@ final class BearyImageLoader {
     /// 下次即走内存。主线程调用：头像等小图即时可画；大图同步解码
     /// 有成本，bearySetImageWithBlurUp 只用它读 32px 小图（完整图
     /// 只读内存，不同步解大图，见该方法注释）。
-    func cachedImageIncludingDisk(url: URL, downsampleToWidth: CGFloat? = nil) -> UIImage? {
+    func cachedImageIncludingDisk(url: URL, downsampleToWidth: CGFloat? = nil,
+                                  nonBlockingOwnRegistry: Bool = false) -> UIImage? {
         // 与 loadDetailed 同口径：入口只读一次账号快照，键生成与
         // 内存／磁盘读共用它，切号瞬间不读到新旧混杂值。
         let accountSnapshot = currentAccountId
@@ -1205,7 +1454,10 @@ final class BearyImageLoader {
             return deliver(img, expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
         }
         // 本地化批4支17：本人历史图先查账号持久库（无 TTL）。
-        if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: accountSnapshot),
+        let ownBytes = nonBlockingOwnRegistry
+            ? BearyOwnMediaStore.dataForPresentation(forImageURL: url, accountId: accountSnapshot)
+            : BearyOwnMediaStore.data(forImageURL: url, accountId: accountSnapshot)
+        if let own = ownBytes,
            Self.matchesContentHash(own, for: url), let img = Self.decodedImage(data: own, downsampleToWidth: downsampleToWidth) {
             return deliver(img, expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
         }
@@ -1247,7 +1499,7 @@ final class BearyImageLoader {
     func isUnsyncedLocalImage(url: URL) -> Bool {
         guard let key = BearyCloudKitSync.contentHashKey(forImageURL: url) else { return false }
         if BearyCloudKitSync.localMediaFileURL(forKey: key) != nil { return false }
-        if BearyOwnMediaStore.hasImage(forImageURL: url, accountId: currentAccountId) { return false }
+        if BearyOwnMediaStore.imagePresenceHint(forImageURL: url, accountId: currentAccountId) != false { return false }
         if let file = diskFileURL(for: url, bucket: currentAccountId),
            FileManager.default.fileExists(atPath: file.path) { return false }
         BearyCloudKitSync.notePhotoCacheMiss(key: key)
@@ -1262,7 +1514,7 @@ final class BearyImageLoader {
         // loader (not a proof that media is valid or synced).
         if let key = BearyCloudKitSync.contentHashKey(forImageURL: url),
            BearyCloudKitSync.localMediaFileURL(forKey: key) != nil { return true }
-        if BearyOwnMediaStore.hasImage(forImageURL: url, accountId: currentAccountId) { return true }
+        if BearyOwnMediaStore.imagePresenceHint(forImageURL: url, accountId: currentAccountId) != false { return true }
         if let file = diskFileURL(for: url, bucket: currentAccountId),
            FileManager.default.fileExists(atPath: file.path) { return true }
         return false
@@ -1277,7 +1529,7 @@ final class BearyImageLoader {
         guard BearyConnectivity.isConstrained || BearyConnectivity.isOffline else { return false }
         guard let full = BearyImageURLs.imageURL(key: key, thumb: false) else { return true }
         if BearyCloudKitSync.contentHashKey(forImageURL: full) != nil { return false }
-        if BearyOwnMediaStore.hasImage(forImageURL: full, accountId: currentAccountId) { return false }
+        if BearyOwnMediaStore.imagePresenceHint(forImageURL: full, accountId: currentAccountId) != false { return false }
         if let file = diskFileURL(for: full, bucket: currentAccountId),
            FileManager.default.fileExists(atPath: file.path) { return false }
         return true
@@ -1369,6 +1621,8 @@ final class BearyImageLoader {
         let key = rawKey(for: url, bucket: bucket)
         let id = UUID()
         let readGeneration = generation(for: bucket)
+        let readAuthEpoch = BearyAPI.shared.authEpoch
+        let ownReceipt = BearyOwnMediaStore.imageWriteReceipt(forImageURL: url, accountId: bucket)
         inFlightRawLock.lock()
         if let existing = inFlightRaw[key] {
             existing.subscribers[id] = completion
@@ -1419,7 +1673,7 @@ final class BearyImageLoader {
                     _ = BearyCloudKitSync.cacheMediaData(data)
                     // 本地化批4支17：已登记本人图同时落账号持久库，
                     // 之后读命中不再受磁盘缓存 24 小时 TTL 约束。
-                    BearyOwnMediaStore.store(data: data, forImageURL: url, accountId: bucket)
+                    BearyOwnMediaStore.store(data: data, forImageURL: url, accountId: bucket, receipt: ownReceipt)
                 }
             }
             // A5：网络支是刚写盘的新文件，到期为现在 + 24 小时，随原始
@@ -1453,6 +1707,14 @@ final class BearyImageLoader {
                 self.inFlightRawLock.unlock()
                 // A5 同款：iCloud 缓存支沿用磁盘 TTL 口径，随原始字节一起交付。
                 self.finishRawDelivery(raw: raw, key: key, result: .success((local, Date().addingTimeInterval(Self.diskCacheMaxAge))))
+                return
+            }
+            // Keep the complete durable registration before the first own
+            // historical lookup. This barrier is on diskAndDecodeQueue.
+            BearyOwnMediaStore.awaitRenderingRegistration(for: url, accountId: bucket)
+            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration,
+                  BearyAPI.shared.authEpoch == readAuthEpoch else {
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
                 return
             }
             // 本地化批4支17：本人历史图持久库命中直接交付（无 TTL、

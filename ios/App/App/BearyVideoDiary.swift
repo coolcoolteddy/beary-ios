@@ -555,36 +555,47 @@ func bearyRenderVideo(entry: Entry, into view: BearyVideoPlayerView,
         view.clear()
         return
     }
-    BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
+    let account = BearyImageLoader.shared.currentAccountId
     guard let videoKey = BearyVideoPlayerView.candidateKey(entry) else {
+        // Image-only timeline cells also entered the old shared register.
+        BearyOwnMediaStore.registerForRendering(entry: entry, accountId: account)
         view.clear()
         return
     }
     let duration = entry.videoDuration.map { TimeInterval($0) }
     let posterSize = bearyPosterSize(entry: entry)
-    if let localFileURL = bearyLocalVideoURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
-        let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
-        view.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: posterSize)
-        return
-    }
-    guard let videoURL = BearyImageURLs.allowedMediaURL(entry.videoUrl) else {
-        view.clear()
-        return
-    }
-    let posterURL: URL?
-    if let url = BearyImageURLs.allowedMediaURL(entry.videoPosterUrl) {
-        posterURL = url
-    } else if let posterKey = entry.videoPosterKey {
-        posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
-    } else {
-        posterURL = nil
-    }
-    view.configure(posterURL: posterURL, videoURL: videoURL, duration: duration, posterSize: posterSize)
-    BearyOwnMediaStore.persistVideo(videoKey: videoKey, remoteURL: videoURL, accountId: BearyImageLoader.shared.currentAccountId)
-    let entryId = entry.id
-    view.onSignedURLExpired = {
-        guard let entryId = entryId, !entryId.isEmpty else { return }
-        onSignedURLExpired?(entryId)
+    let token = view.beginPendingRender(duration: duration, posterSize: posterSize)
+    BearyOwnMediaStore.registerForRendering(entry: entry, accountId: account) { [weak view] receipt in
+        guard let receipt, BearyOwnMediaStore.receiptCurrent(receipt) else {
+            DispatchQueue.main.async { [weak view] in view?.rejectPendingRender(token) }
+            return
+        }
+        let local = bearyLocalVideoURL(videoKey: videoKey, accountId: account)
+        let remote = local == nil ? BearyImageURLs.allowedMediaURL(entry.videoUrl) : nil
+        let posterURL: URL?
+        if local == nil, let remotePoster = BearyImageURLs.allowedMediaURL(entry.videoPosterUrl) {
+            posterURL = remotePoster
+        } else {
+            posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
+        }
+        DispatchQueue.main.async { [weak view] in
+            guard let view, BearyOwnMediaStore.receiptCurrent(receipt),
+                  !BearyDiaryLock.isLockedUnrevealed(entry: entry),
+                  let url = local ?? remote else {
+                view?.rejectPendingRender(token)
+                return
+            }
+            let expiry: (() -> Void)? = remote != nil ? {
+                guard let entryId = entry.id, !entryId.isEmpty else { return }
+                onSignedURLExpired?(entryId)
+            } : nil
+            if view.finishPendingRender(token, posterURL: posterURL, videoURL: url,
+                                        duration: duration, posterSize: posterSize, expiry: expiry),
+               let remote {
+                BearyOwnMediaStore.persistVideoFromRendering(videoKey: videoKey, remoteURL: remote,
+                                                             accountId: account, receipt: receipt)
+            }
+        }
     }
 }
 
@@ -604,6 +615,35 @@ final class BearyVideoPlayerView: UIView {
     private let durationLabel = UILabel()
     private var aspectConstraint: NSLayoutConstraint?
     private var videoURL: URL?
+    private var pendingRender: UUID?
+    private var pendingPlay = false
+
+    /// Reserve the original aspect ratio, but do not expose a remote URL
+    /// until the worker has checked the durable local registry first.
+    func beginPendingRender(duration: TimeInterval?, posterSize: CGSize?) -> UUID {
+        configure(posterURL: nil, videoURL: nil, duration: duration, posterSize: posterSize)
+        onSignedURLExpired = nil
+        let token = UUID()
+        pendingRender = token
+        pendingPlay = false
+        return token
+    }
+
+    func rejectPendingRender(_ token: UUID) {
+        guard pendingRender == token else { return }
+        clear()
+    }
+
+    @discardableResult
+    func finishPendingRender(_ token: UUID, posterURL: URL?, videoURL: URL,
+                             duration: TimeInterval?, posterSize: CGSize?, expiry: (() -> Void)?) -> Bool {
+        guard pendingRender == token else { return false }
+        let autoplay = pendingPlay
+        configure(posterURL: posterURL, videoURL: videoURL, duration: duration, posterSize: posterSize)
+        onSignedURLExpired = expiry
+        if autoplay { playNow() }
+        return true
+    }
     /// 本地化批4支17：签名链接失效（播放失败）时回调调用方重拉条目
     /// 只刷新签名；本地文件播放失败不回调。只回调一次，防失败循环。
     var onSignedURLExpired: (() -> Void)?
@@ -712,6 +752,8 @@ final class BearyVideoPlayerView: UIView {
     /// 配视频：posterURL 缺失时只留底色＋播放钮，不亮失败态；
     /// videoURL 缺失时整区由调用方隐藏（本视图不自行决定显隐）。
     func configure(posterURL: URL?, videoURL: URL?, duration: TimeInterval?, posterSize: CGSize? = nil) {
+        pendingRender = nil
+        pendingPlay = false
         stopPlayback()
         signedRefreshAttempted = false
         self.videoURL = videoURL
@@ -737,7 +779,7 @@ final class BearyVideoPlayerView: UIView {
     func playNow() { didTapPlay() }
 
     override func accessibilityActivate() -> Bool {
-        guard videoURL != nil, shouldPlay?() ?? true else { return false }
+        guard videoURL != nil || pendingRender != nil, shouldPlay?() ?? true else { return false }
         didTapPlay()
         return true
     }
@@ -761,6 +803,10 @@ final class BearyVideoPlayerView: UIView {
     }
 
     @objc private func didTapPlay() {
+        if pendingRender != nil {
+            if shouldPlay?() ?? true { pendingPlay = true }
+            return
+        }
         guard let url = videoURL, shouldPlay?() ?? true else { return }
         var responder: UIResponder? = self
         while responder != nil, !(responder is UIViewController) {
@@ -803,6 +849,9 @@ final class BearyVideoPlayerView: UIView {
 
     /// 停播：复用／离页时调；已弹出的系统播放器一并收起。
     func stopPlayback() {
+        // Off-screen/retired playback must not auto-present when a pending
+        // local probe completes. The still-current view can receive its URL.
+        pendingPlay = false
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
         let current = presentedPlayerVC?.player ?? player
@@ -818,6 +867,8 @@ final class BearyVideoPlayerView: UIView {
 
     /// 复用清理：停播＋清封面＋回默认比，调用方再配新视频。
     func clear() {
+        pendingRender = nil
+        pendingPlay = false
         stopPlayback()
         onSignedURLExpired = nil
         shouldPlay = nil

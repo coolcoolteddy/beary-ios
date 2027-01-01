@@ -554,7 +554,8 @@ extension UIImageView {
         // 缓存优先：同桶内存／磁盘里已有最新图时先同步画出来，不从空白＋
         // 转圈开始；仍走下面异步加载做后台刷新（命中内存即瞬时回包，不闪）。
         // 无缓存时行为与旧版一致（占位图／转圈）。
-        let cachedImage = url.flatMap { BearyImageLoader.shared.cachedImageIncludingDisk(url: $0, downsampleToWidth: downsampleToWidth) }
+        let cachedImage = url.flatMap { BearyImageLoader.shared.cachedImageIncludingDisk(
+            url: $0, downsampleToWidth: downsampleToWidth, nonBlockingOwnRegistry: true) }
         if let cachedImage = cachedImage {
             self.image = cachedImage
             bearyImageFullLoaded = true
