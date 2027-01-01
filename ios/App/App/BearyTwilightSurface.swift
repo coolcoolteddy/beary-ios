@@ -68,9 +68,8 @@ enum BearyTwilightCopy {
 /// native glass circle used by the rest of Beary. It retains the system
 /// material fallback on iOS 17–25 and keeps the visual and hit size at 44pt.
 @MainActor struct BearyTwilightNavGlassButton: UIViewRepresentable {
-    enum Kind { case close, back }
-
-    let kind: Kind
+    // The app supplies its real glass control; this bridge also builds in the hostless renderer.
+    let makeButton: @MainActor () -> UIButton
     let accessibilityName: String
     let foreground: UIColor
     let onSky: Bool
@@ -91,24 +90,13 @@ enum BearyTwilightCopy {
         Coordinator(action: action)
     }
 
-    func makeUIView(context: Context) -> BearyGlassButton {
-        let button = BearyGlassButton.navCircle(type: .system)
-        switch kind {
-        case .close:
-            button.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24)
-                ?? UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
-                for: .normal)
-        case .back:
-            // Preserve the catalog's approved chevron, not a different glyph.
-            button.setImage(UIImage(systemName: "chevron.backward",
-                withConfiguration: UIImage.SymbolConfiguration(textStyle: .headline)), for: .normal)
-        }
+    func makeUIView(context: Context) -> UIButton {
+        let button = makeButton()
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
-        button.bearyAddPressFeedback()
         return button
     }
 
-    func updateUIView(_ button: BearyGlassButton, context: Context) {
+    func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.action = action
         button.accessibilityLabel = accessibilityName
         if button.isEnabled != enabled { button.isEnabled = enabled }
@@ -178,15 +166,18 @@ enum BearyTwilightCopy {
     let s: Snapshot
     @ObservedObject var opening: BearyTwilightOpening
     let fillsPresentedSheetTop: Bool
+    let makeCloseButton: @MainActor () -> UIButton
     let columnLimit: @MainActor (CGFloat) -> CGFloat
     let send: @MainActor (Intent) -> Void
 
     init(s: Snapshot, opening: BearyTwilightOpening, fillsPresentedSheetTop: Bool = false,
+         makeCloseButton: @escaping @MainActor () -> UIButton,
          columnLimit: @escaping @MainActor (CGFloat) -> CGFloat,
          send: @escaping @MainActor (Intent) -> Void) {
         self.s = s
         self.opening = opening
         self.fillsPresentedSheetTop = fillsPresentedSheetTop
+        self.makeCloseButton = makeCloseButton
         self.columnLimit = columnLimit
         self.send = send
     }
@@ -621,7 +612,7 @@ enum BearyTwilightCopy {
             paywallHeights = heights
         }
         .overlay(alignment: .topTrailing) {
-            BearyTwilightNavGlassButton(kind: .close, accessibilityName: l("common.close"),
+            BearyTwilightNavGlassButton(makeButton: makeCloseButton, accessibilityName: l("common.close"),
                                         foreground: .white, onSky: true, enabled: !s.busy) {
                 opening.settle()
                 send(.close)

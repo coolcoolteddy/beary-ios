@@ -348,7 +348,8 @@ private struct CatalogBounds: PreferenceKey {
                         .frame(maxWidth: .infinity).frame(height: top).background(paper).accessibilityHidden(true)
                 }
                 let onSky = !(condensed || offset > hero + safe - 85)
-                BearyTwilightNavGlassButton(kind: .back, accessibilityName: l("back"),
+                BearyTwilightNavGlassButton(makeButton: { BearyTwilightNavGlassButton.makeNavigationButton(.back) },
+                                            accessibilityName: l("back"),
                                             foreground: onSky ? .white : UIColor(ink), onSky: onSky,
                                             action: close)
                     .frame(width: 44, height: 44)

@@ -1,6 +1,28 @@
 import SwiftUI
+import UIKit
 
 typealias BearyTwilightPaywall = BearyTwilightSurface<BearyPlusProduct>
+
+// UIKit chrome belongs to the app, not the hostless Plus renderer.
+extension BearyTwilightNavGlassButton {
+    enum Kind { case close, back }
+
+    @MainActor static func makeNavigationButton(_ kind: Kind) -> UIButton {
+        let button = BearyGlassButton.navCircle(type: .system)
+        switch kind {
+        case .close:
+            button.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24)
+                ?? UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
+                for: .normal)
+        case .back:
+            // Preserve the catalog's approved chevron, not a different glyph.
+            button.setImage(UIImage(systemName: "chevron.backward",
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .headline)), for: .normal)
+        }
+        button.bearyAddPressFeedback()
+        return button
+    }
+}
 
 extension BearyTwilightCopy {
     static func planTitle(_ plan: BearyPlusProduct) -> String {
@@ -15,7 +37,9 @@ extension BearyTwilightCopy {
 extension BearyTwilightSurface where Plan == BearyPlusProduct {
     init(s: Snapshot, opening: BearyTwilightOpening, fillsPresentedSheetTop: Bool = false,
          send: @escaping @MainActor (Intent) -> Void) {
-        self.init(s: s, opening: opening, fillsPresentedSheetTop: fillsPresentedSheetTop, columnLimit: { width in
+        self.init(s: s, opening: opening, fillsPresentedSheetTop: fillsPresentedSheetTop,
+                  makeCloseButton: { BearyTwilightNavGlassButton.makeNavigationButton(.close) },
+                  columnLimit: { width in
             BearyDesktop.isWide(width) ? BearyDesktop.columnWidth : .infinity
         }, send: send)
     }

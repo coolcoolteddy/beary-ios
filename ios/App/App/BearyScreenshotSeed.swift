@@ -1392,21 +1392,21 @@ extension BearyScreenshotSeed {
                 func marker(_ name: String) {
                     try? Data().write(to: tmp.appendingPathComponent("BearyParity161Clip-" + name), options: .atomic)
                 }
-                func current() -> Bool {
+                @MainActor func current() -> Bool {
                     SessionManager.shared.currentUser?.id == seedUserId &&
                     UIApplication.shared.applicationState == .active && !BearyAppLockManager.shared.isLocked &&
                     editor.viewIfLoaded?.window != nil && chrome?.presentedComposer() === editor &&
                     !editor.isBeingDismissed && editor.textView.textStorage.length == 0
                 }
-                func later(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
+                @MainActor func later(_ delay: Double, _ action: @escaping @MainActor () -> Void) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { action() }
                 }
-                func wait(_ condition: @escaping @MainActor () -> Bool, until: TimeInterval,
+                @MainActor func wait(_ condition: @escaping @MainActor () -> Bool, until: TimeInterval,
                           next: @escaping @MainActor () -> Void) {
                     guard current(), ProcessInfo.processInfo.systemUptime < until else { marker("failed"); return }
                     if condition() { next() } else { later(0.08) { wait(condition, until: until, next: next) } }
                 }
-                func wind(_ view: UIView) -> UIButton? {
+                @MainActor func wind(_ view: UIView) -> UIButton? {
                     guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
                     if let button = view as? UIButton, button.isEnabled, button.window != nil,
                        button.accessibilityLabel == "风" || button.currentTitle == "风" { return button }
@@ -1433,7 +1433,7 @@ extension BearyScreenshotSeed {
                         pick.sendActions(for: .touchUpInside)
                         // Observe the actual production wind mounting its new render root.
                         // Do not fabricate frames, hold the animation, or push metadata directly.
-                        func mounted() -> CALayer? {
+                        @MainActor func mounted() -> CALayer? {
                             guard editor.selectedWeather == "wind" else { return nil }
                             return stack.sublayers?.first(where: { root in
                                 !before.contains(ObjectIdentifier(root)) && root.superlayer === stack &&

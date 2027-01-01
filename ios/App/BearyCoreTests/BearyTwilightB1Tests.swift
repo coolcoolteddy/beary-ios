@@ -110,7 +110,8 @@ final class BearyTwilightB1Tests: XCTestCase {
             comparisonLines: (price == nil ? [] : lines, trial), restoreEmptyAt: restored,
             member: member, lifetimeEntry: member ? "Upgrade" : nil, title: member ? "Manage" : "Subscribe",
             enabled: !busy && !confirming, disclosure: ("Terms", false, trial ? "Retention" : nil))
-        return Wall(s: snapshot, opening: opening, columnLimit: { $0 >= 821 ? 600 : .infinity }) { intent in
+        return Wall(s: snapshot, opening: opening, makeCloseButton: { UIButton(type: .system) },
+                    columnLimit: { $0 >= 821 ? 600 : .infinity }) { intent in
             if case .anchor(let image) = intent { anchor(image) }
         }
     }
