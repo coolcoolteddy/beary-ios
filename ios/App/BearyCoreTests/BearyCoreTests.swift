@@ -2266,15 +2266,8 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
         XCTAssertTrue(BearyGuestPublishPolicy.shouldSucceedLocalPublish(upsertSucceeded: true))
     }
 
-    // 媒体迁移片4：编辑保存 transport 上传与待同步标记判定。
+    // 编辑保存先落本机；待同步标记决定普通同步接管。
     func testEditSaveMediaPolicy() {
-        // 有路且非只留本机／非游客：先传新媒体再本地落盘。
-        XCTAssertTrue(BearyGuestPublishPolicy.shouldUploadEditMedia(deviceOnly: false, guestLocalEdit: false, hasTransport: true))
-        // 无路：不传，本地落盘待同步。
-        XCTAssertFalse(BearyGuestPublishPolicy.shouldUploadEditMedia(deviceOnly: false, guestLocalEdit: false, hasTransport: false))
-        // 只留本机／游客本地篇永不上传。
-        XCTAssertFalse(BearyGuestPublishPolicy.shouldUploadEditMedia(deviceOnly: true, guestLocalEdit: false, hasTransport: true))
-        XCTAssertFalse(BearyGuestPublishPolicy.shouldUploadEditMedia(deviceOnly: false, guestLocalEdit: true, hasTransport: true))
         // 待同步标记：非只留本机／非游客的编辑置位，防同步
         // 收尾误删；只留本机／游客不置位。
         XCTAssertTrue(BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: false, guestLocalEdit: false))

@@ -131,16 +131,6 @@ enum BearyGuestPublishPolicy {
         return false
     }
 
-    /// 编辑保存是否先经 transport 上传新媒体（媒体迁移片4）：
-    /// 只留本机／游客本地篇永不上传；其余有可用同步路
-    /// （WebDAV／iCloud／LAN）时先传新图片／视频字节，再
-    /// 本地落盘并 kick 同步轮次推条目；无路时直接本地落盘
-    /// 待同步。pending（localOrigin）篇同此口径，绝不走
-    /// 服务端 PUT。
-    static func shouldUploadEditMedia(deviceOnly: Bool, guestLocalEdit: Bool, hasTransport: Bool) -> Bool {
-        !deviceOnly && !guestLocalEdit && hasTransport
-    }
-
     /// 编辑落盘后是否标记待同步（localOrigin）：非只留本机、
     /// 非游客本地篇的编辑在同步路拉回同 id 前都是本地独有
     /// 新版，标记防同步收尾（finalize／cleanup）把它当已删

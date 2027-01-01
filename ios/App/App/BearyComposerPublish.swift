@@ -1262,11 +1262,11 @@ extension BearyComposerViewController {
         let deviceOnly = copyRequested || editingEntry?.isDeviceOnly == true || composerDeviceOnly
         let guestLocal = isGuestLocalEdit
         let pendingLocal = isPendingLocalEdit
-        // The same immutable edit policy controls byte collection and route
-        // selection. An ordinary synced entry may still acquire a transport
-        // after assembly; only explicitly local edits skip collecting uploads.
-        let collectTransportUploads = BearyGuestPublishPolicy.shouldUploadEditMedia(
-            deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
+        // Edits first commit the verified persistent local media references.
+        // The standard sync round can transfer only the committed eligible
+        // diary, with its existing owner and per-row export admission. Saving
+        // must never depend on a remote upload callback.
+        let collectTransportUploads = false
         // 落盘桶：游客本地篇落 -1 桶，其余落发起账号桶；账号
         // 缺失停单保留，不误落游客桶与游客篇混桶。
         let bucketAccountId = guestLocal ? SessionManager.localAccountId : requestOriginAccountId
@@ -1414,26 +1414,15 @@ extension BearyComposerViewController {
                         self.editVoiceMarkerReceipt = committedRecordingReference
                         self.editAttachmentRemovalReceipt = (entryId, beforeAttachments, currentAttachments, attachments.removed)
                     }
-                    // 选路只定一次：只留本机／游客不选（不为本地
-                    // 保存起 LAN 监听等副作用），其余 WebDAV>
-                    // iCloud>LAN（与发布中心同口径）。
-                    let transport = collectTransportUploads
-                        ? BearyPublishCenter.selectTransport(accountId: requestOriginAccountId).transport
-                        : nil
-                    self.uploadEditMedia(assembled.uploads, transport: transport, isCurrent: attemptIsCurrent) { [weak self] in
-                        guard let self = self, self.editSaveGeneration == generation else { return }
-                        guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
-                        guard attemptIsCurrent() else { self.failEditSave(); return }
-                        self.commitEditSave(
-                            entryId: entryId, trimmed: trimmed,
-                            assembled: assembled,
-                            bucketAccountId: bucketAccountId,
-                            requestOriginAccountId: requestOriginAccountId,
-                            deviceOnly: deviceOnly, guestLocal: guestLocal,
-                            generation: generation, attemptIsCurrent: attemptIsCurrent, dateMoveGate: dateMoveGate,
-                            attachments: attachments, copyRequested: copyRequested, voice: voice, preparedVoice: preparedVoice,
-                            voiceReplacement: voiceReplacement, recordingReference: committedRecordingReference)
-                    }
+                    self.commitEditSave(
+                        entryId: entryId, trimmed: trimmed,
+                        assembled: assembled,
+                        bucketAccountId: bucketAccountId,
+                        requestOriginAccountId: requestOriginAccountId,
+                        deviceOnly: deviceOnly, guestLocal: guestLocal,
+                        generation: generation, attemptIsCurrent: attemptIsCurrent, dateMoveGate: dateMoveGate,
+                        attachments: attachments, copyRequested: copyRequested, voice: voice, preparedVoice: preparedVoice,
+                        voiceReplacement: voiceReplacement, recordingReference: committedRecordingReference)
                 }
             }
         }
@@ -1614,31 +1603,6 @@ extension BearyComposerViewController {
         showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
     }
 
-    /// 顺序上传新媒体字节（transport 缺失／无新媒体直接
-    /// 完成）。单件失败不中断整单：条目照常本地落盘待同步，
-    /// 媒体字节在本机内容缓存里，下一轮同步再推。
-    private func uploadEditMedia(_ uploads: [EditMediaUpload], transport: BearySyncTransport?, isCurrent: @escaping () -> Bool, completion: @escaping () -> Void) {
-        guard isCurrent(), let transport = transport, let first = uploads.first else {
-            completion()
-            return
-        }
-        let rest = Array(uploads.dropFirst())
-        let next: () -> Void = { [weak self] in
-            guard let self = self else { completion(); return }
-            self.uploadEditMedia(rest, transport: transport, isCurrent: isCurrent, completion: completion)
-        }
-        switch first {
-        case .image(let data, let mimeType, let width, let height, let liveVideoData):
-            transport.uploadMedia(data: data, mimeType: mimeType, width: width, height: height, thumbData: nil, liveVideoData: liveVideoData, fingerprint: nil, progress: nil) { _ in
-                DispatchQueue.main.async { next() }
-            }
-        case .video(let fileURL, let mimeType, let duration, let width, let height, let fileSize, let posterData):
-            transport.uploadMediaFile(fileURL: fileURL, mimeType: mimeType, duration: duration, width: width, height: height, fileSize: fileSize, posterData: posterData, resume: BearyMediaResumeState(), progress: { _, _ in }, onResumeState: { _ in }, isCancelled: { !isCurrent() }) { _ in
-                DispatchQueue.main.async { next() }
-            }
-        }
-    }
-
     /// 选定日期（yyyy-MM-dd）＋原篇时分秒（篇时区）→ 新
     /// createdAt 毫秒；原篇无 createdAt 时取选定日正午（与新建
     /// 选日期的 localOnlyCreatedAtMs 同口径）。日期串不合法回 nil，
@@ -1806,9 +1770,9 @@ extension BearyComposerViewController {
             updated.quoteId = nil
             updated.quote = nil
         }
-        // 落盘看门狗：runDiaryDiskWrite 在退出清理代次变化时
-        // 会静默丢弃整段 work，回调永不回来会把编辑器冻死；
-        // 超时未回即按失败保留（检查点在，可重试）。
+        // Report the real writer receipt, not elapsed wall-clock time. The
+        // result entry point also returns nil when a queued write is retired
+        // before running, so the old false-failure watchdog is unnecessary.
         if copyRequested {
             saveConflictCopy(proposed: updated, original: original, account: bucketAccountId,
                              generation: generation, attemptIsCurrent: attemptIsCurrent,
@@ -1816,11 +1780,6 @@ extension BearyComposerViewController {
             return
         }
         guard let attachments else { failEditSave(); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self = self, self.editSaveGeneration == generation, self.isPublishing else { return }
-            self.editSaveGeneration += 1
-            self.failEditSave()
-        }
         let dateMoved = selectedDiaryDate != nil
         let writerVoiceReplacement: BearyEntrySyncStore.EditorVoiceReplacement?
         if let voiceReplacement {
@@ -1837,7 +1796,9 @@ extension BearyComposerViewController {
         let removeVoice = editVoiceRemoved
         let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
         let ticket = editDocumentClearTicket
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
+        typealias EditWriteResult = (complete: Bool, committedEntry: Entry,
+            beforeCommit: Entry, editConflict: Bool, hasNewRevision: Bool, committedSong: BearySongReceipt?)
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: bucketAccountId, work: { () -> EditWriteResult in
             var savedEntry = updated
             var previousEntry = original
             var conflict = false
@@ -1953,14 +1914,13 @@ extension BearyComposerViewController {
                     return savedSong != nil
                 } ?? false
             } ?? false
-            let committedEntry = savedEntry
-            let beforeCommit = previousEntry
-            let editConflict = conflict
-            let hasNewRevision = confirmedChange
-            let committedSong = savedSong
+            return (complete, savedEntry, previousEntry, conflict, confirmedChange, savedSong)
+        }, completion: { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
+                guard let result else { self.failEditSave(); return }
+                let (complete, committedEntry, beforeCommit, editConflict, hasNewRevision, committedSong) = result
                 guard complete, attemptIsCurrent() else {
                     if editConflict {
                         self.isPublishing = false
@@ -2026,7 +1986,7 @@ extension BearyComposerViewController {
                     BearyEntrySync.shared.kickForCurrentUser(reason: .save)
                 }
             }
-        }
+        })
     }
 }
 
