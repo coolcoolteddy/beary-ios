@@ -1601,14 +1601,14 @@ extension BearyComposerViewController {
         })
     }
 
-    private func failEditSave() {
+    private func failEditSave(message: String? = nil) {
         editConflictCopyRequested = false
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         isPublishing = false
         if isEditOriginMismatch() { refreshEditOriginFreeze(); return }
         updatePublishState()
         saveEditCheckpointNow()
-        showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+        showAlert(message: message ?? NSLocalizedString("composer.save_failed_retry", comment: ""))
     }
 
     /// 选定日期（yyyy-MM-dd）＋原篇时分秒（篇时区）→ 新
@@ -1805,13 +1805,14 @@ extension BearyComposerViewController {
         let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
         let ticket = editDocumentClearTicket
         typealias EditWriteResult = (complete: Bool, committedEntry: Entry,
-            beforeCommit: Entry, editConflict: Bool, hasNewRevision: Bool, committedSong: BearySongReceipt?)
+            beforeCommit: Entry, editConflict: Bool, hasNewRevision: Bool, committedSong: BearySongReceipt?, bookUnavailable: Bool)
         BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: bucketAccountId, work: { () -> EditWriteResult in
             var savedEntry = updated
             var previousEntry = original
             var conflict = false
             var confirmedChange = false
             var savedSong: BearySongReceipt?
+            var bookUnavailable = false
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
             // contributes to the clear drain.
@@ -1850,6 +1851,17 @@ extension BearyComposerViewController {
                             && BearyEntrySyncStore.currentEditSource(accountId: bucketAccountId,
                                  original: original, source: source, authorized: attemptIsCurrent)
                                .map({ BearyEntrySyncStore.sameDisplayedRow($0, current) }) == true
+                    }
+                    // A missing destination is knowable before publishing the primary.
+                    // A strict read here never repairs or rewrites the book catalogue.
+                    // The writer still rechecks the assignment at commit time.
+                    if writeBook {
+                        guard let catalog = BearyDiaryBookStore.completeExportState(accountId: bucketAccountId),
+                              bookId.map({ id in catalog.books.contains { $0.id == id } }) ?? true else {
+                            bookUnavailable = true
+                            return false
+                        }
+                        guard admitsEdit() else { return false }
                     }
                     // Back up the exact prior text before changing it. Failure
                     // leaves the primary and the edit checkpoint untouched.
@@ -1930,15 +1942,17 @@ extension BearyComposerViewController {
                     return savedSong != nil
                 } ?? false
             } ?? false
-            return (complete, savedEntry, previousEntry, conflict, confirmedChange, savedSong)
+            return (complete, savedEntry, previousEntry, conflict, confirmedChange, savedSong, bookUnavailable)
         }, completion: { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
                 guard let result else { self.failEditSave(); return }
-                let (complete, committedEntry, beforeCommit, editConflict, hasNewRevision, committedSong) = result
+                let (complete, committedEntry, beforeCommit, editConflict, hasNewRevision, committedSong, bookUnavailable) = result
                 guard complete, attemptIsCurrent() else {
-                    if editConflict {
+                    if bookUnavailable && attemptIsCurrent() {
+                        self.failEditSave(message: NSLocalizedString("composer.edit.book_unavailable", comment: ""))
+                    } else if editConflict {
                         self.isPublishing = false
                         self.updatePublishState()
                         self.saveEditCheckpointNow { saved in
