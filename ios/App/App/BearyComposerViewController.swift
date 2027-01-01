@@ -821,6 +821,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let item: BearyDiaryAttachment
         let index: Int
         let wasOriginal: Bool
+        let wasUnavailableOrdinaryDraftReference: Bool
+        let owner: BearyBookmarkProjection.Owner
+        let document: Int
+        let accountId: Int?
     }
     var pendingRemovedAttachment: PendingRemovedAttachment?
     // Only one admitted picker import can own this editor document.
@@ -966,6 +970,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 失败/留页分支须复位（见 performCloseSave），否则再点关闭会被挡住。
     var isClosing = false {
         didSet {
+            if oldValue && !isClosing {
+                (transitioningDelegate as? BearyEdgeDismissController)?.cancelPendingEditorExit(self)
+            }
             if oldValue != isClosing { realtimeContextChanged() }
             if isClosing && !oldValue { retireMetadataForBusyEditor() }
             if isClosing && !oldValue { retireCheckpointPrompt() }

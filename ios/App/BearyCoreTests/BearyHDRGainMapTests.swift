@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreImage
+import CoreVideo
 import Foundation
 import ImageIO
 import UIKit
@@ -16,10 +17,9 @@ import XCTest
 // ③ 压缩路不动：这里只验原图路的 helper，不碰 jpegData。
 final class BearyHDRGainMapTests: XCTestCase {
 
-    // 64px 底图 + 16px 增益图的 HEIC（CIContext.heifRepresentation + .hdrGainMapImage，
-    // WWDC 2023 样例做法：底图 .RGBAf + Display P3，增益图从底图滤出亮度）。
-    // 注意：前两版夹具都被压缩会话以 InvalidData 拒掉——RGB 白图增益图不行，
-    // DeviceGray 灰图增益图也不行；本版改按样例全套来（P3 底图 + 滤出的亮度图）。
+    // iOS 27.2 模拟器的 CIContext 在这个样本上会丢弃 .hdrGainMapImage；
+    // .hdrImage 生成的 ISO 图也不能替代应用读取的 Apple 增益图。
+    // 用 ImageIO 写入有明暗梯度的单通道数据，仍通过实际 HEIC 往返验证。
     private func makeHDRData() throws -> Data {
         guard #available(iOS 17.0, *) else {
             throw XCTSkip("HDR gain map fixture needs iOS 17+")
@@ -32,20 +32,27 @@ final class BearyHDRGainMapTests: XCTestCase {
             ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
             return ctx.makeImage()!
         }()
-        let base = CIImage(cgImage: baseCG)
-        // 增益图：从底图滤出亮度（R=G=B=亮度），再缩到 16×16。
-        let weights = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
-        let gain = base.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": weights,
-            "inputGVector": weights,
-            "inputBVector": weights,
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-        ]).transformed(by: CGAffineTransform(scaleX: 0.25, y: 0.25))
-        let data = CIContext().heifRepresentation(
-            of: base, format: .RGBAf, colorSpace: p3,
-            options: [CIImageRepresentationOption.hdrGainMapImage: gain])
-        let hdr = try XCTUnwrap(data)
+        var gainPixels = [UInt8](repeating: 0, count: 64 * 64)
+        for y in 0..<64 {
+            for x in 0..<64 {
+                gainPixels[y * 64 + x] = UInt8(x * 4)
+            }
+        }
+        let output = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(output, UTType.heic.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, baseCG, nil)
+        let auxiliary: [CFString: Any] = [
+            kCGImageAuxiliaryDataInfoData: Data(gainPixels),
+            kCGImageAuxiliaryDataInfoDataDescription: [
+                "Width": 64,
+                "Height": 64,
+                "BytesPerRow": 64,
+                "PixelFormat": Int(kCVPixelFormatType_OneComponent8),
+            ] as [CFString: Any],
+        ]
+        CGImageDestinationAddAuxiliaryDataInfo(dest, kCGImageAuxiliaryDataTypeHDRGainMap, auxiliary as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let hdr = output as Data
         // Diagnose the encoder separately from the app's legacy-map detector.
         // No fallback, skip or relaxed assertion: the original fixture must
         // still pass exactly the same hasGainMap condition.

@@ -7,6 +7,20 @@ final class ProfilePhotoButton: UIButton {
     var photoID: BearyProfilePhotoID?
     var bindingRevision = 0
     var failed = false
+    // Only the six-photo wall owns this ordinal; other review prints keep
+    // their own accessibility descriptions.
+    var wallPhotoIndex: Int?
+
+    func showWallImage(_ image: UIImage) {
+        setImage(image, for: .normal)
+        setTitle(nil, for: .normal)
+        failed = false
+        if let wallPhotoIndex {
+            accessibilityLabel = String(
+                format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), wallPhotoIndex)
+            accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
+        }
+    }
 }
 
 extension BearyProfileViewController {
@@ -165,6 +179,7 @@ extension BearyProfileViewController {
                 // 点按轻震去掉）
                 photoButton.adjustsImageWhenHighlighted = false
                 if photoIndex < wall.count {
+                    photoButton.wallPhotoIndex = photoIndex + 1
                     photoButton.accessibilityLabel = String(
                         format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), photoIndex + 1)
                     photoButton.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
@@ -173,16 +188,12 @@ extension BearyProfileViewController {
                     photoButton.tag = projection.offsets[id] ?? -1
                     let imageKey = id.imageKey
                     if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
-                        photoButton.setImage(localImage, for: .normal)
-                        photoButton.setTitle(nil, for: .normal)
-                        photoButton.failed = false
+                        photoButton.showWallImage(localImage)
                     } else if let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
                         // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
                         // 仍走下面异步加载做后台刷新。
                         if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) {
-                            photoButton.setImage(cached, for: .normal)
-                            photoButton.setTitle(nil, for: .normal)
-                            photoButton.failed = false
+                            photoButton.showWallImage(cached)
                         }
                         // 第三轮第 7 项：加载失败不再只剩底色——格内显“重试”文案，
                         // 点按只重拉该格（见 photosWallButtonTapped 失败分支）。
@@ -190,9 +201,7 @@ extension BearyProfileViewController {
                             guard container?.isHidden == false, source.isCurrent, self?.photoSourceIsCurrent == true,
                                   photoButton?.photoID == id, self?.cachedPhotoIDs == ids else { return }
                             if let imageValue = imageValue {
-                                photoButton?.setImage(imageValue, for: .normal)
-                                photoButton?.setTitle(nil, for: .normal)
-                                photoButton?.failed = false
+                                photoButton?.showWallImage(imageValue)
                             } else if photoButton?.image(for: .normal) == nil {
                                 // 刷新失败只在无图时亮重试：已画出缓存图的不再
                                 // 被一次刷新失败打回重试态（取消不回调，见 load）。
@@ -316,17 +325,13 @@ extension BearyProfileViewController {
         if button.failed, let url = BearyImageURLs.imageURL(key: id.imageKey, thumb: true) {
             let side = button.bounds.width > 0 ? button.bounds.width : 100
             if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: side * UIScreen.main.scale) {
-                button.setImage(cached, for: .normal)
-                button.setTitle(nil, for: .normal)
-                button.failed = false
+                button.showWallImage(cached)
             }
             BearyImageLoader.shared.load(url: url, downsampleToWidth: side * UIScreen.main.scale) { [weak self, weak button] image in
                 guard let self, let button, button.photoID == id, source.isCurrent, self.photoSourceIsCurrent,
                       let current = self.cachedPhotosFooterView, button.isDescendant(of: current) else { return }
                 if let image {
-                    button.setImage(image, for: .normal)
-                    button.setTitle(nil, for: .normal)
-                    button.failed = false
+                    button.showWallImage(image)
                 } else if button.image(for: .normal) == nil {
                     button.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
                 }

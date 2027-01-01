@@ -298,6 +298,26 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertNil(back.locationName)
     }
 
+    func testEntryHistoricalMillisecondsRoundTripWithoutChangingUnits() throws {
+        let cases: [(Int64, Int64)] = [
+            (946_684_800_000, 946_684_801_000), // year 2000
+            (1_000_000_000_000, 1_000_000_001_000),
+            (-315_619_200_000, -315_619_199_000), // year 1960
+            (4_102_444_800, 4_102_444_801), // schema is milliseconds, never seconds
+        ]
+        for (created, updated) in cases {
+            let entry = makeEntry(["id": "synthetic-old-\(created)", "content": "fixture",
+                                   "createdAt": created, "updatedAt": updated])
+            let record = try XCTUnwrap(BearyCloudKitRecord.record(for: entry))
+            let back = try XCTUnwrap(BearyCloudKitRecord.entry(from: record))
+            XCTAssertEqual(back.createdAt, Int(created))
+            XCTAssertEqual(back.updatedAt, Int(updated))
+        }
+        let bad = makeEntry(["id": "synthetic-invalid-date", "content": "fixture", "createdAt": Int64.min])
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(for: bad))
+        XCTAssertNil(BearyCloudKitRecord.entry(from: record))
+    }
+
     func testEntryWithoutIdOrCreatedAtReturnsNil() {
         let noId = makeEntry(["content": "x", "createdAt": 1735689600000])
         XCTAssertNil(BearyCloudKitRecord.record(for: noId))

@@ -2278,6 +2278,16 @@ enum BearyExportCollections {
         var fileName: String
     }
 
+    struct CollectionLimitIssue: Equatable {
+        enum Section: Equatable {
+            case comments, snapshotGroups, snapshots, books, bookAssignments, bookmarks
+        }
+
+        let section: Section
+        let count: Int
+        let limit: Int
+    }
+
     struct Payload: Codable, Equatable {
         var comments: [BearyCommentSyncRecord] = []
         /// 评论图字节：imageHash → base64（只含活评论引用的图）。
@@ -2340,6 +2350,33 @@ enum BearyExportCollections {
                 [EntryFile].self, forKey: .entryFiles) ?? []
         }
 
+        /// Raw imported counts are checked before any record is installed.
+        /// Count empty and duplicate groups too: the parser cannot rely on
+        /// a future owner filter to make an oversized package admissible.
+        var collectionLimitIssue: CollectionLimitIssue? {
+            let sections: [(CollectionLimitIssue.Section, Int, Int)] = [
+                (.comments, comments.count, maxRecordsPerSection),
+                (.snapshotGroups, snapshots.count, maxRecordsPerSection),
+                (.books, books.count, maxBooks),
+                (.bookAssignments, bookAssignments.count, maxRecordsPerSection),
+                (.bookmarks, bookmarks.count, maxRecordsPerSection),
+            ]
+            for (section, count, limit) in sections where count > limit {
+                return .init(section: section, count: count, limit: limit)
+            }
+            // Need the actual count for the error, not just the first point
+            // above the bound. Group count is already bounded above.
+            var total = 0
+            for group in snapshots {
+                let (sum, overflow) = total.addingReportingOverflow(group.snapshots.count)
+                total = overflow ? Int.max : sum
+            }
+            return total > maxRecordsPerSection
+                ? .init(section: .snapshots, count: total, limit: maxRecordsPerSection) : nil
+        }
+
+        var fitsImportLimits: Bool { collectionLimitIssue == nil }
+
         var isEmpty: Bool {
             comments.isEmpty && snapshots.isEmpty && books.isEmpty
                 && bookAssignments.isEmpty && bookmarks.isEmpty
@@ -2357,6 +2394,7 @@ enum BearyExportCollections {
         var missingCommentImages: Int = 0
         /// 日记本状态落盘失败（书／指派未恢复，调用方计失败不静默）。
         var booksSaveFailed: Bool = false
+        var capacityExceeded: Bool = false
 
         var total: Int { comments + snapshots + books + assignments + bookmarks }
     }
@@ -2372,8 +2410,9 @@ enum BearyExportCollections {
         data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
     }
 
-    // 导入包不可信：各段条数与单图字节设上限，超限截断不整包失败
-    // （日记篇本身另有导入上限口径）。上限远高于正常个人库量级。
+    // Imports are untrusted. Keep established record/byte bounds, but
+    // reject an oversized collection before any diary or collection writes.
+    // Missing media has the existing explicit missing-media policy.
     private static let maxRecordsPerSection = 20000
     private static let maxBooks = 1000
     private static let maxCommentImageBytes = 16 * 1024 * 1024
@@ -2595,6 +2634,11 @@ enum BearyExportCollections {
     static func apply(
         _ payload: Payload, accountId: Int, entryIdMap: [String: String]
     ) -> Report {
+        guard payload.fitsImportLimits else {
+            var report = Report()
+            report.capacityExceeded = true
+            return report
+        }
         let bookmarkAdmission = BearyBookmarkSyncStore.remoteAdmission()
         let sampleIds = Entry.sampleEntryIds
         func resolve(_ entryId: String) -> String? {
@@ -2608,7 +2652,7 @@ enum BearyExportCollections {
         // 与本地新增评论同口径）；字节缺失的活评论照常恢复文字，
         // 图走未同步占位并计数，不静默当完整。
         var comments: [BearyCommentSyncRecord] = []
-        for var record in payload.comments.prefix(maxRecordsPerSection) {
+        for var record in payload.comments {
             guard !record.uuid.isEmpty,
                   record.content.count <= BearyProfileAssetsStore.commentMaxContentCount,
                   let resolved = resolve(record.entryId) else { continue }
@@ -2634,11 +2678,8 @@ enum BearyExportCollections {
         }
 
         // 快照：逐组 remap 后与本地记录合并。
-        var snapshotTotal = 0
-        for group in payload.snapshots.prefix(maxRecordsPerSection) {
+        for group in payload.snapshots {
             guard let resolved = resolve(group.entryId) else { continue }
-            snapshotTotal += group.snapshots.count
-            guard snapshotTotal <= maxRecordsPerSection else { break }
             let merged = BearySnapshotCache.mergeImportedSync(
                 accountId: accountId, entryId: resolved,
                 snapshots: group.snapshots,
@@ -2657,7 +2698,7 @@ enum BearyExportCollections {
 
         // 收藏：remap 后走既有 LWW 合并（墓碑同毫秒胜）。
         var bookmarks: [BearyBookmarkSyncRecord] = []
-        for var record in payload.bookmarks.prefix(maxRecordsPerSection) {
+        for var record in payload.bookmarks {
             guard let resolved = resolve(record.entryId) else { continue }
             record.entryId = resolved
             bookmarks.append(record)
@@ -2673,11 +2714,11 @@ enum BearyExportCollections {
         _ payload: Payload, accountId: Int,
         resolve: (String) -> String?
     ) -> (books: Int, assignments: Int, saveFailed: Bool) {
-        let importedBooks = payload.books.prefix(maxBooks).filter {
+        let importedBooks = payload.books.filter {
             !$0.id.isEmpty
                 && !$0.name.trimmed.isEmpty
         }
-        let importedAssignments = Array(payload.bookAssignments.prefix(maxRecordsPerSection))
+        let importedAssignments = payload.bookAssignments
         guard !importedBooks.isEmpty || !importedAssignments.isEmpty
                 || payload.defaultsSeeded else { return (0, 0, false) }
         // 本地日记本文件损坏且无 last-good 可恢复时整段中止：
