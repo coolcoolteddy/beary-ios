@@ -20,7 +20,8 @@ import UIKit
 enum BearyPlusDowngradeNotice {
 
     private static let shownKeyPrefix = "beary.plusDowngrade.shown.v1."
-    private static var isChecking = false
+    private static var activeCheck: Int?
+    private static weak var waitingPresenter: UIViewController?
     private static var checkGeneration = 0
     private static var isPresenting = false
     private static var retryWorkItem: DispatchWorkItem?
@@ -48,7 +49,11 @@ enum BearyPlusDowngradeNotice {
         // 防旧重试赶在新确认前按旧态弹。
         retryWorkItem?.cancel()
         retryCount = 0
-        checkGeneration += 1
+        if activeCheck != nil {
+            // Keep only the newest foreground request; the active check still owns its timeout.
+            waitingPresenter = presenter
+            return
+        }
         attemptCheck(from: presenter)
     }
 
@@ -61,20 +66,21 @@ enum BearyPlusDowngradeNotice {
     }
 
     private static func attemptCheck(from presenter: UIViewController) {
-        guard !isChecking, !isPresenting, hasPendingNotice,
+        guard activeCheck == nil, !isPresenting, hasPendingNotice,
               let userId = SessionManager.shared.currentUser?.id else { return }
-        isChecking = true
+        checkGeneration &+= 1
         let generation = checkGeneration
+        activeCheck = generation
         // 看门狗：确认回包丢失时复位，不堵死之后每次回前台。
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-            if isChecking, checkGeneration == generation { isChecking = false }
+            _ = finishCheck(generation)
         }
         SessionManager.shared.refreshPlusStatus { effectivePlus, refreshedUser in
             DispatchQueue.main.async {
-                guard checkGeneration == generation else { return }
-                isChecking = false
+                guard finishCheck(generation) else { return }
                 // 拉取期间切号：旧结论作废，对新账号补查一次。
-                if refreshedUser?.id != userId {
+                guard let refreshedUser else { return }
+                if refreshedUser.id != userId {
                     attemptCheck(from: presenter)
                     return
                 }
@@ -87,9 +93,21 @@ enum BearyPlusDowngradeNotice {
         }
     }
 
+    // Exactly one completion or timeout may retire a request. A queued foreground
+    // re-check supersedes its result, even when the owner has not changed.
+    private static func finishCheck(_ generation: Int) -> Bool {
+        guard activeCheck == generation else { return false }
+        activeCheck = nil
+        guard let next = waitingPresenter else { return true }
+        waitingPresenter = nil
+        if UIApplication.shared.applicationState == .active { attemptCheck(from: next) }
+        return false
+    }
+
     private static func present(from presenter: UIViewController, userId: Int, eventMs: Int) {
         // 延后重试期间可能已续费／切号／告知过：呈现前按最新态复核。
-        guard !isPresenting, SessionManager.shared.currentUser?.id == userId, hasPendingNotice else { return }
+        guard !isPresenting, SessionManager.shared.currentUser?.id == userId,
+              SessionManager.shared.currentUser?.plusUntil == eventMs, hasPendingNotice else { return }
         // 防叠弹：冷启动锁／App 锁／已有 modal／启动 veil 在前时
         // 只延后本地复查，不叠弹、不记已展示。
         let veilShowing = (presenter as? BearyChromeViewController)?.launchVeilView != nil
@@ -128,8 +146,9 @@ enum BearyPlusDowngradeNotice {
     private static func scheduleRetry(from presenter: UIViewController, userId: Int, eventMs: Int) {
         guard retryCount < maxRetries else { return }
         retryWorkItem?.cancel()
+        let request = checkGeneration
         let workItem = DispatchWorkItem { [weak presenter] in
-            guard let presenter = presenter,
+            guard let presenter, request == checkGeneration, activeCheck == nil,
                   UIApplication.shared.applicationState == .active else { return }
             retryCount += 1
             present(from: presenter, userId: userId, eventMs: eventMs)
