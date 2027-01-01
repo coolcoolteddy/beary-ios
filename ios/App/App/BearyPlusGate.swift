@@ -195,6 +195,18 @@ enum BearyPlusGate {
             plusForcedOff: BearyDeveloperMode.isPlusForcedOff)
     }
 
+    /// Display and reminder deadline for the existing local downgrade protection.
+    /// This does not grant or change a retention period in the purge path.
+    static func trashPresentationRetentionDays(item: TrashItem, retentionDays: Int,
+                                               isLocalBucket: Bool, hasExpiredPlus: Bool) -> Int {
+        guard retentionDays == freeTrashRetentionDays,
+              isLocalBucket || item.isLocalOnly,
+              hasExpiredPlus || (item.daysLeft ?? 0) > freeTrashRetentionDays else {
+            return retentionDays
+        }
+        return plusTrashRetentionDays
+    }
+
     /// Plus 已过期证据：服务端 plusUntil 是过去时刻（非永久档），且当前
     /// 已确认非 Plus。回收站降档保护据此区分「Plus 过期后 31–90 天
     /// 存量」与从未开通过的免费用户——前者进页先提示、不得静默真删，

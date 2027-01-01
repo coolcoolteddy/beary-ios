@@ -72,12 +72,13 @@ enum TrashText {
         // GET /beary/api/trash 的 days_left 同款（ceil，不足一天算一天）；
         // 两者都有时取较小值——倒计时只会减少，既纠正陈旧快照，又不因
         // 设备时钟偏慢而多算；只有快照时沿用快照，两者皆无时显“—”。
+        let user = SessionManager.shared.currentUser
+        let retentionDays = BearyPlusGate.trashPresentationRetentionDays(
+            item: trashValue, retentionDays: BearyPlusGate.trashRetentionDays(user: user),
+            isLocalBucket: user == nil, hasExpiredPlus: BearyPlusGate.hasExpiredPlus(user: user))
         let computedDaysLeft: Int? = {
             guard let deletedAt = trashValue.deletedAt, deletedAt > 0 else { return nil }
             let nowMs = Date().timeIntervalSince1970 * 1000.0
-            // 保留期免费 30 天、Plus 90 天（2026-12-11 Li 定）。
-            let retentionDays = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
-                ? BearyPlusGate.plusTrashRetentionDays : BearyPlusGate.freeTrashRetentionDays
             // D24：未来删除时间按现在计，还剩天数不超完整保留期；
             // 先粘性钳制，起点至多滑容差一天不无限滑。
             let clampedDeletedAt = BearyClockClamp.clampMs(
@@ -90,8 +91,9 @@ enum TrashText {
         }()
         let daysPart: String
         if let storedSnapshot = trashValue.daysLeft, let computed = computedDaysLeft {
-            // Plus 的服务端快照可能仍按 30 天算，不拿它压 90 天现算值。
-            let stored = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) ? computed : storedSnapshot
+            // A free snapshot must not override the current 90-day deadline,
+            // including an unresolved entitlement or a locally protected item.
+            let stored = retentionDays > BearyPlusGate.freeTrashRetentionDays ? computed : storedSnapshot
             daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, max(0, min(stored, computed))) as String
         } else if let daysLeft = computedDaysLeft ?? trashValue.daysLeft.map({ max(0, $0) }) {
             daysPart = NSString.localizedStringWithFormat(NSLocalizedString("trash.days_left", comment: "") as NSString, daysLeft) as String

@@ -450,10 +450,14 @@ final class BearyLocalNotifications: NSObject {
                     completion?(.abandoned); return
                 }
                 let enabled = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, self.isEnabled($0)) })
-                let trashRetentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
+                let user = SessionManager.shared.currentUser
+                let trashRetentionDays = BearyPlusGate.trashRetentionDays(user: user)
+                let hasExpiredPlus = BearyPlusGate.hasExpiredPlus(user: user)
+                let isLocalBucket = user == nil
                 DispatchQueue.global(qos: .utility).async {
                     self.rebuild(center: center, accountId: accountId, enabled: enabled,
-                                 trashRetentionDays: trashRetentionDays, attempt: attempt)
+                                 trashRetentionDays: trashRetentionDays, hasExpiredPlus: hasExpiredPlus,
+                                 isLocalBucket: isLocalBucket, attempt: attempt)
                 }
             }
         }
@@ -617,7 +621,8 @@ final class BearyLocalNotifications: NSObject {
     /// 重算时重新尝试添加，即恢复路径）。
     static private(set) var lastScheduleError: String?
 
-    private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], trashRetentionDays: Int, attempt: RefreshAttempt) {
+    private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], trashRetentionDays: Int, hasExpiredPlus: Bool,
+                         isLocalBucket: Bool, attempt: RefreshAttempt) {
         guard isCurrent(attempt) else { attempt.completion?(.abandoned); return }
         // Disabled kinds are cancelled even if archive projection fails.
         let disabledKinds = Kind.allCases.filter { enabled[$0] != true }
@@ -708,10 +713,12 @@ final class BearyLocalNotifications: NSObject {
         // Plus 翻转广播触发强制重排按新天数校正）。
         // 同一天到期的并成一条（标识按触发日）；恢复／彻底删除后下次重算即撤掉
         // （恢复／彻底删除成功落盘后各调一次 refreshAll，见 BearyTrashViewController）。
-        // trash.json 未同步过（nil）按空处理：回收站腿随日记腿每启动同步一次，
-        // 缺失只是首轮未到；损坏时提醒随下次同步恢复，不因此拦住其他三类重算。
-        if enabled[.trashExpiry] == true {
-            let trashItems = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        // A confirmed absent/empty bucket is empty; unreadable or incomplete
+        // storage cannot justify withdrawing existing reminders.
+        let trashItems = enabled[.trashExpiry] == true
+            ? BearyTrashSyncStore.completeExportItems(accountId: accountId) : []
+        let preserveTrash = enabled[.trashExpiry] == true && trashItems == nil
+        if let trashItems, enabled[.trashExpiry] == true {
             var countsByFireDay: [String: Int] = [:]
             for item in trashItems {
                 // 示例/暗格/上锁篇不进到期提醒计数（13 一般6、专家
@@ -728,9 +735,12 @@ final class BearyLocalNotifications: NSObject {
                 let startMs = BearyClockClamp.retentionStartMs(
                     deletedAtMs: clampedDeletedAt,
                     nowMs: Int64(now.timeIntervalSince1970 * 1000))
-                let deletedDate = Date(millisecondsSince1970: Int(startMs))
-                guard let expiryDate = localCalendar.date(byAdding: .day, value: trashRetentionDays, to: deletedDate),
-                      let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }
+                let days = BearyPlusGate.trashPresentationRetentionDays(
+                    item: item, retentionDays: trashRetentionDays, isLocalBucket: isLocalBucket,
+                    hasExpiredPlus: hasExpiredPlus)
+                // Match the existing fixed-duration purge boundary, even across DST.
+                let expiryDate = Date(millisecondsSince1970: Int(startMs + Int64(days * 24 * 3600 * 1000)))
+                guard let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }
                 let fireParts = localCalendar.dateComponents([.year, .month, .day], from: fireDay)
                 guard let year = fireParts.year, let month = fireParts.month, let day = fireParts.day else { continue }
                 let fireDayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
@@ -777,7 +787,7 @@ final class BearyLocalNotifications: NSObject {
         disabledCleanup.notify(queue: commitQueue) { [weak self] in
             guard let self else { attempt.completion?(.abandoned); return }
             self.commitDesired(desiredSnapshot, center: center, accountId: accountId,
-                               attempt: attempt, calendar: localCalendar)
+                               attempt: attempt, calendar: localCalendar, preserveTrash: preserveTrash)
         }
     }
 
@@ -829,12 +839,11 @@ final class BearyLocalNotifications: NSObject {
     /// 清掉失效的（已关开关 / 已删篇 / 已过期），只提交新增
     /// 或变化的；触发时刻与正文都相同的已排提醒不再重复提交。
     /// 音效只在这里设一次（content.sound）：音效支按 kind 在此取专属音效文件。
-    private func commitDesired(_ desired: [DesiredRequest], center: UNUserNotificationCenter, accountId: Int, attempt: RefreshAttempt, calendar: Calendar) {
+    private func commitDesired(_ requested: [DesiredRequest], center: UNUserNotificationCenter, accountId: Int, attempt: RefreshAttempt, calendar: Calendar, preserveTrash: Bool) {
         func current() -> Bool {
             isCurrent(attempt) && isCurrentCommit(attempt.generation, accountId: accountId)
         }
         guard current() else { attempt.completion?(.abandoned); return }
-        let desiredIds = Set(desired.map(\.identifier))
         center.getPendingNotificationRequests { [weak self] requests in
             guard let self else { attempt.completion?(.abandoned); return }
             var pending: [String: UNNotificationRequest] = [:]
@@ -844,6 +853,16 @@ final class BearyLocalNotifications: NSObject {
                 pending[request.identifier] = request
             }
             let pendingIds = Set(pending.keys)
+            // On an incomplete trash read, keep only this owner's existing trash
+            // requests untouched. Reserve their slots in the global pending limit.
+            let retained = Set(pending.values.filter {
+                preserveTrash && Self.identifier($0.identifier, belongsTo: .trashExpiry)
+                    && ($0.content.userInfo["accountId"] as? Int) == accountId
+                    && ($0.content.userInfo["kind"] as? String) == Kind.trashExpiry.rawValue
+            }.map(\.identifier))
+            let desired = retained.isEmpty ? requested : Array(requested.sorted { $0.fireDate < $1.fireDate }
+                .prefix(max(0, Self.maxPendingRequests - retained.count)))
+            let desiredIds = Set(desired.map(\.identifier)).union(retained)
             self.commitQueue.async {
                 guard BearyReminderPendingDiff.removeStale(
                     pending: pendingIds, desired: desiredIds, current: current,
@@ -890,6 +909,8 @@ final class BearyLocalNotifications: NSObject {
                     let error = resultLock.withLock { firstError }
                     Self.lastScheduleError = error
                     guard attempt.completion != nil else { return }
+                    // A partial refresh is not a successfully reconciled archive.
+                    guard !preserveTrash else { self.complete(attempt, result: .failed); return }
                     center.getPendingNotificationRequests { actual in
                         guard current() else { attempt.completion?(.abandoned); return }
                         let managed = actual.filter { $0.identifier.hasPrefix("beary.local.")
