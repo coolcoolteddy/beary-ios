@@ -1226,6 +1226,10 @@ extension BearyComposerViewController {
         replaceDraftDocument(with: nil, accountId: nil, preservingUndoDraftId: preservingUndoDraftId)
     }
 
+    func startBlankDraftForReminder() {
+        replaceDraftDocument(with: nil, accountId: composerOriginAccountId)
+    }
+
     /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
     /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
     private func beginDraftDocumentReplacement() {

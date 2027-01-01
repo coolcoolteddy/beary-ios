@@ -893,6 +893,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             if oldValue != currentDraftId { invalidateHandoffDonation(clearProof: true) }
         }
     }
+    var initialReminderDraftIntent: BearyReminderDraftIntent?
     var initialHandoffDraft: (draft: BearyDraft, target: BearyHandoffDraftTarget, version: UInt64)?
     private(set) var initialHandoffRejected = false
     private var handoffPresentationProof: (target: BearyHandoffDraftTarget, version: UInt64)?
@@ -1822,6 +1823,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 loadDraftFromBox(handed.draft)
             } else {
                 initialHandoffRejected = true
+            }
+        } else if let reminder = initialReminderDraftIntent {
+            initialReminderDraftIntent = nil
+            // The notification promised a fresh document. Never load/sweep
+            // an unrelated last draft (even if the reminder is invalidated).
+            if reminder.isCurrent, editDocumentClearIsCurrent {
+                startBlankDraftForReminder()
             }
         } else {
             #if DEBUG && targetEnvironment(simulator)

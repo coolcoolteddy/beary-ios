@@ -79,6 +79,36 @@ struct BearyHandoffOwnerResolution {
     }
 }
 
+/// An internal notification-only writing intent. The ordinary editor URL and
+/// FAB retain their existing resume-latest behavior. This intent survives
+/// the FIFO and first-owner wait without authorizing another account.
+struct BearyReminderDraftIntent: Equatable {
+    let accountId: Int
+    let sessionGeneration: Int
+    let authEpoch: Int
+    let localClearTicket: BearyLocalClearDurableState.LocalMutationTicket
+
+    static func current() -> Self? {
+        let session = SessionManager.shared
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+        return .init(accountId: session.currentUser?.id ?? SessionManager.localAccountId,
+            sessionGeneration: session.currentSessionGeneration, authEpoch: session.currentAuthEpoch,
+            localClearTicket: ticket)
+    }
+
+    var routeOwner: BearyReminderRouteQueue<BearyRoute>.Owner {
+        .init(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
+    }
+
+    var isCurrent: Bool {
+        let current = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        return current == accountId
+            && SessionManager.shared.currentSessionGeneration == sessionGeneration
+            && SessionManager.shared.currentAuthEpoch == authEpoch
+            && BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket)
+    }
+}
+
 enum BearyRoute: Equatable {
     case home
     case timeline
@@ -87,6 +117,7 @@ enum BearyRoute: Equatable {
     case search
     case trash
     case editor
+    case reminderEditor(BearyReminderDraftIntent)
     case handoffDraft(BearyHandoffDraftTarget)
     case plus
     /// 直达编辑器（小组件／锁屏／控制中心／快捷指令点按）：
@@ -160,7 +191,7 @@ enum BearyRoute: Equatable {
         // #editorModal 弹窗，不是路由）。误指的 URL 比无值更有害，
         // 故按任务条件删值而非改指 /beary/editor；测试只断言
         // entry 一支的 webURL，本支改 nil 不影响测试。
-        case .editor, .handoffDraft: return nil
+        case .editor, .reminderEditor, .handoffDraft: return nil
         case .plus: return nil
         case .capture: return nil
         // 可见性已删：/beary/d/<id> 分享链已死（自 2026-12-05 起 301 到 /app 宣传页），
