@@ -112,6 +112,7 @@ extension BearySettingsViewController {
         uploadQualityDetailLabel = qualityDetail
         let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image_quality", showChevron: true)
         let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
+        uploadQualityRowButton = qualityButton
         rows.append(makeSettingsTappableRow(content: qualityContent, button: qualityButton))
         rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", paperStyle: true, target: self, action: #selector(autoplaySwitchChanged(_:))).row)
         // 节日飘落开关（2026-12-15 Li 定版）：默认开，节日当天首次进
@@ -550,6 +551,7 @@ extension BearySettingsViewController {
         if let imageLayoutDetailLabel = imageLayoutDetailLabel { BearyLabelFade.setText(imageLayoutRowDetailText(), on: imageLayoutDetailLabel, duration: BearyMotion.micro) }
         themeRowButton?.accessibilityValue = themeDetailLabel?.text
         imageLayoutRowButton?.accessibilityValue = imageLayoutDetailLabel?.text
+        refreshUploadQualityRowDetail()
         refreshAppIconProjection()
     }
 
