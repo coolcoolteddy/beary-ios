@@ -2,6 +2,15 @@ name: iOS build (Depot)
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "运行模式 / Run mode"
+        type: choice
+        required: true
+        default: build
+        options:
+          - build
+          - build-and-test
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -66,6 +75,7 @@ jobs:
           path: build/Build/Products/Debug-iphonesimulator/App.app
 
       - name: Run unit tests (no host app)
+        if: inputs.mode == 'build-and-test'
         run: |
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
