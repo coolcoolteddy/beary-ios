@@ -824,6 +824,67 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(page.items.count, 0)
     }
 
+    func testLocalStoreServerTrashQuotesUseSharedReferenceProof() throws {
+        let date = 1735689600000
+        let approvedID = "lan-quote-approved"
+        let privateID = "lan-quote-local-only"
+        let lockedID = "lan-quote-locked"
+        var approved = BearySyncTestHelpers.makeEntry(id: approvedID, createdAtMs: date)
+        approved.isMine = true
+        var restricted = BearySyncTestHelpers.makeEntry(id: privateID, createdAtMs: date)
+        restricted.isMine = true
+        restricted.deviceOnly = true
+        var locked = BearySyncTestHelpers.makeEntry(id: lockedID, createdAtMs: date)
+        locked.isMine = true
+        locked.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId,
+            grouped: ["2025-01-01": [approved, restricted, locked]]))
+        let refs = [approvedID, privateID, lockedID, "lan-quote-missing"]
+        let items = try refs.enumerated().map { index, source -> TrashItem in
+            let id = "lan-quote-trash-\(index)"
+            var outer = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+            outer.isMine = true
+            outer.quoteId = source
+            outer.quote = try JSONDecoder().decode(Quote.self, from: Data("""
+               {"content":"synthetic-canary","images":["synthetic-media-key"]}
+               """.utf8))
+            var item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: date + index + 1)
+            item.entrySnapshot = outer
+            return item
+        }
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: items))
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        func served() throws -> TrashPage {
+            var result: Result<TrashPage, APIError>?
+            server.serveFetchTrash(before: nil, beforeId: nil) { result = $0 }
+            guard case .success(let page) = result else { throw URLError(.badServerResponse) }
+            return page
+        }
+        let page = try served()
+        XCTAssertEqual(page.items.count, 4)
+        let proof = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: testAccountId))
+        for (index, item) in items.enumerated() {
+            let projected = try XCTUnwrap(page.items.first { $0.id == item.id })
+            XCTAssertNil(projected.entrySnapshot?.quote)
+            XCTAssertEqual(projected.entrySnapshot?.quoteId, index == 0 ? approvedID : nil)
+            XCTAssertTrue(BearyCloudKitRecord.isTrashProjectionEcho(
+                BearyClockClamp.trashItem(projected), local: BearyClockClamp.trashItem(item), proof: proof))
+            var changed = projected
+            changed.entrySnapshot?.updatedAt = date + 10000
+            XCTAssertFalse(BearyCloudKitRecord.isTrashProjectionEcho(
+                changed, local: item, proof: proof))
+        }
+        approved.deviceOnly = true
+        approved.updatedAt = date + 1
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: approved))
+        let reread = try served()
+        XCTAssertTrue(reread.items.allSatisfy { $0.entrySnapshot?.quote == nil && $0.entrySnapshot?.quoteId == nil })
+        let old = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: testAccountId))
+        XCTAssertEqual(old.count, 4)
+        XCTAssertTrue(old.allSatisfy { $0.entrySnapshot?.quote?.content == "synthetic-canary" })
+        XCTAssertTrue(old.allSatisfy { $0.entrySnapshot?.quote?.images == ["synthetic-media-key"] })
+    }
+
     func testLocalStoreServerDeleteFailsClosedWhenTrashBucketCorrupt() throws {
         // A disk transaction, not a wall-clock latency assertion. Use the
         // same bounded queue fence and deadline as replica withdrawal.

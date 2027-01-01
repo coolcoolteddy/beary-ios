@@ -4127,9 +4127,27 @@ extension BearyCloudKitSync {
                         ($0.deletedAt ?? 0, $0.id) < (beforeMs, beforeId)
                     }
                 }
+                guard admission.current(self),
+                      let locals = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { throw URLError(.cancelled) }
+                let localByID = Dictionary(locals.map { ($0.id, BearyClockClamp.trashItem($0)) },
+                                           uniquingKeysWith: { first, _ in first })
+                let quoteProof = BearyEntrySync.diaryAdmission(accountId: accountId)
+                let delivered = try page.prefix(50).map { incoming -> TrashItem in
+                    var row = try BearyEntrySyncStore.admittedTrash(incoming, account: accountId)
+                    if let local = localByID[incoming.id],
+                       local.entrySnapshot?.quote != nil || local.entrySnapshot?.quoteId != nil,
+                       incoming.entrySnapshot?.quote == nil {
+                        // A failed proof cannot distinguish an echo from a
+                        // replacement. Defer rather than erase local references.
+                        guard let quoteProof, quoteProof.current else { throw URLError(.cancelled) }
+                        if BearyCloudKitRecord.isTrashProjectionEcho(incoming, local: local, proof: quoteProof) {
+                            row.projectedLegacySnapshot = true // existing local-only merge hint
+                        }
+                    }
+                    return row
+                }
                 guard admission.current(self) else { throw URLError(.cancelled) }
-                completion(.success(TrashPage(items: try page.prefix(50).map { try BearyEntrySyncStore.admittedTrash($0, account: accountId) },
-                                              hasMore: page.count > 50)))
+                completion(.success(TrashPage(items: delivered, hasMore: page.count > 50)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
@@ -4142,6 +4160,7 @@ extension BearyCloudKitSync {
         try applyAndEnqueuePurges()
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         let localIds = Set(localTrash.map { $0.id })
+        let quoteProof = BearyEntrySync.diaryAdmission(accountId: accountId)
         // 本地回收站推上云：仅只留本机不推；待同步篇同样可能
         // 已有远端副本，必须发回收站记录，与日记删除对账。
         for rawItem in localTrash where rawItem.isSyncable {
@@ -4154,10 +4173,12 @@ extension BearyCloudKitSync {
                     (existing["deletedAt"] as? NSNumber)?.int64Value ?? 0,
                     kind: "trash", id: item.id, field: "deletedAt")
                 if Int64(item.deletedAt ?? 0) >= remoteDeletedAt {
-                    BearyCloudKitRecord.update(existing, withTrash: item)
+                    guard BearyCloudKitRecord.update(existing, withTrash: item, quoteProof: quoteProof) else {
+                        throw URLError(.cannotDecodeContentData)
+                    }
                     enqueueSave(existing)
                 }
-            } else if let record = BearyCloudKitRecord.record(forTrash: item) {
+            } else if let record = BearyCloudKitRecord.record(forTrash: item, quoteProof: quoteProof) {
                 enqueueSave(record)
             }
         }
@@ -6371,8 +6392,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                   Set(hashes).isSubset(of: Set(set.liveCommentImageHashes)) else { return false }
             return set.comments.allSatisfy { proof.permits(.comment, $0.entryId) } && proof.current
         case Kind.trash:
-            guard let row = BearyCloudKitRecord.trashItem(from: record) else { return false }
-            return row.isSyncable && proof?.permitsTrash(row.id) == true
+            return BearyCloudKitRecord.admitsTrashPayload(record, proof: proof)
         case Kind.entry, Kind.draft, Kind.book, Kind.purge, Kind.template:
             return true // existing diary, draft and causal deletion owners below
         default: return false

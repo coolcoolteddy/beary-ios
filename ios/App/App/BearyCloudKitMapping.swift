@@ -855,10 +855,11 @@ enum BearyCloudKitRecord {
     /// （isSyncable 门）；快照里的 deviceOnly／localOrigin
     /// 纯本地标记剥掉，暗格／上锁标记保留（与日记腿同口径，
     /// 恢复后仍是暗格／上锁）。deletedAt 单独存一份供排序/比对。
-    static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+    static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID(),
+                          quoteProof: BearyEntrySync.DiaryAdmission? = nil) -> CKRecord? {
         guard !item.id.isEmpty, item.isSyncable else { return nil }
         var stripped = item
-        stripped.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
+        stripped.entrySnapshot = outgoingTrashSnapshot(item.entrySnapshot, proof: quoteProof)
         stripped.isDeviceOnly = false
         guard let payload = jsonString(for: stripped) else { return nil }
         let record = CKRecord(
@@ -893,15 +894,57 @@ enum BearyCloudKitRecord {
         return snapshot
     }
 
-    static func update(_ record: CKRecord, withTrash item: TrashItem) {
-        guard record.recordType == RecordType.trash, item.isSyncable else { return }
+    // A reference is not a second copy of its source. Use the same proved
+    // owners as the dependent sync legs; never serialize the embedded Quote.
+    static func outgoingTrashSnapshot(_ value: Entry?,
+                                              proof: BearyEntrySync.DiaryAdmission?) -> Entry? {
+        guard var row = sanitizedSnapshot(value) else { return nil }
+        row.quote = nil
+        if let id = row.quoteId, proof?.permitsQuoteReference(id) != true { row.quoteId = nil }
+        return row
+    }
+
+    /// Check the exact queued payload, not an already-redacted replica.
+    /// Old in-memory CKRecords must not bypass the new projection on retry.
+    static func admitsTrashPayload(_ record: CKRecord, proof: BearyEntrySync.DiaryAdmission?) -> Bool {
+        guard let proof, let row = trashItem(from: record, verifyingIdentity: true),
+              row.isSyncable, proof.permitsTrash(row.id),
+              row.entrySnapshot?.quote == nil else { return false }
+        if let id = row.entrySnapshot?.quoteId { return proof.permitsQuoteReference(id) }
+        return proof.current
+    }
+
+    /// The same local snapshot can be returned as a reference-only projection.
+    /// Compare the exact projected snapshot before preserving our existing
+    /// copy at merge. No remote marker, and no source text is newly imported.
+    static func isTrashProjectionEcho(_ remote: TrashItem, local: TrashItem,
+                                      proof: BearyEntrySync.DiaryAdmission?) -> Bool {
+        guard let proof, proof.permitsTrash(local.id),
+              remote.id == local.id, remote.deletedAt != nil, remote.deletedAt == local.deletedAt,
+              let old = local.entrySnapshot, old.id == local.id,
+              old.quote != nil || old.quoteId != nil,
+              let incoming = remote.entrySnapshot, incoming.id == local.id,
+              incoming.quote == nil,
+              let projected = outgoingTrashSnapshot(old, proof: proof) else { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let original = try? encoder.encode(projected),
+              let returned = try? encoder.encode(incoming) else { return false }
+        return original == returned && proof.current
+    }
+
+    @discardableResult
+    static func update(_ record: CKRecord, withTrash item: TrashItem,
+                       quoteProof: BearyEntrySync.DiaryAdmission? = nil) -> Bool {
+        guard record.recordType == RecordType.trash, item.isSyncable else { return false }
         var stripped = item
-        stripped.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
+        stripped.entrySnapshot = outgoingTrashSnapshot(item.entrySnapshot, proof: quoteProof)
         stripped.isDeviceOnly = false
-        guard let payload = jsonString(for: stripped) else { return }
+        guard let payload = jsonString(for: stripped) else { return false }
         record["entryId"] = item.id as CKRecordValue
         record["deletedAt"] = Int64(item.deletedAt ?? 0) as CKRecordValue
         writeFields(["payload": payload], into: record)
+        return true
     }
 
     /// CKRecord -> 回收站条目。类型不对/payload 解不出返回 nil

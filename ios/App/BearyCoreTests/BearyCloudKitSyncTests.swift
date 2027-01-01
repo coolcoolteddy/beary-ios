@@ -481,6 +481,64 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertNil(BearyEntrySync.diaryAdmission(accountId: accountId))
     }
 
+    func testCloudTrashQuoteReferenceProjectionAndEcho() throws {
+        let date = 1735689600000
+        let outerID = "quoted-outer"
+        let sourceID = "quoted-source"
+        var source = BearySyncTestHelpers.makeEntry(id: sourceID, createdAtMs: date)
+        source.isMine = true
+        var outer = BearySyncTestHelpers.makeEntry(id: outerID, createdAtMs: date)
+        outer.isMine = true
+        outer.quoteId = sourceID
+        outer.quote = try JSONDecoder().decode(Quote.self, from: Data("""
+            {"id":"quoted-source","content":"synthetic-private-canary","images":["synthetic-image-key"]}
+            """.utf8))
+        var item = BearySyncTestHelpers.makeTrashItem(id: outerID, deletedAtMs: date + 100)
+        item.entrySnapshot = outer
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: ["2025-01-01": [source]]))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: [item]))
+
+        let allowed = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertTrue(allowed.permitsQuoteReference(sourceID))
+        XCTAssertFalse(allowed.permitsQuoteReference("missing"))
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(forTrash: item, quoteProof: allowed))
+        let allowedReply = try XCTUnwrap(BearyCloudKitRecord.trashItem(from: record, verifyingIdentity: true))
+        XCTAssertNil(allowedReply.entrySnapshot?.quote)
+        XCTAssertEqual(allowedReply.entrySnapshot?.quoteId, sourceID)
+        XCTAssertTrue(BearyCloudKitRecord.admitsTrashPayload(record, proof: allowed))
+        XCTAssertTrue(BearyCloudKitRecord.isTrashProjectionEcho(allowedReply, local: item, proof: allowed))
+        var newer = allowedReply
+        newer.entrySnapshot?.updatedAt = date + 500
+        XCTAssertFalse(BearyCloudKitRecord.isTrashProjectionEcho(newer, local: item, proof: allowed))
+
+        // A previously queued permissive v1 payload must fail the real send gate.
+        let old = try XCTUnwrap(BearyCloudKitRecord.record(forTrash: item))
+        old["payload"] = String(decoding: try JSONEncoder().encode(item), as: UTF8.self) as NSString
+        XCTAssertFalse(BearyCloudKitRecord.admitsTrashPayload(old, proof: allowed))
+
+        source.deviceOnly = true
+        source.updatedAt = date + 1
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: source))
+        let restricted = try XCTUnwrap(BearyEntrySync.diaryAdmission(accountId: accountId))
+        XCTAssertFalse(allowed.permitsQuoteReference(sourceID))
+        XCTAssertFalse(restricted.permitsQuoteReference(sourceID))
+        XCTAssertFalse(BearyCloudKitRecord.admitsTrashPayload(record, proof: restricted))
+        XCTAssertTrue(BearyCloudKitRecord.update(record, withTrash: item, quoteProof: restricted))
+        let stripped = try XCTUnwrap(BearyCloudKitRecord.trashItem(from: record, verifyingIdentity: true))
+        XCTAssertNil(stripped.entrySnapshot?.quote)
+        XCTAssertNil(stripped.entrySnapshot?.quoteId)
+        XCTAssertTrue(BearyCloudKitRecord.admitsTrashPayload(record, proof: restricted))
+        XCTAssertTrue(BearyCloudKitRecord.isTrashProjectionEcho(stripped, local: item, proof: restricted))
+        XCTAssertEqual(item.entrySnapshot?.quote?.content, "synthetic-private-canary")
+        XCTAssertEqual(item.entrySnapshot?.quote?.images, ["synthetic-image-key"])
+        var receipt = try BearyEntrySyncStore.admittedTrash(stripped, account: accountId)
+        receipt.projectedLegacySnapshot = true
+        XCTAssertTrue(BearyTrashSyncStore.mergeTrashPage(accountId: accountId, items: [receipt]))
+        let saved = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: accountId)?.first)
+        XCTAssertEqual(saved.entrySnapshot?.quoteId, sourceID)
+        XCTAssertEqual(saved.entrySnapshot?.quote?.content, "synthetic-private-canary")
+    }
+
     func testDeviceOnlyTrashRestoreAndPurgeNeverAuthorizeDependents() throws {
         let date = 1735689600000
         let id = "private-lifecycle"
