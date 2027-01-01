@@ -702,6 +702,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     @objc private func iCloudSwitchChanged(_ sender: UISwitch) {
         BearyCloudKitSync.isEnabled = sender.isOn
+        if sender.isOn, BearyWebDAV.trial { BearyWebDAV.cancel() }
         BearySyncRouter.invalidateICloudRuns()
         if !sender.isOn {
             // 关即停引擎：缓存 transport 全部丢弃（全局开关不分账号），

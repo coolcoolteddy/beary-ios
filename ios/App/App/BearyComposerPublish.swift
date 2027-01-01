@@ -2234,6 +2234,10 @@ extension BearyComposerViewController {
                     return
                 }
                 self.onUpdated?(committedEntry)
+                if !deviceOnly, committedEntry.isContentExposable, !committedEntry.isDeviceOnly,
+                   committedEntry.isLocked != true, BearyWebDAV.trial {
+                    BearyWebDAV.scheduleAutomatic(bucketAccountId)
+                }
                 // 非只留本机／非游客：kick 同步轮次推本次编辑
                 // （无路时轮次自拦，条目待同步保留）。
                 if BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: deviceOnly, guestLocalEdit: guestLocal) {
