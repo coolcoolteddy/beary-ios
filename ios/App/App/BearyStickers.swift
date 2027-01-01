@@ -75,7 +75,12 @@ private final class StampArt {
         defer { try? handle.close() }
         guard live(), let bytes = try? handle.read(upToCount: item.size+1), bytes.count == item.size,
               SHA256.hash(data: bytes).map({ String(format: "%02x",$0) }).joined() == hash,
-              live(), let provider = CGDataProvider(data: bytes as CFData),
+              let art = decodeVerified(bytes, live: live) else { return nil }
+        if item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) { art.originalPDF = bytes }
+        return art
+    }
+    static func decodeVerified(_ bytes: Data, live: () -> Bool) -> StampArt? {
+        guard live(), let provider = CGDataProvider(data: bytes as CFData),
               let doc = CGPDFDocument(provider), doc.numberOfPages == 1, let page = doc.page(at: 1) else { return nil }
         let box = page.getBoxRect(.mediaBox)
         guard box.origin == .zero, min(box.width, box.height) >= 1, max(box.width, box.height) <= 1024 else { return nil }
@@ -88,9 +93,8 @@ private final class StampArt {
             c.scaleBy(x: 1, y: -1)
             c.drawPDFPage(page)
         }
-        guard live(), let art = output.cgImage.flatMap(StampArt.init) else { return nil }
-        if item.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) { art.originalPDF = bytes }
-        return art
+        guard live() else { return nil }
+        return output.cgImage.flatMap(StampArt.init)
     }
 }
 
@@ -342,6 +346,189 @@ private enum StampVision {
                 space: space,bitmapInfo: CGBitmapInfo(rawValue: info),
                 provider: provider,decode: nil,shouldInterpolate: true,intent: .defaultIntent) else { return nil }
         return StampArt(result)
+    }
+}
+
+// A paper never reads the editor draft, repairs metadata or consults the shelf.
+// Serialize the cold projection and PDF rendering, sharing only verified artwork.
+private final class PaperStampReader: @unchecked Sendable {
+    private let queue = OperationQueue()
+    private let images = NSCache<NSString, StampArt>()
+    private var snapshot: BearyBookmarkStore.CardPrivacyProof?
+    struct Source: Hashable {
+        let row: BearyBookmarkStore.CardRowSource
+        let lockRevision: Int?
+
+        // This predicate runs on the physical primary, before any local
+        // display normalization. Guest writers persist an explicit -1.
+        init?(_ entry: Entry, account: Int) {
+            guard entry.authorId == account, entry.isMine != false,
+                  !entry.isArchived, !entry.isPlaceholder,
+                  let source = BearyBookmarkStore.CardRowSource(entry) else { return nil }
+            row = source
+            lockRevision = entry.faceLockedAt
+        }
+    }
+    private var rows = Set<Source>()
+    // A negative hint only. It can skip work but never grant access.
+    private var withoutStamps = [String: BearyEditorPreparedFile.Stamp]()
+    init() {
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        images.totalCostLimit = 16 << 20
+        images.countLimit = 48
+    }
+
+    // Check the one bound day before opening a cold manifest. A regular
+    // attachment alone must never trigger an archive-wide ownership scan.
+    private func hasPlacement(_ requested: Source, account: Int, meta: URL, live: () -> Bool) -> Bool {
+        let row = requested.row
+        guard live(), BearyEditorPreparedFile.safeRestorePath(meta),
+              let stamp = BearyEditorPreparedFile.stamp(meta), stamp != .absent,
+              withoutStamps[row.id] != stamp, let created = row.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: row.timeZone),
+              BearyEntrySyncStore.isDayKey(day),
+              let url = BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: day),
+              case .complete(let entries, _) = BearyEntrySyncStore.strictRepairDayRead(at: url) else { return false }
+        let matches = entries.filter { $0.id == row.id }
+        guard matches.count == 1, let primary = matches.first,
+              Source(primary, account: account) == requested, live() else { return false }
+        return BearyPaths.restoreAdmission.withAttachmentRead { _ in
+            guard live(), let items = BearyDiaryAttachmentStore.completeExportAttachments(
+                entryId: row.id, accountId: account), live(),
+                BearyEditorPreparedFile.stamp(meta) == stamp else { return false }
+            if items.contains(where: { $0.diaryStamp != nil && !$0.id.hasPrefix(BearyDiaryAttachmentStore.shelfPrefix) }) {
+                return true
+            }
+            self.withoutStamps[row.id] = stamp
+            return false
+        } == true
+    }
+
+    private func admits(_ requested: Source, account: Int, meta: URL, live: () -> Bool) -> Bool {
+        if snapshot?.accountId != account || snapshot?.isCurrent() != true {
+            guard hasPlacement(requested, account: account, meta: meta, live: live),
+                  let proof = BearyBookmarkStore.CardPrivacyProof.current(accountId: account),
+                  live(), let entries = BearyEntrySyncStore.strictOrdinaryExportOwners(
+                    accountId: account, isCurrent: live),
+                  live(), let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: account,
+                    expectedSequence: proof.trashSequence, expectedPublication: proof.publication),
+                  live(), let dead = BearyTombstoneStore.strictPeopleBlockedIds(accountId: account),
+                  live(), proof.isCurrent() else { return false }
+            // The export proof checks completeness and cross-day uniqueness.
+            // Source additionally binds each unmodified row to its actual author.
+            let denied = trash.union(dead)
+            rows = Set(entries.compactMap { entry -> Source? in
+                guard let id = entry.id, !denied.contains(id) else { return nil }
+                return Source(entry, account: account)
+            })
+            snapshot = proof
+        }
+        return live() && rows.contains(requested)
+    }
+
+    func submit(_ work: BlockOperation, requested: Source, account: Int,
+                permit: BearyAppLockReadAuthority.Permit, proof: BearyEntrySyncStore.RowSnapshot,
+                ticket: BearyLocalClearDurableState.LocalMutationTicket,
+                deliver: @escaping @MainActor ([(DiaryStamp, StampArt)]) -> Void) {
+        let row = requested.row
+        work.addExecutionBlock { [weak self, weak work] in
+            func live() -> Bool {
+                work?.isCancelled == false && permit.isCurrent && proof.current() &&
+                    BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+            }
+            guard let self, live(),
+                  let dir = BearyDiaryAttachmentStore.entryDirectory(entryId: row.id, accountId: account,
+                                                                      createRootDirectory: false),
+                  FileManager.default.fileExists(atPath: dir.appendingPathComponent("meta.json").path),
+                  self.admits(requested, account: account, meta: dir.appendingPathComponent("meta.json"), live: live),
+                  let source = BearyDiaryAttachmentStore.capturePDFStickerProof(account: account, admittedIDs: [row.id]),
+                  let files = source.read(entryId: row.id, authorized: live), !files.isEmpty else { return }
+            var decoded = [(DiaryStamp, StampArt)]()
+            for file in files {
+                guard live(), source.current else { return }
+                let key = "\(account):\(BearyCrypto.sha256Hex(file.bytes))" as NSString
+                guard let art = self.images.object(forKey: key) ?? StampArt.decodeVerified(file.bytes, live: live),
+                      live() else { return }
+                self.images.setObject(art, forKey: key, cost: Int(art.image.size.width * art.image.size.height) * 4)
+                decoded.append((file.pose, art))
+            }
+            // PDFStickerProof.current uses a nonblocking metadata lock. Don't
+            // start another card read while this one awaits its final check.
+            let result = decoded
+            self.queue.isSuspended = true
+            DispatchQueue.main.async { [weak work, queue = self.queue] in
+                defer { queue.isSuspended = false }
+                guard work?.isCancelled == false, permit.isCurrent, proof.current(), source.current else { return }
+                deliver(result)
+            }
+        }
+        queue.addOperation(work)
+    }
+}
+
+@MainActor final class PaperStampBody: UITextView {
+    private static var reader: PaperStampReader?
+    private let board = StampBoard()
+    private weak var original: UILabel?
+
+    static func retireReader() { reader = nil }
+
+    static func load(_ work: BlockOperation, entry: Entry, window: UIWindow,
+                     owner: BearyBookmarkProjection.Owner, label: UILabel,
+                     display: @escaping @MainActor (PaperStampBody) -> Void) {
+        guard let requested = PaperStampReader.Source(entry, account: owner.accountId),
+              let identity = BearyDiaryLock.MutationIdentity(), identity.accountId == owner.accountId,
+              let proof = BearyEntrySyncStore.RowSnapshot.capture(),
+              let permit = BearyAppLockManager.shared.capturePrivateRead(on: window,
+                owner: BearyAppLockOwner(id: owner.accountId, generation: owner.sessionGeneration)) else { return }
+        if reader == nil { reader = PaperStampReader() }
+        reader?.submit(work, requested: requested, account: identity.accountId, permit: permit,
+                      proof: proof, ticket: identity.clear) { [weak label, weak window] stamps in
+            guard let label, let window, label.window === window, identity.active,
+                  owner == BearyBookmarkStore.currentOwner(), !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
+            let body = BearyFusionLayout.makeView { PaperStampBody(frame: .zero, textContainer: $0) }
+            body.isEditable = false
+            body.isSelectable = false
+            body.isScrollEnabled = false
+            body.isUserInteractionEnabled = false
+            body.backgroundColor = .clear
+            body.contentInsetAdjustmentBehavior = .never
+            body.translatesAutoresizingMaskIntoConstraints = false
+            body.textContainerInset = .zero
+            body.textContainer.lineFragmentPadding = 0
+            body.textContainer.maximumNumberOfLines = label.numberOfLines
+            body.textContainer.lineBreakMode = label.lineBreakMode
+            body.original = label
+            body.isAccessibilityElement = label.isAccessibilityElement
+            body.accessibilityElementsHidden = label.accessibilityElementsHidden
+            body.accessibilityLabel = label.accessibilityLabel
+            body.accessibilityHint = label.accessibilityHint
+            body.accessibilityTraits = label.accessibilityTraits
+            body.bounds.size.width = label.bounds.width
+            body.updateText(label)
+            body.board.installPaper(stamps, in: body)
+            display(body)
+        }
+    }
+
+    override func accessibilityActivate() -> Bool { original?.accessibilityActivate() ?? false }
+
+    func updateText(_ label: UILabel) {
+        font = label.font
+        attributedText = label.attributedText
+        board.layout()
+    }
+
+    func prepareForWidth(_ width: CGFloat) {
+        guard width > 1, abs(bounds.width - width) > 0.5 else { return }
+        bounds.size.width = width
+        board.layout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        board.layout()
     }
 }
 
@@ -642,11 +829,52 @@ private final class ShelfGate: @unchecked Sendable {
         flow.pending = true
         flush()
     }
+    private var paperNodes: [(StampView, DiaryStamp)] = []
+
+    fileprivate func installPaper(_ stamps: [(DiaryStamp, StampArt)], in body: UITextView) {
+        text = body
+        for (index, stamp) in stamps.enumerated() {
+            let (pose, art) = stamp
+            let node = StampView(art, id: String(index), pose: pose)
+            node.isAccessibilityElement = false
+            nodes[node.id] = node
+            body.addSubview(node)
+            paperNodes.append((node, pose))
+        }
+        paperNodes.sort { $0.1.y < $1.1.y }
+        reflow()
+    }
+
+    // Constrain only the display copy. Collapse empty gaps beyond the preview,
+    // keeping the original poses for every subsequent width or font change.
+    private func fitPaper(_ body: UITextView) {
+        body.textContainer.exclusionPaths = []
+        body.layoutManager.ensureLayout(for: body.textContainer)
+        var end = body.layoutManager.usedRect(for: body.textContainer).maxY
+        var skipped: CGFloat = 0
+        for (node, pose) in paperNodes {
+            node.pose = pose
+            place(node)
+            if node.frame.width > width {
+                node.pose.width *= width / node.frame.width
+                place(node)
+            }
+            let edge = node.frame.width / (2 * width)
+            node.pose.x = max(edge, min(1 - edge, pose.x))
+            let half = node.frame.height / 2
+            let y = node.center.y - skipped
+            if y - half > end + 6 { skipped += y - half - end - 6 }
+            node.pose.y = max(half, node.center.y - skipped) / width
+            end = max(end, node.pose.y * width + half)
+        }
+    }
+
     private func flush() {
         guard active == nil, let text,
               flow.take(ready: width > 1 && text.markedTextRange == nil) else { return }
         lastWidth = width
         lastFont = text.font?.pointSize ?? 17
+        if !paperNodes.isEmpty { fitPaper(text) }
         let inset = text.textContainerInset
         let maxX = width-inset.left-inset.right
         let fragment = min(maxX/2,lastFont*3.6)

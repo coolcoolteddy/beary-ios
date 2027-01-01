@@ -372,27 +372,30 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
                 self.aiRetryButton.isEnabled = true
                 self.aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_retry", comment: ""), for: .normal)
                 guard self.cloudAuthorized() else { return }
+                let key: String
                 switch result {
                 case .success(let mapping)
                     where mapping.isUsable && mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
-                    let suggestion = mapping.fieldMapping
-                    self.applySuggestion(suggestion)
-                    self.noteLabel.text = NSLocalizedString("settings.import.ai_suggestion", comment: "")
-                    self.refreshRows()
-                    self.showToast(message: NSLocalizedString("settings.import.ai_suggestion", comment: ""))
+                    let previousCount = self.selections.count
+                    self.applySuggestion(mapping.fieldMapping)
+                    if self.selections.count > previousCount {
+                        self.refreshRows()
+                        key = "settings.import.ai_retry_filled"
+                    } else {
+                        key = "settings.import.ai_retry_unchanged"
+                    }
                 case .success:
-                    self.showToast(message: NSLocalizedString("settings.import.ai_unavailable", comment: ""))
+                    key = "settings.import.ai_unavailable"
                 case .failure(let failure):
-                    let key: String
                     switch failure {
                     case .rateLimited:
                         key = "settings.import.ai_rate_limited"
                     default:
                         key = "settings.import.ai_unavailable"
                     }
-                    self.noteLabel.text = NSLocalizedString(key, comment: "")
-                    self.showToast(message: NSLocalizedString(key, comment: ""))
                 }
+                self.noteLabel.isHidden = true
+                self.showToast(message: NSLocalizedString(key, comment: ""))
             }
         }
     }
