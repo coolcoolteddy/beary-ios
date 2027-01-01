@@ -1546,7 +1546,7 @@ extension BearyComposerViewController {
             self.scheduleDraftSave()
         }
         transcriptRowView.onRequireLogin = { [weak self] in
-            self?.showToast(message: NSLocalizedString("transcript.need_login", comment: ""))
+            self?.showToast(message: NSLocalizedString("transcript.refine_unavailable", comment: ""))
         }
         contentStack.addArrangedSubview(transcriptRowView)
     }

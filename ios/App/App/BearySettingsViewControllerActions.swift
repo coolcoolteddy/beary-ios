@@ -84,6 +84,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private weak var host: BearySettingsViewController?
     private let portrait = UIImageView()
     private let name = UITextField()
+    private let nameWarning = UILabel()
     private let underline = UIView()
     private lazy var portraitSize = portrait.widthAnchor.constraint(equalToConstant: 86)
     private lazy var portraitTop = portrait.topAnchor.constraint(equalTo: topAnchor, constant: 32)
@@ -179,7 +180,12 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         done.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         done.titleLabel?.adjustsFontForContentSizeCategory = true
         done.addTarget(self, action: #selector(finish), for: .touchUpInside)
-        for item in [portrait, name, underline, edit, back, done] {
+        nameWarning.font = .preferredFont(forTextStyle: .footnote)
+        nameWarning.adjustsFontForContentSizeCategory = true
+        nameWarning.numberOfLines = 0
+        nameWarning.textAlignment = .center
+        nameWarning.textColor = .secondaryLabel
+        for item in [portrait, name, nameWarning, underline, edit, back, done] {
             item.translatesAutoresizingMaskIntoConstraints = false
             item.tintColor = item === name ? .systemBlue : BearyColors.ink
             addSubview(item)
@@ -199,7 +205,10 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             name.centerXAnchor.constraint(equalTo: centerXAnchor),
             name.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.8),
             name.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            name.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
+            nameWarning.topAnchor.constraint(equalTo: name.bottomAnchor),
+            nameWarning.centerXAnchor.constraint(equalTo: name.centerXAnchor),
+            nameWarning.widthAnchor.constraint(equalTo: name.widthAnchor),
+            nameWarning.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
             edit.topAnchor.constraint(equalTo: portrait.topAnchor),
             edit.bottomAnchor.constraint(equalTo: name.bottomAnchor),
             edit.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -265,6 +274,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
 
     func textFieldDidEndEditing(_ textField: UITextField) {
         underline.backgroundColor = .separator
+        updateDone()
         updateIdentityMetrics()
     }
 
@@ -399,8 +409,15 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         updateDone()
     }
 
+    private var nameTooLong: Bool { draft != originalName && draft.utf16.count > 30 }
+
     @objc private func updateDone() {
-        done.isEnabled = !editing || (changed && name.markedTextRange == nil)
+        let composing = name.markedTextRange != nil
+        let warn = editing && !composing && nameTooLong
+        let announce = warn && nameWarning.text == nil
+        nameWarning.text = warn ? NSLocalizedString("profile.local_name_long", comment: "") : nil
+        if announce { UIAccessibility.post(notification: .announcement, argument: nameWarning.text) }
+        done.isEnabled = !editing || (changed && !composing && !warn)
         for button in choices where assets.indices.contains(button.tag) {
             let selected = selectedAsset == assets[button.tag]
             button.accessibilityTraits = selected ? [.button, .selected] : .button
@@ -523,8 +540,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         guard let host, host.presentedViewController == nil, !host.isBeingDismissed else { return }
         guard let commit else { host.closeButtonTapped(); return }
         guard changed, name.markedTextRange == nil else { return }
-        guard draft.utf16.count <= 30 || draft == originalName else {
-            BearyToast.show(in: host.view, message: NSLocalizedString("editprofile.name_too_long", comment: ""))
+        guard !nameTooLong else {
+            updateDone()
             return
         }
         let data = selectedAsset.flatMap { asset -> Data? in

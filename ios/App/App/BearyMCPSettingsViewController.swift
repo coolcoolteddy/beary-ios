@@ -262,7 +262,16 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         var keyRows: [UIView] = []
         let createDetail: String?
         if keysFailed {
-            createDetail = NSLocalizedString("settings.security.mcp_list_failed", comment: "")
+            createDetail = nil
+            let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
+            label.text = NSLocalizedString("settings.security.mcp_list_failed", comment: "")
+            let retry = BearyButton.retryInline()
+            retry.isEnabled = keyListTask == nil
+            retry.addTarget(self, action: #selector(keysRetryTapped), for: .touchUpInside)
+            retry.bearyAddPressFeedback()
+            retry.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
+            keyRows.append(label)
+            keyRows.append(retry)
         } else if let keys = keys {
             // 已确认一把未吊销 key 都没有：明示未连接（刚建好
             // key 当页展示期间不算未连接）。
@@ -278,6 +287,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
             ? "settings.security.mcp_connect_assistant" : "settings.security.mcp_create", comment: "")
         let createButton = BearySettingsUI.makeCoverButton(accessibilityLabel: createTitle, target: self, action: #selector(createTapped))
         createButton.isEnabled = !isCreatingKey
+        let createRowIndex = keyRows.count
         keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: createTitle,
             detail: firstConnection != nil ? nil : createDetail), button: createButton))
         if let keys = keys {
@@ -329,7 +339,8 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         keyGroup.card.backgroundColor = BearyColors.sheetCard
         // Only the full-row create/connect action is resized. Existing key
         // metadata rows and their accessory delete buttons retain their layout.
-        if let createRow = keyGroup.wrappers.first {
+        if keyGroup.wrappers.indices.contains(createRowIndex) {
+            let createRow = keyGroup.wrappers[createRowIndex]
             let minimum = firstConnection == nil && !(createDetail ?? "").isEmpty
                 ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
             createRow.heightAnchor.constraint(greaterThanOrEqualToConstant: minimum).isActive = true
@@ -411,6 +422,12 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         default:
             return status
         }
+    }
+
+    @objc private func keysRetryTapped() {
+        guard canUseSheet, keyListTask == nil else { return }
+        refreshKeys()
+        render()
     }
 
     @objc private func callsRetryTapped() {
@@ -546,13 +563,22 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     // MARK: - 接口地址／新 key 复制
 
     @objc private func endpointCopyTapped(_ sender: UIButton) {
-        BearyClipboard.copyLocalOnly(NSLocalizedString("settings.security.mcp_endpoint", comment: ""))
-        BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
+        let endpoint = NSLocalizedString("settings.security.mcp_endpoint", comment: "")
+        BearyClipboard.copyLocalOnly(endpoint)
+        confirmCopy(endpoint, on: sender)
     }
 
     @objc private func freshKeyCopyTapped(_ sender: UIButton) {
         guard canUseSheet, let freshKey = freshKey else { return }
         BearyClipboard.copySecretExpiring(freshKey)
+        confirmCopy(freshKey, on: sender)
+    }
+
+    private func confirmCopy(_ text: String, on sender: UIButton) {
+        guard BearyClipboard.copiedTextEquals(text) else {
+            BearyToast.show(in: view, message: NSLocalizedString("settings.security.mcp_send_copy_failed", comment: ""))
+            return
+        }
         BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
     }
 
