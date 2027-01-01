@@ -24,10 +24,11 @@ final class BearyLANMediaStore {
         var mimeType: String
         var confirmed: [Int: String] = [:]
         var previewBase64: String?
-        /// profile-assets 表情字节：complete 时总哈希与它对上，
-        /// 字节另落小资产持久目录（Caches 的 lan-media 可被系统清，
-        /// 不能当表情唯一副本）。
+        /// Profile-asset transfers are comments in the diary-only leg.
+        /// Keep their original clear admission across all resumed parts.
         var profileAssetHash: String?
+        var profileClearTicket: BearyLocalClearDurableState.LocalMutationTicket?
+        var profileSessionID: UUID?
     }
 
     private let directory: URL
@@ -51,8 +52,18 @@ final class BearyLANMediaStore {
         return directory.appendingPathComponent(uploadId, isDirectory: true)
     }
 
-    private func partURL(uploadId: String, partNumber: Int) -> URL {
-        return sessionDirectory(uploadId: uploadId).appendingPathComponent("part-\(partNumber)")
+    private func sessionDirectory(_ session: Session) -> URL? {
+        guard session.profileAssetHash != nil else { return sessionDirectory(uploadId: session.uploadId) }
+        // The confirmed diary clear already covers this persistent media root.
+        // An interrupted comment transfer must not leave a sibling hash in the
+        // shared legacy LAN or account-asset directories.
+        guard let id = session.profileSessionID, let support = BearyPaths.appSupport else { return nil }
+        return support.appendingPathComponent("icloud-media", isDirectory: true)
+            .appendingPathComponent(".beary-comment-upload-" + id.uuidString, isDirectory: true)
+    }
+
+    private func partURL(_ session: Session, partNumber: Int) -> URL? {
+        sessionDirectory(session)?.appendingPathComponent("part-\(partNumber)")
     }
 
     /// Init (or re-init for resume): an existing uploadId with the same
@@ -62,12 +73,24 @@ final class BearyLANMediaStore {
         // 上限 4GB：原图/原视频足够，极值 totalSize 不进分片算术。
         guard let totalSize = payload["totalSize"] as? Int, totalSize > 0, totalSize <= 4 * 1024 * 1024 * 1024 else { return nil }
         let requestedId = payload["uploadId"] as? String
+        let profileHash = payload["profileAssetHash"] as? String
+        let profileTicket = profileHash == nil ? nil : BearyLocalClearDurableState.captureLocalMutation()
+        if let profileHash {
+            guard BearyCloudKitSync.isCanonicalPrivateMediaHash(profileHash),
+                  BearyLocalClearDurableState.acceptsLocalMutation(profileTicket),
+                  requestedId.map({ UUID(uuidString: $0) != nil }) != false else { return nil }
+        }
         lock.lock()
         defer { lock.unlock() }
         if let requestedId, let session = sessions[requestedId], session.totalSize == totalSize {
+            guard session.profileAssetHash == profileHash,
+                  profileHash == nil || BearyLocalClearDurableState.acceptsLocalMutation(session.profileClearTicket)
+            else { return nil }
             let next = nextPartIndex(of: session)
             return resumePayload(for: session, nextPartIndex: next)
         }
+        if let requestedId, let old = sessions[requestedId],
+           old.profileAssetHash != nil || profileHash != nil { return nil }
         let uploadId = requestedId ?? UUID().uuidString
         let partSize = BearyLANConstants.mediaPartBytes
         let totalParts = (totalSize - 1) / partSize + 1
@@ -75,12 +98,18 @@ final class BearyLANMediaStore {
             uploadId: uploadId, totalSize: totalSize, partSize: partSize,
             totalParts: totalParts, mimeType: payload["mimeType"] as? String ?? "application/octet-stream",
             previewBase64: payload["previewBase64"] as? String,
-            // 同类扫描顺手修：init 带的 profileAssetHash 此前
-            // 没读进 session，complete 的小资产落盘恒不触发。
-            profileAssetHash: payload["profileAssetHash"] as? String
+            profileAssetHash: profileHash, profileClearTicket: profileTicket,
+            profileSessionID: profileHash == nil ? nil : UUID()
         )
+        if profileHash != nil {
+            guard let dir = sessionDirectory(session),
+                  BearyLocalClearDurableState.withLocalMutation(profileTicket, {
+                      (try? FileManager.ensureDirectory(at: dir)) != nil
+                  }) == true else { return nil }
+        } else {
+            try? FileManager.ensureDirectory(at: sessionDirectory(uploadId: uploadId))
+        }
         sessions[uploadId] = session
-        try? FileManager.ensureDirectory(at: sessionDirectory(uploadId: uploadId))
         return resumePayload(for: session, nextPartIndex: 0)
     }
 
@@ -119,12 +148,22 @@ final class BearyLANMediaStore {
             return nil
         }
         lock.unlock()
-        do {
-            try bytes.writeAtomically(to: partURL(uploadId: header.uploadId, partNumber: header.partNumber))
-        } catch {
-            return nil
+        guard let target = partURL(session, partNumber: header.partNumber) else { return nil }
+        func writePart() -> Bool {
+            do { try bytes.writeAtomically(to: target); return true }
+            catch { return false }
         }
+        if session.profileAssetHash != nil {
+            guard BearyLocalClearDurableState.withLocalMutation(session.profileClearTicket, writePart) == true else { return nil }
+        } else if !writePart() { return nil }
         lock.lock()
+        if session.profileAssetHash != nil {
+            guard sessions[header.uploadId]?.profileSessionID == session.profileSessionID,
+                  BearyLocalClearDurableState.acceptsLocalMutation(session.profileClearTicket) else {
+                lock.unlock()
+                return nil
+            }
+        }
         session.confirmed[header.partNumber] = header.sha256
         sessions[header.uploadId] = session
         lock.unlock()
@@ -146,6 +185,16 @@ final class BearyLANMediaStore {
             return nil
         }
         lock.unlock()
+        if session.profileAssetHash != nil {
+            return BearyLocalClearDurableState.withLocalMutation(session.profileClearTicket) {
+                self.complete(session: session, parts: parts)
+            } ?? nil
+        }
+        return complete(session: session, parts: parts)
+    }
+
+    private func complete(session: Session, parts: [[String: Any]]) -> [String: Any]? {
+        let uploadId = session.uploadId
         guard parts.count == session.totalParts else { return nil }
         for part in parts {
             guard let number = part["partNumber"] as? Int,
@@ -154,13 +203,22 @@ final class BearyLANMediaStore {
                 return nil
             }
         }
-        let finalURL = directory.appendingPathComponent("assembled-\(uploadId)")
+        guard let sessionDir = sessionDirectory(session) else { return nil }
+        let finalURL = session.profileAssetHash == nil
+            ? directory.appendingPathComponent("assembled-\(uploadId)")
+            : sessionDir.appendingPathComponent("assembled-" + UUID().uuidString)
+        defer {
+            // Only this transfer's private assembly, never a content-addressed
+            // shared file. Failure leaves validated parts available for retry.
+            if session.profileAssetHash != nil { try? FileManager.default.removeItem(at: finalURL) }
+        }
         FileManager.default.createFile(atPath: finalURL.path, contents: nil)
         guard let handle = try? FileHandle(forWritingTo: finalURL) else { return nil }
         var hasher = SHA256()
         var ok = true
         for partNumber in 1...session.totalParts {
-            guard let chunk = try? Data(contentsOf: partURL(uploadId: uploadId, partNumber: partNumber)) else {
+            guard let part = partURL(session, partNumber: partNumber),
+                  let chunk = try? Data(contentsOf: part) else {
                 ok = false
                 break
             }
@@ -173,6 +231,22 @@ final class BearyLANMediaStore {
             return nil
         }
         let totalHash = BearyCrypto.hex(hasher.finalize())
+        if let expected = session.profileAssetHash {
+            guard expected == totalHash, BearyLocalClearDurableState.acceptsLocalMutation(session.profileClearTicket),
+                  BearyCloudKitSync.installMediaFile(from: finalURL, expectedHash: totalHash),
+                  BearyLocalClearDurableState.acceptsLocalMutation(session.profileClearTicket) else { return nil }
+            // Do not create a retained profile-assets copy or a legacy LAN
+            // shared hash. The diary media store is the sole new durable copy.
+            lock.lock()
+            guard sessions[uploadId]?.profileSessionID == session.profileSessionID else {
+                lock.unlock()
+                return nil
+            }
+            sessions.removeValue(forKey: uploadId)
+            lock.unlock()
+            try? FileManager.default.removeItem(at: sessionDir)
+            return ["key": totalHash, "size": session.totalSize]
+        }
         let storedURL = directory.appendingPathComponent(totalHash)
         try? FileManager.default.removeItem(at: storedURL)
         do {
@@ -185,10 +259,6 @@ final class BearyLANMediaStore {
         // 装入失败回 nil 让对端重试（会话分片保留不删）。
         guard BearyCloudKitSync.installMediaFile(from: storedURL, expectedHash: totalHash) else {
             return nil
-        }
-        if let expected = session.profileAssetHash, expected == totalHash,
-           let data = try? Data(contentsOf: storedURL) {
-            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: expected)
         }
         var result: [String: Any] = ["key": totalHash, "size": session.totalSize]
         if let previewBase64 = session.previewBase64,
@@ -211,9 +281,16 @@ final class BearyLANMediaStore {
 
     func handleAbort(uploadId: String) {
         lock.lock()
-        sessions.removeValue(forKey: uploadId)
+        let session = sessions.removeValue(forKey: uploadId)
         lock.unlock()
-        try? FileManager.default.removeItem(at: sessionDirectory(uploadId: uploadId))
+        if let session, session.profileAssetHash != nil {
+            // An expired abort cannot remove a new transfer after a clear.
+            _ = BearyLocalClearDurableState.withLocalMutation(session.profileClearTicket) {
+                if let dir = sessionDirectory(session) { try? FileManager.default.removeItem(at: dir) }
+            }
+        } else {
+            try? FileManager.default.removeItem(at: sessionDirectory(uploadId: uploadId))
+        }
     }
 
     /// Stored media file for a completed key (nil when absent).

@@ -662,6 +662,11 @@ enum BearyPublishedSongStore {
         var legacyProjection: [String: BearySong] {
             records.compactMapValues { $0.song }
         }
+
+        func hasTerminalPurge(_ entryID: String) -> Bool {
+            guard let record = records[entryID], record.song == nil else { return false }
+            return record.operationID?.hasPrefix("terminal-purge:") == true
+        }
     }
 
     private static let legacyKey = "beary.song.byEntry.v1"
@@ -718,8 +723,11 @@ enum BearyPublishedSongStore {
 
     static func canCommit(_ intent: BearyEditSongIntent, entryID: String,
                           defaults: UserDefaults = .standard) -> Bool {
-        guard let current = read(entryID: entryID, defaults: defaults) else { return false }
-        return intent.admits(current)
+        guard !entryID.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = state(defaults), !value.hasTerminalPurge(entryID) else { return false }
+        return intent.admits(value.receipt(entryID))
     }
 
     /// Caller owns original clear admission and actual primary success.
@@ -728,7 +736,8 @@ enum BearyPublishedSongStore {
         guard !entryID.isEmpty else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        guard isCurrent(), var value = state(defaults), intent.admits(value.receipt(entryID)) else { return nil }
+        guard isCurrent(), var value = state(defaults), !value.hasTerminalPurge(entryID),
+              intent.admits(value.receipt(entryID)) else { return nil }
         if !intent.isCompleted(by: value.receipt(entryID)) {
             guard value.apply(intent.desired, operation: intent.operationID, to: entryID) else { return nil }
         }
@@ -748,10 +757,58 @@ enum BearyPublishedSongStore {
         lock.lock()
         defer { lock.unlock() }
         // No overwrite of a malformed authority, even if legacy bytes read.
-        guard isCurrent(), var value = state(defaults),
+        guard isCurrent(), var value = state(defaults), !value.hasTerminalPurge(entryID),
               value.apply(song, operation: "publish:" + UUID().uuidString, to: entryID)
         else { return false }
         return isCurrent() && persist(value, defaults: defaults)
+    }
+
+    enum PurgeRecordEvidence { case absent, present, unreadable }
+
+    static func purgeRecordEvidence(entryID: String, defaults: UserDefaults = .standard) -> PurgeRecordEvidence {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = state(defaults) else { return .unreadable }
+        if value.records[entryID]?.song != nil || value.hasTerminalPurge(entryID) { return .present }
+        // A v2 receipt can survive a failed legacy-mirror write. Repair a
+        // positively matching old song, but never create records for absent rows.
+        guard let raw = defaults.object(forKey: legacyKey) else { return .absent }
+        guard let bytes = raw as? Data,
+              let old = try? JSONDecoder().decode([String: BearySong].self, from: bytes) else { return .unreadable }
+        return old[entryID] == nil ? .absent : .present
+    }
+
+    /// Only the verified terminal diary cleanup may call this. It shares
+    /// the existing single-bucket ID namespace and writer lock; a terminal
+    /// nil record also fences late publish/edit/import/backup writers.
+    static func retireForVerifiedTerminalPurge(entryID: String,
+                                               defaults: UserDefaults = .standard,
+                                               isCurrent: () -> Bool) -> Bool {
+        guard !entryID.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard isCurrent(), var value = state(defaults) else { return false }
+        // Do not manufacture empty records for an ordinary songless diary.
+        // A positively matching old mirror is also actual song evidence;
+        // preserve the terminal fence even when v2 previously lacked the row.
+        if !value.hasTerminalPurge(entryID) {
+            var hadSong = value.records[entryID]?.song != nil
+            if !hadSong, let raw = defaults.object(forKey: legacyKey) {
+                guard let bytes = raw as? Data,
+                      let old = try? JSONDecoder().decode([String: BearySong].self, from: bytes) else { return false }
+                hadSong = old[entryID] != nil
+            }
+            guard hadSong else { return isCurrent() }
+            guard value.apply(nil, operation: "terminal-purge:" + UUID().uuidString, to: entryID) else { return false }
+        }
+        // Idempotent retries still repair/verify the rollback mirror when a
+        // prior authority write succeeded but its mirror did not.
+        guard isCurrent(), persist(value, defaults: defaults), defaults.synchronize(),
+              state(defaults) == value,
+              let mirrored = defaults.data(forKey: legacyKey),
+              let decoded = try? JSONDecoder().decode([String: BearySong].self, from: mirrored),
+              decoded == value.legacyProjection else { return false }
+        return isCurrent()
     }
 
     /// 备份收集：只收已含篇（含回收站篇）的记录，墓碑一并带回；
@@ -790,6 +847,7 @@ enum BearyPublishedSongStore {
         var applied = 0
         var changed = false
         for record in records where !record.entryId.isEmpty {
+            guard !value.hasTerminalPurge(record.entryId) else { continue }
             if let song = record.song, !song.isWellFormedForImport { continue }
             let local = value.records[record.entryId]
             guard backupRecordWins(localEpoch: value.epoch,

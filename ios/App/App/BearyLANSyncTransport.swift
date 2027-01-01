@@ -901,7 +901,7 @@ extension BearyLANSync {
         // present 清单字段名沿用 presentEmojiHashes（旧对端兼容，
         // 内容只剩评论图哈希）。
         let present = local.liveCommentImageHashes
-            .filter { BearyProfileAssetsStore.hasAssetData(forHash: $0) }
+            .filter { BearyProfileAssetsStore.hasCommentAssetData(forHash: $0) }
         let negotiatePayload: [String: Any] = [
             "profileAssets": dict,
             "phase": "negotiate",
@@ -1042,7 +1042,7 @@ extension BearyLANSync {
                let base64 = reply.payload?["dataBase64"] as? String,
                let data = Data(base64Encoded: base64) {
                 guard scope.withProfileAsset(on: self, {
-                    _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+                    _ = BearyProfileAssetsStore.storeCommentAssetData(data, expectedHash: hash, clearTicket: scope.clear)
                 }) else { return completion() }
             }
             self.pullProfileAssetBytes(scope: scope, ticket: ticket, hashes: hashes, index: index + 1, completion: completion)

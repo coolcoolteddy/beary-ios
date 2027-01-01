@@ -2746,7 +2746,8 @@ enum BearyBackup {
         collections.commentImageData = collections.commentImageData.filter { acceptedImages.contains($0.key) }
         if !collections.isEmpty, shouldContinue() {
             let applied = BearyExportCollections.apply(
-                collections, accountId: accountId, entryIdMap: [:])
+                collections, accountId: accountId, entryIdMap: [:],
+                commentClearTicket: draftTicket, commentAuthorized: shouldContinue)
             report.collections = applied.total
             report.missingMedia += applied.missingCommentImages
             if applied.booksSaveFailed || applied.capacityExceeded { report.failed += 1 }

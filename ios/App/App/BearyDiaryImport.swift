@@ -2409,10 +2409,13 @@ enum BearyDiaryImport {
     /// 缺失的内容哈希 key、不动正文标题，导入后编辑过的版本同样只补
     /// 图），补上计 imported；照片全失败的空正文空标题篇不落盘、不占
     /// 去重键，重导可重试补回。
-    static func runImport(entries: [ImportEntry], collections: BearyExportCollections.Payload? = nil, accountId: Int, shouldContinue: @escaping () -> Bool = { true }, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
+    static func runImport(entries: [ImportEntry], collections: BearyExportCollections.Payload? = nil, accountId: Int, shouldContinue: @escaping () -> Bool = { true },
+                          commentClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = BearyLocalClearDurableState.captureLocalMutation(),
+                          progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
         if Thread.isMainThread {
             DispatchQueue.global(qos: .userInitiated).async {
-                runImport(entries: entries, collections: collections, accountId: accountId, shouldContinue: shouldContinue, progress: progress, completion: completion)
+                runImport(entries: entries, collections: collections, accountId: accountId, shouldContinue: shouldContinue,
+                          commentClearTicket: commentClearTicket, progress: progress, completion: completion)
             }
             return
         }
@@ -2723,7 +2726,10 @@ enum BearyDiaryImport {
         if let collections, !collections.isEmpty,
            !outcome.cancelledAccountSwitched, shouldContinue() {
             let report = BearyExportCollections.apply(
-                collections, accountId: accountId, entryIdMap: sourceIdMap)
+                collections, accountId: accountId, entryIdMap: sourceIdMap,
+                commentClearTicket: commentClearTicket, commentAuthorized: {
+                    shouldContinue() && SessionManager.shared.currentAuthEpoch == importAuthEpoch
+                })
             outcome.collectionsRestored = report.total
             outcome.photosSkipped += report.missingCommentImages
             if report.booksSaveFailed || report.capacityExceeded { outcome.failed += 1 }
