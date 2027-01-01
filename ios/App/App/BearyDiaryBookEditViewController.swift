@@ -29,12 +29,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     private static let coverImageJPEGQuality: CGFloat = 0.85
     private static let coverImagePixelSize: CGFloat = 512
-    private static let presetColorHexes: [String] = [
-        "#F3E7D7", "#F2B562", "#E8862E", "#C75B39",
-        "#9E2B25", "#6B7F4E", "#2F4632", "#2A9D8F",
-        "#4A7FA5", "#23405E", "#6E5A7E", "#B56576",
-        "#E5989B", "#F4C6A5", "#A8C3BC",
-    ]
+    private static let presetColorHexes = BearyBookCoverPalette.solidHexes
     private static let swatchCircleSize: CGFloat = 30
     private static let swatchHitHeight: CGFloat = 44
     private static let fontChipHeight: CGFloat = 44
@@ -133,7 +128,9 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
                 pendingCoverImage = UIImage(data: data)
             }
             selectedCoverFont = book?.coverFont
-        } else if let hex = book?.customCoverColorHex, !hex.isEmpty {
+        } else if let hex = book?.bearyDisplaySolidHex {
+            // Existing true depth themes use the same stable projection as
+            // drawer/header covers. This is not an explicit colour change.
             selectedChoice = .custom
             pendingCoverColorHex = hex
             selectedCoverFont = book?.coverFont
@@ -762,6 +759,10 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
                     return
                 }
                 cover = .image(data)
+            } else if coverIntent == .original, editingBook != nil {
+                // Merely previewing a projected legacy colour, renaming or
+                // changing paper style must not rewrite the original cover.
+                cover = .preserve
             } else if let hex = pendingCoverColorHex {
                 cover = .color(hex)
             } else {
@@ -1041,9 +1042,15 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
                   selectedChoice == .custom {
             previewCoverView.configure(color: color)
             previewStyle = .onSolid(color)
+        } else if coverIntent == .original, let hex = editingBook?.bearyDisplaySolidHex,
+                  let color = BearyDiaryBookCoverView.color(fromHex:hex) {
+            // The missing-photo placeholder uses the same colour projection as
+            // the actual book view; its original photo pointer remains intact.
+            previewCoverView.configure(color:color)
+            previewStyle = .onSolid(color)
         } else {
-            // A missing old photo keeps its file/key at save, not a made-up image.
-            // Preview the same local static theme fallback without a new fetch.
+            // Non-depth wallpaper and default themes keep their established
+            // preview. No remote read or data mutation is introduced.
             previewCoverView.configure(theme: selectedTheme)
             previewStyle = selectedTheme == .none ? .onDefault : .onImageOrTheme
         }
