@@ -1029,6 +1029,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let metadataScope: MetadataScope
     }
     var checkpointPresentationGeneration = 0
+    let editCheckpointOwnership = BearyDraftStore.EditCheckpointOwnership()
     var pendingEditCheckpoint: (snapshot: BearyDraftStore.EditCheckpointReadSnapshot,
                                 scope: EditCheckpointPresentationScope)?
     var editCheckpointPromptRetries = 0

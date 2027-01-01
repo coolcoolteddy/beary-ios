@@ -82,6 +82,41 @@ extension BearyDraftStore {
         fileprivate let path: String
     }
 
+    /// One editor owns only a checkpoint it actually wrote or explicitly
+    /// recovered. Accessed exclusively on the existing serial ioQueue.
+    final class EditCheckpointOwnership: @unchecked Sendable {
+        var receipt: EditCheckpointReadReceipt?
+    }
+
+    /// Reverting or leaving this editor must not discard another instance's
+    /// checkpoint. A confirmed different version is not a deletion error;
+    /// an unreadable file retains both its bytes and the retry evidence.
+    static func discardOwnedEditCheckpoint(_ ownership: EditCheckpointOwnership,
+                                            entryId: String, accountId: Int?) -> Bool {
+        guard let receipt = ownership.receipt,
+              receipt.entryId == entryId, receipt.accountId == accountId else { return true }
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
+              let url = editCheckpointFileURL(entryId: entryId, forAccount: accountId),
+              url.standardizedFileURL.path == receipt.path else { return false }
+        do {
+            guard try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular else { return false }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            ownership.receipt = nil
+            return true
+        } catch { return false }
+        guard let data = try? Data(contentsOf: url) else { return false }
+        if BearyCrypto.sha256Hex(data) != receipt.fingerprint {
+            ownership.receipt = nil
+            return true
+        }
+        guard discardReadCheckpoint(receipt) else { return false }
+        ownership.receipt = nil
+        return true
+    }
+
     struct EditCheckpointReadSnapshot {
         let checkpoint: BearyEditCheckpoint
         let receipt: EditCheckpointReadReceipt

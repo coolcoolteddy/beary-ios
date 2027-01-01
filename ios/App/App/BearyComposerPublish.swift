@@ -148,18 +148,19 @@ extension BearyComposerViewController {
         let ticket = editDocumentClearTicket
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
-        let requiresReceipt = committedReceipt != nil
+        let ownership = editCheckpointOwnership
         BearyDraftStore.ioQueue.async {
             defer { withExtendedLifetime(videoLease) {} }
             var exactReceipt: BearyDraftStore.EditCheckpointReadReceipt?
             let ok = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket) {
                 guard SessionManager.shared.currentSessionGeneration == sessionGeneration,
                       SessionManager.shared.currentAuthEpoch == authEpoch else { return false }
-                if requiresReceipt {
-                    exactReceipt = BearyDraftStore.saveEditCheckpointWithReceipt(checkpoint, forAccount: accountId)
-                    return exactReceipt != nil
-                }
-                return BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: accountId)
+                // Every editor save must know the exact version it owns;
+                // a later clean exit cannot clear a different writer's file.
+                guard let saved = BearyDraftStore.saveEditCheckpointWithReceipt(checkpoint, forAccount: accountId) else { return false }
+                ownership.receipt = saved
+                exactReceipt = saved
+                return true
             }
             let savedReceipt = exactReceipt
             DispatchQueue.main.async {
@@ -173,9 +174,14 @@ extension BearyComposerViewController {
     func clearCurrentEditCheckpointAsync(entryId: String, completion: ((Bool) -> Void)? = nil) {
         let ticket = editDocumentClearTicket
         let accountId = editCheckpointAccountId()
+        let ownership = editCheckpointOwnership
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
         BearyDraftStore.ioQueue.async {
             let ok = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket) {
-                BearyDraftStore.clearEditCheckpoint(entryId: entryId, forAccount: accountId)
+                guard SessionManager.shared.currentSessionGeneration == sessionGeneration,
+                      SessionManager.shared.currentAuthEpoch == authEpoch else { return false }
+                return BearyDraftStore.discardOwnedEditCheckpoint(ownership, entryId: entryId, accountId: accountId)
             }
             DispatchQueue.main.async {
                 completion?(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
@@ -324,7 +330,7 @@ extension BearyComposerViewController {
                 // 回执复核在后台，不让主线程读盘；回包再核关闭/切篇/清除代次。
                 BearyDraftStore.validateReadCheckpointAsync(snapshot.receipt) { [weak self] valid in
                     guard let self = self, valid, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
-                    self.applyEditCheckpoint(snapshot.checkpoint)
+                    self.applyEditCheckpoint(snapshot.checkpoint, recoveredReceipt: snapshot.receipt)
                 }
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive, handler: { [weak self] in
@@ -370,10 +376,16 @@ extension BearyComposerViewController {
     /// 把检查点内容应用回编辑器（正文/标题/天气/气温/位置/图片条）。
     /// 编辑永久可改，不再按期限冻结；检查点本身不清——仍是未提交的修改，
     /// 再崩溃仍可恢复；提交成功（performUpdate）或取消时才清。
-    func applyEditCheckpoint(_ checkpoint: BearyDraftStore.BearyEditCheckpoint) {
+    func applyEditCheckpoint(_ checkpoint: BearyDraftStore.BearyEditCheckpoint,
+                             recoveredReceipt: BearyDraftStore.EditCheckpointReadReceipt? = nil) {
         guard isEditMode, editingEntry?.id == checkpoint.entryId,
               checkpoint.accountId == editCheckpointAccountId(),
               acceptsMetadata(currentMetadataScope()) else { return }
+        // Claim only after all restore guards accepted this exact snapshot.
+        if let recoveredReceipt {
+            let ownership = editCheckpointOwnership
+            BearyDraftStore.ioQueue.async { ownership.receipt = recoveredReceipt }
+        }
         resetMetadataForDocumentReplacement()
         recoveredEditSourceStamp = checkpoint.originalEntryStamp
         recoveredEditSourceUnproven = checkpoint.originalEntryStamp == nil
