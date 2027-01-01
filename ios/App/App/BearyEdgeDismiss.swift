@@ -490,6 +490,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 全程底层不加视差位移与压暗，画面上只有前页一段运动。只给
     /// 设置页从抽屉进时置真，其余页恒假、行为不变。
     var freezeUnderlying = false
+    /// A system sheet owns its presentation hierarchy; never move its live root.
+    weak var sheetHierarchyHost: UIViewController?
     private var paperWasPresented = false
     var paperCardRoute = false
     private var paperGestureRejected = false
@@ -578,7 +580,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         let coverFlight = pendingCoverFlight
         pendingCoverFlight = nil
         paperWasPresented = false
-        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying, paperCardRoute: paperCardRoute, onPaperPresented: { [weak self] in self?.paperWasPresented = true })
+        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying, paperCardRoute: paperCardRoute, onPaperPresented: { [weak self] in self?.paperWasPresented = true }, sheetHierarchyHost: sheetHierarchyHost)
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
@@ -595,7 +597,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         activeFlight = nil
         let gesture = pendingGestureDismiss
         pendingGestureDismiss = nil
-        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying || paperWasPresented, allowsPaperReturn: paperWasPresented, paperCardRoute: paperCardRoute, originalPaper: sharedHeroCandidates.compactMap { $0.paperOrigin }.first)
+        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying || paperWasPresented, allowsPaperReturn: paperWasPresented, paperCardRoute: paperCardRoute, originalPaper: sharedHeroCandidates.compactMap { $0.paperOrigin }.first, sheetHierarchyHost: sheetHierarchyHost)
     }
 
     func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
@@ -614,6 +616,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 套回调（feed 只做本地复位、chrome 的启动 veil 与引导均有已播／已见
     /// 守卫），只是时机从退场提前到开拖，不引入新副作用。
     private func prepareUnderlyingView(for presented: UIViewController) {
+        guard sheetHierarchyHost == nil else { return }
         guard let underlying = presented.presentingViewController?.view else { return }
         guard let superview = presented.view.superview else { return }
         // 上一轮的底层画面还在：直接认领，不重复插。
@@ -1066,8 +1069,10 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     private let paperCardRoute: Bool
     private let originalPaper: BearyPaperTransitionOrigin?
     private let onPaperPresented: (() -> Void)?
+    private weak var sheetHierarchyHost: UIViewController?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil, onApplyTitleProgress: ((CGFloat) -> Void)? = nil, freezeUnderlying: Bool = false, allowsPaperReturn: Bool = false, paperCardRoute: Bool = false, originalPaper: BearyPaperTransitionOrigin? = nil, onPaperPresented: (() -> Void)? = nil) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil, gestureDismiss: (progress: CGFloat, velocity: CGFloat)? = nil, onApplyTitleProgress: ((CGFloat) -> Void)? = nil, freezeUnderlying: Bool = false, allowsPaperReturn: Bool = false, paperCardRoute: Bool = false, originalPaper: BearyPaperTransitionOrigin? = nil, onPaperPresented: (() -> Void)? = nil, sheetHierarchyHost: UIViewController? = nil) {
+        self.sheetHierarchyHost = sheetHierarchyHost
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
         // 封面飞入与全元素飞入同场互斥：封面载荷在场时 hero 候选作废，
@@ -1104,10 +1109,74 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     }
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
+        if sheetHierarchyHost != nil {
+            animateSheetChild(using: transitionContext)
+            return
+        }
         if isPresenting {
             animatePresent(using: transitionContext)
         } else {
             animateDismiss(using: transitionContext)
+        }
+    }
+
+    /// The .overFullScreen child retains the system sheet underneath. The
+    /// system owns that sheet; only animate the foreground transition view.
+    private func animateSheetChild(using context: UIViewControllerContextTransitioning) {
+        let container = context.containerView
+        let width = container.bounds.width
+        let duration = transitionDuration(using: context)
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if isPresenting {
+            guard let child = context.viewController(forKey: .to),
+                  let childView = context.view(forKey: .to) else {
+                context.completeTransition(false)
+                return
+            }
+            container.addSubview(childView)
+            childView.transform = .identity
+            childView.frame = context.finalFrame(for: child)
+            childView.layoutIfNeeded()
+            if reduceMotion {
+                childView.alpha = 0
+            } else {
+                childView.transform = CGAffineTransform(translationX: width, y: 0)
+            }
+            UIView.animate(withDuration: duration, delay: 0, options: .curveEaseOut, animations: {
+                childView.alpha = 1
+                childView.transform = .identity
+            }, completion: { _ in
+                childView.alpha = 1
+                childView.transform = .identity
+                context.completeTransition(!context.transitionWasCancelled)
+            })
+            return
+        }
+        guard let childView = context.view(forKey: .from) else {
+            context.completeTransition(false)
+            return
+        }
+        let animations = {
+            if reduceMotion {
+                childView.alpha = 0
+            } else {
+                childView.transform = CGAffineTransform(translationX: width, y: 0)
+            }
+        }
+        let completion: (Bool) -> Void = { _ in
+            if context.transitionWasCancelled {
+                childView.alpha = 1
+                childView.transform = .identity
+            }
+            context.completeTransition(!context.transitionWasCancelled)
+        }
+        if !reduceMotion, let gesture = gestureDismiss {
+            let remaining = max(width - childView.transform.tx, 1)
+            let springVelocity = min(max(gesture.velocity / remaining, 0), 2)
+            UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping,
+                           initialSpringVelocity: springVelocity, options: [], animations: animations, completion: completion)
+        } else {
+            UIView.animate(withDuration: duration, delay: 0, options: .curveEaseIn, animations: animations, completion: completion)
         }
     }
 

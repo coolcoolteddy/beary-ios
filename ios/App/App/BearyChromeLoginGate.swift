@@ -90,6 +90,12 @@ extension BearyChromeViewController {
         // G1：边缘返回（Li 批准的原生返回口径）：进出动画为 EdgeDismiss 自带的
         // slide 右滑入；attach 须在 present 之前，调用方强持有防手势中途失效。
         let editProfileEdgeDismiss = BearyEdgeDismissController()
+        let presenter = topmostViewController()
+        if let settings = presenter as? BearySettingsViewController, settings.sheetPresentationController != nil {
+            editProfileEdgeDismiss.sheetHierarchyHost = settings
+            vc.modalPresentationStyle = .overFullScreen
+            settings.installFullScreenChildReturnObserver(on: vc)
+        }
         editProfileEdgeDismiss.attach(to: vc)
         // 编辑资料三件套第 1 项：边缘右滑与关闭钮共用 VC 的统一退出判断
         // （requestExit）；有未保存改动或保存中时，手势 .began 即拦截并弹
@@ -99,7 +105,7 @@ extension BearyChromeViewController {
         }
         vc.transitioningDelegate = editProfileEdgeDismiss
         self.editProfileEdgeDismiss = editProfileEdgeDismiss
-        topmostViewController().present(vc, animated: BearyMotion.animated(true))
+        presenter.present(vc, animated: BearyMotion.animated(true))
     }
 
     /// 设置页（modal 全屏，与编辑资料页同款呈现；2026-10-26：原独立账户页
