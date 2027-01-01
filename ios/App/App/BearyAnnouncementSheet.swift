@@ -85,6 +85,11 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
             closeRow.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
             closeRow.bearyAddPressFeedback()
             card.addRow(closeRow)
+            actionRow.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+            closeRow.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+            let equalHeight = actionRow.heightAnchor.constraint(equalTo: closeRow.heightAnchor)
+            equalHeight.priority = UILayoutPriority(rawValue: 990)
+            equalHeight.isActive = true
             buttonStack.addArrangedSubview(card)
         } else {
             // 单个「知道了」是底部单独主按钮（sheetPrimary），
@@ -94,13 +99,15 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
             button.setTitle(NSLocalizedString("common.got_it", comment: ""), for: .normal)
             button.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
             button.bearyAddPressFeedback()
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
             buttonStack.addArrangedSubview(button)
         }
-        view.addSubview(buttonStack)
+        let actionScroll = BearySettingsActionSizing.scrollableActions(buttonStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
 
         // 滚动区底边贴按钮组顶边（999：容器封顶后 sheet 帧被压短时先断这条，
         // 按钮组仍贴底可见，滚动区塌到 0 高，不动按钮高）。
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
@@ -113,9 +120,9 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
             bodyLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             bodyLabel.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16),
 
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            actionScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 
@@ -132,7 +139,8 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         BearySystemSheet.applyCachedFittingContentSize(
             for: self, cache: heightCache, contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize,
-            segments: [BearySystemSheet.FittingSegment(scrollContentView), BearySystemSheet.FittingSegment(buttonStack)],
+            segments: [BearySystemSheet.FittingSegment(scrollContentView),
+                       BearySystemSheet.FittingSegment(buttonStack, widthInset: 32)],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )
