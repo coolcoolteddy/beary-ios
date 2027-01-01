@@ -2,8 +2,13 @@ import UIKit
 import CryptoKit
 
 extension BearySyncSettingsViewController {
+    var hasDAVPublication: Bool {
+        guard let root = BearyPaths.appSupport else { return false }
+        return DAVLocalDispatch.present(DAVPublicationCut.url(root))
+    }
+
     func addDAVButton(to stack: UIStackView) {
-        guard BearyWebDAV.trial else { return }
+        guard BearyWebDAV.trial || hasDAVPublication else { return }
         let button = UIButton(type: .system)
         button.setTitle(NSLocalizedString("settings.sync.dav_action0", comment: ""), for: .normal)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
@@ -19,7 +24,7 @@ extension BearySyncSettingsViewController {
     }
 
     @objc private func openDAV() {
-        guard let account = BearyWebDAV.confirmedAccount() else {
+        guard BearyWebDAV.dataAvailable, let account = BearyWebDAV.confirmedAccount() else {
             davMessage(NSLocalizedString("settings.sync.dav_action2", comment: "")); return
         }
         let session = SessionManager.shared.currentSessionGeneration
@@ -45,9 +50,9 @@ extension BearySyncSettingsViewController {
                 if valid() { self?.davMessage(message) }
             }
         }
-        if let root = BearyPaths.appSupport,DAVLocalDispatch.present(DAVPublicationCut.url(root)) {
+        if hasDAVPublication {
             alert.message = NSLocalizedString("settings.sync.dav_resume_note", comment: "")
-            if !BearyWebDAV.running, let saved = try? BearyWebDAV.Config.read(account), saved.automaticAllowed {
+            if BearyWebDAV.trial, !BearyWebDAV.running, let saved = try? BearyWebDAV.Config.read(account), saved.automaticAllowed {
                 if cloudEnabled {
                     alert.message = (alert.message ?? "") + "\n\n" + NSLocalizedString("settings.sync.dav_auto_cloud", comment: "")
                 }
@@ -66,6 +71,7 @@ extension BearySyncSettingsViewController {
             present(alert,animated:true)
             return
         }
+        guard BearyWebDAV.trial else { return }
         if BearyWebDAV.running {
             alert.addAction(UIAlertAction(title: NSLocalizedString("settings.sync.dav_action4", comment: ""), style: .destructive) { _ in BearyWebDAV.cancel() })
         } else {
