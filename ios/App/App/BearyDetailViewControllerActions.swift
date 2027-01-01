@@ -276,6 +276,19 @@ extension BearyDetailViewController {
 
     @objc func quoteTapped() {
         guard let quoteId = entry.quote?.id ?? entry.quoteId, !quoteId.isEmpty else { return }
+        if quoteView.isLocalLockPlaceholder {
+            guard navigationThrottle.tryFire(interval: 0.8),
+                  let chrome = SceneDelegate.chrome else { return }
+            let hostID = entry.id
+            chrome.openVerifiedLockedQuote(id: quoteId, detail: self) { [weak self] in
+                guard let self else { return false }
+                return self.viewIfLoaded?.window != nil && !self.isBeingDismissed
+                    && self.entry.id == hostID && self.quoteView.isLocalLockPlaceholder
+                    && (self.entry.quote?.id ?? self.entry.quoteId) == quoteId
+                    && (!self.entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: self.entry))
+            }
+            return
+        }
         // gone/locked 卡不导航；其余一律经容器先校验可见性再放行（私密显占位）。
         // 本地回填的引用体不在 entry 里，占位态点按已由引用卡 isGoneState 拦住。
         if entry.quote?.gone == true || entry.quote?.locked == true { return }

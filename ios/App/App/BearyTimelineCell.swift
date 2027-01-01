@@ -2824,15 +2824,55 @@ final class BearyTimelineCell: UITableViewCell {
     private func renderTimelineQuote(entry: Entry, locked: Bool) {
         quoteCard.clear()
         quoteCard.isHidden = true
-        resolvedQuote = locked ? nil : entry.quote
+        resolvedQuote = nil
         if locked {
             return
         }
-        if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
-            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
-            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
+        if entry.quote?.gone == true {
+            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: entry.quote?.id ?? entry.quoteId))
+            quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
             quoteCard.isHidden = false
             return
+        }
+        if let quoteId = entry.quote?.id ?? entry.quoteId {
+            let localPrivacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+            if localPrivacy == .pending {
+                quoteCard.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
+                quoteCard.isHidden = false
+                let hostId = entry.id
+                let renderIdentity = quoteCard.quoteRenderIdentity
+                let binding = lockBlurView.bindingGeneration
+                let bucket = BearyDiaryCardCell.currentQuoteBucket()
+                let generation = BearyDiaryCardCell.quoteFetchGeneration
+                BearyQuoteLocalResolver.resolvePrivacy(quoteId: quoteId) { [weak self] state in
+                    guard let self, state != .pending, !self.isLockFoamActive,
+                          self.quoteCard.quoteRenderIdentity == renderIdentity,
+                          self.currentEntry?.id == hostId, self.lockBlurView.bindingGeneration == binding,
+                          (self.currentEntry?.quote?.id ?? self.currentEntry?.quoteId) == quoteId,
+                          generation == BearyDiaryCardCell.quoteFetchGeneration,
+                          bucket == BearyDiaryCardCell.currentQuoteBucket(),
+                          let current = self.currentEntry else { return }
+                    if state == .retired {
+                        self.resolvedQuote = nil
+                        self.quoteCard.showGone(message: NSLocalizedString("common.operation_unavailable", comment: ""))
+                        self.quoteCard.isHidden = false
+                    } else {
+                        self.renderTimelineQuote(entry: current, locked: false)
+                    }
+                    self.notifyQuoteExpanded(animated: false)
+                }
+                return
+            }
+            if localPrivacy == .locked || localPrivacy == .hidden {
+                resolvedQuote = nil
+                BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
+                BearyDiaryCardCell.discardReadableQuoteCache(id: quoteId)
+                quoteCard.showGone(message: NSLocalizedString(localPrivacy == .locked
+                    ? "diary.locked.quote_placeholder" : "common.operation_unavailable", comment: ""),
+                    iconName: "icon_lock", localLockTappable: localPrivacy == .locked && entry.quote?.gone != true)
+                quoteCard.isHidden = false
+                return
+            }
         }
         if let quote = entry.quote
             ?? entry.quoteId.flatMap({ BearyQuoteLocalResolver.cachedEntry(for: $0) }).flatMap(Quote.init(localEntry:)) {
@@ -2845,16 +2885,30 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.isHidden = false
         let hostId = entry.id
         let binding = lockBlurView.bindingGeneration
+        let bucket = BearyDiaryCardCell.currentQuoteBucket()
+        let generation = BearyDiaryCardCell.quoteFetchGeneration
         BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
             guard let self = self, !self.isLockFoamActive, self.currentEntry?.id == hostId,
                   self.lockBlurView.bindingGeneration == binding,
-                  self.currentEntry?.quoteId == quoteId else { return }
+                  self.currentEntry?.quoteId == quoteId,
+                  generation == BearyDiaryCardCell.quoteFetchGeneration,
+                  bucket == BearyDiaryCardCell.currentQuoteBucket() else { return }
             if case .found(let local) = result, let filled = Quote(localEntry: local) {
                 self.resolvedQuote = filled
                 self.renderTimelineQuoteCard(quote: filled, hostId: hostId)
+            } else if case .locked = result, self.currentEntry?.quote?.gone != true {
+                self.resolvedQuote = nil
+                BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
+                self.quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""),
+                                        iconName: "icon_lock", localLockTappable: true)
+                self.quoteCard.isHidden = false
             } else {
                 BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
-                self.quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                let missing: Bool
+                if case .missing = result { missing = true } else { missing = false }
+                self.quoteCard.showGone(message: missing ? BearyRepeatedCopy.quotedEntryDeleted
+                    : NSLocalizedString("common.operation_unavailable", comment: ""),
+                    iconName: "icon_quote", sourceDeleted: missing)
                 self.quoteCard.isHidden = false
             }
             self.notifyQuoteExpanded(animated: false)
@@ -2898,7 +2952,20 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func quoteTapped() {
         guard !BearyBatchSelectController.isAnyActive else { return }
         guard let entry = currentEntry,
-              let quoteId = resolvedQuote?.id ?? entry.quoteId, !quoteId.isEmpty else { return }
+              let quoteId = resolvedQuote?.id ?? entry.quote?.id ?? entry.quoteId, !quoteId.isEmpty else { return }
+        if quoteCard.isLocalLockPlaceholder {
+            guard let chrome = SceneDelegate.chrome else { return }
+            let hostId = entry.id
+            let binding = lockBlurView.bindingGeneration
+            chrome.openVerifiedLockedQuote(id: quoteId) { [weak self] in
+                guard let self else { return false }
+                return self.window != nil && !BearyBatchSelectController.isAnyActive && !self.isLockFoamActive
+                    && self.currentEntry?.id == hostId && self.lockBlurView.bindingGeneration == binding
+                    && (self.currentEntry?.quote?.id ?? self.currentEntry?.quoteId) == quoteId
+                    && self.quoteCard.isLocalLockPlaceholder
+            }
+            return
+        }
         // iCity：gone/locked 卡不导航；其余一律转发 id，容器先 fetchEntry 校验再放行。
         if resolvedQuote?.gone == true || resolvedQuote?.locked == true { return }
         onQuoteEntry?(quoteId)

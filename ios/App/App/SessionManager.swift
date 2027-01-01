@@ -368,6 +368,18 @@ final class SessionManager {
         return credential.matches(accountId: accountId, token: currentSessionToken())
     }
 
+    /// Only an already confirmed legacy session may fetch an absent quote.
+    /// Return its transient token for the existing isolated request path; never
+    /// restore a cached login, use guest credentials or persist a new token.
+    func confirmedLegacyQuoteToken(accountId: Int, epoch: Int) -> String? {
+        guard Thread.isMainThread, accountId > 0, !authUnknown,
+              let cookie = currentSessionCookie(), !cookie.value.isEmpty,
+              cookie.expiresDate.map({ $0 > Date() }) ?? true,
+              hasCurrentConfirmedMeCredential(accountId: accountId, epoch: epoch),
+              confirmsMCPCredential(cookie.value, accountId: accountId, epoch: epoch) else { return nil }
+        return cookie.value
+    }
+
     /// Also bind the exact cookie observed by MCP, not a second jar read.
     func confirmsMCPCredential(_ token: String, accountId: Int, epoch: Int) -> Bool {
         hasCurrentConfirmedMeCredential(accountId: accountId, epoch: epoch)

@@ -31,6 +31,13 @@ extension BearyDiaryCardCell {
 
     /// 读缓存：命中时把键移到队尾（最新用过），保持 LRU 顺序。
     static func cachedQuote(for quoteId: String) -> Entry? {
+        guard BearyQuoteLocalResolver.legacyCacheIsCurrent() else {
+            quoteCacheBuckets = [:]
+            quoteCacheOrder = []
+            return nil
+        }
+        let privacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+        guard privacy == .ordinary || privacy == .unobserved else { return nil }
         guard let entry = quoteCache[quoteId] else {
             quoteCacheOrder.removeAll { $0 == quoteId }
             return nil
@@ -53,6 +60,11 @@ extension BearyDiaryCardCell {
     @discardableResult
     static func storeQuote(_ entry: Entry, for quoteId: String, requestBucket: String, generation: Int) -> Bool {
         guard requestBucket == currentQuoteBucket(), generation == quoteFetchGeneration else { return false }
+        if !BearyQuoteLocalResolver.legacyCacheIsCurrent() {
+            quoteCacheBuckets = [:]
+            quoteCacheOrder = []
+        }
+        guard BearyQuoteLocalResolver.admitLegacyCacheWrite(quoteId: quoteId) else { return false }
         quoteCache[quoteId] = entry
         quoteFailedIds.remove(quoteId)
         quoteCacheOrder.removeAll { $0 == quoteId }
@@ -64,6 +76,16 @@ extension BearyDiaryCardCell {
         return true
     }
 
+    /// A confirmed local lock/hidden source has no readable cached body.
+    /// Rendering may discard its cache without cancelling other cells' metadata requests.
+    static func discardReadableQuoteCache(id: String) {
+        BearyQuoteLocalResolver.discardReadableCache(quoteId: id)
+        for bucket in quoteCacheBuckets.keys {
+            quoteCacheBuckets[bucket]?.removeValue(forKey: id)
+        }
+        quoteCacheOrder.removeAll { $0 == id }
+    }
+
     /// 定向失效（删除/转私密/举报/拉黑清行时调）：清掉该篇作为被引源的
     /// 缓存与失败态，下次 configure 重新拉取、按现行可见性渲染占位；
     /// 在途 loading 不动——在途回包落的是服务端现态（私密占位/失败），
@@ -73,6 +95,7 @@ extension BearyDiaryCardCell {
         quoteCache.removeValue(forKey: quoteId)
         quoteCacheOrder.removeAll { $0 == quoteId }
         quoteFailedIds.remove(quoteId)
+        quoteLoadingIds.remove(quoteId)
     }
 
     /// 定向失效：被引篇删除/转非公开时清掉该篇在全部桶里的引用缓存与失败态，
@@ -128,12 +151,18 @@ extension BearyDiaryCardCell {
         // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
         // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
         // 占位卡在首页不导航（quoteViewTapped 的 quoteTapGoneOrLocked 守卫）。
-        if let quoteIdValue = quoteId, BearyDiaryLock.isEntryLocked(id: quoteIdValue) {
-            quoteTapGoneOrLocked = true
-            BearyQuoteExpandState.forget(key: expandKey)
-            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
-            quoteView.isHidden = false
-            return
+        if let quoteIdValue = quoteId {
+            let localPrivacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteIdValue)
+            if localPrivacy == .locked || localPrivacy == .hidden || localPrivacy == .pending {
+                quoteTapGoneOrLocked = true
+                BearyQuoteExpandState.forget(key: expandKey)
+                BearyDiaryCardCell.discardReadableQuoteCache(id: quoteIdValue)
+                quoteView.showGone(message: NSLocalizedString(localPrivacy == .locked
+                    ? "diary.locked.quote_placeholder" : "common.operation_unavailable", comment: ""),
+                    iconName: "icon_lock", localLockTappable: localPrivacy == .locked && gone != true)
+                quoteView.isHidden = false
+                return
+            }
         }
         // 引用判定走 BearyQuoteGate 共享判定表（详情／时间线同一份顺序）。
         // .full 时落到下方 configure；其余态上面落卡并 return。
@@ -178,6 +207,19 @@ extension BearyDiaryCardCell {
     /// 个人主页模式：正常与 gone 卡都透传 onQuoteTap，控制器弹提示或打开目标。
     func quoteViewTapped() {
         guard !BearyBatchSelectController.isAnyActive else { return }
+        if quoteView.isLocalLockPlaceholder {
+            guard let chrome = SceneDelegate.chrome, let host = currentEntry,
+                  let quoteId = host.quote?.id ?? host.quoteId else { return }
+            let binding = lockBlurView.bindingGeneration
+            chrome.openVerifiedLockedQuote(id: quoteId) { [weak self] in
+                guard let self else { return false }
+                return self.window != nil && !self.isLockFoamActive && !BearyBatchSelectController.isAnyActive
+                    && self.cellEntryId == host.id && self.lockBlurView.bindingGeneration == binding
+                    && (self.currentEntry?.quote?.id ?? self.currentEntry?.quoteId) == quoteId
+                    && self.quoteView.isLocalLockPlaceholder
+            }
+            return
+        }
         if cardMode == .profile {
             onQuoteTap?()
             return
@@ -295,6 +337,119 @@ extension BearyDiaryCardCell {
         }
     }
 
+    // Both diary-card modes use the same metadata-only admission before
+    // embedded or previous cache content can reach the quote renderer.
+    private func admitQuoteRender(entry: Entry, profile: Bool) -> Bool {
+        guard let quoteId = entry.quote?.id ?? entry.quoteId, !quoteId.isEmpty else { return true }
+        if entry.quote?.gone == true {
+            quoteAwaitingId = nil
+            quoteTapId = quoteId
+            quoteTapGoneOrLocked = true
+            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
+            quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+            quoteView.isHidden = false
+            return false
+        }
+        let privacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+        if privacy == .pending {
+            showQuoteLoadingPlaceholder(quoteId: quoteId)
+            let hostId = entry.id
+            let renderIdentity = quoteView.quoteRenderIdentity
+            let binding = lockBlurView.bindingGeneration
+            let bucket = BearyDiaryCardCell.currentQuoteBucket()
+            let generation = BearyDiaryCardCell.quoteFetchGeneration
+            BearyQuoteLocalResolver.resolvePrivacy(quoteId: quoteId) { [weak self] state in
+                guard let self, state != .pending, !self.isLockFoamActive,
+                      self.quoteView.quoteRenderIdentity == renderIdentity,
+                      self.cellEntryId == hostId, self.lockBlurView.bindingGeneration == binding,
+                      (self.currentEntry?.quote?.id ?? self.currentEntry?.quoteId) == quoteId,
+                      generation == BearyDiaryCardCell.quoteFetchGeneration,
+                      bucket == BearyDiaryCardCell.currentQuoteBucket(),
+                      let current = self.currentEntry else { return }
+                let oldSize = self.quoteView.bounds.size
+                if state == .retired {
+                    self.quoteAwaitingId = nil
+                    self.quoteTapId = quoteId
+                    self.quoteTapGoneOrLocked = true
+                    self.quoteView.showGone(message: NSLocalizedString("common.operation_unavailable", comment: ""))
+                    self.quoteView.isHidden = false
+                } else if profile { self.configureQuoteProfile(entry: current) }
+                else { self.configureQuoteFeed(for: current) }
+                self.updateDiaryStackSpacing()
+                self.quoteDidResolve(from: oldSize, source: quoteId)
+            }
+            return false
+        }
+        if privacy == .locked || privacy == .hidden {
+            quoteAwaitingId = nil
+            quoteTapId = quoteId
+            quoteTapGoneOrLocked = true
+            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
+            BearyDiaryCardCell.discardReadableQuoteCache(id: quoteId)
+            quoteView.showGone(message: NSLocalizedString(privacy == .locked
+                ? "diary.locked.quote_placeholder" : "common.operation_unavailable", comment: ""),
+                iconName: "icon_lock", localLockTappable: privacy == .locked && entry.quote?.gone != true)
+            quoteView.isHidden = false
+            return false
+        }
+        return true
+    }
+
+    private func observeQuoteRetirement(quoteId: String, hostId: String?, request: UUID) {
+        let renderIdentity = quoteView.quoteRenderIdentity
+        let binding = lockBlurView.bindingGeneration
+        let bucket = BearyDiaryCardCell.currentQuoteBucket()
+        let generation = BearyDiaryCardCell.quoteFetchGeneration
+        BearyQuoteLocalResolver.observeLegacyRetirement(quoteId: quoteId, request: request) { [weak self] outcome in
+            guard let self, !self.isLockFoamActive, self.cellEntryId == hostId,
+                  self.quoteView.quoteRenderIdentity == renderIdentity,
+                  self.lockBlurView.bindingGeneration == binding,
+                  self.quoteAwaitingId == quoteId,
+                  (self.currentEntry?.quote?.id ?? self.currentEntry?.quoteId) == quoteId,
+                  BearyDiaryCardCell.currentQuoteBucket() == bucket,
+                  BearyDiaryCardCell.quoteFetchGeneration == generation,
+                  let current = self.currentEntry else { return }
+            let oldSize = self.quoteView.bounds.size
+            let privacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+            // Only an established terminal state can re-enter normal configure:
+            // do not automatically re-fetch an absent/retired cache and never
+            // grant a new authority from the completed request.
+            let mayRender: Bool
+            switch outcome {
+            case .cached:
+                mayRender = (privacy == .ordinary || privacy == .unobserved)
+                    && BearyDiaryCardCell.cachedQuote(for: quoteId) != nil
+            case .locked: mayRender = privacy == .locked
+            case .retryableFailure:
+                mayRender = privacy == .unobserved && BearyDiaryCardCell.quoteFailedIds.contains(quoteId)
+            case .retired: mayRender = false
+            }
+            if mayRender && BearyQuoteLocalResolver.legacyRequestID(quoteId: quoteId) == nil {
+                if case .retryableFailure = outcome {
+                    // A failed request is a terminal retry affordance, never a
+                    // reason to fall back to a prior readable body.
+                    self.quoteAwaitingId = nil
+                    self.quoteTapId = quoteId
+                    self.quoteTapGoneOrLocked = false
+                    self.quoteTapLoadFailed = true
+                    self.quoteView.showLoadFailed(message: NSLocalizedString("diary_card.quote_load_failed_retry", comment: ""))
+                    self.quoteView.isHidden = false
+                } else {
+                    self.configureQuoteFeed(for: current)
+                }
+            } else {
+                self.quoteAwaitingId = nil
+                self.quoteTapId = quoteId
+                self.quoteTapGoneOrLocked = true
+                self.quoteTapLoadFailed = false
+                self.quoteView.showGone(message: NSLocalizedString("common.operation_unavailable", comment: ""))
+                self.quoteView.isHidden = false
+            }
+            self.updateDiaryStackSpacing()
+            self.quoteDidResolve(from: oldSize, source: quoteId)
+        }
+    }
+
     func configureQuoteFeed(for entry: Entry) {
         quoteView.clear()
         quoteView.isHidden = true
@@ -302,7 +457,7 @@ extension BearyDiaryCardCell {
         quoteTapGoneOrLocked = false
         quoteTapLoadFailed = false
         quoteAwaitingId = nil
-        guard !isLockFoamActive else { return }
+        guard !isLockFoamActive, admitQuoteRender(entry: entry, profile: false) else { return }
         if let quoteValue = entry.quote {
             presentQuoteCard(
                 authorName: displayAuthorName(quoteValue.authorName ?? entry.authorName),
@@ -367,14 +522,17 @@ extension BearyDiaryCardCell {
         }
         // 112：同 quoteId 已在途时不再重复发请求，但不再直接 return 藏卡——
         // 给等待卡一个“加载中”文字占位，回包到达时由发起卡补刷（见下）。
-        if BearyDiaryCardCell.quoteLoadingIds.contains(quoteIdValue) {
+        if BearyDiaryCardCell.quoteLoadingIds.contains(quoteIdValue),
+           let request = BearyQuoteLocalResolver.legacyRequestID(quoteId: quoteIdValue) {
             showQuoteLoadingPlaceholder(quoteId: quoteIdValue)
+            observeQuoteRetirement(quoteId: quoteIdValue, hostId: entry.id, request: request)
             return
         }
         BearyDiaryCardCell.quoteLoadingIds.insert(quoteIdValue)
+        let sourceRequest = BearyQuoteLocalResolver.beginLegacyRequest(quoteId: quoteIdValue)
         showQuoteLoadingPlaceholder(quoteId: quoteIdValue)
-        let hostEntryIdValue = entry.id
-        let binding = lockBlurView.bindingGeneration
+        observeQuoteRetirement(quoteId: quoteIdValue, hostId: entry.id, request: sourceRequest)
+
         // 审计第 5 项残留：发起时捕获请求桶 + 代次；刷新清空/换桶后到达的
         // 旧回包在写缓存前即丢弃，不得写入当前（新号）桶。
         let requestBucket = BearyDiaryCardCell.currentQuoteBucket()
@@ -382,119 +540,67 @@ extension BearyDiaryCardCell {
         // 本地先行（批2 C）：先后台查本地桶，命中（非暗格/上锁）
         // 直接呈现不拉服务器；未命中才服务器后台补，失败占位重试。
         // 查本地走三处共用的 BearyQuoteLocalResolver（2026-12-21）。
-        BearyQuoteLocalResolver.resolve(quoteId: quoteIdValue) { [weak self] localResult in
-            DispatchQueue.main.async {
-                guard requestBucket == BearyDiaryCardCell.currentQuoteBucket(),
-                      requestGeneration == BearyDiaryCardCell.quoteFetchGeneration else { return }
-                if case .hidden = localResult {
-                    // 本地有此篇但已暗格/上锁：不走服务器补拉绕过滤镜，
-                    // 直接占位。
-                    BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
-                    guard let strongSelf = self, strongSelf.cellEntryId == hostEntryIdValue,
-                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
-                    let oldSize = strongSelf.quoteView.bounds.size
-                    strongSelf.quoteAwaitingId = nil
-                    strongSelf.quoteTapId = quoteIdValue
-                    strongSelf.quoteTapGoneOrLocked = true
-                    strongSelf.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
-                    strongSelf.quoteView.isHidden = false
-                    strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
-                    return
-                }
-                if case .found(let local) = localResult {
-                    BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
-                    BearyDiaryCardCell.quoteFailedIds.remove(quoteIdValue)
-                    guard BearyDiaryCardCell.storeQuote(local, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else { return }
-                    guard let strongSelf = self else { return }
-                    strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
-                    guard strongSelf.cellEntryId == hostEntryIdValue,
-                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
-                    let oldSize = strongSelf.quoteView.bounds.size
-                    strongSelf.presentQuoteCard(
-                        authorName: strongSelf.displayAuthorName(local.authorName),
-                        authorAvatar: local.authorAvatar,
-                        content: local.content ?? "",
-                        images: local.images ?? [],
-                        dims: local.imgDims,
-                        createdAt: local.createdAt,
-                        isPublic: local.isPublic == true,
-                        gone: nil,
-                        locked: nil,
-                        quoteId: quoteIdValue,
-                        hostId: hostEntryIdValue,
-                        quoteAuthorId: local.authorId,
-                        quoteIsMine: local.isMine,
-                        hostIsPublic: entry.isPublic == true,
-                        quotePublishedAt: local.publishedAt,
-                        authorHandle: local.authorHandle,
-                        quoteVisibility: local.visibility,
-                        quoteTimeZone: local.diaryTimeZone
-                    )
-                    strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
-                    return
-                }
-                BearyAPI.shared.fetchEntry(id: quoteIdValue) { [weak self] result in
-            DispatchQueue.main.async {
-                // 过期回包：不写缓存、不落卡、不记失败；也不清在途位——
-                // 该位可能已属新代次同 id 请求，清掉会让新请求被误判为未在途而重复发。
-                guard requestBucket == BearyDiaryCardCell.currentQuoteBucket(),
-                      requestGeneration == BearyDiaryCardCell.quoteFetchGeneration else { return }
+        func finish(_ outcome: BearyQuoteLocalResolver.LegacyOutcome) {
+            // Only this request may retire the shared loading bit. Observers
+            // own their own bound views; the initiating cell may be gone.
+            guard BearyQuoteLocalResolver.isLegacyRequestCurrent(quoteId: quoteIdValue, request: sourceRequest) else { return }
+            if requestBucket == BearyDiaryCardCell.currentQuoteBucket(),
+               requestGeneration == BearyDiaryCardCell.quoteFetchGeneration {
                 BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
-                switch result {
-                case .success(let fetchedEntry):
-                    guard BearyDiaryCardCell.storeQuote(fetchedEntry, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else { return }
-                    // 宿主复用走了也先补刷等待卡（缓存已落，等待卡命中缓存不重发）；
-                    // 再按宿主身份决定宿主自己是否落卡。
-                    guard let strongSelf = self else { return }
-                    strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
-                    guard strongSelf.cellEntryId == hostEntryIdValue,
-                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
-                    let oldSize = strongSelf.quoteView.bounds.size
-                    strongSelf.presentQuoteCard(
-                        authorName: strongSelf.displayAuthorName(fetchedEntry.authorName),
-                        authorAvatar: fetchedEntry.authorAvatar,
-                        content: fetchedEntry.content ?? "",
-                        images: fetchedEntry.images ?? [],
-                        dims: fetchedEntry.imgDims,
-                        createdAt: fetchedEntry.createdAt,
-                        // 审计 2026-11-02 第十节：拉取回包同样走 viewer 实时判定，
-                        // 绝不以“有正文即公开”反推；仅好友档由 presentQuoteCard 内互关通道复核。
-                        // 审计-广场：同缓存分支，公开态只认服务端字段，不以正文非空反推。
-                        isPublic: fetchedEntry.isPublic == true,
-                        gone: nil,
-                        locked: nil,
-                        quoteId: quoteIdValue,
-                        hostId: hostEntryIdValue,
-                        quoteAuthorId: fetchedEntry.authorId,
-                        quoteIsMine: fetchedEntry.isMine,
-                        hostIsPublic: entry.isPublic == true,
-                        quotePublishedAt: fetchedEntry.publishedAt,
-                        authorHandle: fetchedEntry.authorHandle,
-                        quoteVisibility: fetchedEntry.visibility,
-                        quoteTimeZone: fetchedEntry.diaryTimeZone
-                    )
-                    strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
-                case .failure:
-                    BearyDiaryCardCell.quoteFailedIds.insert(quoteIdValue)
-                    // 失败同样补刷等待卡：等待卡命中失败分支显“加载失败，重试”，
-                    // 不再全程停在“加载中”占位；宿主复用走了也先补刷等待卡。
-                    guard let strongSelf = self else { return }
-                    strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
-                    guard strongSelf.cellEntryId == hostEntryIdValue,
-                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
-                    let oldSize = strongSelf.quoteView.bounds.size
-                    strongSelf.quoteAwaitingId = nil
-                    strongSelf.quoteTapId = quoteIdValue
-                    strongSelf.quoteTapLoadFailed = true
-                    strongSelf.quoteView.showLoadFailed(message: NSLocalizedString("diary_card.quote_load_failed_retry", comment: ""))
-                    strongSelf.quoteView.isHidden = false
-                    strongSelf.updateDiaryStackSpacing()
-                    strongSelf.quoteDidResolve(from: oldSize, source: quoteIdValue)
-                }
             }
+            BearyQuoteLocalResolver.finishLegacyRequest(quoteId: quoteIdValue, request: sourceRequest, outcome: outcome)
+        }
+        func admitted() -> Bool {
+            requestBucket == BearyDiaryCardCell.currentQuoteBucket()
+                && requestGeneration == BearyDiaryCardCell.quoteFetchGeneration
+                && BearyQuoteLocalResolver.legacyRequestAuthorityIsCurrent(quoteId: quoteIdValue, request: sourceRequest)
+        }
+        BearyQuoteLocalResolver.resolve(quoteId: quoteIdValue) { localResult in
+            DispatchQueue.main.async {
+                guard admitted() else { finish(.retired); return }
+                switch localResult {
+                case .locked:
+                    BearyDiaryCardCell.discardReadableQuoteCache(id: quoteIdValue)
+                    finish(.locked)
+                case .hidden:
+                    BearyDiaryCardCell.discardReadableQuoteCache(id: quoteIdValue)
+                    finish(.retired)
+                case .found(let local):
+                    guard BearyQuoteLocalResolver.localPrivacy(quoteId: quoteIdValue) == .ordinary,
+                          BearyDiaryCardCell.storeQuote(local, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else {
+                        finish(.retired); return
+                    }
+                    BearyDiaryCardCell.quoteFailedIds.remove(quoteIdValue)
+                    finish(.cached)
+                case .missing:
+                    guard let owner = BearyQuoteLocalResolver.legacyNetworkOwner(host: entry, quoteId: quoteIdValue, request: sourceRequest),
+                          let token = SessionManager.shared.confirmedLegacyQuoteToken(accountId: owner.accountId, epoch: owner.authEpoch),
+                          admitted() else {
+                        finish(.retired); return
+                    }
+                    // The existing isolated token request path binds the exact
+                    // confirmed old credential, never the current shared cookie
+                    // after an account switch; no automatic network retry.
+                    BearyAPI.shared.fetchLegacyQuote(id: quoteIdValue, token: token) { result in
+                        DispatchQueue.main.async {
+                            guard admitted(),
+                                  BearyQuoteLocalResolver.legacyNetworkOwner(host: entry, quoteId: quoteIdValue, request: sourceRequest) == owner,
+                                  SessionManager.shared.confirmedLegacyQuoteToken(accountId: owner.accountId, epoch: owner.authEpoch) == token else {
+                                finish(.retired); return
+                            }
+                            switch result {
+                            case .success(let fetchedEntry):
+                                guard fetchedEntry.id == quoteIdValue,
+                                      BearyDiaryCardCell.storeQuote(fetchedEntry, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else {
+                                    finish(.retired); return
+                                }
+                                finish(.cached)
+                            case .failure:
+                                BearyDiaryCardCell.quoteFailedIds.insert(quoteIdValue)
+                                finish(.retryableFailure)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -508,6 +614,8 @@ extension BearyDiaryCardCell {
     /// 正常卡不带“投递中”pill（个人主页原口径）；gone 卡点按透传控制器（allowGoneTap）。
     func configureQuoteProfile(entry: Entry) {
         quoteView.clear()
+        quoteView.isHidden = true
+        guard !isLockFoamActive, admitQuoteRender(entry: entry, profile: true) else { return }
         // A2：个人主页模式与首页共用同一份视图外展开键（宿主 + 引用）。
         let profileExpandKey = BearyQuoteExpandState.key(hostId: entry.id, quoteId: entry.quote?.id ?? entry.quoteId)
         guard let quoteValue = entry.quote else {
@@ -530,16 +638,27 @@ extension BearyDiaryCardCell {
                 BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
                     guard let self = self, !self.isLockFoamActive, self.cellEntryId == hostId,
                           self.lockBlurView.bindingGeneration == binding,
-                          self.currentEntry?.quoteId == quoteId else { return }
+                          self.currentEntry?.quoteId == quoteId,
+                          generation == BearyDiaryCardCell.quoteFetchGeneration,
+                          bucket == BearyDiaryCardCell.currentQuoteBucket() else { return }
                     let oldSize = self.quoteView.bounds.size
                     if case .found(let local) = result, let filled = Quote(localEntry: local) {
                         var copy = entry
                         copy.quote = filled
                         self.configureQuoteProfile(entry: copy)
+                    } else if case .locked = result {
+                        BearyQuoteExpandState.forget(key: profileExpandKey)
+                        self.quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""),
+                            iconName: "icon_lock", localLockTappable: true)
+                        self.quoteView.isHidden = false
                     } else {
                         // A2：无引用体为终态占位，忘掉该键的展开态。
                         BearyQuoteExpandState.forget(key: profileExpandKey)
-                        self.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                        let missing: Bool
+                        if case .missing = result { missing = true } else { missing = false }
+                        self.quoteView.showGone(message: missing ? BearyRepeatedCopy.quotedEntryDeleted
+                            : NSLocalizedString("common.operation_unavailable", comment: ""),
+                            iconName: "icon_quote", sourceDeleted: missing)
                         self.quoteView.isHidden = false
                     }
                     self.updateDiaryStackSpacing()
@@ -551,6 +670,18 @@ extension BearyDiaryCardCell {
                 quoteView.isHidden = true
             }
             return
+        }
+        if let quoteId = entry.quote?.id ?? entry.quoteId {
+            let localPrivacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+            if localPrivacy == .locked || localPrivacy == .hidden || localPrivacy == .pending {
+                BearyQuoteExpandState.forget(key: profileExpandKey)
+                BearyDiaryCardCell.discardReadableQuoteCache(id: quoteId)
+                quoteView.showGone(message: NSLocalizedString(localPrivacy == .locked
+                    ? "diary.locked.quote_placeholder" : "common.operation_unavailable", comment: ""),
+                    iconName: "icon_lock", localLockTappable: localPrivacy == .locked && quoteValue.gone != true)
+                quoteView.isHidden = false
+                return
+            }
         }
         let quoteContent = quoteValue.content ?? ""
         if quoteContent.isEmpty {
