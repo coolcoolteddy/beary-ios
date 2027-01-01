@@ -151,6 +151,7 @@ extension BearySettingsViewController {
         // This UI is available only for a live legacy account. Never submit
         // without the corresponding completion path or during another request.
         guard !isDeleting, acceptsDeletion(intent), let finishDeletion = onAccountDeleted else { return }
+        SceneDelegate.ageCoordinator?.retire()
         isDeleting = true
         setDeleteBusy(true)
         BearyAPI.shared.requestAccountDelete(code: code) { [weak self] result in
@@ -226,6 +227,7 @@ extension BearySettingsViewController {
 
     static func prepareLocalClearIntent() -> BearyLocalClearIntent? {
         guard !BearyClearLocalDataState.isRunning else { return nil }
+        SceneDelegate.ageCoordinator?.retire()
         BearyClearLocalDataState.requestGeneration += 1
         return BearyLocalClearIntent(generation: BearyClearLocalDataState.requestGeneration,
                                      authEpoch: SessionManager.shared.currentAuthEpoch,
@@ -245,6 +247,7 @@ extension BearySettingsViewController {
 
     static func cancelLocalClearIntent(_ intent: BearyLocalClearIntent) {
         guard isCurrentLocalClearIntent(intent) else { return }
+        SceneDelegate.ageCoordinator?.retire()
         BearyClearLocalDataState.requestGeneration += 1
     }
 

@@ -240,6 +240,16 @@ final class BearyAppLockManager {
     private var backgroundedAt: ContinuousClock.Instant?
     private var backgroundedAtDate: Date?
     private var lockOverlay: UIView?
+    // The lock may still be fading after its logical state changes.
+    private weak var departingOverlay: UIView?
+
+    @MainActor func canPresentAgeSheet(on window: UIWindow) -> Bool {
+        scene.isActive && scene.window === window && ownsConnection?() == true &&
+            effects.isActive(window) && !isLocked && !isColdLocked &&
+            (!effects.enabled || canContinue) && departingOverlay?.superview == nil &&
+            !BearyAppLockScene.hasInstalledShield(on: window) &&
+            !window.subviews.contains { $0.accessibilityViewIsModal }
+    }
     private let privateReads = BearyAppLockReadAuthority()
     var isLocked: Bool { lockOverlay != nil }
     var onUnlocked: (() -> Void)?
@@ -451,6 +461,7 @@ final class BearyAppLockManager {
     private func unlock(_ overlay: UIView, authority: BearyAppLockOwner) {
         let callback = isColdLocked ? onUnlocked : nil
         let everyUnlock = onEveryUnlock
+        departingOverlay = overlay
         let connection = scene.connection
         // Keep the authority that actually passed the challenge. Never mint a
         // grace period for a fresh identity by resampling after delivery.

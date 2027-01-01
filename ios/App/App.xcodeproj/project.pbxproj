@@ -419,6 +419,8 @@
 		53FA15F6301B7A5AE47882A2 /* BearyDeveloperMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B7CB6E375BC1F0688281F3 /* BearyDeveloperMode.swift */; };
 		C9C644B1D5AAA8EFAABBBE65 /* BearyPlusGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEFDF2053AAC93F9F88DCE4E /* BearyPlusGate.swift */; };
 		D06A11CE5B7A4C2E9F013A01 /* BearyPlusDowngradeNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = D06A11CE5B7A4C2E9F013A02 /* BearyPlusDowngradeNotice.swift */; };
+		B27DACA60000000000000004 /* BearyAgeAssurance.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000001 /* BearyAgeAssurance.swift */; };
+		B27DACA60000000000000005 /* BearyDeclaredAgeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */; };
 		84D786F265A73D6217043F36 /* BearyDeveloperModeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE05F2F25207A427D2DA0575 /* BearyDeveloperModeViewController.swift */; };
 		07DA09CFD9D0EDC00E5B975B /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
 		7AC34C9926F11C218DC6EA63 /* BearyCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E9C5FF5704E39E3D5CE554 /* BearyCrypto.swift */; };
@@ -2058,6 +2060,8 @@
 		81B7CB6E375BC1F0688281F3 /* BearyDeveloperMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeveloperMode.swift; sourceTree = "<group>"; };
 		BEFDF2053AAC93F9F88DCE4E /* BearyPlusGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGate.swift; sourceTree = "<group>"; };
 		D06A11CE5B7A4C2E9F013A02 /* BearyPlusDowngradeNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusDowngradeNotice.swift; sourceTree = "<group>"; };
+		B27DACA60000000000000001 /* BearyAgeAssurance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAgeAssurance.swift; sourceTree = "<group>"; };
+		B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeclaredAgeAdapter.swift; sourceTree = "<group>"; };
 		AE05F2F25207A427D2DA0575 /* BearyDeveloperModeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeveloperModeViewController.swift; sourceTree = "<group>"; };
 		F16DC0C4C6653B57C7C1D435 /* BearyLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLocation.swift; sourceTree = "<group>"; };
 		C15000010000000000000001 /* BearyGeocodeGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyGeocodeGate.swift; sourceTree = "<group>"; };
@@ -3563,6 +3567,8 @@
 				81B7CB6E375BC1F0688281F3 /* BearyDeveloperMode.swift */,
 				BEFDF2053AAC93F9F88DCE4E /* BearyPlusGate.swift */,
 				D06A11CE5B7A4C2E9F013A02 /* BearyPlusDowngradeNotice.swift */,
+				B27DACA60000000000000001 /* BearyAgeAssurance.swift */,
+				B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */,
 				AE05F2F25207A427D2DA0575 /* BearyDeveloperModeViewController.swift */,
 				F16DC0C4C6653B57C7C1D435 /* BearyLocation.swift */,
 				C15000010000000000000001 /* BearyGeocodeGate.swift */,
@@ -6150,6 +6156,8 @@
 				53FA15F6301B7A5AE47882A2 /* BearyDeveloperMode.swift in Sources */,
 				C9C644B1D5AAA8EFAABBBE65 /* BearyPlusGate.swift in Sources */,
 				D06A11CE5B7A4C2E9F013A01 /* BearyPlusDowngradeNotice.swift in Sources */,
+				B27DACA60000000000000004 /* BearyAgeAssurance.swift in Sources */,
+				B27DACA60000000000000005 /* BearyDeclaredAgeAdapter.swift in Sources */,
 				84D786F265A73D6217043F36 /* BearyDeveloperModeViewController.swift in Sources */,
 				F69CC632FC3065F79C9B7E2A /* BearyLocation.swift in Sources */,
 				C15000010000000000000002 /* BearyGeocodeGate.swift in Sources */,
