@@ -1367,6 +1367,21 @@ final class BearyTimelineCell: UITableViewCell {
     /// 日期行（含可能折到左下的天气）滚出后再显示吸顶日期。
     var dateRowBottom: CGFloat { dateRow.convert(dateRow.bounds, to: self).maxY }
 
+    /// Sticky-date handoff uses only existing visual date labels. The clock,
+    /// weather, lock, menu, layout and combined accessibility label stay put.
+    var hasStickyDateSource: Bool {
+        if case .day = datePosition {
+            return !paperDay.isHidden || !dateRow.dateHeader.isHidden
+        }
+        return false
+    }
+
+    func setStickyDateSourceOpacity(_ opacity: CGFloat) {
+        for label in [paperWeekday as UIView, paperDay as UIView, dateRow.dateHeader as UIView] {
+            if abs(label.alpha - opacity) > 0.001 { label.alpha = opacity }
+        }
+    }
+
     // 插入、删除或置顶后，留在屏上的原首篇可能变成后续篇，反之亦然。
     func updateDatePosition(_ position: DatePosition, paper: Bool) {
         guard let entry = currentEntry else { return }
@@ -1386,6 +1401,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     private func renderDateRow(_ entry: Entry, sealed: Bool) {
+        setStickyDateSourceOpacity(1)
         // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
         cardTopConstraint?.constant = paperFace == nil ? datePosition.topInset : 1 + foldedOffset
         cardStackTopConstraint?.constant = paperFace == nil ? BearySpace.sm : (sealed ? Geometry.paperTop + BearySpace.sm : PaperMarks.inset)
@@ -1483,6 +1499,7 @@ final class BearyTimelineCell: UITableViewCell {
         BearyBatchOperations.invalidateRowPresentation(self)
         cancelSongRequests()
         super.prepareForReuse()
+        setStickyDateSourceOpacity(1)
         #if DEBUG && targetEnvironment(simulator)
         paperAXProbe = nil
         #endif
