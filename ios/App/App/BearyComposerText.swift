@@ -26,6 +26,21 @@ private final class BearyComposerImageAccessibilityElement: UIAccessibilityEleme
 /// 免得盖住前面的字又变误填，读屏另有整句填入的自定义动作兜底）。
 /// 编辑态 isUserInteractionEnabled=false，本判定不生效。
 final class BearyComposerPlaceholderLabel: UILabel {
+    var promptAction: UIAccessibilityCustomAction?
+
+    func syncPromptAction(in editor: UITextView) {
+        guard let promptAction else { return }
+        let actions = editor.accessibilityCustomActions ?? []
+        let installed = actions.contains { $0 === promptAction }
+        guard installed != editor.text.isEmpty else { return }
+        if editor.text.isEmpty {
+            editor.accessibilityCustomActions = actions + [promptAction]
+        } else {
+            let others = actions.filter { $0 !== promptAction }
+            editor.accessibilityCustomActions = others.isEmpty ? nil : others
+        }
+    }
+
     /// VoiceOver 双击激活走同一填入入口（手势识别器不响应无障碍激活）。
     var onActivate: (() -> Bool)?
     /// 省略号在 attributedText 里的 UTF-16 区间（setupBodyPlaceholder
@@ -652,6 +667,7 @@ extension BearyComposerViewController {
         // micro 淡出与首字重叠糊在一起）；删空时延迟同档再淡入，
         // 连续删改不闪。减动效/未进窗口直设。
         let hasText = !textView.text.isEmpty
+        placeholderLabel.syncPromptAction(in: textView)
         guard BearyMotion.animated(true), placeholderLabel.window != nil else {
             placeholderLabel.isHidden = hasText
             placeholderLabel.alpha = 1
@@ -742,11 +758,12 @@ extension BearyComposerViewController {
         // 占位句不再与正文框双停：读屏隐藏，填入改挂正文框自定义动作。
         placeholderLabel.isAccessibilityElement = false
         placeholderLabel.accessibilityElementsHidden = true
-        textView.accessibilityCustomActions = [UIAccessibilityCustomAction(name: prompt) { [weak self] _ in
+        placeholderLabel.promptAction = UIAccessibilityCustomAction(name: prompt) { [weak self] _ in
             guard let self = self, self.textView.text.isEmpty else { return false }
             self.emptyPromptTapped()
             return true
-        }]
+        }
+        placeholderLabel.syncPromptAction(in: textView)
         placeholderLabel.addGestureRecognizer(
             UITapGestureRecognizer(target: self, action: #selector(emptyPromptTapped))
         )

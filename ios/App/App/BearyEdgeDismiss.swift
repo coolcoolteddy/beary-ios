@@ -536,6 +536,16 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 手势松手确认退场时记下的进度与松手速度，正式退场动画器消费一次：
     /// 退场弹簧按剩余距离折算时长、带松手速度接管，不与按钮退场同曲线。
     private var pendingGestureDismiss: (progress: CGFloat, velocity: CGFloat)?
+
+    // Asynchronous draft rejection must retire the accepted swipe as well.
+    func cancelPendingEditorExit(_ editor: UIViewController) {
+        guard presentedVC === editor, pendingGestureDismiss != nil else { return }
+        pendingGestureDismiss = nil
+        if let view = editor.viewIfLoaded {
+            resetCompletionFollow(view: view)
+        }
+        removePreparedUnderlyingViewAfterReset()
+    }
     /// 待消费的封面飞入载荷（present 前由 presentFullscreenNav 注入；
     /// 无封面/全部格/减动效时为 nil，走纯视差）。
     var pendingCoverFlight: BearyBookCoverFlight?
