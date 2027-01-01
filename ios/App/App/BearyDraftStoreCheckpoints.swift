@@ -107,7 +107,7 @@ extension BearyDraftStore {
             ownership.receipt = nil
             return true
         } catch { return false }
-        guard let data = try? Data(contentsOf: url) else { return false }
+        guard url.isFileURL, let data = FileManager.default.contents(atPath: url.path) else { return false }
         if BearyCrypto.sha256Hex(data) != receipt.fingerprint {
             ownership.receipt = nil
             return true
