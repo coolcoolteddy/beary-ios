@@ -408,7 +408,9 @@ enum BearyDraftStore {
         let accountId = accountId ?? SessionManager.localAccountId
         // B5：账号 + 成功提交版本未变时，复用最近一次已确认的列表，跳过整库解码。
         let readVersion = currentCommittedVersion()
-        if let cached = cachedRawDrafts(forAccount: accountId) {
+        // A remaining slot requires physical proof from the v3 file, not a
+        // cached list. Once consumed, the usual fast cache resumes.
+        if !legacySlotsMayRemain(), let cached = cachedRawDrafts(forAccount: accountId) {
             lastLoadError = nil
             return .success(sortedNormalized(cached, forAccount: accountId))
         }
@@ -418,6 +420,13 @@ enum BearyDraftStore {
                let decoded = BearyStoreSchema.decodeArray(
                    BearyDraft.self, from: data, decoder: JSONDecoder()),
                decoded.badRawItems.isEmpty {
+                if legacySlotsMayRemain(), legacyRetired() == false,
+                   !BearyPaths.restoreAdmission.blocked, let legacyURL = legacyV2FileURL() {
+                    let ticket = BearyLocalClearDurableState.captureLocalMutation()
+                    _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                        migrateLegacyDrafts(from: legacyURL).consume(confirmedIn: decoded.items)
+                    }
+                }
                 storeCachedRawDrafts(decoded.items, forAccount: accountId, readVersion: readVersion)
                 lastLoadError = nil
                 return .success(sortedNormalized(decoded.items, forAccount: accountId))
@@ -469,7 +478,7 @@ enum BearyDraftStore {
         // 仍归后台迁移任务）；窗口外旧文件已搬走，本分支永不命中。v3 比 v2/v1
         // 新，本分支在旧源迁移之前。旧文件损坏时与目标文件同口径：备份后返
         // 回失败，不以空数组冒充无草稿。
-        guard BearyLocalClearDurableState.captureLocalMutation() != nil,
+        guard let legacyTicket = BearyLocalClearDurableState.captureLocalMutation(),
               let retired = legacyRetired(), let v2 = legacyV2FileURL() else {
             clearCachedDrafts()
             let error = LoadError.legacyCorrupt(backupURL: nil)
@@ -509,14 +518,17 @@ enum BearyDraftStore {
             return .failure(error)
         }
         if migrated.v2 != nil || migrated.v1 != nil {
-            guard saveAll(migrated.drafts, forAccount: accountId) else {
+            guard BearyLocalClearDurableState.withLocalMutation(legacyTicket, {
+                guard saveAll(migrated.drafts, forAccount: accountId) else { return false }
+                migrated.consume(confirmedIn: migrated.drafts)
+                return true
+            }) == true else {
                 clearCachedDrafts()
                 let good = sortedNormalized(migrated.drafts, forAccount: accountId)
                 let error = LoadError.partialSaveFailed(drafts: good, kept: good.count, skipped: 0, backupURL: nil)
                 lastLoadError = error
                 return .failure(error)
             }
-            migrated.consume()
             lastLoadError = nil
             return .success(sortedNormalized(migrated.drafts, forAccount: accountId))
         }

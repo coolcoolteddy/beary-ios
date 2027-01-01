@@ -7,6 +7,35 @@ import CloudKit
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
 // 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
 final class BearyDraftSyncTests: XCTestCase {
+    func testLegacySlotRetryUsesIdentityNotMatchingDiaryText() {
+        typealias Import = BearyDraftStore.LegacyImport
+        let snapshot = Data("synthetic legacy format bytes".utf8)
+        let v1 = BearyDraftStore.legacySlotIdentity(snapshot, format: "v1")
+        let v2 = BearyDraftStore.legacySlotIdentity(snapshot, format: "v2")
+        XCTAssertNotEqual(v1, v2)
+        XCTAssertNotNil(UUID(uuidString: v1))
+        XCTAssertEqual(v1, BearyDraftStore.legacySlotIdentity(snapshot, format: "v1"))
+        let first = BearyDraft(draftId: v1, content: "same", images: [], clientReq: "nfixtureV1",
+            updatedAt: 1, quoteImages: [], quoteDeleted: false)
+        var unrelated = first
+        unrelated.draftId = UUID().uuidString
+        unrelated.clientReq = "notherDiary"
+        XCTAssertFalse(Import.provesV1(first, in: [unrelated]))
+        XCTAssertFalse(Import.provesV1(first, in: []))
+        XCTAssertTrue(Import.provesV1(first, in: [first, unrelated]))
+        var olderV2 = first
+        olderV2.draftId = v2
+        olderV2.clientReq = "nfixtureV2"
+        var installed = olderV2
+        installed.draftId = UUID().uuidString // previous releases generated random IDs
+        XCTAssertTrue(Import.provesV2(olderV2, in: [installed, unrelated]))
+        installed.content = "different at same time"
+        XCTAssertFalse(Import.provesV2(olderV2, in: [installed]))
+        installed.updatedAt = 2
+        XCTAssertTrue(Import.provesV2(olderV2, in: [installed]))
+        XCTAssertFalse(Import.provesV2(olderV2, in: [unrelated]))
+    }
+
     func testStickerGestureReflow() {
         var flow = StampReflow()
         flow.suspended = true
