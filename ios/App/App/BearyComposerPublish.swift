@@ -104,6 +104,12 @@ extension BearyComposerViewController {
     /// 立即写检查点（主线程只拍快照，写盘走 BearyDraftStore.ioQueue，主线程回传
     /// 真实成败）。与原文一致时不写盘、清掉旧检查点并回传成功。
     func saveEditCheckpointNow(background: Bool = false, completion: ((Bool) -> Void)? = nil) {
+        saveEditCheckpointNowCapturingReceipt(background: background, committedReceipt: nil, completion: completion)
+    }
+
+    private func saveEditCheckpointNowCapturingReceipt(background: Bool = false,
+                               committedReceipt: ((BearyDraftStore.EditCheckpointReadReceipt?) -> Void)?,
+                               completion: ((Bool) -> Void)? = nil) {
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); completion?(false); return }
         guard let entryId = editingEntry?.id, !entryId.isEmpty else {
             completion?(false)
@@ -142,15 +148,24 @@ extension BearyComposerViewController {
         let ticket = editDocumentClearTicket
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
+        let requiresReceipt = committedReceipt != nil
         BearyDraftStore.ioQueue.async {
             defer { withExtendedLifetime(videoLease) {} }
+            var exactReceipt: BearyDraftStore.EditCheckpointReadReceipt?
             let ok = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket) {
                 guard SessionManager.shared.currentSessionGeneration == sessionGeneration,
                       SessionManager.shared.currentAuthEpoch == authEpoch else { return false }
+                if requiresReceipt {
+                    exactReceipt = BearyDraftStore.saveEditCheckpointWithReceipt(checkpoint, forAccount: accountId)
+                    return exactReceipt != nil
+                }
                 return BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: accountId)
             }
+            let savedReceipt = exactReceipt
             DispatchQueue.main.async {
-                finish(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
+                let accepted = ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                if accepted { committedReceipt?(savedReceipt) }
+                finish(accepted)
             }
         }
     }
@@ -1349,8 +1364,12 @@ extension BearyComposerViewController {
         } else {
             dateMoveGate = nil
         }
-        saveEditCheckpointNow { [weak self] saved in
+        // The final cleanup must own this exact persisted checkpoint, not a
+        // future editor's checkpoint for the same diary.
+        var publicationCheckpointReceipt: BearyDraftStore.EditCheckpointReadReceipt?
+        saveEditCheckpointNowCapturingReceipt(committedReceipt: { publicationCheckpointReceipt = $0 }) { [weak self] saved in
             guard let self, self.editSaveGeneration == generation else { return }
+            let exactCheckpoint = publicationCheckpointReceipt
             guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
             guard saved, attemptIsCurrent() else {
                 self.failEditSave()
@@ -1439,7 +1458,8 @@ extension BearyComposerViewController {
                         deviceOnly: deviceOnly, guestLocal: guestLocal,
                         generation: generation, attemptIsCurrent: attemptIsCurrent, dateMoveGate: dateMoveGate,
                         attachments: attachments, copyRequested: copyRequested, voice: voice, preparedVoice: preparedVoice,
-                        voiceReplacement: voiceReplacement, recordingReference: committedRecordingReference)
+                        voiceReplacement: voiceReplacement, recordingReference: committedRecordingReference,
+                        checkpointReceipt: exactCheckpoint)
                 }
             }
         }
@@ -1660,7 +1680,8 @@ extension BearyComposerViewController {
                                 attachments: BearyDiaryAttachmentStore.PreparedEditAttachments?, copyRequested: Bool,
                                 voice: BearyDraftVoiceItem?, preparedVoice: BearyEditorPreparedFile?,
                                 voiceReplacement: BearyEditorVoiceReplacementPlan?,
-                                recordingReference: BearyEditorVoiceMarkerReceipt?) {
+                                recordingReference: BearyEditorVoiceMarkerReceipt?,
+                                checkpointReceipt: BearyDraftStore.EditCheckpointReadReceipt?) {
         guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         // 上传期间切号：不把原账号编辑落进新账号桶，保留
         // 编辑器与检查点，冻结提示切回原账号。
@@ -1986,10 +2007,15 @@ extension BearyComposerViewController {
                 }
                 self.finishCommittedEditAttachments()
                 self.commitPendingRemoval()
-                BearyDraftStore.ioQueue.async {
-                    _ = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket, mutation: {
-                        BearyDraftStore.clearEditCheckpoint(entryId: entryId, forAccount: requestOriginAccountId)
-                    })
+                // The checkpoint could already have been replaced by a new
+                // edit when this deferred cleanup runs. Never clear by ID.
+                // The no-dirty path has already cleared its own checkpoint.
+                if let checkpointReceipt {
+                    BearyDraftStore.ioQueue.async {
+                        _ = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket, mutation: {
+                            BearyDraftStore.discardReadCheckpoint(checkpointReceipt)
+                        })
+                    }
                 }
                 self.editingEntry = committedEntry
                 self.editBaselineUpdatedAt = committedEntry.updatedAt

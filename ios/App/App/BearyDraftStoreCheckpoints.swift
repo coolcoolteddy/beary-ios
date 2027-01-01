@@ -35,6 +35,10 @@ extension BearyDraftStore {
     static func writeEditCheckpoint(_ checkpoint: BearyEditCheckpoint, to url: URL) -> Bool {
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else { return false }
+        return writeEditCheckpointBytes(data, to: url)
+    }
+
+    private static func writeEditCheckpointBytes(_ data: Data, to url: URL) -> Bool {
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.writeAtomically(to: tmp)
@@ -44,6 +48,29 @@ extension BearyDraftStore {
             try? FileManager.default.removeItem(at: tmp)
             return false
         }
+    }
+
+    /// A publish attempt owns the exact bytes it just persisted, not a later
+    /// re-read of whatever another editor may have installed under the same ID.
+    /// Caller holds the existing local-mutation admission.
+    static func saveEditCheckpointWithReceipt(_ checkpoint: BearyEditCheckpoint,
+                                              forAccount accountId: Int?) -> EditCheckpointReadReceipt? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let admission = currentCheckpointClearAdmission()
+        guard checkpoint.accountId == (accountId ?? -1),
+              let url = editCheckpointFileURL(entryId: checkpoint.entryId, forAccount: accountId),
+              BearyStoreSchema.mayWrite(to: url),
+              let data = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else { return nil }
+        _ = writeEditCheckpointBytes(data, to: url)
+        // Even a writer reporting failure can have installed its target.
+        // Do not return a receipt for any other file version.
+        guard isCheckpointClearAdmissionCurrent(admission),
+              FileManager.default.contents(atPath: url.path) == data else { return nil }
+        if lastEditCheckpointError?.entryId == checkpoint.entryId { lastEditCheckpointError = nil }
+        return EditCheckpointReadReceipt(entryId: checkpoint.entryId, accountId: accountId,
+            clearAdmission: admission, fingerprint: BearyCrypto.sha256Hex(data),
+            path: url.standardizedFileURL.path)
     }
 
     /// 读取回执绑定清除代次和当时确切文件字节；不是共享 writer 的写权限。
@@ -145,14 +172,17 @@ extension BearyDraftStore {
     /// 已明确放弃的一次读取只能清其确切版本。验证与删除同锁，
     /// 旧提示在清除/同 ID 重新写入后不可能清掉新的检查点。
     static func discardReadCheckpointAsync(_ receipt: EditCheckpointReadReceipt) {
-        ioQueue.async {
-            writeLock.lock()
-            defer { writeLock.unlock() }
-            guard isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
-                  let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId),
-                  isReadCheckpointReceiptCurrent(receipt, at: url) else { return }
-            clearEditCheckpoint(entryId: receipt.entryId, forAccount: receipt.accountId)
-        }
+        ioQueue.async { _ = discardReadCheckpoint(receipt) }
+    }
+
+    @discardableResult
+    static func discardReadCheckpoint(_ receipt: EditCheckpointReadReceipt) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
+              let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId),
+              isReadCheckpointReceiptCurrent(receipt, at: url) else { return false }
+        return clearEditCheckpoint(entryId: receipt.entryId, forAccount: receipt.accountId)
     }
 
     /// 同步清检查点（文件不存在也算成功）。清掉的同时清掉该篇的损坏诊断。
