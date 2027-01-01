@@ -336,7 +336,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                     flatIndex += 1
                     row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
                     row.bearyAddPressFeedback()
-                    card.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg))
+                    let defaultHeight = BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg)
+                    let roomyTheme = illustration == .theme &&
+                        !traitCollection.preferredContentSizeCategory.isAccessibilityCategory &&
+                        traitCollection.verticalSizeClass != .compact
+                    card.addRow(row, height: roomyTheme ? max(56, defaultHeight) : defaultHeight)
                 }
                 buttonStack.addArrangedSubview(card)
             }
