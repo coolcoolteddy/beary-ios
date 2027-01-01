@@ -1,5 +1,143 @@
 import UIKit
 
+// R2 inner page: one transparent native tile, shared by the swatches,
+// the paper cards and the reader. No row-sized bitmap or animation timer.
+@MainActor
+final class BearyBookPaperView: UIView {
+    private static var colors: [String: UIColor] = [:]
+    private let marginRule = UIView()
+    private var style: BearyBookPaperStyle = .none
+    private var lineHeight: CGFloat = 30
+    private var firstBaseline: CGFloat = 0
+    private var miniature = false
+    private var lastKey = ""
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        marginRule.isUserInteractionEnabled = false
+        addSubview(marginRule)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func apply(style: BearyBookPaperStyle, lineHeight: CGFloat, firstBaseline: CGFloat, miniature: Bool) {
+        self.style = style
+        self.lineHeight = lineHeight.isFinite ? max(8, lineHeight) : 30
+        self.firstBaseline = firstBaseline.isFinite ? firstBaseline : 0
+        self.miniature = miniature
+        updateTile()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) { updateTile() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let frame = CGRect(x: miniature ? 10 : 16, y: 0, width: 1, height: bounds.height)
+        if marginRule.frame != frame { marginRule.frame = frame }
+    }
+
+    private func updateTile() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let lined = style == .lines || style == .letter
+        let pitch: CGFloat = miniature ? 15 : (lineHeight * 2).rounded() / 2
+        let phase = lined ? ((firstBaseline.truncatingRemainder(dividingBy: pitch) + pitch).truncatingRemainder(dividingBy: pitch) * 2).rounded() / 2 : 0
+        let key = "\(style.rawValue):\(dark):\(miniature):\(lined ? pitch : 0):\(phase)"
+        guard key != lastKey else { return }
+        lastKey = key
+        isHidden = style == .none
+        marginRule.isHidden = style != .letter
+        marginRule.backgroundColor = UIColor(red: 208/255, green: 93/255, blue: 69/255, alpha: 0.42)
+        setNeedsLayout()
+        guard style != .none else { backgroundColor = .clear; return }
+        if let color = Self.colors[key] { backgroundColor = color; return }
+        let ink = dark ? UIColor(red: 238/255, green: 228/255, blue: 206/255, alpha: 1)
+                       : UIColor(red: 105/255, green: 94/255, blue: 80/255, alpha: 1)
+        let blue = dark ? UIColor(red: 173/255, green: 201/255, blue: 224/255, alpha: 1)
+                        : UIColor(red: 84/255, green: 127/255, blue: 152/255, alpha: 1)
+        let alpha: CGFloat = miniature ? 0.49 : 0.285
+        let size: CGSize
+        switch style {
+        case .dots, .grid: size = CGSize(width: 15, height: 15)
+        case .lines, .letter: size = CGSize(width: 36, height: pitch)
+        case .cross: size = CGSize(width: 20, height: 20)
+        case .cotton: size = CGSize(width: 120, height: 120)
+        case .ripple: size = CGSize(width: 32, height: 30)
+        case .none: return
+        }
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            func stroke(_ color: UIColor, _ width: CGFloat = 0.85, _ draw: (UIBezierPath) -> Void) {
+                color.setStroke()
+                let path = UIBezierPath()
+                path.lineWidth = width
+                path.lineCapStyle = .round
+                draw(path)
+                path.stroke()
+            }
+            switch style {
+            case .dots:
+                ink.withAlphaComponent(alpha).setFill()
+                UIBezierPath(ovalIn: CGRect(x: 6.7, y: 6.7, width: 1.6, height: 1.6)).fill()
+            case .lines, .letter:
+                stroke(blue.withAlphaComponent(alpha)) {
+                    let y = phase >= pitch ? 0.5 : max(0.5, phase)
+                    $0.move(to: CGPoint(x: 0, y: y))
+                    $0.addLine(to: CGPoint(x: 36, y: y))
+                }
+            case .grid:
+                stroke(blue.withAlphaComponent(alpha * 0.74)) {
+                    $0.move(to: CGPoint(x: 0, y: 0.5)); $0.addLine(to: CGPoint(x: 15, y: 0.5))
+                    $0.move(to: CGPoint(x: 0.5, y: 0)); $0.addLine(to: CGPoint(x: 0.5, y: 15))
+                }
+            case .cross:
+                stroke(ink.withAlphaComponent(alpha)) {
+                    $0.move(to: CGPoint(x: 8, y: 10)); $0.addLine(to: CGPoint(x: 12, y: 10))
+                    $0.move(to: CGPoint(x: 10, y: 8)); $0.addLine(to: CGPoint(x: 10, y: 12))
+                }
+            case .cotton:
+                // Stable seed matches the approved paper, not new noise on each draw.
+                var seed: UInt32 = 58721
+                func next() -> CGFloat {
+                    seed = seed &* 1664525 &+ 1013904223
+                    return CGFloat(Double(seed) / 4294967296)
+                }
+                let pigments = [ink, UIColor(red: 191/255, green: 139/255, blue: 92/255, alpha: 1),
+                                UIColor(red: 131/255, green: 161/255, blue: 140/255, alpha: 1)]
+                for j in 0..<193 {
+                    let x = 2 + next() * 114, y = 2 + next() * 115, angle = next() * 6.28
+                    let r = next(), length = r * r * r * 5 + 0.4
+                    stroke(pigments[j % 3].withAlphaComponent(alpha), 0.6) {
+                        $0.move(to: CGPoint(x: x, y: y))
+                        $0.addQuadCurve(to: CGPoint(x: x + cos(angle) * length, y: y + sin(angle) * length),
+                                        controlPoint: CGPoint(x: x + 1, y: y - 0.5))
+                    }
+                }
+            case .ripple:
+                stroke(blue.withAlphaComponent(alpha * 0.64)) {
+                    $0.move(to: CGPoint(x: 0, y: 8))
+                    $0.addQuadCurve(to: CGPoint(x: 16, y: 8), controlPoint: CGPoint(x: 8, y: 4))
+                    $0.addQuadCurve(to: CGPoint(x: 32, y: 8), controlPoint: CGPoint(x: 24, y: 12))
+                    $0.move(to: CGPoint(x: 0, y: 23))
+                    $0.addQuadCurve(to: CGPoint(x: 16, y: 23), controlPoint: CGPoint(x: 8, y: 27))
+                    $0.addQuadCurve(to: CGPoint(x: 32, y: 23), controlPoint: CGPoint(x: 24, y: 19))
+                }
+            case .none: break
+            }
+        }
+        let color = UIColor(patternImage: image)
+        if Self.colors.count >= 64 { Self.colors.removeAll(keepingCapacity: true) }
+        Self.colors[key] = color
+        backgroundColor = color
+    }
+}
+
+
 // ===== 日记本筛选口径＋封面视图 =====
 // 日记本列表页已删（负一屏直接进本内页/编辑页，整页零实例化）；
 // 本文件只留仍在用的 BearyDiaryBookFilter 与 BearyDiaryBookCoverView。

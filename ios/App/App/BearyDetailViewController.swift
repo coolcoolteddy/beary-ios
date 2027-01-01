@@ -342,6 +342,40 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
     /// bodyLabel，覆盖层／阅读锚点等引用不改名。
     let bodyLabel: BearyAnnotationBodyTextView = BearyFusionLayout.makeView { BearyAnnotationBodyTextView(frame: .zero, textContainer: $0) }
+    let bookPaper = BearyBookPaperView(frame: .zero)
+    private var activeBookPaper: BearyBookPaperStyle = .none
+
+    @objc func refreshBookPaperStyle() {
+        let owner = BearyBookmarkStore.currentOwner()
+        guard owner == bookmarkEntryOwner, entry.isContentExposable, !entry.isSample,
+              entry.isMine != false, !BearyDiaryLock.isLockedUnrevealed(entry),
+              !bodyStack.isHidden, let id = entry.id else {
+            activeBookPaper = .none
+            bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
+            return
+        }
+        activeBookPaper = BearyDiaryBookStore.paperStyle(forEntryId: id, accountId: owner.accountId) ?? .none
+        updateBookPaperGeometry()
+    }
+
+    private func updateBookPaperGeometry() {
+        guard activeBookPaper != .none, !bodyStack.isHidden, !entry.isPlaceholder,
+              !BearyDiaryLock.isLockedUnrevealed(entry) else {
+            bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
+            return
+        }
+        let text = bodyLabel.attributedText
+        let font = (text?.length ?? 0) > 0
+            ? (text?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont ?? BearyDynamicType.scaledFont(for: .systemFont(ofSize: 18)))
+            : BearyDynamicType.scaledFont(for: .systemFont(ofSize: 18))
+        let bodyRect = bodyLabel.convert(bodyLabel.bounds, to: contentColumnView)
+        let headerRect = headerStack.convert(headerStack.bounds, to: contentColumnView)
+        let frame = CGRect(x: 0, y: 0, width: contentColumnView.bounds.width,
+                           height: max(headerRect.maxY, bodyRect.maxY))
+        if bookPaper.frame != frame { bookPaper.frame = frame }
+        bookPaper.apply(style: activeBookPaper, lineHeight: max(font.lineHeight, font.pointSize * 1.72),
+            firstBaseline: bodyRect.minY + bodyLabel.textContainerInset.top + font.ascender, miniature: false)
+    }
     /// 智能算法汇总（2026-12-22）：正文下方一行派生结果，关时隐藏。
     let smartCalcLabel: UILabel = {
         let lb = UILabel()
@@ -726,6 +760,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         view.backgroundColor = BearyColors.bg
         view.bearyInstallTapToDismissKeyboard()
         buildLayout()
+        contentColumnView.insertSubview(bookPaper, at: 0)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshBookPaperStyle),
+            name: BearyDiaryBookStore.paperStyleDidChange, object: nil)
         if entry.placeholder == true {
             showPlaceholder(visibility: entry.visibility)
         } else {
@@ -812,6 +849,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         super.viewWillAppear(animated)
         editPaper?.checkReveal()
         refreshBookmarkButton()
+        refreshBookPaperStyle()
         // 无动画进页（animated:false）不走转场控制器，标题直接终态，
         // 防同一详情实例曾被拖走后重现时残留半透明。
         if !animated {
@@ -904,6 +942,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateBookPaperGeometry()
         if DiaryStamp.enabled { stampBoard.layout() }
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
         // 仅 iPad 且窗宽 ≥821、栏宽 ≥632 用 600 居中，其余用安全区宽−32；切换时重算一次。
