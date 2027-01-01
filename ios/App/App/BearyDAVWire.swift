@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import os
 
 // One request per ephemeral session. No URL cache, cookie jar, redirect, automatic
 // credential lookup, decompression or unbounded dataTask completion buffer.
@@ -9,6 +10,7 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         let status: Int
         let data: Data
         let etag: String?
+        var serverDate: String? = nil
         func strong() throws -> String {
             guard let etag, etag.utf8.count >= 2,
                   etag.first == "\"", etag.last == "\"",
@@ -56,6 +58,120 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
                 return owner.grant.launchAdmitted(task)
             })
         }, finish: owner.grant.finish, current: { owner.current() })
+    }
+
+    enum WriteCheck: Error, Sendable {
+        case unsupported, inconclusive
+        var message: String {
+            switch self {
+            case .unsupported:
+                return NSLocalizedString("settings.sync.dav_write_unsupported", comment: "")
+            case .inconclusive:
+                return NSLocalizedString("settings.sync.dav_write_inconclusive", comment: "")
+            }
+        }
+    }
+
+    // One short-lived proof in memory. Never persist credentials or a verdict.
+    private typealias WriteProof = (scope: String, until: Date, uptime: DispatchTime)
+    private static let proofLock = OSAllocatedUnfairLock<WriteProof?>(initialState: nil)
+    static func forgetWriteProof() {
+        proofLock.withLock { $0 = nil }
+    }
+
+    static func verifyWrites(_ config: BearyWebDAV.Config, _ owner: BearyWebDAV.Owner,
+                             pin: BearyEntrySyncStore.RowSnapshot, current: () -> Bool) throws {
+        let grant = owner.grant
+        func admitted() -> Bool {
+            current() && pin.current() && owner.current() && grant.target == config.target &&
+                config.account == grant.account
+        }
+        guard admitted(), config.key.count == 32 else { throw Failure.stale }
+        let identity = try JSONEncoder().encode([config.target, config.route.uuidString, config.user,
+            config.password, String(describing: grant.auth), String(describing: grant.session),
+            String(describing: grant.revision), String(describing: grant.route)])
+        let scope = Data(HMAC<SHA256>.authenticationCode(for: identity,
+            using: SymmetricKey(data: config.key))).base64EncodedString()
+        if proofLock.withLock({
+            guard let saved = $0, saved.scope == scope else { return false }
+            return DispatchTime.now() < saved.uptime && Date() < saved.until
+        }) { return }
+        forgetWriteProof()
+        let name = "beary14-test-" + UUID().uuidString.lowercased()
+        func send(_ verb: String, _ body: Data? = nil, _ condition: String? = nil) throws -> Reply {
+            guard admitted() else { throw Failure.stale }
+            do { return try request(config, owner, verb, name, body: body, condition: condition, pin: pin) }
+            catch Failure.retry { throw WriteCheck.inconclusive }
+        }
+        var sent = Set<Data>()
+        var cleaned = false
+        // A timeout can follow a successful PUT. Re-read even on that path.
+        // Never delete a foreign, unverifiable or no-longer-authorized object.
+        defer {
+            if !cleaned, !sent.isEmpty, let check = try? send("GET"), check.status == 200,
+               sent.contains(check.data), let tag = try? check.strong() {
+                _ = try? send("DELETE", nil, tag)
+            }
+        }
+        func verify(_ bytes: Data) throws -> String {
+            let reply = try send("GET")
+            guard reply.status == 200, reply.data == bytes else { throw WriteCheck.inconclusive }
+            guard let tag = try? reply.strong() else { throw WriteCheck.unsupported }
+            return tag
+        }
+        func contentTag(_ tag: String, _ bytes: Data) -> Bool {
+            let value = String(tag.dropFirst().dropLast())
+            return value.lowercased() == BearyWebDAV.hash(bytes) ||
+                value == Data(SHA256.hash(data: bytes)).base64EncodedString()
+        }
+        func mustReject(_ bytes: Data, _ condition: String) throws {
+            let reply = try send("PUT", bytes, condition)
+            if (200..<300).contains(reply.status) { throw WriteCheck.unsupported }
+            guard reply.status == 412 else { throw WriteCheck.inconclusive }
+        }
+        var bytes = Data(UUID().uuidString.utf8)
+        sent.insert(bytes)
+        var write = try send("PUT", bytes, "*")
+        guard write.status == 201 else { throw WriteCheck.inconclusive }
+        // A strong PUT validator allows an immediate conditional replacement.
+        // Servers omitting it still have the authenticated GET fallback.
+        var tag: String
+        if let initial = try? write.strong() { tag = initial }
+        else { tag = try verify(bytes) }
+        for _ in 0..<3 {
+            let next = Data(UUID().uuidString.utf8)
+            sent.insert(next)
+            let changed = try send("PUT", next, tag)
+            guard [200,204].contains(changed.status) else { throw WriteCheck.inconclusive }
+            let supplied = try? changed.strong()
+            let fresh: String
+            if let supplied { fresh = supplied }
+            else { fresh = try verify(next) }
+            if fresh == tag {
+                guard try verify(next) == tag else { throw WriteCheck.inconclusive }
+                throw WriteCheck.unsupported
+            }
+            let sameSecond = write.serverDate.map { $0.utf8.count == 29 && $0.hasSuffix(" GMT") && $0 == changed.serverDate } ?? false
+            if sameSecond || (contentTag(tag, bytes) && contentTag(fresh, next)) {
+                guard try verify(next) == fresh else { throw WriteCheck.inconclusive }
+                try mustReject(bytes, "*")
+                try mustReject(bytes, "\"wrong\"")
+                try mustReject(bytes, tag)
+                guard try verify(next) == fresh else { throw WriteCheck.unsupported }
+                let deleted = try send("DELETE", nil, fresh)
+                guard [200,204].contains(deleted.status) else { throw WriteCheck.inconclusive }
+                cleaned = true
+                guard admitted() else { throw Failure.stale }
+                proofLock.withLock {
+                    $0 = (scope, Date().addingTimeInterval(300), DispatchTime.now() + .seconds(300))
+                }
+                return
+            }
+            bytes = next
+            write = changed
+            tag = fresh
+        }
+        throw WriteCheck.inconclusive
     }
 
     private static func makeRequest(base:URL,method:String,name:String,body:Data?,condition:String?) throws -> URLRequest {
@@ -145,7 +261,8 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
               response.value(forHTTPHeaderField: "Content-Range") == nil,
               (response.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity"
         else { return }
-        reply = Reply(status: response.statusCode, data: bytes, etag: response.value(forHTTPHeaderField: "ETag"))
+        reply = Reply(status: response.statusCode, data: bytes, etag: response.value(forHTTPHeaderField: "ETag"),
+                          serverDate: response.value(forHTTPHeaderField: "Date"))
     }
 }
 
