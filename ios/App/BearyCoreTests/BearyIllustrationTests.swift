@@ -6,6 +6,7 @@ final class BearyIllustrationTests: XCTestCase {
     private let sizes: [BearyIllustration: CGFloat] = [
         .leaf: 52, .clipnote: 48, .foldmap: 48, .seed: 48, .search: 72,
         .notice: 72, .upgrade: 72, .reminder: 72, .backup: 72, .calendar: 72, .mcpRobot: 76, .theme: 88,
+        .camera: 88, .suitcase: 88, .film: 88, .binder: 88, .compass: 88,
     ]
 
     @MainActor
@@ -35,14 +36,14 @@ final class BearyIllustrationTests: XCTestCase {
     }
 
     private enum AppearanceMetric: Equatable {
-        case red, green, blue, rgbSum, invertedRGBSum, seedBlue
+        case red, green, blue, rgbSum, invertedRGBSum, seedBlue, sharedOriginal
 
         func score(_ rgb: [Int]) -> Int {
             switch self {
             case .red: return rgb[0]
             case .green: return rgb[1]
             case .blue, .seedBlue: return rgb[2]
-            case .rgbSum, .invertedRGBSum: return rgb.reduce(0, +)
+            case .rgbSum, .invertedRGBSum, .sharedOriginal: return rgb.reduce(0, +)
             }
         }
     }
@@ -127,6 +128,36 @@ final class BearyIllustrationTests: XCTestCase {
                                 light: [[250, 230, 197], [247, 227, 191], [245, 223, 187]],
                                 dark: [[239, 216, 174], [238, 212, 166], [236, 209, 162]]),
             ]
+        case .camera:
+            return [
+                AppearancePoint(x: 72, y: 40, metric: .sharedOriginal,
+                                light: [[247, 120, 1], [247, 119, 6], [248, 119, 3]],
+                                dark: [[247, 120, 1], [247, 119, 6], [248, 119, 3]]),
+            ]
+        case .suitcase:
+            return [
+                AppearancePoint(x: 56, y: 64, metric: .sharedOriginal,
+                                light: [[247, 98, 4], [246, 87, 0], [248, 100, 0]],
+                                dark: [[247, 98, 4], [246, 87, 0], [248, 100, 0]]),
+            ]
+        case .film:
+            return [
+                AppearancePoint(x: 68, y: 33, metric: .sharedOriginal,
+                                light: [[238, 99, 3], [238, 96, 0], [236, 99, 5]],
+                                dark: [[238, 99, 3], [238, 96, 0], [236, 99, 5]]),
+            ]
+        case .binder:
+            return [
+                AppearancePoint(x: 52, y: 32, metric: .sharedOriginal,
+                                light: [[244, 164, 17], [246, 171, 29], [243, 166, 23]],
+                                dark: [[244, 164, 17], [246, 171, 29], [243, 166, 23]]),
+            ]
+        case .compass:
+            return [
+                AppearancePoint(x: 42, y: 42, metric: .sharedOriginal,
+                                light: [[236, 102, 9], [235, 101, 7], [239, 105, 12]],
+                                dark: [[236, 102, 9], [235, 101, 7], [239, 105, 12]]),
+            ]
         case .backup:
             return [
                 AppearancePoint(x: 21, y: 15, metric: .red,
@@ -154,7 +185,14 @@ final class BearyIllustrationTests: XCTestCase {
         let darkAlpha = try alphaPlane(dark)
         XCTAssertTrue(lightAlpha == darkAlpha, "Alpha must match at every pixel: " + art.rawValue,
                       file: file, line: line)
-        for point in appearancePoints(for: art) {
+        let points = appearancePoints(for: art)
+        if points.allSatisfy({ $0.metric == .sharedOriginal }) {
+            // Approved shared originals have no alternate dark palette.
+            // Verify the entire resolved bitmap, not just the sample point.
+            XCTAssertEqual(try rgbaPlane(light), try rgbaPlane(dark), art.rawValue,
+                           file: file, line: line)
+        }
+        for point in points {
             let lightRGB = try appearanceSample(light, at: point)
             let darkRGB = try appearanceSample(dark, at: point)
             for channel in 0..<3 {
@@ -168,7 +206,9 @@ final class BearyIllustrationTests: XCTestCase {
                                           file: file, line: line)
             }
             let delta = point.metric.score(lightRGB) - point.metric.score(darkRGB)
-            if point.metric == .seedBlue {
+            if point.metric == .sharedOriginal {
+                XCTAssertEqual(lightRGB, darkRGB, art.rawValue, file: file, line: line)
+            } else if point.metric == .seedBlue {
                 XCTAssertGreaterThan(-delta, 0, art.rawValue, file: file, line: line)
             } else if point.metric == .invertedRGBSum {
                 // Robot's approved dark rendition is slightly brighter across RGB.
@@ -200,6 +240,15 @@ final class BearyIllustrationTests: XCTestCase {
         ))
         context.setBlendMode(.copy)
         return context
+    }
+
+    private func rgbaPlane(_ image: UIImage) throws -> Data {
+        let cgImage = try XCTUnwrap(image.cgImage)
+        let context = try rgbaContext(width: cgImage.width, height: cgImage.height)
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
+        return try withExtendedLifetime(context) {
+            Data(bytes: try XCTUnwrap(context.data), count: cgImage.width * cgImage.height * 4)
+        }
     }
 
     private func alphaPlane(_ image: UIImage) throws -> Data {
