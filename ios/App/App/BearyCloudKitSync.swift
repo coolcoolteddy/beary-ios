@@ -4970,13 +4970,20 @@ extension BearyCloudKitSync {
         var changes: [CKRecord.ID: CKRecord] = [:]
         var incomplete = false
         for (id, row) in try cloudSongs() {
+            // A deliberate privacy or deletion exclusion isn't a failed upload.
+            if stateLock.withLock({ trashMirror[id] != nil || purgeMirror[id] != nil }) { continue }
             guard let value = row.songMetadata, value.isValid,
                   let remote = mirrorRecord(for: id), remote.recordID == recordID(for: id),
                   remote.recordChangeTag != nil, !BearyCloudKitRecord.hasEncryptedPayload(remote),
-                  !stateLock.withLock({ trashMirror[id] != nil || purgeMirror[id] != nil }),
-                  let parent = BearyCloudKitRecord.entry(from: remote),
-                  parent.id == id, parent.createdAt == row.createdAt,
-                  parent.isContentExposable else { continue }
+                  let parent = BearyCloudKitRecord.entry(from: remote), parent.id == id else {
+                incomplete = true
+                continue
+            }
+            guard parent.isContentExposable else { continue }
+            guard parent.createdAt == row.createdAt else {
+                incomplete = true
+                continue
+            }
             switch BearyCloudKitRecord.songVersion(remote) {
             case .absent: break
             case .invalid: incomplete = true; continue
