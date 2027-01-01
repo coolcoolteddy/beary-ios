@@ -1851,11 +1851,9 @@ final class BearyLANSyncTests: XCTestCase {
             socket.testBeforeProfileMutation = nil
             XCTAssertEqual(boundaries, mode == .delayed ? 0 : (mode == .validComment ? 2 : 1))
         }
+        XCTAssertNil(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
         if mode == .validComment {
-            let url = try XCTUnwrap(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
-            XCTAssertEqual(try Data(contentsOf: url), bytes)
-        } else {
-            XCTAssertNil(BearyProfileAssetsStore.persistentFileURL(forHash: hash))
+            XCTAssertEqual(BearyProfileAssetsStore.commentAssetData(forHash: hash), bytes)
         }
         XCTAssertEqual(BearyCloudKitSync.localMediaData(forKey: hash),
                        mode == .validComment || mode == .promotion ? bytes : nil)

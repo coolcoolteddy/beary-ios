@@ -3241,6 +3241,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                                     authorized: () -> Bool,
                                     commitScope: PhotoRecoveryCommitScope,
                                     photoRecoveries: inout [PhotoRecoveryRequest]) -> Bool {
+        let commentClearTicket = BearyLocalClearDurableState.captureLocalMutation()
         var complete = true
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
@@ -3310,7 +3311,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if let profileRecord = stateLock.withLock({ profileAssetsMirror }),
            stateLock.withLock({ profileAssetScannedTag })
                != (profileRecord.recordChangeTag ?? "") {
-            if cacheProfileAssetsAssets(record: profileRecord) {
+            if cacheProfileAssetsAssets(record: profileRecord, clearTicket: commentClearTicket, authorized: authorized) {
                 stateLock.withLock {
                     profileAssetScannedTag = profileRecord.recordChangeTag ?? ""
                 }
@@ -3622,11 +3623,20 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 跳过（内容寻址，同哈希同字节）。
     /// 回资产是否齐全（齐全才记扫描指纹，缺的下轮 pull 重试）。
     @discardableResult
-    private func cacheProfileAssetsAssets(record: CKRecord) -> Bool {
-        cacheProfileAssetList(record: record, hashesField: "commentHashes", assetsField: "commentAssets")
+    private func cacheProfileAssetsAssets(record: CKRecord,
+                                          clearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                          authorized: () -> Bool) -> Bool {
+        cacheProfileAssetList(record: record, hashesField: "commentHashes", assetsField: "commentAssets",
+                              clearTicket: clearTicket, authorized: authorized)
     }
 
-    private func cacheProfileAssetList(record: CKRecord, hashesField: String, assetsField: String) -> Bool {
+    private func cacheProfileAssetList(record: CKRecord, hashesField: String, assetsField: String,
+                                       clearTicket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                       authorized: () -> Bool) -> Bool {
+        func admitted() -> Bool {
+            authorized() && BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+        }
+        guard admitted() else { return false }
         guard let hashes = BearyCloudKitRecord.stringArray(record, hashesField) else {
             return true
         }
@@ -3637,18 +3647,20 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         guard hashes.count == assets.count else { return hashes.isEmpty }
         var complete = true
         for (hash, asset) in zip(hashes, assets) {
-            guard BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil else { continue }
+            guard admitted() else { return false }
+            guard BearyProfileAssetsStore.commentAssetData(forHash: hash, admit: admitted) == nil else { continue }
             if let fileURL = asset.fileURL,
                let raw = try? Data(contentsOf: fileURL),
                let data = try? BearySyncEncryption.decryptIfEncrypted(
-                   raw, logicalPath: "icloud/\(record.recordID.recordName)/\(assetsField)/\(hash)") {
-                _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+                   raw, logicalPath: "icloud/\(record.recordID.recordName)/\(assetsField)/\(hash)"),
+               admitted() {
+                _ = BearyProfileAssetsStore.storeCommentAssetData(data, expectedHash: hash, clearTicket: clearTicket)
             }
-            if BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil {
+            if BearyProfileAssetsStore.commentAssetData(forHash: hash, admit: admitted) == nil {
                 complete = false
             }
         }
-        return complete
+        return complete && admitted()
     }
 
     /// A checkpoint's archived CKAsset URL can expire even though its
@@ -5332,7 +5344,7 @@ extension BearyCloudKitSync {
             .flatMap { BearyCloudKitRecord.stringArray($0, "commentHashes") } ?? []
         let needsCommentAssets = merged.liveCommentImageHashes.contains { hash in
             !mirrorCommentHashes.contains(hash)
-                && BearyProfileAssetsStore.hasAssetData(forHash: hash)
+                && BearyProfileAssetsStore.hasCommentAssetData(forHash: hash)
         }
         let needsLegacyEmojiCleanup = mirrorRecord.map {
             BearyCloudKitRecord.stringArray($0, "emojiHashes")?.isEmpty == false

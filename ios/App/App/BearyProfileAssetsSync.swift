@@ -2233,6 +2233,37 @@ enum BearyProfileAssetsStore {
         return BearyCloudKitSync.localMediaFileURL(forKey: hash) != nil
     }
 
+    // Comment images are diary media, not retained account assets. Use the
+    // existing persistent hash store that the explicitly confirmed diary
+    // clear drains and removes. Shared avatar/legacy profile-assets are
+    // still readable but never promoted by a comment read or removed here.
+    static func storeCommentAssetData(_ data: Data, expectedHash: String? = nil,
+                                      clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> String? {
+        guard !data.isEmpty, BearyPaths.appSupport != nil,
+              BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
+        let hash = BearyCrypto.sha256Hex(data)
+        guard expectedHash == nil || expectedHash == hash,
+              let destination = BearyCloudKitSync.localMediaCandidates(forKey: hash, createDirectories: false).first else { return nil }
+        _ = BearyCloudKitSync.cacheMediaData(data, editorClearTicket: clearTicket)
+        // cacheMediaData returns a hash even on failure. Verify the exact
+        // destination, never accept a shared/legacy fallback as a new write.
+        guard BearyCloudKitSync.firstVerifiedMediaData(candidates: [destination], expectedHash: hash, admit: {
+            BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+        }) != nil, BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
+        return hash
+    }
+
+    static func commentAssetData(forHash hash: String, admit: () -> Bool = { true }) -> Data? {
+        BearyCloudKitSync.privateVerifiedLocalMediaData(rawHash: hash, admit: admit)
+    }
+
+    static func hasCommentAssetData(forHash hash: String) -> Bool {
+        guard BearyCloudKitSync.isCanonicalPrivateMediaHash(hash) else { return false }
+        return BearyCloudKitSync.localMediaCandidates(forKey: hash, createDirectories: false).contains {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+    }
+
     /// 头像字节（记录有哈希且本机有字节才回；未同步到回 nil，
     /// 显示侧走首字母占位）。
     static func avatarData(accountId: Int) -> Data? {
@@ -2633,7 +2664,9 @@ enum BearyExportCollections {
     /// 各段合并语义与同步一致：评论墓碑恒胜、收藏 LWW、日记本
     /// 与指派按改动时刻 LWW、快照按 id 并集。后台队列调。
     static func apply(
-        _ payload: Payload, accountId: Int, entryIdMap: [String: String]
+        _ payload: Payload, accountId: Int, entryIdMap: [String: String],
+        commentClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = BearyLocalClearDurableState.captureLocalMutation(),
+        commentAuthorized: () -> Bool = { true }
     ) -> Report {
         guard payload.fitsImportLimits else {
             var report = Report()
@@ -2652,30 +2685,37 @@ enum BearyExportCollections {
         // 评论：图字节先落盘验哈希，再合并记录（先落盘后建记录，
         // 与本地新增评论同口径）；字节缺失的活评论照常恢复文字，
         // 图走未同步占位并计数，不静默当完整。
-        var comments: [BearyCommentSyncRecord] = []
-        for var record in payload.comments {
-            guard !record.uuid.isEmpty,
-                  record.content.count <= BearyProfileAssetsStore.commentMaxContentCount,
-                  let resolved = resolve(record.entryId) else { continue }
-            record.entryId = resolved
-            if !record.deleted, let hash = record.imageHash {
-                if let base64 = payload.commentImageData[hash],
-                   let data = Data(base64Encoded: base64),
-                   data.count <= maxCommentImageBytes {
-                    if !BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash) {
+        _ = BearyLocalClearDurableState.withLocalMutation(commentClearTicket) {
+            func allowed() -> Bool {
+                commentAuthorized() && BearyLocalClearDurableState.acceptsLocalMutation(commentClearTicket)
+            }
+            var comments: [BearyCommentSyncRecord] = []
+            for var record in payload.comments {
+                guard allowed() else { return }
+                guard !record.uuid.isEmpty,
+                      record.content.count <= BearyProfileAssetsStore.commentMaxContentCount,
+                      let resolved = resolve(record.entryId) else { continue }
+                record.entryId = resolved
+                if !record.deleted, let hash = record.imageHash {
+                    if let base64 = payload.commentImageData[hash],
+                       let data = Data(base64Encoded: base64),
+                       data.count <= maxCommentImageBytes {
+                        if BearyProfileAssetsStore.storeCommentAssetData(data, expectedHash: hash,
+                                clearTicket: commentClearTicket) == nil {
+                            report.missingCommentImages += 1
+                        }
+                    } else if !BearyProfileAssetsStore.hasCommentAssetData(forHash: hash) {
                         report.missingCommentImages += 1
                     }
-                } else if !BearyProfileAssetsStore.hasAssetData(forHash: hash) {
-                    report.missingCommentImages += 1
                 }
+                comments.append(record)
             }
-            comments.append(record)
-        }
-        if !comments.isEmpty {
-            var set = BearyProfileAssetsSet.empty
-            set.comments = comments
-            _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
-            report.comments = comments.count
+            if !comments.isEmpty, allowed() {
+                var set = BearyProfileAssetsSet.empty
+                set.comments = comments
+                _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
+                report.comments = comments.count
+            }
         }
 
         // 快照：逐组 remap 后与本地记录合并。

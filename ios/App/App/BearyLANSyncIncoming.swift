@@ -321,10 +321,10 @@ extension BearyLANSync {
                 }
                 let assetHashes = merged.liveCommentImageHashes
                 let want = assetHashes.filter {
-                    present.contains($0) && !BearyProfileAssetsStore.hasAssetData(forHash: $0)
+                    present.contains($0) && !BearyProfileAssetsStore.hasCommentAssetData(forHash: $0)
                 }
                 let offer = assetHashes.filter {
-                    !present.contains($0) && BearyProfileAssetsStore.hasAssetData(forHash: $0)
+                    !present.contains($0) && BearyProfileAssetsStore.hasCommentAssetData(forHash: $0)
                 }
                 reply(to: message, payload: [
                     "profileAssets": dict,

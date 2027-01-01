@@ -882,7 +882,7 @@ extension BearyDetailViewController {
         let local = commentLocalImages[item.key].map { String(describing: ObjectIdentifier($0)) } ?? ""
         // 本地图字节到没到进签名：同步到达后行重建、占位换真图。
         let hashPart = item.imageHash.map {
-            $0 + (BearyProfileAssetsStore.hasAssetData(forHash: $0) ? "|1" : "|0")
+            $0 + (BearyProfileAssetsStore.hasCommentAssetData(forHash: $0) ? "|1" : "|0")
         } ?? ""
         // Signed URLs rotate per fetch; with a key they do not change the image.
         let legacy = item.legacyNote
@@ -1629,9 +1629,10 @@ extension BearyDetailViewController {
                     // Reuse the already verified bytes. A fresh JPEG encode
                     // is not guaranteed byte-identical for the same image.
                     imageHash = BearyLocalClearDurableState.withLocalMutation(access.owner.clear) { () -> String? in
-                        guard access.current, let data = BearyProfileAssetsStore.assetData(forHash: preparedHash),
+                        guard access.current, let data = BearyProfileAssetsStore.commentAssetData(forHash: preparedHash, admit: { access.current }),
                               access.current,
-                              BearyProfileAssetsStore.storeAssetData(data, expectedHash: preparedHash)
+                              BearyProfileAssetsStore.storeCommentAssetData(data, expectedHash: preparedHash,
+                                  clearTicket: access.owner.clear) != nil
                         else { return nil }
                         return preparedHash
                     } ?? nil
@@ -1639,7 +1640,7 @@ extension BearyDetailViewController {
                     imageHash = BearyImagePrep.jpegData(image).flatMap { data in
                         BearyLocalClearDurableState.withLocalMutation(access.owner.clear) { () -> String? in
                             guard access.current else { return nil }
-                            return BearyProfileAssetsStore.storeAssetData(data.data)
+                            return BearyProfileAssetsStore.storeCommentAssetData(data.data, clearTicket: access.owner.clear)
                         } ?? nil
                     }
                 }

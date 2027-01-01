@@ -1056,7 +1056,8 @@ enum BearyTombstonePropagation {
                 entryId: id,accountId: accountId,mayRemove: {
                     authorized()
                 }), current(), BearyLocalClearDurableState.acceptsLocalMutation(ticket),
-                BearyTrashSyncStore.removeItem(accountId: accountId,entryId: id, purgePeer: peer, authorized: authorized),
+                BearyTrashSyncStore.removeItem(accountId: accountId,entryId: id, purgePeer: peer, authorized: authorized,
+                    retireVerifiedSong: true, songCurrent: { current() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) }),
                 let rows = BearyTrashSyncStore.rawPurgeItems(accountId: accountId) else { return false }
             return !rows.contains(where: { $0.id == id }) && current() &&
                 BearyTombstoneStore.acknowledgeCleanup(id, account: accountId, authorized: { current() && BearyLocalClearDurableState.acceptsLocalMutation(ticket) })

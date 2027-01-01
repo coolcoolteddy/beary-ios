@@ -6690,6 +6690,43 @@ enum BearyEntrySyncStore {
         return strictLegacyAccountIds(base: base) ?? []
     }
 
+    enum SongPurgeEvidence: Equatable {
+        case verified
+        case ambiguous
+        case retry
+    }
+
+    /// Only conclusively absent legacy sources can authorize removal from the
+    /// shared raw-ID song bucket. An inaccessible source is not historical
+    /// ambiguity: retain the existing terminal cleanup ticket and recheck.
+    static func songPurgeNamespaceEvidence() -> SongPurgeEvidence {
+        guard let base = BearyPaths.restoredStoreRoot else { return .retry }
+        let names: [String]
+        let exists: Bool
+        do {
+            guard try FileManager.default.attributesOfItem(atPath: base.path)[.type] as? FileAttributeType == .typeDirectory else { return .ambiguous }
+            exists = true
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            exists = false
+        } catch { return .retry }
+        if exists {
+            // A disappeared or unreadable directory after stat is retryable.
+            guard let listed = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return .retry }
+            names = listed
+        } else { names = [] }
+        guard let legacy = discoveredLegacyAccountIds(fileNames: names,
+            defaultKeys: Array(UserDefaults.standard.dictionaryRepresentation().keys)),
+            legacy.isEmpty else { return .ambiguous }
+        guard UserDefaults.standard.object(forKey: singleBucketReportKey) != nil else { return .verified }
+        guard let report = singleBucketMigrationReport(), report.scanIncomplete != true,
+              report.failedSourceAccountIds.isEmpty,
+              (report.unverifiedHistoricalSources ?? []).isEmpty,
+              (report.interruptedImportSources ?? []).isEmpty,
+              (report.retiredAwaitingSemanticProof ?? []).isEmpty else { return .ambiguous }
+        return .verified
+    }
+
     /// Use the established retirement names only. An extra old file matching
     /// the account scan is unresolved evidence, not permission to ignore it.
     private static func retirementNames(base: URL, sourceId: Int) -> Set<String>? {
@@ -7910,6 +7947,36 @@ enum BearyTrashSyncStore {
         return !peer || (item.isSyncable && snapshot.isSyncable)
     }
 
+    /// The primary trash read stops once a primary exists. The song
+    /// bucket also needs a positive local owner row and the absence of
+    /// competing ownership in the rollback copy. Read errors retain the
+    /// pending terminal proof instead of discarding it.
+    private static func songPurgeTrashEvidenceLocked(items: [TrashItem], accountId: Int, entryID: String, peer: Bool) -> BearyEntrySyncStore.SongPurgeEvidence {
+        // The caller already owns trashFileLock and has the strict primary rows.
+        guard let backup = backupFileURL(accountId: accountId) else { return .retry }
+        func belongs(_ rows: [TrashItem]) -> Bool {
+            let matching = rows.filter { $0.id == entryID }
+            return matching.count <= 1 && matching.allSatisfy { ownsPurgeItem($0, account: accountId, peer: peer) }
+        }
+        guard items.contains(where: { $0.id == entryID }), belongs(items) else { return .ambiguous }
+        let trashDir = backup.deletingLastPathComponent()
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: trashDir.path) else { return .retry }
+        guard !names.contains(where: {
+            $0.hasPrefix("trash.json.bad-") || $0.hasPrefix("trash.json.corrupt-") ||
+            $0.hasPrefix("trash.json.bak.") || $0.hasPrefix("trash.json.tmp.")
+        }) else { return .ambiguous }
+        do {
+            guard try FileManager.default.attributesOfItem(atPath: backup.path)[.type] as? FileAttributeType == .typeRegular else { return .ambiguous }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return .verified
+        } catch { return .retry }
+        guard backup.isFileURL, let data = FileManager.default.contents(atPath: backup.path) else { return .retry }
+        guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+            TrashItem.self, from: data, decoder: BearyJSON.decoder), belongs(rows) else { return .ambiguous }
+        return .verified
+    }
+
     static func rawPurgeItems(accountId: Int) -> [TrashItem]? {
         guard let url = fileURL(accountId: accountId),
               let backup = backupFileURL(accountId: accountId) else { return nil }
@@ -8464,13 +8531,37 @@ enum BearyTrashSyncStore {
     /// 恢复/彻底删除：按 id 清桶。返回值：true = 桶状态已正确（无桶可清时
     /// 同样 true，不是失败）；false = 应写未写成。
     @discardableResult
-    static func removeItem(accountId: Int, entryId: String, purgePeer: Bool? = nil, authorized: () -> Bool = { false }, didWrite: () -> Void = {}) -> Bool {
+    static func removeItem(accountId: Int, entryId: String, purgePeer: Bool? = nil, authorized: () -> Bool = { false }, retireVerifiedSong: Bool = false, songCurrent: () -> Bool = { false }, didWrite: () -> Void = {}) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         // 仅当前完整主桶或确实无桶可确认为已清；旧备份/坏条/未知 schema 均失败。
         guard var items = rawPurgeItems(accountId: accountId) else { return false }
         if let peer = purgePeer {
             guard authorized(), items.allSatisfy({ $0.id != entryId || ownsPurgeItem($0, account: accountId, peer: peer) }) else { return false }
+            if retireVerifiedSong, items.contains(where: { $0.id == entryId }) {
+                // finishTerminalPurge is the only caller opting in. It has
+                // already established primary/staging/backup absence under
+                // the diary writer; keep the current trash proof locked here.
+                // Recheck tombstone authorization outside the song lock;
+                // only the original owner/clear admission is lent inside it.
+                let evidence = BearyPublishedSongStore.purgeRecordEvidence(entryID: entryId)
+                switch evidence {
+                case .absent: break
+                case .unreadable, .present:
+                    let namespace = BearyEntrySyncStore.songPurgeNamespaceEvidence()
+                    if namespace == .retry { return false }
+                    if namespace == .verified {
+                        if case .unreadable = evidence { return false }
+                        switch songPurgeTrashEvidenceLocked(items: items, accountId: accountId, entryID: entryId, peer: peer) {
+                        case .ambiguous: break // Preserve unresolved historical ownership.
+                        case .retry: return false
+                        case .verified:
+                            guard authorized(), BearyPublishedSongStore.retireForVerifiedTerminalPurge(
+                                entryID: entryId, isCurrent: songCurrent), authorized() else { return false }
+                        }
+                    }
+                }
+            }
         }
         let beforeCount = items.count
         items.removeAll { $0.id == entryId }

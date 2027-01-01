@@ -63,7 +63,7 @@ extension BearyLANSync {
         func profileData(for hash: String, on sync: BearyLANSync) -> Data? {
             var data: Data?
             guard withProfileAsset(on: sync, {
-                data = BearyProfileAssetsStore.assetData(forHash: hash)
+                data = BearyProfileAssetsStore.commentAssetData(forHash: hash, admit: { allows(sync) })
             }) else { return nil }
             return data
         }
