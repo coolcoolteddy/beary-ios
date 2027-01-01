@@ -109,7 +109,8 @@ enum BearyToast {
             let now = Date()
             if lastShownMessage == message, let at = lastShownAt,
                now.timeIntervalSince(at) < Self.dedupWindow,
-               let shown = lastShownToast, shown.superview != nil, shown.alpha > 0 {
+               let shown = lastShownToast, shown.superview === container,
+               !shown.isHidden, shown.alpha > 0 {
                 lastShownAt = now
                 shown.scheduleDismiss(after: displayDuration(for: message))
                 UIAccessibility.post(notification: .announcement, argument: message)

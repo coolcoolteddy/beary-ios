@@ -5,13 +5,15 @@ import UIKit
 extension BearyProfileViewController {
 
     /// 2026-11-21 日期完全本地化：中文沿用既有插值，非中文走共享 helper。
-    func personalDateString(timestampMs: Int?) -> String {
+    func personalDateString(timestampMs: Int?, timeZone: TimeZone) -> String {
         guard let timestampMs = timestampMs else { return "" }
         let date = Date(millisecondsSince1970: timestampMs)
         if !BearyLocalizedDate.isChinese {
-            return BearyLocalizedDate.yearMonthDayString(from: date)
+            return BearyLocalizedDate.yearMonthDayString(from: date, timeZone: timeZone)
         }
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
         guard let year = parts.year, let month = parts.month, let day = parts.day else { return "" }
         return String(format: NSLocalizedString("date.year_month_day_int", comment: ""), year, month, day)
     }

@@ -76,9 +76,9 @@ enum BearyBackup {
     // MARK: - 导出
 
     /// Device authentication is required before starting.
-    /// 完成时在主线程回调。媒体先找本机字节，找不到的旧
-    /// 服务端 key 尝试下载原图／原视频，仍取不到计入
-    /// missingMedia 并写进清单，不静默当完整。
+    /// 完成时在主线程回调。普通备份只读取本机已验证字节。
+    /// 缺失媒体计入 missingMedia 并写进清单，不向远端请求，
+    /// 不静默当完整。用户可先自行同步，再重新备份。
     static func exportAll(
         accountId: Int, scope: BearyOrdinaryExportScope,
         completion: @escaping (Result<ExportReport, Error>) -> Void
@@ -101,7 +101,6 @@ enum BearyBackup {
         let scope: BearyOrdinaryExportScope
         let accountId: Int
         let stagingDir: URL
-        let ioQueue = DispatchQueue(label: "beary.backup.io")
         var payload = Payload()
         var missingMedia = 0
         /// 包内文件：相对路径 → 源文件（媒体／附件／语音／草稿文件）。
@@ -142,8 +141,7 @@ enum BearyBackup {
                 completion(.failure(ExportError.empty))
                 return
             }
-            // 本机已暂存文件必进 zip（STORED 原样字节）：可用空间
-            // 连这部分都不够时下载旧图也是白下，开工前先拦。
+            // 本机已暂存文件必进 zip（STORED 原样字节）：先检查空间。
             let stagedBytes = stagedFiles.reduce(Int64(0)) {
                 $0 + (FileManager.default.fileSize(at: $1.source) ?? 0)
             }
@@ -153,14 +151,11 @@ enum BearyBackup {
                 completion(.failure(ExportError.diskFull))
                 return
             }
-            // The terminal group callback owns this temporary builder until
-            // every admitted media receipt is resolved. The builder does not
-            // store the callback; finish runs once on the existing serial queue.
-            fetchMissingMedia { [self] in
-                let result = finish()
-                BearyPerf.end(interval)
-                completion(result)
-            }
+            // Builder.run already executes on the export background queue;
+            // local verified staging is complete. No remote media fetch leg.
+            let result = finish()
+            BearyPerf.end(interval)
+            completion(result)
         }
 
         /// 磁盘预检（专家07 G-07-03）：zip 是 STORED 不压缩，
@@ -324,10 +319,9 @@ enum BearyBackup {
             func addEntry(_ entry: Entry) {
                 for key in entry.images ?? [] { add(key) }
                 for (still, live) in entry.liveVideos ?? [:] {
-                    add(still); add(live); videoKeys.insert(live)
+                    add(still); add(live)
                 }
                 add(entry.videoKey)
-                if let videoKey = entry.videoKey { videoKeys.insert(videoKey) }
                 add(entry.videoPosterKey)
                 add(entry.voiceKey)
                 for key in entry.quote?.images ?? [] { add(key) }
@@ -351,9 +345,6 @@ enum BearyBackup {
             return keys
         }
 
-        private var pendingDownloads: [(key: String, url: URL, isVideo: Bool)] = []
-        private var videoKeys = Set<String>()
-
         private func collectMediaKeys(entries: [Entry], trash: [TrashItem],
                                       lookup: (String) -> [URL] = {
                                           BearyCloudKitSync.localMediaCandidates(forKey: $0, createDirectories: false)
@@ -370,116 +361,12 @@ enum BearyBackup {
                     let path = nextPath(prefix: "media")
                     payload.media.append(MediaRef(key: key, path: path))
                     stagedFiles.append((name: path, source: local))
-                } else if let url = BearyImageURLs.imageURL(key: key, thumb: false) {
-                    pendingDownloads.append((key: key, url: url, isVideo: videoKeys.contains(key)))
                 } else {
+                    // A hash is an integrity identifier, not permission to
+                    // reveal that identifier to an old server or trigger sync.
                     missingMedia += 1
                 }
             }
-        }
-
-        /// 本机没有的旧 key 尝试取原字节：图片走图片加载器，
-        /// 视频走 https 下载暂存。取不到计缺失，不拦整包。
-        private func fetchMissingMedia(completion: @escaping () -> Void) {
-            guard !pendingDownloads.isEmpty else {
-                ioQueue.async { completion() }
-                return
-            }
-            let group = DispatchGroup()
-            // 并发上限（专家07 M-07-01）：图片 Data 驻内存、视频每路
-            // 一个下载会话，全量发起会在大库导出时冲峰值；与 Markdown
-            // 导出同款 4 路信号量。wait 在 exportAll 的后台线程（非
-            // ioQueue、非主线程），signal 在 ioQueue 收尾恰好一次
-            // （成功/失败同走下面两个回调的 ioQueue 块）。
-            let mediaSlots = DispatchSemaphore(value: 4)
-            for job in pendingDownloads {
-                mediaSlots.wait()
-                guard scope.current() else { mediaSlots.signal(); break }
-                group.enter()
-                if job.isVideo {
-                    // The download belongs to this one UUID staging directory,
-                    // not to the original media paths included in stagedFiles.
-                    let downloadDirectory = stagingDir
-                    let receipt = BearyBackupPackage.MediaFetchCompletion<URL>(
-                        timeout: BearyExportVideoDownloader.resourceTimeout) { [weak self] fileURL in
-                        guard let self = self else {
-                            if let fileURL {
-                                BearyBackupPackage.discardLateExportVideo(at: fileURL, within: downloadDirectory)
-                            }
-                            mediaSlots.signal()
-                            group.leave()
-                            return
-                        }
-                        self.ioQueue.async {
-                            defer {
-                                mediaSlots.signal()
-                                group.leave()
-                            }
-                            if let fileURL, self.scope.current(),
-                               BearyCloudKitSync.verifyMediaFile(at: fileURL, expectedHash: job.key) {
-                                let path = self.nextPath(prefix: "media")
-                                self.payload.media.append(MediaRef(key: job.key, path: path))
-                                self.stagedFiles.append((name: path, source: fileURL))
-                            } else {
-                                self.missingMedia += 1
-                            }
-                        }
-                    }
-                    Self.downloadVideo(url: job.url, toDirectory: downloadDirectory) { fileURL in
-                        // This URL was created by this individual downloader.
-                        // A late completion after timeout may only remove that
-                        // owned temporary file, never an existing media source.
-                        if receipt.resolve(fileURL) == .lateAfterMissing, let fileURL {
-                            BearyBackupPackage.discardLateExportVideo(at: fileURL, within: downloadDirectory)
-                        }
-                    }
-                    continue
-                }
-                let receipt = BearyBackupPackage.MediaFetchCompletion<Data>(
-                    timeout: BearyExportVideoDownloader.resourceTimeout) { [weak self] data in
-                    guard let self = self else {
-                        mediaSlots.signal()
-                        group.leave()
-                        return
-                    }
-                    self.ioQueue.async {
-                        defer {
-                            mediaSlots.signal()
-                            group.leave()
-                        }
-                        if let data, !data.isEmpty, self.scope.current(), BearyCrypto.sha256Hex(data) == job.key {
-                            let path = self.nextPath(prefix: "media")
-                            let dest = self.stagingDir.appendingPathComponent(
-                                path.replacingOccurrences(of: "/", with: "-"))
-                            if (try? data.write(to: dest, options: .atomic)) != nil {
-                                self.payload.media.append(MediaRef(key: job.key, path: path))
-                                self.stagedFiles.append((name: path, source: dest))
-                                return
-                            }
-                        }
-                        self.missingMedia += 1
-                    }
-                }
-                BearyImageLoader.shared.loadImageData(url: job.url) { result in
-                    if case .success(let data) = result {
-                        receipt.resolve(data)
-                    } else {
-                        receipt.resolve(nil)
-                    }
-                }
-            }
-            group.notify(queue: ioQueue) { completion() }
-        }
-
-        /// 旧服务端视频原字节下载暂存（验 https＋2xx＋视频
-        /// MIME，错误页不冒充视频入包；与 Markdown 导出同口径）。
-        private static func downloadVideo(url: URL, toDirectory directory: URL,
-                                          completion: @escaping (URL?) -> Void) {
-            // 与 Markdown 导出同款下载器（R3-14 M2）：https／2xx／
-            // 视频 MIME 校验＋资源超时＋按剩余空间动态预算。
-            BearyExportVideoDownloader.download(
-                url: url, toDirectory: directory,
-                filePrefix: "backup-video-", completion: completion)
         }
 
         /// 附件字节：活篇＋回收站篇（恢复回收站后附件还在，
@@ -854,7 +741,18 @@ enum BearyBackup {
             defer { builder.cleanup() }
             builder.payload.diaries = entries
             builder.collectMediaKeys(entries: entries, trash: [], lookup: { _ in [photo] })
-            precondition(builder.pendingDownloads.isEmpty && builder.payload.media.count == 1)
+            precondition(builder.payload.media.count == 1)
+            // Exercise the actual collector with absent canonical image and
+            // video hashes; the supplied lookup has no bytes. Both must be
+            // counted immediately and no remote/staged references created.
+            let offlineProbe = Builder(accountId: scope.accountId, scope: scope)
+            var missing = Entry()
+            missing.images = [String(repeating: "a", count: 64)]
+            missing.videoKey = String(repeating: "b", count: 64)
+            offlineProbe.collectMediaKeys(entries: [missing], trash: [], lookup: { _ in [] })
+            precondition(offlineProbe.missingMedia == 2
+                         && offlineProbe.payload.media.isEmpty
+                         && offlineProbe.stagedFiles.isEmpty)
             let bytes = Data("ordinary-attachment".utf8)
             let hash = BearyCrypto.sha256Hex(bytes)
             let bad = Data("hidden-swapped-bytes".utf8)
@@ -2597,7 +2495,7 @@ enum BearyBackup {
     }
 }
 
-// MARK: - 导出旧视频下载（真备份／Markdown 共用）
+// MARK: - Markdown 等显式分享旧视频下载（普通备份不调用）
 
 /// 旧服务端视频原字节下载暂存（R3-14 M2）：此前两处各写一份
 /// URLSessionConfiguration.default——资源超时默认 7 天、无大小
@@ -2646,7 +2544,7 @@ final class BearyExportVideoDownloader: NSObject, URLSessionDownloadDelegate {
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = Self.resourceTimeout
         let session = URLSession(configuration: config, delegate: downloader,
-                                 delegateQueue: nil) // local-first: allow 用户主动备份／导出时下载旧服务端视频原字节
+                                 delegateQueue: nil) // local-first: allow 用户主动分享导出时下载旧服务端视频原字节
         downloader.session = session
         session.downloadTask(with: url).resume()
     }

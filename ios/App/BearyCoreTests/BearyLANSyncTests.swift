@@ -2231,6 +2231,57 @@ final class BearyLANSyncTests: XCTestCase {
 
     // MARK: Loopback pairing handshake
 
+    func testOrdinaryReplicaReferenceDoesNotSerializeEmbeddedSource() throws {
+        let original = try XCTUnwrap(BearyLANJSON.decode(Entry.self, from: [
+            "id": "synthetic-host", "content": "host", "created_at": 1_800_000_000_000,
+            "updated_at": 1_800_000_000_001, "quote_id": "synthetic-source",
+            "quote": ["id": "synthetic-source", "content": "nested-synthetic-only",
+                      "images": ["nested-synthetic-image"]]
+        ]))
+        let projection = BearyEntrySyncStore.referenceOnlyLiveReplica(original)
+        let wire = try XCTUnwrap(BearyLANJSON.dictionary(from: projection))
+        XCTAssertNil(wire["quote"])
+        XCTAssertEqual(projection.quoteId, "synthetic-source")
+        XCTAssertEqual(original.quote?.content, "nested-synthetic-only")
+        let echo = try XCTUnwrap(BearyLANJSON.decode(Entry.self, from: wire))
+        XCTAssertEqual(BearyEntrySyncStore.preservingLocalQuoteProjection(echo, local: original).quote?.content,
+                       "nested-synthetic-only")
+        var newer = echo
+        newer.updatedAt = (echo.updatedAt ?? 0) + 1
+        newer.quoteId = nil
+        XCTAssertNil(BearyEntrySyncStore.preservingLocalQuoteProjection(newer, local: original).quote)
+        newer = echo
+        newer.content = "changed"
+        XCTAssertNil(BearyEntrySyncStore.preservingLocalQuoteProjection(newer, local: original).quote)
+    }
+
+    func testLoopbackOrdinaryDiaryQuoteIsReferenceOnly() throws {
+        let row = try XCTUnwrap(BearyLANJSON.decode(Entry.self, from: [
+            "id": "synthetic-quote-host", "content": "fixture", "created_at": 1_800_000_000_000,
+            "quote_id": "synthetic-source", "quote": ["id": "synthetic-source",
+                "content": "never transmit", "images": ["synthetic-nested-key"]]
+        ]))
+        let harness = makeLoopbackHarness(serverEntries: [row])
+        defer { harness.teardown() }
+        let pageDone = expectation(description: "reference-only live page")
+        harness.client.fetchEntries(scope: .timeline, limit: 50, before: nil, beforeId: nil,
+            since: nil, sinceId: nil, vis: nil, forceRefresh: false) { result in
+            defer { pageDone.fulfill() }
+            guard case .success(let page) = result else { return XCTFail("live page unavailable") }
+            XCTAssertEqual(page.entries?.first?.quoteId, "synthetic-source")
+            XCTAssertNil(page.entries?.first?.quote)
+        }
+        wait(for: [pageDone], timeout: 30)
+        let singleDone = expectation(description: "reference-only live entry")
+        harness.client.fetchEntry(id: "synthetic-quote-host") { result in
+            defer { singleDone.fulfill() }
+            guard case .success(let entry) = result else { return XCTFail("live entry unavailable") }
+            XCTAssertEqual(entry.quoteId, "synthetic-source")
+            XCTAssertNil(entry.quote)
+        }
+        wait(for: [singleDone], timeout: 30)
+    }
+
     func testLoopbackPairingHandshake() {
         let displayManager = makeManager(peerId: "display-peer")
         let joinManager = makeManager(peerId: "join-peer")

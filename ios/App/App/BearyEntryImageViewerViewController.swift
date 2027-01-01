@@ -218,6 +218,11 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// 避免旧图或旧升级覆盖新图。升级回包另有清晰度优先级（见
     /// maybeUpgradeZoomResolution），代次只管“是不是这张图这一轮”。
     var imageLoadGeneration = 0
+    // Request and actual imageView tier are independent of the current
+    // viewport. A narrower late reply must not replace the wider image.
+    var baseRequestedPixelWidth: CGFloat = 0
+    var baseDisplayedPixelWidth: CGFloat = 0
+    var neighborDisplayedPixelWidth: CGFloat = 0
     /// 先显缩略图：调用方把被点缩略图上已显示的 UIImage 传进来（零网络），
     /// 打开即铺满显示，高清到了再换；拿不到时为 nil，走现有转圈等高清口径。
     /// 与 liveVideos／originFrameInWindow 同口径：present 前赋值。
@@ -571,6 +576,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         // 强制重加一次；图已到／失败时重算走停分支，无视觉变化。
         loadingSpinner.stopSpinning()
         updateLoadingSpinner()
+        maybeUpgradeBaseResolutionForLayout()
         guard !didPostViewerOpenFocus else { return }
         didPostViewerOpenFocus = true
         let target: UIView = imageKeys.count > 1 ? counterLabel : closeButton
@@ -589,6 +595,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             reviewLastSize = view.bounds.size
             reviewPhotoChrome.update()
         }
+        maybeUpgradeBaseResolutionForLayout()
         guard scale == 1, neighborIndex != nil, neighborImageView.isHidden == false,
               let pan = panGesture, pan.state == .began || pan.state == .changed else { return }
         let w = pageWidthValue()

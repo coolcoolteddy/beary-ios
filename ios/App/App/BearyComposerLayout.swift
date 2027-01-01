@@ -135,11 +135,11 @@ extension BearyComposerViewController {
         ])
     }
 
-    /// 整页列宽：仅 iPad 且栏宽 ≥632（600＋两侧各 16）时顶栏/滚动区 600 居中、工具栏 568 居中
-    /// （与全站 600 内容列同口径，栏宽谓词与详情共用 BearyDesktop.shouldCenter），
+    /// 整页列宽：仅 iPad 且窗宽 ≥821、栏宽 ≥632（600＋两侧各 16）时顶栏/滚动区 600 居中、工具栏 568 居中
+    /// （与详情共用 BearyDesktop.centerDiary），
     /// 窄屏恢复贴边；只在跨阈值时切换一次，分屏/旋转由 viewDidLayoutSubviews 的宽门驱动。
     func updateColumnConstraints() {
-        let centered = BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: view.bounds.width)
+        let centered = BearyDesktop.centerDiary(in: view, paneWidth: view.bounds.width)
         guard centered != isColumnCentered else { return }
         isColumnCentered = centered
         topBarLeadingConstraint?.isActive = !centered
@@ -205,7 +205,7 @@ extension BearyComposerViewController {
         } else {
             let metaWidth = metaFlowView.bounds.width > 0
                 ? metaFlowView.bounds.width
-                : max(0, (BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: fittingWidth)
+                : max(0, (BearyDesktop.centerDiary(in: view, paneWidth: fittingWidth)
                     ? BearyDesktop.columnWidth : fittingWidth) - BearySpace.lg * 2)
             let songHeight = songMetaButton.isHidden ? 0
                 : songMetaButton.fittingHeight(forWidth: metaWidth) + metaSectionStack.spacing

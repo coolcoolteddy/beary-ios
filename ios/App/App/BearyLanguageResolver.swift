@@ -83,6 +83,22 @@ enum BearyLanguageResolver {
         }
     }
 
+    /// Display a Gregorian month/day in the selected app language and region.
+    /// UTC avoids shifting a civil date and the reference leap year preserves Feb 29.
+    static func monthDayText(year: Int = 2000, month: Int, day: Int,
+                             selection: Selection = currentSelection) -> String? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)),
+              calendar.component(.year, from: date) == year,
+              calendar.component(.month, from: date) == month,
+              calendar.component(.day, from: date) == day else { return nil }
+        let style = Date.FormatStyle(date: .omitted, time: .omitted,
+                                     locale: selection.locale, calendar: calendar,
+                                     timeZone: calendar.timeZone)
+        return date.formatted(style.month(.wide).day())
+    }
+
     static let mainCatalogs = Catalogs(root: .main)
 }
 

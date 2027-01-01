@@ -118,6 +118,11 @@ struct BearySyncFailure: Equatable {
     var retryAfterSeconds: Double? = nil
     var failedEntryIds: [String] = []
     var alreadyRecordedInOutbox: Bool = false
+    // Local iCloud delegate receipt, not part of the LAN wire protocol.
+    // Handled means all per-item classifications were attempted; the durable
+    // flag is true only when every relevant item actually persisted.
+    var delegateOutboxHandled: Bool = false
+    var delegateRetryAtMs: Int? = nil
 
     /// 空间满／暂停确认停自动重试：重试只会再撞同一堵墙，
     /// 等用户清理空间或确认后再手动跑。
@@ -147,10 +152,14 @@ extension APIError {
             "bearySyncFailureKind": failure.kind.rawValue,
             "bearySyncFailedEntryIds": failure.failedEntryIds,
             "bearySyncAlreadyRecorded": failure.alreadyRecordedInOutbox,
+            "bearySyncDelegateOutboxHandled": failure.delegateOutboxHandled,
             NSLocalizedDescriptionKey: "sync failure: \(failure.kind.rawValue)",
         ]
         if let retryAfterSeconds = failure.retryAfterSeconds {
             userInfo["bearySyncRetryAfterSeconds"] = retryAfterSeconds
+        }
+        if let at = failure.delegateRetryAtMs {
+            userInfo["bearySyncDelegateRetryAtMs"] = at
         }
         if let underlying {
             userInfo[NSUnderlyingErrorKey] = underlying as NSError
@@ -171,6 +180,8 @@ extension APIError {
             kind: kind,
             retryAfterSeconds: (nsError.userInfo["bearySyncRetryAfterSeconds"] as? NSNumber)?.doubleValue,
             failedEntryIds: nsError.userInfo["bearySyncFailedEntryIds"] as? [String] ?? [],
-            alreadyRecordedInOutbox: nsError.userInfo["bearySyncAlreadyRecorded"] as? Bool ?? false)
+            alreadyRecordedInOutbox: nsError.userInfo["bearySyncAlreadyRecorded"] as? Bool ?? false,
+            delegateOutboxHandled: nsError.userInfo["bearySyncDelegateOutboxHandled"] as? Bool ?? false,
+            delegateRetryAtMs: (nsError.userInfo["bearySyncDelegateRetryAtMs"] as? NSNumber)?.intValue)
     }
 }

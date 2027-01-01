@@ -28,6 +28,16 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     }()
 
     private var loadingKey: String?
+    private var recoveredPhotoToken: BearyImageLoader.LocalPhotoRetryToken?
+    private var recoveredPhotoRequest: URLSessionDataTask?
+    private var recoveredPhotoRequestInFlight = false
+
+    private func resetRecoveredPhotoRequest() {
+        recoveredPhotoRequest?.cancel()
+        recoveredPhotoRequest = nil
+        recoveredPhotoRequestInFlight = false
+        recoveredPhotoToken = nil
+    }
 
     /// r13-#5：读屏用的照片序号（1 起，由 cellForItemAt 传入）。
     private var photoIndex: Int = 0
@@ -172,6 +182,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         printBottom.constant = 0
         photoImageView.layer.cornerRadius = BearyCorners.single
         loadGeneration += 1
+        resetRecoveredPhotoRequest()
         loadingKey = nil
         configuredPhotoID = nil
         sourceIsCurrent = nil
@@ -238,6 +249,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 盖掉完整图、或盖在失败占位上）。代次守卫与原来一致。
     func configure(imageKey: String, index: Int, total: Int = 0, photoID: BearyProfilePhotoID? = nil,
                    sourceIsCurrent: (() -> Bool)? = nil) {
+        resetRecoveredPhotoRequest()
         configuredPhotoID = photoID
         self.sourceIsCurrent = sourceIsCurrent
         loadingKey = imageKey
@@ -267,6 +279,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         // （重试也等不到图，同步到达后重配即读本地）。
         if let probeURL = BearyImageURLs.imageURL(key: imageKey, thumb: false),
            BearyImageLoader.shared.isUnsyncedLocalImage(url: probeURL) {
+            recoveredPhotoToken = BearyImageLoader.shared.localPhotoRetryToken(url: probeURL)
             photoImageView.bearyShowUnsyncedBlurPlaceholder()
             updateAccessibility()
             return
@@ -315,6 +328,57 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
                 strongSelf.failedLabel.isHidden = false
             }
             strongSelf.updateAccessibility()
+        }
+    }
+
+    var hasRecoveredLocalPhotoWaiting: Bool {
+        guard !recoveredPhotoRequestInFlight, let token = recoveredPhotoToken,
+              let hash = BearyCloudKitSync.contentHashKey(forImageURL: token.url),
+              hash == loadingKey, photoImageView.image == nil,
+              BearyImageLoader.shared.isLocalPhotoRetryCurrent(token) else { return false }
+        return BearyCloudKitSync.isRecoveredPhotoReady(key: hash)
+    }
+
+    func retryRecoveredLocalPhoto(key: String, ownerIsCurrent: @escaping () -> Bool,
+                                  eligible: @escaping () -> Bool) {
+        guard hasRecoveredLocalPhotoWaiting, let token = recoveredPhotoToken,
+              key == loadingKey, ownerIsCurrent(), eligible(), sourceIsCurrent?() != false else { return }
+        let generation = loadGeneration
+        recoveredPhotoRequestInFlight = true
+        let width = (bounds.width > 0 ? bounds.width : 120) * UIScreen.main.scale
+        recoveredPhotoRequest = BearyImageLoader.shared.loadDetailed(url: token.url, downsampleToWidth: width) { [weak self] result in
+            guard let self, self.loadGeneration == generation, self.loadingKey == key,
+                  self.recoveredPhotoToken == token else { return }
+            self.recoveredPhotoRequest = nil
+            self.recoveredPhotoRequestInFlight = false
+            let tokenCurrent = BearyImageLoader.shared.isLocalPhotoRetryCurrent(token)
+            let ownerCurrent = ownerIsCurrent() && self.sourceIsCurrent?() != false
+            switch BearyCloudKitSync.photoRetryDisposition(sameRequest: true, tokenCurrent: tokenCurrent,
+                ownerCurrent: ownerCurrent, eligible: tokenCurrent && ownerCurrent && eligible()) {
+            case .discard:
+                self.recoveredPhotoToken = nil
+                return
+            case .deferUntilVisible: return
+            case .deliver: break
+            }
+            if case .success(let image) = result {
+                self.recoveredPhotoToken = nil
+                self.photoImageView.bearyHideUnsyncedBlurPlaceholder()
+                self.photoImageView.image = image
+                self.isFailed = false
+                self.failedLabel.isHidden = true
+                self.updateAccessibility()
+            } else if case .failure(.notSynced) = result {
+                return // Retain the exact token until a later admitted sync.
+            } else if case .failure(.cancelled) = result {
+                return // Cancellation is not a failed image.
+            } else {
+                self.recoveredPhotoToken = nil
+                self.photoImageView.bearyHideUnsyncedBlurPlaceholder()
+                self.isFailed = true
+                self.failedLabel.isHidden = false
+                self.updateAccessibility()
+            }
         }
     }
 

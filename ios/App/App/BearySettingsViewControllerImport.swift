@@ -442,6 +442,10 @@ final class BearyDiaryImportCoordinator: NSObject {
 
     /// 备份恢复确认：清单计数＋范围明说（不含暗格、本机更新
     /// 的篇保留、包内缺媒体数），确认才合并恢复。
+    private func backupCount(_ key: String, _ count: Int) -> String {
+        NSString.localizedStringWithFormat(NSLocalizedString(key, comment: "") as NSString, count) as String
+    }
+
     private func presentBackupRestoreConfirm(
         result: BearyDiaryImport.ParseResult,
         package: BearyBackup.RestorePackage,
@@ -455,7 +459,10 @@ final class BearyDiaryImportCoordinator: NSObject {
         let counts = package.manifest.counts
         var message = String(
             format: NSLocalizedString("settings.backup.restore_message", comment: ""),
-            counts.diaries, counts.drafts, counts.trash, counts.mediaFiles)
+            backupCount("settings.backup.diary_count", counts.diaries),
+            backupCount("settings.backup.draft_count", counts.drafts),
+            backupCount("settings.backup.trash_count", counts.trash),
+            backupCount("settings.backup.media_count", counts.mediaFiles))
         if package.manifest.missingMedia > 0 {
             message += " " + (NSString.localizedStringWithFormat(
                 NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
@@ -499,7 +506,9 @@ final class BearyDiaryImportCoordinator: NSObject {
             self.resetDiaryImportState()
             var parts: [String] = [
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
-                       report.diaries, report.drafts, report.trash),
+                       self.backupCount("settings.backup.diary_count", report.diaries),
+                       self.backupCount("settings.backup.draft_count", report.drafts),
+                       self.backupCount("settings.backup.trash_count", report.trash)),
             ]
             if report.incompleteStickerLibrary {
                 parts.append(NSLocalizedString("settings.backup.incomplete_sticker_library", comment: ""))
@@ -529,11 +538,11 @@ final class BearyDiaryImportCoordinator: NSObject {
             }
             if report.failed > 0 {
                 parts.append(String(
-                    format: NSLocalizedString("settings.import.failed_count", comment: ""),
+                    format: NSLocalizedString("settings.backup.restore_failed_count", comment: ""),
                     report.failed))
             }
             if report.cancelled {
-                parts.append(NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
+                parts.append(NSLocalizedString("settings.backup.restore_cancelled", comment: ""))
             }
             BearyDevLastTransfer.record(parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
             self.presenter?.showToast(message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))

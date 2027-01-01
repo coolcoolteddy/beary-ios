@@ -62,6 +62,8 @@ extension BearyEntryImageViewerViewController {
         loadingKey = key
         imageLoadGeneration += 1
         let generation = imageLoadGeneration
+        baseRequestedPixelWidth = 0
+        baseDisplayedPixelWidth = 0
         // 审计 15 项第 8 项：切图后放大高清状态清零，下次放大重新按需升级。
         zoomHiResKey = nil
         zoomHiResWidth = 0
@@ -94,14 +96,16 @@ extension BearyEntryImageViewerViewController {
         // S10 灯箱下采样：imageView 约束为全屏宽（leading/trailing = view），
         // 故查看器页宽即 view.bounds.width；为 0 时回退窗口宽／trait 默认列宽。
         // 下采样宽度 = 页宽 × 屏幕 scale；缩放/滑动行为不变。
-        let pageWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
+        let pageWidth = pageWidthValue()
+        let requestedWidth = ceil(pageWidth * UIScreen.main.scale)
         // 缓存优先第 13 条：首张无传入缩略图时，磁盘已缓存的全图先同步画出来，
         // 不转圈等异步回包；未命中时走现有转圈口径。只改首张这条路，相邻槽／
         // 翻页／放大升级／预取不动；随后 load() 照常跑，回包即同一张图。
         if currentIndex == initialIndex, imageView.image == nil,
-           let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: pageWidth * UIScreen.main.scale) {
+           let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: requestedWidth) {
             imageView.image = cached
             displayedImageKey = key
+            baseDisplayedPixelWidth = requestedWidth
         }
         // 媒体迁移片6：未同步显模糊占位，不转圈、不亮重试
         // （屏上已有缩略图时照常显缩略图，不盖占位）。
@@ -116,19 +120,37 @@ extension BearyEntryImageViewerViewController {
             return
         }
         imageView.bearyHideUnsyncedBlurPlaceholder()
-        BearyImageLoader.shared.load(url: url, downsampleToWidth: pageWidth * UIScreen.main.scale) { [weak self] img in
+        requestBaseImage(url: url, key: key, requestedWidth: requestedWidth, generation: generation)
+        updateLoadingSpinner()
+    }
+
+    func maybeUpgradeBaseResolutionForLayout() {
+        guard profileIsCurrent, viewIfLoaded?.window != nil, localImages.isEmpty, !isNavigating,
+              !dismissDragActive, let key = currentPhotoKey, loadingKey == key,
+              view.bounds.width > 0, !isBeingDismissed else { return }
+        let width = ceil(pageWidthValue() * UIScreen.main.scale)
+        guard width > max(baseRequestedPixelWidth, baseDisplayedPixelWidth),
+              let url = viewerImageURL(key: key) else { return }
+        // Reuse the loader without clearing the image, updating its transform,
+        // restarting the spinner or resetting zoom.
+        requestBaseImage(url: url, key: key, requestedWidth: width, generation: imageLoadGeneration)
+        if scale > 1 { maybeUpgradeZoomResolution() }
+    }
+
+    private func requestBaseImage(url: URL, key: String, requestedWidth: CGFloat, generation: Int) {
+        baseRequestedPixelWidth = max(baseRequestedPixelWidth, requestedWidth)
+        BearyImageLoader.shared.load(url: url, downsampleToWidth: requestedWidth) { [weak self] img in
             guard let self = self else { return }
-            if !self.profileIsCurrent || self.loadingKey != key || generation != self.imageLoadGeneration {
-                return
-            }
+            if !self.profileIsCurrent || self.loadingKey != key || self.currentPhotoKey != key ||
+                self.isBeingDismissed || generation != self.imageLoadGeneration { return }
             // 第 4 项·高清优先：同图已显示更高清升级版时，迟到的基础回包
             // 不再覆盖回去（基础宽恒小于升级宽；旋转后基础宽若已反超，
             // 则它不再是“更低”，照常接受）。失败分支同样跳过：好图已在屏，
             // 不应再压上失败态。
-            let baseWidth = self.pageWidthValue() * UIScreen.main.scale
-            if self.zoomHiResKey == key && self.zoomHiResWidth > baseWidth {
-                return
-            }
+            guard requestedWidth >= self.baseDisplayedPixelWidth else { return }
+            // A rotation must not let a narrow callback masquerade as a wider one.
+            if self.tiledZoomKey == nil, self.zoomHiResKey == key,
+               self.zoomHiResWidth > requestedWidth { return }
             if let img = img {
                 // 高清到了：正显缩略图时短淡入换上（未放大时走局部状态时长；
                 // 已放大直接换，transform 一字不动；减动效开时直接换）。
@@ -141,20 +163,20 @@ extension BearyEntryImageViewerViewController {
                 }
                 // B5：高清到了，屏上图即当前 key，入口随之放行。
                 self.displayedImageKey = key
+                self.baseDisplayedPixelWidth = requestedWidth
                 self.showingInitialThumbnail = false
                 self.isFailed = false
                 self.retryButton.isHidden = true
             } else {
                 // 高清失败：缩略图仍在屏（上一步未清图），只亮重试入口。
+                guard requestedWidth >= self.baseRequestedPixelWidth else { return }
+                if self.displayedImageKey == key && self.baseDisplayedPixelWidth > 0 { return }
                 self.isFailed = true
                 self.retryButton.isHidden = false
             }
             self.updateLoadingSpinner()
             self.updateViewEntryAvailability()
         }
-        // 110：发出加载后立即按“无图可显且在途”判定圈显隐（首张/切图
-        // 未加载时圈即转，不等回包；旧图仍在时不转，旧图即过渡）。
-        updateLoadingSpinner()
     }
 
     /// 灯箱取图口径：点开大图拉原图（弱网也拉，与 #2825 口径一致）。
@@ -273,7 +295,9 @@ extension BearyEntryImageViewerViewController {
                   self.imageKeys[self.currentIndex] == key, self.scale > 1,
                   generation == self.imageLoadGeneration else { return }
             if self.zoomHiResKey == key && targetWidth <= self.zoomHiResWidth { return }
+            guard targetWidth >= self.baseDisplayedPixelWidth else { return }
             self.imageView.image = img
+            self.baseDisplayedPixelWidth = targetWidth
             self.showingInitialThumbnail = false
             self.zoomHiResKey = key
             self.zoomHiResWidth = targetWidth
@@ -329,6 +353,7 @@ extension BearyEntryImageViewerViewController {
             neighborIndex = target
             neighborDirection = direction
             neighborImageView.image = nil
+            neighborDisplayedPixelWidth = 0
             neighborImageView.isHidden = false
             if let url = viewerImageURL(key: imageKeys[target]) {
                 let w = pageWidthValue()
@@ -336,7 +361,10 @@ extension BearyEntryImageViewerViewController {
                 BearyImageLoader.shared.load(url: url, downsampleToWidth: w * UIScreen.main.scale) { [weak self] img in
                     guard let self = self, self.profileIsCurrent, self.neighborIndex == target,
                           self.imageKeys.indices.contains(target), self.profilePages?.ids[target] == targetID else { return }
+                    let requested = ceil(w * UIScreen.main.scale)
+                    guard let img, requested >= self.neighborDisplayedPixelWidth else { return }
                     self.neighborImageView.image = img
+                    self.neighborDisplayedPixelWidth = requested
                 }
             }
         }
@@ -347,6 +375,7 @@ extension BearyEntryImageViewerViewController {
     func hideNeighbor() {
         neighborIndex = nil
         neighborDirection = 0
+        neighborDisplayedPixelWidth = 0
         neighborImageView.isHidden = true
         neighborImageView.transform = .identity
     }

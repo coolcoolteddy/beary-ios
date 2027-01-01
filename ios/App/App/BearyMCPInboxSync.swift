@@ -1655,6 +1655,17 @@ enum BearyMCPCommandExecutor {
             var updated = updated
             updated.updatedAt = Date.nowMs
             updated.localOrigin = true
+            if (current.content ?? "") != (updated.content ?? "") || (current.title ?? "") != (updated.title ?? "") {
+                guard BearySnapshotCache.recordLocalSnapshotVerified(accountId: accountId, entryId: id,
+                    title: current.title, content: current.content ?? "",
+                    editClearTicket: scope.origin.localTicket, authorized: { scope.ownerIsCurrent() },
+                    didWrite: scope.didWrite) else {
+                    result = failure("write_failed", "local snapshot backup failed")
+                    return false
+                }
+            }
+            guard scope.origin.stillAdmitted, let rechecked = visibleEntry(id: id, accountId: accountId),
+                  exactEntryBaseline(rechecked, current) else { result = notFound; return false }
             guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: updated,
                 removeFromOtherDays: dateMoved, primaryVerifiedRows: { _ in scope.didWrite?() }) else {
                 result = failure("write_failed", "local write failed")
@@ -1671,15 +1682,6 @@ enum BearyMCPCommandExecutor {
                     result = failure("write_failed", "local write failed")
                     return false
                 }
-            }
-            // 改文生成快照（与编辑器同口径）：正文／标题真变了
-            // 才把改前版落本地快照真源，同版去重在
-            // recordLocalSnapshot 内。
-            if (original.content ?? "") != (updated.content ?? "")
-                || (original.title ?? "") != (updated.title ?? "") {
-                BearySnapshotCache.recordLocalSnapshot(
-                    accountId: accountId, entryId: id,
-                    title: original.title, content: original.content ?? "")
             }
             let saved = visibleEntry(id: id, accountId: accountId) ?? updated
             result = ["ok": true, "entry": entryDict(saved, accountId: accountId, includeContent: true)]
@@ -1735,6 +1737,23 @@ enum BearyMCPCommandExecutor {
                 expected.localOrigin = true
                 expected = BearyClockClamp.entry(expected)
                 guard privacy.isCurrent(), scope.isCurrent() else { return false }
+                if (current.title ?? "") != (expected.title ?? "") || (current.content ?? "") != (expected.content ?? "") {
+                    guard BearySnapshotCache.recordLocalSnapshotVerified(accountId: accountId, entryId: id,
+                        title: current.title, content: current.content ?? "",
+                        editClearTicket: scope.origin.localTicket,
+                        authorized: {
+                            scope.ownerIsCurrent()
+                                && BearyPeoplePublicationFence.shared.current() == privacy.publication
+                                && BearyTrashSyncStore.currentWriteSequence() == privacy.trashSequence
+                                && BearyTombstoneStore.currentPeopleExposureRevision() == privacy.tombstoneRevision
+                        }, didWrite: scope.didWrite) else {
+                        result = failure("write_failed", "local snapshot backup failed")
+                        return false
+                    }
+                }
+                guard privacy.isCurrent(), scope.isCurrent(),
+                      let (rechecked, liveProof) = favoriteEntry(id: id, accountId: accountId, scope: scope),
+                      exactEntryBaseline(rechecked, current), liveProof.isCurrent(), scope.isCurrent() else { return false }
                 // Existing shared edit writer stages the new day before
                 // removing the old date copy; never delete old then rollback.
                 uncertainFields = ["entry"]
@@ -1751,10 +1770,6 @@ enum BearyMCPCommandExecutor {
                 committedFields.append("entry")
                 uncertainFields = []
                 expected = saved
-                if (original.title ?? "") != (saved.title ?? "") || (original.content ?? "") != (saved.content ?? "") {
-                    BearySnapshotCache.recordLocalSnapshot(accountId: accountId, entryId: id,
-                        title: original.title, content: original.content ?? "")
-                }
             }
             if let target = bookTarget {
                 guard let (beforeBook, proof) = favoriteEntry(id: id, accountId: accountId, scope: scope),

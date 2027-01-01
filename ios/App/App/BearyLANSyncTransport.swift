@@ -86,7 +86,10 @@ extension BearyLANSync {
                     return
                 }
                 do {
-                    list.entries = try list.entries?.map { try BearyEntrySyncStore.admittedReplica($0, account: self.accountId) }
+                    list.entries = try list.entries?.map {
+                        try BearyEntrySyncStore.admittedReplica(
+                            BearyEntrySyncStore.referenceOnlyLiveReplica($0), account: self.accountId)
+                    }
                     completion(.success(list))
                 } catch { completion(.failure(.network(error))) }
             case .failure(let error):
@@ -118,7 +121,8 @@ extension BearyLANSync {
                 }
                 do {
                     guard entry.id == id else { throw URLError(.badServerResponse) }
-                    entry = try BearyEntrySyncStore.admittedReplica(entry, account: self.accountId)
+                    entry = try BearyEntrySyncStore.admittedReplica(
+                        BearyEntrySyncStore.referenceOnlyLiveReplica(entry), account: self.accountId)
                     completion(.success(entry))
                 } catch { completion(.failure(.network(error))) }
             case .failure(let error):

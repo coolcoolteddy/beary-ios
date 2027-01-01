@@ -139,6 +139,8 @@ extension BearyEntryImageViewerViewController {
         retryButton.isHidden = true
         loadingKey = targetKey
         imageLoadGeneration += 1
+        baseRequestedPixelWidth = ceil(pageWidthValue() * UIScreen.main.scale)
+        baseDisplayedPixelWidth = baseRequestedPixelWidth
         zoomHiResKey = nil
         zoomHiResWidth = 0
         hideNeighbor()
@@ -202,6 +204,7 @@ extension BearyEntryImageViewerViewController {
         let presentedNeighborTx = neighborImageView.layer.presentation()?.transform.m41 ?? neighborImageView.transform.tx
         let turnDirection = neighborDirection
         let oldImage = imageView.image
+        let oldTier = baseDisplayedPixelWidth
         let targetKey = imageKeys.indices.contains(currentIndex) ? imageKeys[currentIndex] : nil
         finalizePendingPageTurn()
         guard let targetKey = targetKey,
@@ -217,6 +220,7 @@ extension BearyEntryImageViewerViewController {
                 neighborIndex = oldIndex
                 neighborDirection = -turnDirection
                 neighborImageView.image = oldImage
+                neighborDisplayedPixelWidth = oldTier
                 neighborImageView.isHidden = false
                 neighborImageView.transform = CGAffineTransform(translationX: presentedImageTx, y: 0)
             }
@@ -282,6 +286,8 @@ extension BearyEntryImageViewerViewController {
             retryButton.isHidden = true
             loadingKey = targetKey
             imageLoadGeneration += 1
+            baseRequestedPixelWidth = 0
+            baseDisplayedPixelWidth = 0
             prefetchAdjacent()
             updateViewEntryAvailability()
             let finish: () -> Void = { [weak self] in
@@ -296,12 +302,15 @@ extension BearyEntryImageViewerViewController {
                 self.tx = 0
                 self.ty = 0
                 self.imageView.image = self.neighborImageView.image
+                self.baseDisplayedPixelWidth = self.neighborDisplayedPixelWidth
+                self.baseRequestedPixelWidth = self.baseDisplayedPixelWidth
                 self.imageView.transform = .identity
                 self.liveOverlay?.transform = .identity
                 self.hideNeighbor()
                 self.updateLoadingSpinner()
                 self.updateLiveOverlay()
                 self.isNavigating = false
+                self.maybeUpgradeBaseResolutionForLayout()
                 self.updateViewEntryAvailability()
                 self.maybeRequestMorePages()
             }
