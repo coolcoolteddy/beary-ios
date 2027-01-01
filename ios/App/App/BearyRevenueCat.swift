@@ -438,7 +438,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         let revision = paywallCatalogRevision
         cachedProducts.removeAll()
         cachedSKProducts.removeAll()
-        NotificationCenter.default.post(name: Self.paywallCatalogDidChange, object: nil)
+        BearyBroadcast.post(name: Self.paywallCatalogDidChange, object: nil)
         guard isConfigured else { completion(); return }
         Task {
             let storeProducts: [StoreProduct]
@@ -467,7 +467,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
             }
             cachedProducts = byID
             cachedSKProducts = skByID
-            NotificationCenter.default.post(name: Self.paywallCatalogDidChange, object: nil)
+            BearyBroadcast.post(name: Self.paywallCatalogDidChange, object: nil)
             completion()
         }
     }

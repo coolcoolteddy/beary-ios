@@ -21,8 +21,16 @@ final class BearyBackupPackageTests: XCTestCase {
                                         createdAt: 1_735_689_600_000)
         payload.conflictSnapshots = [text]
         let destination = tempDir.appendingPathComponent("opt-in-metadata.json")
-        _ = try Package.writeMetadataFile(payload, to: destination)
-        let bytes = try Data(contentsOf: destination)
+        // Production unlinks the temporary name; the verified lease owns the bytes.
+        let metadata = try Package.writeMetadataFile(payload, to: destination)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        let archive = destination.appendingPathExtension("zip")
+        XCTAssertTrue(Package.writeZip(files: [
+            (name: metadata.record.path, source: .verifiedMetadata(metadata))
+        ], to: archive))
+        let bytes = try XCTUnwrap(Self.extractStoredZip(try Data(contentsOf: archive))[Package.dataFileName])
+        XCTAssertEqual(metadata.record.bytes, Int64(bytes.count))
+        XCTAssertEqual(metadata.record.sha256, Package.sha256(data: bytes))
         let decoded = try decoder.decode(Package.RestorePayload.self, from: bytes).value
         XCTAssertEqual(decoded.conflictSnapshots, [text])
         XCTAssertTrue(decoded.collections.snapshots.isEmpty)
