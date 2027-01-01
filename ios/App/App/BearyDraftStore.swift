@@ -956,6 +956,8 @@ enum BearyDraftStore {
         var songIntent: BearyEditSongIntent? = nil
         // A digest only: do not duplicate the original diary in a checkpoint.
         var originalEntryStamp: String? = nil
+        // Exact resolved primary intent, recorded before the diary write; nil on legacy checkpoints.
+        var pendingPrimaryStamp: String? = nil
         var updatedAt: TimeInterval
 
         /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、

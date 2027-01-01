@@ -2774,6 +2774,7 @@ enum BearyEntrySyncStore {
                         admitsEditBeforePublication: () -> Bool = { true },
                         primaryWriteAttempt: (() -> Void)? = nil,
                         primaryVerifiedRows: (([Entry]) -> Void)? = nil,
+                        primaryPreparedRows: (([Entry]) -> Bool)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
                         inboxDay: MCPInboxDay? = nil) -> Bool {
         guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
@@ -2930,6 +2931,9 @@ enum BearyEntrySyncStore {
         // Ordinary callers retain their existing full publication path. MCP
         // uses the same fence's exact file CAS, after the same model resolution.
         guard admitsEditBeforePublication() else { return false }
+        if let primaryPreparedRows {
+            guard primaryPreparedRows(resolved), admitsEditBeforePublication() else { return false }
+        }
         if inboxDay == nil { BearyPeoplePublicationFence.shared.begin() }
         defer { if inboxDay == nil { BearyPeoplePublicationFence.shared.end() } }
         if let inboxDay {
@@ -3250,6 +3254,15 @@ enum BearyEntrySyncStore {
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(original) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // currentEditSource canonicalizes these display-only values; record the
+    // planned row with exactly that same normalization.
+    static func editPrimaryReceiptStamp(_ entry: Entry) -> String? {
+        var canonical = entry
+        canonical.isMine = true
+        canonical.placeholder = nil
+        return editSourceStamp(canonical)
     }
 
     // Three-way merge of editor-owned fields. Any conflicting field rejects
@@ -6220,7 +6233,8 @@ enum BearyEntrySyncStore {
     /// own existing writer/retry behavior; do not introduce a new cross-day
     /// transaction or a duplicate-source admission requirement here.
     static func commitLocalVoicePreservation(accountId: Int, proposal: Entry,
-                                             admitsEdit: () -> Bool = { true }) -> Entry? {
+                                             admitsEdit: () -> Bool = { true },
+                                             primaryPreparedRows: (([Entry]) -> Bool)? = nil) -> Entry? {
         guard let id = proposal.id, let created = proposal.createdAt,
               let day = BearyBeijingDay.dayKey(ofMs: created, tzName: proposal.tzName),
               let before = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
@@ -6230,7 +6244,8 @@ enum BearyEntrySyncStore {
         let clamped = BearyClockClamp.entry(intended)
         guard let committedMs = clamped.createdAt,
               BearyBeijingDay.dayKey(ofMs: committedMs, tzName: clamped.tzName) == day,
-              upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation, admitsEdit: admitsEdit),
+              upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation, admitsEdit: admitsEdit,
+                          primaryPreparedRows: primaryPreparedRows),
               let rows = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
               rows.count == 1, preservation.matches(rows[0]) else { return nil }
         // The actual resolved primary includes other existing overlay policy.
@@ -6248,6 +6263,7 @@ enum BearyEntrySyncStore {
                              admitsEdit: () -> Bool = { true },
                              primaryWriteAttempt: (() -> Void)? = nil,
                              primaryVerifiedRows: (([Entry]) -> Void)? = nil,
+                             primaryPreparedRows: (([Entry]) -> Bool)? = nil,
                         editorVoiceReplacement: EditorVoiceReplacement? = nil,
                         restoreDay: MCPInboxDay? = nil) -> Bool {
         // D24：单篇入库前钳未来时间戳，落钳后日期文件。
@@ -6274,7 +6290,7 @@ enum BearyEntrySyncStore {
         }
         guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation,
                       admitsEditBeforePublication: admitsEdit, primaryWriteAttempt: primaryWriteAttempt, primaryVerifiedRows: primaryVerifiedRows,
-                      editorVoiceReplacement: editorVoiceReplacement, inboxDay: restoreDay) else { return false }
+                      primaryPreparedRows: primaryPreparedRows, editorVoiceReplacement: editorVoiceReplacement, inboxDay: restoreDay) else { return false }
         // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
         // （removeFromOtherDays），批量导入／同步补拉等同日
         // upsert 不付这个价。
@@ -8690,7 +8706,7 @@ enum BearyTrashSyncStore {
                         case .retry: return false
                         case .verified:
                             guard authorized(), BearyPublishedSongStore.retireForVerifiedTerminalPurge(
-                                entryID: entryId, isCurrent: songCurrent), authorized() else { return false }
+                                entryID: entryId, owner: accountId, isCurrent: songCurrent), authorized() else { return false }
                         }
                     }
                 }

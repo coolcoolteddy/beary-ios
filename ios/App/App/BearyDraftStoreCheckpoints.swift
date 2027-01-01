@@ -73,6 +73,63 @@ extension BearyDraftStore {
             path: url.standardizedFileURL.path)
     }
 
+    /// Replace only this editor's exact checkpoint bytes or a proven absent file.
+    static func saveOwnedEditCheckpointWithReceipt(_ checkpoint: BearyEditCheckpoint,
+                                                    forAccount accountId: Int?,
+                                                    owned receipt: EditCheckpointReadReceipt?) -> EditCheckpointReadReceipt? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let url = editCheckpointFileURL(entryId: checkpoint.entryId, forAccount: accountId) else { return nil }
+        do {
+            guard try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeRegular,
+                  let receipt, matchesCheckpointReceipt(receipt, at: url, id: checkpoint.entryId, accountId: accountId) else { return nil }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // Proven absent: there is no different checkpoint to overwrite.
+        } catch { return nil }
+        return saveEditCheckpointWithReceipt(checkpoint, forAccount: accountId)
+    }
+
+    private static func matchesCheckpointReceipt(_ receipt: EditCheckpointReadReceipt, at url: URL,
+                                                 id: String, accountId: Int?) -> Bool {
+        guard receipt.entryId == id, receipt.accountId == accountId,
+              isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
+              receipt.path == url.standardizedFileURL.path,
+              let bytes = FileManager.default.contents(atPath: url.path) else { return false }
+        return BearyCrypto.sha256Hex(bytes) == receipt.fingerprint
+    }
+
+    static func editCheckpointReceiptIsCurrent(_ receipt: EditCheckpointReadReceipt) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId) else { return false }
+        return matchesCheckpointReceipt(receipt, at: url, id: receipt.entryId, accountId: receipt.accountId)
+    }
+
+    /// Persist the primary plan before publication under the original checkpoint CAS.
+    static func recordPendingEditPrimary(_ stamp: String, receipt: EditCheckpointReadReceipt) -> EditCheckpointReadReceipt? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId),
+              matchesCheckpointReceipt(receipt, at: url, id: receipt.entryId, accountId: receipt.accountId),
+              let data = FileManager.default.contents(atPath: url.path),
+              var checkpoint = try? JSONDecoder().decode(BearyEditCheckpoint.self, from: data),
+              checkpoint.entryId == receipt.entryId, checkpoint.accountId == (receipt.accountId ?? -1),
+              checkpoint.originalEntryStamp != nil else { return nil }
+        checkpoint.pendingPrimaryStamp = stamp
+        return saveEditCheckpointWithReceipt(checkpoint, forAccount: receipt.accountId)
+    }
+
+    /// Called on checkpoint ioQueue; do not replace another in-memory receipt.
+    static func advanceEditCheckpointOwnership(_ ownership: EditCheckpointOwnership,
+                                                from old: EditCheckpointReadReceipt,
+                                                to new: EditCheckpointReadReceipt) {
+        guard let held = ownership.receipt, held.entryId == old.entryId,
+              held.accountId == old.accountId, held.clearAdmission == old.clearAdmission,
+              held.path == old.path, held.fingerprint == old.fingerprint else { return }
+        ownership.receipt = new
+    }
+
     /// 读取回执绑定清除代次和当时确切文件字节；不是共享 writer 的写权限。
     struct EditCheckpointReadReceipt {
         let entryId: String
