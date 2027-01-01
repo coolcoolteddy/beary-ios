@@ -197,8 +197,15 @@ enum BearyPDFEngine {
         let bodySize = [CGFloat(11.025),12.225,13.8][options.size]
         let bodyFont = UIFont.systemFont(ofSize:bodySize)
         let titleFont = serif([CGFloat(34.5),30,29.25,26.25][options.layout.rawValue])
-        let dateFont = UIFont.systemFont(ofSize:9)
-        let metaFont = UIFont.systemFont(ofSize:9.75)
+        // R6.2 uses physical print sizes; the device text scale must not repaginate a saved file.
+        enum PrintType {
+            static let date: CGFloat = 9
+            static let metadata: CGFloat = 9.75
+            static let folio: CGFloat = 8.25
+        }
+        let dateFont = UIFont.systemFont(ofSize: PrintType.date)
+        let folioFont = UIFont.systemFont(ofSize: PrintType.folio)
+        let metaFont = UIFont.systemFont(ofSize: PrintType.metadata)
         var summaries = [String](), failure: Error?
         let bytes = UIGraphicsPDFRenderer(bounds:bounds).pdfData { renderer in
             let cg = renderer.cgContext
@@ -221,7 +228,7 @@ enum BearyPDFEngine {
                 cg.setFillColor(UIColor.white.cgColor); cg.fill(bounds)
                 if options.numbers {
                     label(String(summaries.count),CGRect(x:0,y:bounds.height-25,width:bounds.width,height:14),
-                          .systemFont(ofSize:8.25),alignment:.center)
+                          folioFont,alignment:.center)
                 }
                 y = top; pageHasContent = false
             }
@@ -242,7 +249,7 @@ enum BearyPDFEngine {
             func continuation(_ summary: String) throws {
                 try begin(summary)
                 // Continuation markers never repeat the title/body or read additional metadata.
-                label("↳",CGRect(x:left,y:y,width:width,height:14),.systemFont(ofSize:9))
+                label("↳",CGRect(x:left,y:y,width:width,height:14),dateFont)
                 y += 17
             }
             func flow(_ text: String, font: UIFont, x: CGFloat, w: CGFloat, ratio: CGFloat,
@@ -403,7 +410,7 @@ enum BearyPDFEngine {
                         let markWidth:CGFloat = 86.25, contentX = left+markWidth+13.5
                         let contentWidth = left+width-contentX
                         dateInk(date,calendar:entry.diaryCalendar,in:CGRect(x:left,y:y+9,width:79.5,height:31),context:cg)
-                        label(dateText,CGRect(x:left,y:y+50,width:markWidth-8,height:40),.systemFont(ofSize:8.25))
+                        label(dateText,CGRect(x:left,y:y+50,width:markWidth-8,height:40),folioFont)
                         wax(CGRect(x:left,y:y+92,width:65,height:7.5),context:cg)
                         if !meta.isEmpty { label(meta,CGRect(x:contentX,y:y,width:contentWidth,height:16),metaFont); y += 16 }
                         try flow(title,font:titleFont,x:contentX,w:contentWidth,ratio:1.29,summary:summary,gap:10.5)

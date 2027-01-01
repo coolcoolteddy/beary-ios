@@ -509,7 +509,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         if !inline {
             item.spacing = 13 // beary-lint: allow approved R2 icon-to-title gap
             item.isLayoutMarginsRelativeArrangement = true
-            item.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 4)
+            item.layoutMargins = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.xs)
         }
         let primary = UIButton(type: .custom)
         // R2 inline tiles toggle directly; settings uses only the trailing grip.

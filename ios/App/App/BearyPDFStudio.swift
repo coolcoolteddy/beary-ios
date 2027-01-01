@@ -874,7 +874,7 @@ private struct Studio62: View {
                     Thumb62(bytes:result.bytes,number:n)
                     Text(verbatim:String(n+1)).font(.system(size:10)).foregroundStyle(gray)
                 }.padding(BearySpace.xs / 2).frame(minWidth:44,minHeight:54)
-                    .overlay(RoundedRectangle(cornerRadius:4).stroke(
+                    .overlay(RoundedRectangle(cornerRadius: BearyCorners.small / 2).stroke(
                         n == index ? Color(uiColor:BearyColors.orange) : .clear,lineWidth:1.5))
             }.id(n).accessibilityLabel(Text(String(format:Copy62.page,n+1,count)))
                 .accessibilityAddTraits(n == index ? .isSelected : [])
@@ -914,7 +914,7 @@ private struct Studio62: View {
                     thumbnails(document:document,result:result,wide:true).frame(height:76)
                     paperViewer(document).frame(maxWidth:.infinity,maxHeight:.infinity)
                 } else {
-                    HStack(spacing:8) {
+                    HStack(spacing: BearySpace.sm) {
                         thumbnails(document:document,result:result,wide:false).frame(width:55)
                         paperViewer(document).frame(maxWidth:.infinity,maxHeight:.infinity)
                     }
@@ -927,10 +927,10 @@ private struct Studio62: View {
             } else {
                 ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-        }.padding(.horizontal,wide ? 24 : 8).padding(.vertical,4)
+        }.padding(.horizontal,wide ? BearySpace.xxl : BearySpace.sm).padding(.vertical,BearySpace.xs)
             .overlay {
                 if rendering && document != nil {
-                    ProgressView().padding(16).background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+                    ProgressView().padding(BearySpace.lg).background(.regularMaterial,in:RoundedRectangle(cornerRadius: BearyCorners.groupedCard))
                         .allowsHitTesting(false)
                 }
             }
@@ -964,7 +964,7 @@ private struct Studio62: View {
                 Button { options.layout = layout } label: {
                     HStack(spacing:11) { // beary-lint: allow fixed R6.2 layout icon-to-description optical alignment
                         Image(uiImage:Self.layoutThumbnails[n]).resizable().scaledToFit()
-                            .frame(width:29,height:42).clipShape(RoundedRectangle(cornerRadius:3))
+                            .frame(width:29,height:42).clipShape(RoundedRectangle(cornerRadius: BearyCorners.single / 4))
                         VStack(alignment:.leading,spacing:2) { // beary-lint: allow paired layout title and caption optical gap in approved R6.2
                             Text(titles[n]).font(.subheadline)
                             Text(captions[n]).font(.caption).foregroundStyle(gray)
@@ -1023,7 +1023,7 @@ private struct Studio62: View {
                     }.padding(.top,BearySpace.md)
                 } label: {
                     Text(Copy62.advanced).frame(minHeight:44)
-                }.padding(.horizontal,12).font(.subheadline)
+                }.padding(.horizontal,BearySpace.md).font(.subheadline)
                     .background(card,in:RoundedRectangle(cornerRadius:BearyCorners.groupedCard))
                 Text(Copy62.notice).font(.caption).foregroundStyle(gray)
             }.padding(.vertical,BearySpace.tightGap)
@@ -1076,7 +1076,7 @@ private struct Studio62: View {
                     .background(ink,in:Capsule())
             }.disabled(rendering || document == nil || result?.options != options || fileExportPresented || share != nil)
                 .padding(.bottom,BearySpace.sm)
-        }.padding(.horizontal,16)
+        }.padding(.horizontal,BearySpace.lg)
             .background(paper,in:UnevenRoundedRectangle(topLeadingRadius:28,topTrailingRadius:28))
     }
 
