@@ -122,6 +122,13 @@ final class BearyReviewMomentView: UIStackView {
     private let header = UIStackView()
     private let day = UILabel()
     private let moment = UIStackView()
+    private let peekViewport = UIView()
+    private var peekHeight: NSLayoutConstraint!
+    private var naturalMomentHeight: NSLayoutConstraint!
+    private var heldPeekHeight: CGFloat?
+    private var heldPeekWidth: CGFloat = 0
+    private var revealMask: CAShapeLayer?
+    private var peekAnimator: UIViewPropertyAnimator?
     private let weekLine = UIStackView()
     private let words = UIStackView()
     private var printWidth: NSLayoutConstraint!
@@ -168,7 +175,21 @@ final class BearyReviewMomentView: UIStackView {
         addArrangedSubview(track)
         moment.axis = .vertical
         moment.spacing = BearySpace.sm
-        addArrangedSubview(moment)
+        // A real clipping viewport, rather than an outgoing copy of the diary.
+        // The new stack always receives its natural height; only the aperture
+        // is held while the finger scrubs across the rail.
+        peekViewport.clipsToBounds = true
+        addArrangedSubview(peekViewport)
+        moment.translatesAutoresizingMaskIntoConstraints = false
+        peekViewport.addSubview(moment)
+        peekHeight = peekViewport.heightAnchor.constraint(equalToConstant: 0)
+        naturalMomentHeight = moment.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            peekHeight, naturalMomentHeight,
+            moment.leadingAnchor.constraint(equalTo: peekViewport.leadingAnchor),
+            moment.trailingAnchor.constraint(equalTo: peekViewport.trailingAnchor),
+            moment.topAnchor.constraint(equalTo: peekViewport.topAnchor)
+        ])
         setCustomSpacing(14, after: header)
         setCustomSpacing(BearySpace.xs, after: track)
         // The preview details span the whole column; only the text and prints
@@ -248,6 +269,13 @@ final class BearyReviewMomentView: UIStackView {
         tags.lineBreakMode = .byTruncatingTail
         tags.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         clear()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
+            (view: BearyReviewMomentView, _: UITraitCollection) in view.cancelPeekMotion()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelPeekMotion),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(cancelPeekMotion),
+            name: UIApplication.willResignActiveNotification, object: nil)
     }
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -288,12 +316,148 @@ final class BearyReviewMomentView: UIStackView {
         info.alignment = wrap ? .leading : .center
         trackWidth.constant = max(0, 308 - width)
         trackHeight.constant = rail.intrinsicContentSize.height
+        guard width > 0 else { return }
+        if heldPeekHeight != nil, abs(width - heldPeekWidth) > 0.5 { releasePeekHold() }
+        // Ignore the explicit old natural height while measuring the *new*
+        // real stack. Width is the outer column, including its existing margins.
+        naturalMomentHeight.isActive = false
+        let natural = ceil(moment.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel).height)
+        naturalMomentHeight.constant = natural
+        naturalMomentHeight.isActive = true
+        peekHeight.constant = heldPeekHeight ?? natural
+    }
+
+    var displayedPeekHeight: CGFloat {
+        // During a release animation, read the visible aperture, not a prior model size.
+        peekViewport.layer.presentation()?.bounds.height ?? peekViewport.bounds.height
+    }
+
+    var targetPeekHeight: CGFloat { peekHeight.constant }
+
+    var canAnimatePeek: Bool {
+        BearyMotion.animated(true) && UIView.areAnimationsEnabled && !UIAccessibility.isVoiceOverRunning &&
+            window != nil && !isHidden && !peekViewport.bounds.isEmpty &&
+            UIApplication.shared.applicationState == .active
+    }
+
+    func holdPeekHeight() {
+        guard heldPeekHeight == nil, canAnimatePeek else { return }
+        let height = displayedPeekHeight
+        guard height.isFinite, height > 0 else { return }
+        heldPeekWidth = bounds.width
+        heldPeekHeight = height
+        peekHeight.constant = height
+    }
+
+    @discardableResult func releasePeekHold() -> Bool {
+        guard heldPeekHeight != nil else { return false }
+        heldPeekHeight = nil
+        heldPeekWidth = 0
+        peekHeight.constant = naturalMomentHeight.constant
+        return true
+    }
+
+    private func cancelReveal() {
+        if let mask = revealMask, moment.layer.mask === mask {
+            mask.removeAllAnimations()
+            moment.layer.mask = nil
+        }
+        revealMask = nil
+    }
+
+    func finishPeekResize(atEnd: Bool = false) {
+        guard let animator = peekAnimator else { return }
+        peekAnimator = nil
+        if animator.state == .active {
+            animator.stopAnimation(false)
+            animator.finishAnimation(at: atEnd ? .end : .current)
+        }
+    }
+
+    func resizePeek(duration: TimeInterval, layout: @escaping () -> Void) {
+        finishPeekResize()
+        let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.26, y: 0.13),
+                                             controlPoint2: CGPoint(x: 0.21, y: 1))
+        let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+        peekAnimator = animator
+        animator.addAnimations(layout)
+        animator.addCompletion { [weak self, weak animator] _ in
+            DispatchQueue.main.async {
+                guard let self, let animator, self.peekAnimator === animator else { return }
+                self.peekAnimator = nil
+            }
+        }
+        animator.startAnimation()
+    }
+
+    @objc private func cancelPeekMotion() {
+        cancelReveal()
+        finishPeekResize(atEnd: true)
+        releasePeekHold()
+        peekViewport.layer.removeAllAnimations()
+        moment.layer.removeAllAnimations()
+        moment.alpha = 1
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { cancelPeekMotion() }
+    }
+
+    /// The HTML folds an outgoing ghost away. Production deliberately has no
+    /// outgoing pixels: reveal the newly authorised native stack from its
+    /// matching side with the same angled seam, timing and easing instead.
+    func revealSelectedDay(direction: Int, live: Bool) {
+        cancelReveal()
+        guard canAnimatePeek, direction != 0, !weekLine.isHidden else { return }
+        let size = moment.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let width = size.width, height = size.height
+        let sign: CGFloat = direction > 0 ? 1 : -1
+        let far = 64 / width
+        func seam(_ fraction: CGFloat, bend: CGFloat) -> CGPath {
+            // Forward date movement exposes the new paper from the right.
+            let x = (sign > 0 ? 1 - fraction : fraction) * width
+            let side = sign > 0 ? width + 64 : -64
+            let a = x + sign * bend * width, b = x - sign * bend * width
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: side, y: -64))
+            path.addLine(to: CGPoint(x: a, y: -64))
+            path.addLine(to: CGPoint(x: x, y: height * 0.36))
+            path.addLine(to: CGPoint(x: b, y: height * 0.65))
+            path.addLine(to: CGPoint(x: x, y: height + 64))
+            path.addLine(to: CGPoint(x: side, y: height + 64))
+            path.close()
+            return path.cgPath
+        }
+        let mask = CAShapeLayer()
+        mask.frame = moment.bounds
+        mask.fillColor = UIColor.white.cgColor
+        mask.path = seam(1 + far, bend: 0)
+        revealMask = mask
+        moment.layer.mask = mask
+        let reveal = CAKeyframeAnimation(keyPath: "path")
+        reveal.values = [seam(-far, bend: 0), seam(0.48, bend: 0.03), seam(1 + far, bend: 0)]
+        reveal.keyTimes = [0, 0.48, 1]
+        reveal.duration = live ? 0.106 : 0.195
+        reveal.timingFunction = CAMediaTimingFunction(controlPoints: 0.26, 0.13, 0.21, 1)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak mask] in
+            DispatchQueue.main.async {
+                guard let self, let mask, self.revealMask === mask else { return }
+                self.cancelReveal()
+            }
+        }
+        mask.add(reveal, forKey: "beary.review.peek")
+        CATransaction.commit()
     }
 
     func clear() {
         isHidden = true
-        moment.layer.removeAllAnimations()
-        moment.alpha = 1
+        cancelPeekMotion()
         rail.set([], selected: 0)
         photos.clear()
         marker.clearBinding()
@@ -325,8 +489,10 @@ final class BearyReviewMomentView: UIStackView {
             week.days.last.map { selected.calendar.component(.year, from: $0.date) }
         day.text = BearyLocalizedDate.formatter(template: crossYear ? "yMMMdEEE" : "MMMdEEE",
             zhFormat: crossYear ? "yy.MM.dd  EEE" : "M月d日  EEE", timeZone: selected.calendar.timeZone).string(from: selected.date)
+        cancelReveal()
         moment.layer.removeAllAnimations()
         moment.alpha = 1
+        if !animate { releasePeekHold() }
         clearText()
         photos.clear()
         marker.clearBinding()
@@ -367,12 +533,6 @@ final class BearyReviewMomentView: UIStackView {
         }
         read.accessibilityLabel = [meta.text, headline.text, excerpt.text, tags.text].compactMap { $0 }.joined(separator: ", ")
         owner.bindReviewBookmarkMarker(marker, entryId: entry.id, sourceOwner: owner.photoSource?.owner, row: read)
-        if animate && BearyMotion.animated(true) {
-            moment.alpha = 0.76
-            UIView.animate(withDuration: BearyMotion.cardPressRelease, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
-                self.moment.alpha = 1
-            }
-        }
+
     }
 }

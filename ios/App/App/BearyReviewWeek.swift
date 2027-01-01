@@ -171,6 +171,8 @@ final class BearyReviewWeekRail: UIView {
         CATransaction.commit()
     }
     var onPick: ((Int) -> Void)?
+    var onScrubEnd: (() -> Void)?
+    var isScrubbing: Bool { initialSlot != nil }
     var onOpenSelected: (() -> Void)?
     private var digitHeight: CGFloat { min(29, BearyDynamicType.secondaryFont().lineHeight) }
     override var intrinsicContentSize: CGSize { CGSize(width: 308, height: 82 + digitHeight) }
@@ -280,7 +282,12 @@ final class BearyReviewWeekRail: UIView {
     @objc private func scrub(_ pan: UIPanGestureRecognizer) {
         guard days.count == 7, bounds.width > 0 else { return }
         if pan.state == .began { initialSlot = selected }
-        defer { if pan.state == .ended || pan.state == .cancelled || pan.state == .failed { initialSlot = nil } }
+        defer {
+            if pan.state == .ended || pan.state == .cancelled || pan.state == .failed {
+                initialSlot = nil
+                onScrubEnd?()
+            }
+        }
         guard let initialSlot else { return }
         let x = pan.location(in: self).x / bounds.width
         let slot = pan.state == .cancelled || pan.state == .failed ? initialSlot : min(6, max(0, Int(x * 7)))
