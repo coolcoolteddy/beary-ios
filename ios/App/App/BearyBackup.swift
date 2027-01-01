@@ -68,6 +68,7 @@ enum BearyBackup {
         var deferredAttachmentDeletes = 0
         var incompleteStickerLibrary = false
         var failed: Int = 0
+        var collectionLimitIssue: BearyExportCollections.CollectionLimitIssue? = nil
         /// 恢复中途账号已切、后续段未再写入（已写入部分是幂等
         /// 合并、计数如实，界面须明说已取消不冒充完整恢复）。
         var cancelled: Bool = false
@@ -1170,8 +1171,8 @@ enum BearyBackup {
         let payload: Payload
         do {
             payload = try decoder.decode(BearyBackupPackage.RestorePayload.self, from: dataJSON).value
-        } catch BearyBackupPackage.VerifyFailure.collectionLimitExceeded {
-            return .failure(.collectionLimitExceeded)
+        } catch BearyBackupPackage.VerifyFailure.collectionLimitExceeded(let issue) {
+            return .failure(.collectionLimitExceeded(issue))
         } catch {
             return .failure(.manifestUnreadable)
         }
@@ -1197,15 +1198,6 @@ enum BearyBackup {
         let draftTicket = BearyLocalClearDurableState.captureLocalMutation()
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
-        // RestorePackage may be constructed directly as well as parsed.
-        // Reject before the restore queue, including journal recovery.
-        guard package.payload.collections.fitsImportLimits else {
-            var report = RestoreReport()
-            report.failed = 1
-            let rejected = report
-            DispatchQueue.main.async { completion(rejected) }
-            return
-        }
         let purgeGeneration = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
         let clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
         let scopeIsCurrent = {
@@ -1217,6 +1209,16 @@ enum BearyBackup {
                 && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
         }
         restoreQueue.async {
+            // Directly constructed RestorePackage objects also pass the
+            // same admission check, off-main and before journal recovery.
+            if let issue = package.payload.collections.collectionLimitIssue {
+                var report = RestoreReport()
+                report.failed = 1
+                report.collectionLimitIssue = issue
+                let rejected = report
+                DispatchQueue.main.async { completion(rejected) }
+                return
+            }
             let (restored, pendingSettings) = restoreSync(
                 package, accountId: accountId, draftTicket: draftTicket, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {

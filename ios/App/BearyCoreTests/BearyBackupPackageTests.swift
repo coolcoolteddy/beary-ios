@@ -62,6 +62,8 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertTrue(collection.fitsImportLimits)
         collection.comments.append(comment)
         XCTAssertFalse(collection.fitsImportLimits)
+        XCTAssertEqual(collection.collectionLimitIssue,
+                       .init(section: .comments, count: recordLimit + 1, limit: recordLimit))
 
         // The real native metadata decoder must reject an otherwise well-formed
         // archive's collection before it can create a RestorePackage or write a diary.
@@ -72,7 +74,8 @@ final class BearyBackupPackageTests: XCTestCase {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         XCTAssertThrowsError(try decoder.decode(BearyBackupPackage.RestorePayload.self, from: encoder.encode(payload))) {
-            XCTAssertEqual($0 as? BearyBackupPackage.VerifyFailure, .collectionLimitExceeded)
+            XCTAssertEqual($0 as? BearyBackupPackage.VerifyFailure,
+                           .collectionLimitExceeded(.init(section: .comments, count: recordLimit + 1, limit: recordLimit)))
         }
         payload.collections.comments.removeLast()
         XCTAssertEqual(try decoder.decode(BearyBackupPackage.RestorePayload.self,
@@ -93,6 +96,8 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertTrue(collection.fitsImportLimits)
         collection.snapshots[1].snapshots.append(snapshot)
         XCTAssertFalse(collection.fitsImportLimits)
+        XCTAssertEqual(collection.collectionLimitIssue,
+                       .init(section: .snapshots, count: recordLimit + 1, limit: recordLimit))
         collection = Collections.Payload()
         collection.books = Array(repeating: book, count: bookLimit)
         XCTAssertTrue(collection.fitsImportLimits)

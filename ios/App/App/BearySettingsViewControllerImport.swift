@@ -271,7 +271,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0) {
+            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0 && result?.collectionLimitIssue == nil) {
                 result?.cleanupTempFiles()
                 let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -304,6 +304,12 @@ final class BearyDiaryImportCoordinator: NSObject {
                 }
                 guard self.diaryImportAccountStillCurrent(accountId) else {
                     result?.cleanupTempFiles()
+                    return
+                }
+                if let result = result, let issue = result.collectionLimitIssue {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    self.showCollectionLimit(issue)
                     return
                 }
                 // 真备份包：校验没过整包拒绝明说；校验过先明说
@@ -498,6 +504,10 @@ final class BearyDiaryImportCoordinator: NSObject {
             result.cleanupTempFiles()
             guard let self = self else { return }
             self.resetDiaryImportState()
+            if let issue = report.collectionLimitIssue {
+                self.showCollectionLimit(issue)
+                return
+            }
             var parts: [String] = [
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
                        report.diaries, report.drafts, report.trash),
@@ -746,6 +756,28 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 预览页确认后：后台串行导，行副文案显示进度；完成 toast 说清完整度
     /// （导入／跳过含解析跳过／失败／未导照片），部分失败不吞失败篇数。
     /// 整批失败（0 篇导入且无跳过）才报失败重试。
+    private func showCollectionLimit(_ issue: BearyExportCollections.CollectionLimitIssue) {
+        let section: String
+        switch issue.section {
+        case .comments: section = NSLocalizedString("settings.import.collection_limit.comments", comment: "")
+        case .snapshotGroups: section = NSLocalizedString("settings.import.collection_limit.snapshot_groups", comment: "")
+        case .snapshots: section = NSLocalizedString("settings.import.collection_limit.snapshots", comment: "")
+        case .books: section = NSLocalizedString("settings.import.collection_limit.books", comment: "")
+        case .bookAssignments: section = NSLocalizedString("settings.import.collection_limit.book_assignments", comment: "")
+        case .bookmarks: section = NSLocalizedString("settings.import.collection_limit.bookmarks", comment: "")
+        }
+        let actual = NumberFormatter.localizedString(from: NSNumber(value: issue.count), number: .decimal)
+        let maximum = NumberFormatter.localizedString(from: NSNumber(value: issue.limit), number: .decimal)
+        let message = String(format: NSLocalizedString("settings.import.collection_limit.message", comment: ""),
+                             section, actual, maximum)
+        BearyDevLastTransfer.record(message)
+        guard let presenter else { return }
+        BearyConfirmSheet.show(from: presenter,
+            title: NSLocalizedString("settings.import.collection_limit.title", comment: ""),
+            message: message,
+            actions: [BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .default, handler: {})])
+    }
+
     private func runDiaryImport(result: BearyDiaryImport.ParseResult, accountId: Int) {
         guard diaryImportAccountStillCurrent(accountId) else {
             result.cleanupTempFiles()
@@ -764,10 +796,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                 self.presenter?.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
                 return
             }
-            if outcome.collectionLimitExceeded {
-                let message = NSLocalizedString("settings.import.budget_exceeded", comment: "")
-                BearyDevLastTransfer.record(message)
-                self.presenter?.showToast(message: message)
+            if let issue = outcome.collectionLimitIssue {
+                self.showCollectionLimit(issue)
                 return
             }
             let skipped = outcome.skipped + result.skippedEntries

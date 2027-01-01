@@ -2278,6 +2278,16 @@ enum BearyExportCollections {
         var fileName: String
     }
 
+    struct CollectionLimitIssue: Equatable {
+        enum Section: Equatable {
+            case comments, snapshotGroups, snapshots, books, bookAssignments, bookmarks
+        }
+
+        let section: Section
+        let count: Int
+        let limit: Int
+    }
+
     struct Payload: Codable, Equatable {
         var comments: [BearyCommentSyncRecord] = []
         /// 评论图字节：imageHash → base64（只含活评论引用的图）。
@@ -2343,19 +2353,29 @@ enum BearyExportCollections {
         /// Raw imported counts are checked before any record is installed.
         /// Count empty and duplicate groups too: the parser cannot rely on
         /// a future owner filter to make an oversized package admissible.
-        var fitsImportLimits: Bool {
-            guard comments.count <= maxRecordsPerSection,
-                  snapshots.count <= maxRecordsPerSection,
-                  books.count <= maxBooks,
-                  bookAssignments.count <= maxRecordsPerSection,
-                  bookmarks.count <= maxRecordsPerSection else { return false }
-            var remaining = maxRecordsPerSection
-            for group in snapshots {
-                guard group.snapshots.count <= remaining else { return false }
-                remaining -= group.snapshots.count
+        var collectionLimitIssue: CollectionLimitIssue? {
+            let sections: [(CollectionLimitIssue.Section, Int, Int)] = [
+                (.comments, comments.count, maxRecordsPerSection),
+                (.snapshotGroups, snapshots.count, maxRecordsPerSection),
+                (.books, books.count, maxBooks),
+                (.bookAssignments, bookAssignments.count, maxRecordsPerSection),
+                (.bookmarks, bookmarks.count, maxRecordsPerSection),
+            ]
+            for (section, count, limit) in sections where count > limit {
+                return .init(section: section, count: count, limit: limit)
             }
-            return true
+            // Need the actual count for the error, not just the first point
+            // above the bound. Group count is already bounded above.
+            var total = 0
+            for group in snapshots {
+                let (sum, overflow) = total.addingReportingOverflow(group.snapshots.count)
+                total = overflow ? Int.max : sum
+            }
+            return total > maxRecordsPerSection
+                ? .init(section: .snapshots, count: total, limit: maxRecordsPerSection) : nil
         }
+
+        var fitsImportLimits: Bool { collectionLimitIssue == nil }
 
         var isEmpty: Bool {
             comments.isEmpty && snapshots.isEmpty && books.isEmpty

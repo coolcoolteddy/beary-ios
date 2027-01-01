@@ -186,6 +186,8 @@ enum BearyDiaryImport {
         /// 整包拒绝并明说，不落通用识别把 data.json 当日记猜。
         var backupInvalid: Bool = false
         var protectionRejectedEntries: Int = 0
+        /// A known oversized collection cannot be imported even partially.
+        var collectionLimitIssue: BearyExportCollections.CollectionLimitIssue? = nil
 
         func cleanupTempFiles() {
             if let tempDirectory = tempDirectory {
@@ -212,7 +214,7 @@ enum BearyDiaryImport {
         /// 恢复的四类集合记录数（评论＋快照＋日记本＋指派＋收藏）。
         var collectionsRestored: Int = 0
         /// Raw imported collection count exceeded the supported bound.
-        var collectionLimitExceeded: Bool = false
+        var collectionLimitIssue: BearyExportCollections.CollectionLimitIssue? = nil
     }
 
     /// 导入预览预告：按 runImport 同一去重口径预演一遍（本机已有＋本批内），
@@ -505,9 +507,10 @@ enum BearyDiaryImport {
                 return ParseResult(
                     kind: .backup, entries: [], skippedEntries: 0,
                     skippedMedia: 0, backup: package)
-            case .failure(.collectionLimitExceeded):
+            case .failure(.collectionLimitExceeded(let issue)):
                 return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
-                                   skippedMedia: 0, budgetExceeded: true, backupInvalid: true)
+                                   skippedMedia: 0, budgetExceeded: true, backupInvalid: true,
+                                   collectionLimitIssue: issue)
             case .failure:
                 return ParseResult(
                     kind: .backup, entries: [], skippedEntries: 0,
@@ -561,6 +564,7 @@ enum BearyDiaryImport {
                 return (nil, needsGeneric ? genericZIPJSONResult(object, data: entryData) : nil)
             }
             if let dayOne = probe.dayOne { return dayOne }
+            if let result = probe.generic, result.collectionLimitIssue != nil { return result }
             if provisionalGenericJSON == nil { provisionalGenericJSON = probe.generic }
         }
         // 2. Markdown ZIP：任一 .md 文件（A front matter 或 B Beary 导出写法）。
@@ -581,6 +585,10 @@ enum BearyDiaryImport {
                 // 有侧车却解析不出：四类集合恢复不了，计跳过明说，
                 // 不与「无侧车」混为一谈静默丢。
                 if sidecar == nil { sidecarFailed = true }
+                if let issue = sidecar?.collectionLimitIssue {
+                    return ParseResult(kind: .markdown, entries: [], skippedEntries: 0,
+                                       skippedMedia: 0, collectionLimitIssue: issue)
+                }
             }
             let sourceIdByFileName = Dictionary(
                 (sidecar?.entryFiles ?? []).map { ($0.fileName, $0.entryId) },
@@ -701,7 +709,8 @@ enum BearyDiaryImport {
                 continue
             }
             if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
-               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 || nested.backupInvalid {
+               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 || nested.backupInvalid ||
+                   nested.collectionLimitIssue != nil {
                 nested.extraTempDirectories.append(extraction.tempDirectory)
                 return nested
             }
@@ -2081,6 +2090,10 @@ enum BearyDiaryImport {
             guard structuralJSONRowCount(object) != nil else { return nil }
             guard BearyImportProtection.wrapperAllowsRows(dict) else { return rejectedJSONProtection(object) }
             collections = BearyExportCollections.payload(fromExportDictionary: dict)
+            if let issue = collections?.collectionLimitIssue {
+                return ParseResult(kind: .generic, entries: [], skippedEntries: 0,
+                                   skippedMedia: 0, collectionLimitIssue: issue)
+            }
             var found: [[String: Any]]?
             for key in ["entries", "diaries", "posts", "items"] {
                 if let array = dict[key] as? [[String: Any]] {
@@ -2400,9 +2413,9 @@ enum BearyDiaryImport {
         var outcome = Outcome(imported: 0, skipped: 0, failed: 0, photosSkipped: 0, dayKeys: [])
         // JSON and Markdown share the same collection installer. Do this
         // once, on the worker, before indexing or writing any diary.
-        guard collections?.fitsImportLimits != false else {
+        if let issue = collections?.collectionLimitIssue {
             outcome.failed = 1
-            outcome.collectionLimitExceeded = true
+            outcome.collectionLimitIssue = issue
             let rejected = outcome
             DispatchQueue.main.async { completion(rejected) }
             return
@@ -3654,9 +3667,10 @@ enum BearyDiaryImport {
             let parsed = BearyBackup.parseRestorePackage(files: entries)
             guard case .success(let package)? = parsed else {
                 try? FileManager.default.removeItem(at: tempDirectory)
-                if case .failure(.collectionLimitExceeded)? = parsed {
+                if case .failure(.collectionLimitExceeded(let issue))? = parsed {
                     return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
-                                       skippedMedia: 0, budgetExceeded: true, backupInvalid: true)
+                                       skippedMedia: 0, budgetExceeded: true, backupInvalid: true,
+                                       collectionLimitIssue: issue)
                 }
                 return invalid
             }

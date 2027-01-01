@@ -280,7 +280,9 @@ enum BearyBackupPackage {
                 seenDraftSongs = true
             }
             let decoded = try Payload(from: decoder)
-            guard decoded.collections.fitsImportLimits else { throw VerifyFailure.collectionLimitExceeded }
+            if let issue = decoded.collections.collectionLimitIssue {
+                throw VerifyFailure.collectionLimitExceeded(issue)
+            }
             value = decoded
         }
     }
@@ -390,7 +392,7 @@ enum BearyBackupPackage {
 
     enum VerifyFailure: Error, Equatable {
         case manifestUnreadable
-        case collectionLimitExceeded
+        case collectionLimitExceeded(BearyExportCollections.CollectionLimitIssue)
         case unsupportedFormat
         case unsupportedVersion(Int)
         case encryptedUnsupported
