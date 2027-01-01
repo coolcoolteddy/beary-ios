@@ -82,6 +82,13 @@ enum BearyDiaryMoreMenu {
             deleteGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive, handler: onDelete, iconName: "icon_trash"))
         }
         return [editGroup, stateGroup, exportGroup, privacyGroup, deleteGroup].filter { !$0.isEmpty }
+            .map { group in
+                group.map { action in
+                    var marked = action
+                    marked.prefersRoomyActions = true
+                    return marked
+                }
+            }
     }
 
     /// 摊平版（兼容旧调用方；新调用走 groupedActions＋showGrouped）。

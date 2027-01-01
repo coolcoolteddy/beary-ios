@@ -68,7 +68,11 @@ enum BearyConfirmSheet {
         /// 有值时图标单独按此色 tint、标题仍走行字色。收藏行用：
         /// 已收藏传 bookmarkGold，未收藏传 nil（空心＋ink 不着色）。
         let iconTintColor: UIColor?
-        init(title: String, subtitle: String? = nil, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil, iconTintColor: UIColor? = nil) {
+        /// Only the appearance picker previews the new style before dismissal.
+        var previewStyle: UIUserInterfaceStyle? = nil
+        /// Layout intent set by the diary menu builder; ordinary menus default to compact.
+        var prefersRoomyActions: Bool
+        init(title: String, subtitle: String? = nil, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil, iconTintColor: UIColor? = nil, prefersRoomyActions: Bool = false) {
             self.title = title
             self.subtitle = subtitle
             self.style = style
@@ -77,6 +81,7 @@ enum BearyConfirmSheet {
             self.isSelected = isSelected
             self.iconName = iconName
             self.iconTintColor = iconTintColor
+            self.prefersRoomyActions = prefersRoomyActions
         }
     }
 
@@ -147,8 +152,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
     private var illustration: BearyIllustration?
     private var usesRoomyActions: Bool {
-        illustration != nil || BearySettingsActionSizing.applies(to: self)
+        illustration != nil || BearySettingsActionSizing.applies(to: self) || orderedActions.contains { $0.prefersRoomyActions }
     }
+    private var themeMarks: [Int: UIImageView] = [:]
+    private var finishThemePreview: (() -> Void)?
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let heightCache = BearySystemSheet.HeightCache()
@@ -366,17 +373,38 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 // 卡高由行数定，不吃栈的多余高度（去拉伸，见上）。
                 card.setContentHuggingPriority(.required, for: .vertical)
                 // Align sibling choices even if only one of them has a subtitle.
+                var firstRoomyRow: UIView?
                 let minimum = group.contains { !($0.subtitle ?? "").isEmpty } ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
                 for action in group {
                     let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
-                    let row = BearySheetCardView.makeActionRow(title: action.title, subtitle: action.subtitle, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
+                    let previewsTheme = illustration == .theme && action.previewStyle != nil
+                    let index = flatIndex
+                    var captureMark: ((UIImageView) -> Void)?
+                    if previewsTheme {
+                        captureMark = { [weak self] mark in self?.themeMarks[index] = mark }
+                    }
+                    let row = BearySheetCardView.makeActionRow(
+                        title: action.title, subtitle: action.subtitle, textColor: textColor,
+                        isSelected: action.isSelected, isEnabled: action.isEnabled,
+                        iconName: action.iconName, iconTintColor: action.iconTintColor,
+                        selectionMark: captureMark)
                     row.tag = flatIndex
                     flatIndex += 1
-                    row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
+                    let tap = previewsTheme ? #selector(themeTapped(_:event:)) : #selector(actionTapped(_:))
+                    row.addTarget(self, action: tap, for: .touchUpInside)
                     row.bearyAddPressFeedback()
                     let defaultHeight = BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg)
                     card.addRow(row, height: usesRoomyActions ? max(minimum, defaultHeight) : defaultHeight)
                     if usesRoomyActions {
+                        // Match the tallest sibling, without imposing one height on
+                        // unrelated groups or preventing Dynamic Type from wrapping.
+                        if let first = firstRoomyRow {
+                            let match = row.heightAnchor.constraint(equalTo: first.heightAnchor)
+                            match.priority = UILayoutPriority(rawValue: 990)
+                            match.isActive = true
+                        } else {
+                            firstRoomyRow = row
+                        }
                         row.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
                     }
                 }
@@ -543,6 +571,99 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
     @objc private func toggleValueChanged(_ sender: UISwitch) {
         sheetToggle?.onChange?(sender.isOn)
+    }
+
+    /// The old cover is only this picker (never a window or a diary). The real
+    /// preference still commits once in the original post-dismissal callback.
+    @objc private func themeTapped(_ sender: UIButton, event: UIEvent?) {
+        guard !resolved, finishThemePreview == nil, !isBeingDismissed,
+              orderedActions.indices.contains(sender.tag) else { return }
+        let action = orderedActions[sender.tag]
+        guard !action.isSelected, let choice = action.previewStyle,
+              let scene = view.window?.windowScene, scene.activationState == .foregroundActive,
+              BearyMotion.animated(true), !UIAccessibility.isReduceMotionEnabled,
+              !UIAccessibility.isVoiceOverRunning, !view.bounds.isEmpty else {
+            actionTapped(sender)
+            return
+        }
+        let target = choice == .unspecified ? scene.traitCollection.userInterfaceStyle : choice
+        guard target != .unspecified, target != view.traitCollection.userInterfaceStyle,
+              let cover = view.snapshotView(afterScreenUpdates: false) else {
+            actionTapped(sender)
+            return
+        }
+        let touches = event?.touches(for: sender)
+        let point = touches?.first?.location(in: view)
+            ?? sender.convert(CGPoint(x: sender.bounds.midX, y: sender.bounds.midY), to: view)
+        cover.frame = view.bounds
+        cover.isUserInteractionEnabled = true
+        cover.accessibilityElementsHidden = true
+        let previousModal = isModalInPresentation
+        isModalInPresentation = true
+        let originalStyle = overrideUserInterfaceStyle
+        view.addSubview(cover)
+        let center = cover.convert(point, from: view)
+        let bounds = cover.bounds
+        let radius = hypot(max(center.x, bounds.width - center.x),
+                           max(center.y, bounds.height - center.y)) + 1
+        func outside(_ r: CGFloat) -> CGPath {
+            let path = UIBezierPath(rect: bounds)
+            path.append(UIBezierPath(ovalIn: CGRect(x: center.x - r, y: center.y - r,
+                                                     width: 2 * r, height: 2 * r)))
+            return path.cgPath
+        }
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.fillRule = .evenOdd
+        let reveal = CABasicAnimation(keyPath: "path")
+        reveal.fromValue = outside(0.1)
+        let finalPath = outside(radius)
+        reveal.toValue = finalPath
+        reveal.duration = 0.42
+        reveal.timingFunction = CAMediaTimingFunction(controlPoints: 0.24, 0.62, 0.37, 1)
+        UIView.performWithoutAnimation {
+            self.overrideUserInterfaceStyle = target
+            for (index, mark) in self.themeMarks { mark.isHidden = index != sender.tag }
+            self.view.layoutIfNeeded()
+        }
+        finishThemePreview = { [weak self, weak scene] in
+            guard let self else { return }
+            self.finishThemePreview = nil
+            NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: scene)
+            cover.layer.mask = nil
+            cover.removeFromSuperview()
+            self.isModalInPresentation = previousModal
+            guard self.viewIfLoaded?.window != nil, !self.isBeingDismissed,
+                  self.presentingViewController != nil, self.presentedViewController == nil else {
+                self.overrideUserInterfaceStyle = originalStyle
+                for (index, mark) in self.themeMarks {
+                    mark.isHidden = !self.orderedActions[index].isSelected
+                }
+                return
+            }
+            self.actionTapped(sender)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(themeSceneLeaving(_:)),
+                                               name: UIScene.willDeactivateNotification, object: scene)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self, weak cover] in
+            guard cover?.superview != nil else { return }
+            self?.finishThemePreview?()
+        }
+        mask.path = finalPath
+        cover.layer.mask = mask
+        mask.add(reveal, forKey: "beary.theme.iris")
+        CATransaction.commit()
+    }
+
+    @objc private func themeSceneLeaving(_ note: Notification) {
+        finishThemePreview?()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        finishThemePreview?()
     }
 
     @objc private func actionTapped(_ sender: UIButton) {

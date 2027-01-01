@@ -1232,7 +1232,7 @@ final class BearySheetCardView: UIView {
     /// （收藏已收藏态传 bookmarkGold）；nil 时图标随字色。
     /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
     /// actions，流程不动）。
-    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil) -> BearyHit44Button {
+    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil, selectionMark: ((UIImageView) -> Void)? = nil) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         // 行自带统一规则：最小高 44 地板，副题／大字号靠 label 内边距
         // 约束自适应长高；addRow 的 height 只在要更高地板时才传。
@@ -1292,8 +1292,11 @@ final class BearySheetCardView: UIView {
         } else {
             constraints.append(label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16))
         }
-        if isSelected, let checkImage = BearyIconImages.image(named: "icon_check", pointSize: 15) {
+        if isSelected || selectionMark != nil,
+           let checkImage = BearyIconImages.image(named: "icon_check", pointSize: 15) {
             let checkView = UIImageView(image: checkImage)
+            checkView.isHidden = !isSelected
+            selectionMark?(checkView)
             checkView.translatesAutoresizingMaskIntoConstraints = false
             checkView.contentMode = .scaleAspectFit
             checkView.tintColor = textColor
