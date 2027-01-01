@@ -171,6 +171,16 @@ extension BearyAPI {
         }
     }
 
+    /// Compatibility quote lookup, solely for a caller's verified existing
+    /// legacy account. Same endpoint and lock overlay as ordinary fetchEntry,
+    /// but explicitly bound to the checked token (no shared-cookie retry).
+    func fetchLegacyQuote(id: String, token: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
+        let safe = id.urlPathEscaped
+        requestWithToken("/beary/api/entries/\(safe)", token: token) { (result: Result<Entry, APIError>) in
+            completion(result.map { Self.localLockOverlayEntries?([$0]).first ?? $0 })
+        }
+    }
+
     func fetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
         let safe = id.urlPathEscaped
         // A-P0-2：单篇详情 45s 缓存（编辑／删帖等写请求成功即清缓存）。

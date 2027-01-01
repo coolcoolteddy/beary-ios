@@ -1691,6 +1691,89 @@ enum BearyEntrySyncStore {
         return rows
     }
 
+    // Quote permission index uses one exact primary census per publication.
+    // Only IDs, flags, day keys and absent-source exclusions survive this read.
+    struct QuoteSourceIndex {
+        enum Permission: Equatable { case ordinary(day: String), locked, hidden }
+        let permissions: [String: Permission]
+        let unavailableIDs: Set<String>
+        let absenceProven: Bool
+        // Only explicitly owned, ordinary server-origin primary hosts may
+        // justify an absent referenced ID leaving this device.
+        let legacyReferenceByHost: [String: String]
+
+        func permission(for id: String) -> Permission? {
+            if unavailableIDs.contains(id) { return .hidden }
+            if let permission = permissions[id] { return permission }
+            return absenceProven ? nil : .hidden
+        }
+    }
+
+    static func strictQuoteSourceIndex(accountId: Int, source: RowSnapshot) -> QuoteSourceIndex? {
+        guard !Thread.isMainThread, source.current(),
+              let rows = strictSyncOwners(accountId: accountId)
+                ?? strictOrdinaryExportOwners(accountId: accountId, isCurrent: { source.current() }),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                    expectedSequence: source.trash, expectedPublication: source.publication),
+              let backup = backupDir(accountId: accountId),
+              let staging = stagingDir(accountId: accountId) else { return nil }
+        // A source absent from a complete primary may still be a recovery-only
+        // or staged row. Such a source cannot revive a legacy embedded quote.
+        let previous = strictReceiptEntries(in: backup, matching: nil, allowMissing: true)
+        let staged = strictReceiptEntries(in: staging, matching: nil, allowMissing: true)
+        guard source.current() else { return nil }
+        var permissions: [String: QuoteSourceIndex.Permission] = [:]
+        var legacyReferenceByHost: [String: String] = [:]
+        let liveIDs = Set(rows.compactMap(\.id))
+        var unavailable = blocked.union(trash)
+        unavailable.formUnion((previous ?? []).compactMap(\.id).filter { !liveIDs.contains($0) })
+        unavailable.formUnion((staged ?? []).compactMap(\.id))
+        let absenceProven = previous != nil && staged != nil
+            && (previous ?? []).allSatisfy { $0.id?.isEmpty == false }
+            && (staged ?? []).allSatisfy { $0.id?.isEmpty == false }
+        for row in rows {
+            guard let id = row.id else { return nil }
+            if row.isArchived || row.isSample || row.isPlaceholder || unavailable.contains(id) {
+                permissions[id] = .hidden
+            } else if row.isFaceLocked {
+                let authorAllowed = row.authorId.map { $0 == -1 || ($0 > 0 && $0 == accountId) }
+                    ?? (row.isMine == true)
+                permissions[id] = !row.isDeviceOnly && row.isMine != false && authorAllowed
+                    ? .locked : .hidden
+            } else if let created = row.createdAt,
+                      let day = BearyBeijingDay.dayKey(ofMs: created, tzName: row.tzName) {
+                permissions[id] = .ordinary(day: day)
+                if accountId > 0, row.authorId == accountId, row.isMine != false,
+                   row.isContentVisible, !row.isDeviceOnly, !row.isLocalOrigin,
+                   row.quote == nil, let quoteId = row.quoteId, !quoteId.isEmpty {
+                    legacyReferenceByHost[id] = quoteId
+                }
+            } else {
+                permissions[id] = .hidden
+            }
+        }
+        return source.current() ? QuoteSourceIndex(permissions: permissions, unavailableIDs: unavailable,
+                                                   absenceProven: absenceProven,
+                                                   legacyReferenceByHost: legacyReferenceByHost) : nil
+    }
+
+    /// The ordinary quote body is read only from its admitted physical day,
+    /// never from the loadDay display/backup recovery path.
+    static func strictQuotePrimaryEntry(accountId: Int, id: String, day: String,
+                                       source: RowSnapshot) -> Entry? {
+        guard !Thread.isMainThread, source.current(), isDayKey(day),
+              let url = dayFileURL(accountId: accountId, dayKey: day),
+              case .complete(let rows, _) = strictRepairDayRead(at: url) else { return nil }
+        let matches = rows.filter { $0.id == id }
+        guard matches.count == 1, let row = matches.first,
+              row.isContentVisible, !row.isSample, !row.isPlaceholder,
+              let created = row.createdAt,
+              BearyBeijingDay.dayKey(ofMs: created, tzName: row.tzName) == day,
+              source.current() else { return nil }
+        return row
+    }
+
     // Ordinary export trusts local-bucket provenance, never a logical owner
     // stored in a legacy entry. The physical completion proof must be stable.
     static func strictOrdinaryExportOwners(accountId: Int, isCurrent: () -> Bool) -> [Entry]? {

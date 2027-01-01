@@ -68,6 +68,8 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 占位态标志（115 批去重用）：showGone 置 true、clear() 清掉；点按守卫凭它
     /// 而不再凭 goneRowStack 是否可见——已删除卡去重后占位行整行隐藏，守卫仍须拦住点按。
     private var isGoneState = false
+    private(set) var isLocalLockPlaceholder = false
+    private(set) var quoteRenderIdentity = UUID()
 
     private let leftBorderView: UIView = {
         let v = UIView()
@@ -520,7 +522,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             onRetryTapped?()
             return
         }
-        if isGoneState, allowGoneTap == false {
+        if isGoneState, allowGoneTap == false, !isLocalLockPlaceholder {
             return
         }
         onTapped?()
@@ -643,7 +645,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             onRetryTapped?()
             return true
         }
-        if isGoneState, allowGoneTap == false {
+        if isGoneState, allowGoneTap == false, !isLocalLockPlaceholder {
             return false
         }
         onTapped?()
@@ -714,6 +716,8 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         goneRowStack.isHidden = true
         isLoadFailedState = false
         isGoneState = false
+        isLocalLockPlaceholder = false
+        quoteRenderIdentity = UUID()
         rowStack.isHidden = false
         // 池化：先取消全部在途缩略图加载，视图离栈留池，不销毁。
         for thumbView in quoteThumbPool {
@@ -738,8 +742,9 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 115 批去重：sourceDeleted 时来源行已说清“已删除”，正文重复行
     /// “引用的日记已删除”不再显示（占位行整行隐藏，只留来源行）；点按仍由
     /// isGoneState 拦住，不因行隐藏而误导航。已私密 + 提醒句、未公开口径不动。
-    func showGone(message: String, iconName: String = "icon_quote", detail: String? = nil, sourceDeleted: Bool = false) {
+    func showGone(message: String, iconName: String = "icon_quote", detail: String? = nil, sourceDeleted: Bool = false, localLockTappable: Bool = false) {
         clear()
+        isLocalLockPlaceholder = localLockTappable && !sourceDeleted
         setSourceRow(handle: nil, dateMs: nil, tappable: false, deleted: sourceDeleted)
         isGoneState = true
         if sourceDeleted {
@@ -774,7 +779,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         rowStack.isHidden = true
         // 审计-广场：占位态 VoiceOver 只读文案（+提醒句），staticText、不可激活。
         let goneLabelText = (detail ?? "").isEmpty ? message : "\(message)，\(detail!)"
-        setQuoteAccessibility(label: goneLabelText, isButton: false)
+        setQuoteAccessibility(label: goneLabelText, isButton: isLocalLockPlaceholder)
     }
 
     /// F3：加载失败态（非 gone）：同样 13px 灰字、无图标，但点按可重试（isLoadFailedState）。

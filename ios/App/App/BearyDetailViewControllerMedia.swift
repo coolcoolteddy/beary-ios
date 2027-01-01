@@ -452,6 +452,58 @@ extension BearyDetailViewController {
             quoteView.isHidden = true
             return
         }
+        guard !entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: entry) else {
+            quoteView.clear()
+            quoteView.isHidden = true
+            return
+        }
+        if entry.quote?.gone == true {
+            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
+            quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+            quoteView.isHidden = false
+            return
+        }
+        // Admit the source before touching an embedded body or either cache.
+        let sourcePrivacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+        if sourcePrivacy == .pending {
+            quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
+            quoteView.isHidden = false
+            let hostId = entry.id
+            let renderIdentity = quoteView.quoteRenderIdentity
+            let generation = BearyDiaryCardCell.quoteFetchGeneration
+            let bucket = BearyDiaryCardCell.currentQuoteBucket()
+            BearyQuoteLocalResolver.resolvePrivacy(quoteId: quoteId) { [weak self] state in
+                guard let self, self.entry.id == hostId, state != .pending,
+                      self.quoteView.quoteRenderIdentity == renderIdentity,
+                      (self.entry.quote?.id ?? self.entry.quoteId) == quoteId,
+                      generation == BearyDiaryCardCell.quoteFetchGeneration,
+                      bucket == BearyDiaryCardCell.currentQuoteBucket(),
+                      !self.entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: self.entry) else { return }
+                let oldSize = self.quoteView.bounds.size
+                if state == .retired {
+                    self.quoteView.showGone(message: NSLocalizedString("common.operation_unavailable", comment: ""))
+                    self.quoteView.isHidden = false
+                } else {
+                    self.renderQuote(resolvedQuote: resolvedQuote)
+                }
+                self.quoteView.scheduleQuoteResize(from: oldSize) { [weak self] in
+                    guard let self else { return false }
+                    return self.entry.id == hostId && (self.entry.quote?.id ?? self.entry.quoteId) == quoteId
+                        && generation == BearyDiaryCardCell.quoteFetchGeneration
+                        && bucket == BearyDiaryCardCell.currentQuoteBucket()
+                }
+            }
+            return
+        }
+        if sourcePrivacy == .hidden || sourcePrivacy == .locked {
+            BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId))
+            BearyDiaryCardCell.discardReadableQuoteCache(id: quoteId)
+            quoteView.showGone(message: NSLocalizedString(sourcePrivacy == .locked
+                ? "diary.locked.quote_placeholder" : "common.operation_unavailable", comment: ""),
+                iconName: "icon_lock", localLockTappable: sourcePrivacy == .locked && entry.quote?.gone != true)
+            quoteView.isHidden = false
+            return
+        }
         guard let quote = entry.quote ?? resolvedQuote
             ?? BearyQuoteLocalResolver.cachedEntry(for: quoteId).flatMap(Quote.init(localEntry:)) else {
             quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
@@ -461,13 +513,25 @@ extension BearyDetailViewController {
             let generation = BearyDiaryCardCell.quoteFetchGeneration
             BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
                 guard let self = self, self.entry.id == hostId,
-                      (self.entry.quote?.id ?? self.entry.quoteId) == quoteId else { return }
+                      (self.entry.quote?.id ?? self.entry.quoteId) == quoteId,
+                      generation == BearyDiaryCardCell.quoteFetchGeneration,
+                      bucket == BearyDiaryCardCell.currentQuoteBucket(),
+                      !self.entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: self.entry) else { return }
                 let oldSize = self.quoteView.bounds.size
                 if case .found(let local) = result, let filled = Quote(localEntry: local) {
                     self.renderQuote(resolvedQuote: filled)
+                } else if case .locked = result, self.entry.quote?.gone != true {
+                    BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
+                    self.quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""),
+                                            iconName: "icon_lock", localLockTappable: true)
+                    self.quoteView.isHidden = false
                 } else {
                     BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
-                    self.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                    let missing: Bool
+                    if case .missing = result { missing = true } else { missing = false }
+                    self.quoteView.showGone(message: missing ? BearyRepeatedCopy.quotedEntryDeleted
+                        : NSLocalizedString("common.operation_unavailable", comment: ""),
+                        iconName: "icon_quote", sourceDeleted: missing)
                     self.quoteView.isHidden = false
                 }
                 let locked = self.entry.isFaceLocked
@@ -487,9 +551,13 @@ extension BearyDetailViewController {
         // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
         // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
         // 占位卡点按走 onQuoteTapped → gotoEntry，仍有 Face ID 门，不漏内容。
-        if BearyDiaryLock.isEntryLocked(id: quoteId) {
+        let localPrivacy = BearyQuoteLocalResolver.localPrivacy(quoteId: quoteId)
+        if localPrivacy == .locked || localPrivacy == .hidden || localPrivacy == .pending {
             BearyQuoteExpandState.forget(key: detailExpandKey)
-            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
+            BearyDiaryCardCell.discardReadableQuoteCache(id: quoteId)
+            quoteView.showGone(message: NSLocalizedString(localPrivacy == .locked
+                ? "diary.locked.quote_placeholder" : "common.operation_unavailable", comment: ""),
+                iconName: "icon_lock", localLockTappable: localPrivacy == .locked && quote.gone != true)
             quoteView.isHidden = false
             return
         }

@@ -444,6 +444,7 @@ extension BearyQuoteGate {
 enum BearyQuoteLocalResolver {
     enum Result {
         case found(Entry)
+        case locked
         case hidden
         case missing
     }
@@ -483,41 +484,275 @@ enum BearyQuoteLocalResolver {
     }
 
     private static var cache = PositiveCache()
-    private static var inFlight: [String: [(Result) -> Void]] = [:]
+    // A readable hit belongs to one live row snapshot and confirmed identity.
+    // Invalidated or hidden sources never supply a body from the old cache.
+    struct Authority {
+        let owner: BearyBookmarkProjection.Owner
+        let bucket: String
+        let clear: BearyLocalClearDurableState.LocalMutationTicket
+        let proof: BearyEntrySyncStore.RowSnapshot
+        let rowOwner: UInt64
 
-    /// 同步读缓存（渲染首帧用，命中直接落卡不闪占位）。
+        static func capture() -> Self? {
+            guard !BearyAppLockManager.shared.isLocked,
+                  let bucket = BearyLocalBucket.confirmedBucket(),
+                  let clear = BearyLocalClearDurableState.captureLocalMutation(),
+                  let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return nil }
+            return Self(owner: BearyBookmarkStore.currentOwner(), bucket: bucket, clear: clear,
+                        proof: proof, rowOwner: BearyPeoplePublicationFence.shared.rowOwnerGeneration)
+        }
+
+        func current() -> Bool {
+            owner == BearyBookmarkStore.currentOwner()
+                && bucket == BearyLocalBucket.confirmedBucket()
+                && rowOwner == BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                && BearyLocalClearDurableState.acceptsLocalMutation(clear)
+                && proof.current() && !BearyAppLockManager.shared.isLocked
+        }
+    }
+
+    private struct Flight {
+        let id = UUID()
+        let authority: Authority
+        var callbacks: [(Result) -> Void]
+    }
+    private static var cacheAuthority: Authority?
+    private static var inFlight: [String: Flight] = [:]
+    enum LegacyOutcome { case cached, locked, retryableFailure, retired }
+    private typealias LegacyObserver = (LegacyOutcome) -> Void
+    private static var legacyRequests: [String: UUID] = [:]
+    private static var legacyRequestAuthorities: [String: Authority] = [:]
+    private static var legacyRetirementCallbacks: [String: [LegacyObserver]] = [:]
+
+    static func legacyRequestID(quoteId: String) -> UUID? { legacyRequests[quoteId] }
+
+    static func observeLegacyRetirement(quoteId: String, request: UUID, completion: @escaping (LegacyOutcome) -> Void) {
+        guard isLegacyRequestCurrent(quoteId: quoteId, request: request) else {
+            DispatchQueue.main.async { completion(.retired) }
+            return
+        }
+        legacyRetirementCallbacks[quoteId, default: []].append(completion)
+    }
+
+    private static func deliverLegacyCallbacks(_ callbacks: [LegacyObserver], outcome: LegacyOutcome = .retired,
+                                               authority: Authority? = nil) {
+        if !callbacks.isEmpty {
+            DispatchQueue.main.async {
+                callbacks.forEach { observer in
+                    observer(authority?.current() == true ? outcome : .retired)
+                }
+            }
+        }
+    }
+
+    static func beginLegacyRequest(quoteId: String) -> UUID {
+        let id = UUID()
+        let abandoned = legacyRetirementCallbacks.removeValue(forKey: quoteId) ?? []
+        legacyRequests[quoteId] = id
+        legacyRequestAuthorities[quoteId] = permissionAuthority.flatMap { $0.current() ? $0 : nil }
+        deliverLegacyCallbacks(abandoned)
+        return id
+    }
+
+    static func isLegacyRequestCurrent(quoteId: String, request: UUID) -> Bool {
+        legacyRequests[quoteId] == request
+    }
+
+    static func legacyRequestAuthorityIsCurrent(quoteId: String, request: UUID) -> Bool {
+        isLegacyRequestCurrent(quoteId: quoteId, request: request)
+            && legacyRequestAuthorities[quoteId]?.current() == true
+    }
+
+    // An unobserved target is not permission to export its ID. Require a
+    // current, positive-account, server-origin host with the exact stored
+    // reference proved by the same strict primary census.
+    static func legacyNetworkOwner(host: Entry, quoteId: String, request: UUID) -> BearyBookmarkProjection.Owner? {
+        guard legacyRequestAuthorityIsCurrent(quoteId: quoteId, request: request),
+              let authority = legacyRequestAuthorities[quoteId],
+              authority.owner.accountId > 0, authority.owner.accountId == host.authorId,
+              host.isMine != false, host.isContentVisible, !host.isSample, !host.isPlaceholder,
+              !host.isFaceLocked, !host.isDeviceOnly, !host.isLocalOrigin,
+              host.quote == nil, host.quoteId == quoteId, let hostId = host.id,
+              localPrivacy(quoteId: quoteId) == .unobserved,
+              permissionAuthority?.current() == true,
+              permissions?.legacyReferenceByHost[hostId] == quoteId else { return nil }
+        return authority.owner
+    }
+
+    static func finishLegacyRequest(quoteId: String, request: UUID, outcome: LegacyOutcome) {
+        guard isLegacyRequestCurrent(quoteId: quoteId, request: request) else { return }
+        legacyRequests[quoteId] = nil
+        let authority = legacyRequestAuthorities.removeValue(forKey: quoteId)
+        let callbacks = legacyRetirementCallbacks.removeValue(forKey: quoteId) ?? []
+        deliverLegacyCallbacks(callbacks, outcome: outcome, authority: authority)
+    }
+
+    static func discardReadableCache(quoteId: String) { cache.remove(quoteId) }
+
     static func cachedEntry(for quoteId: String) -> Entry? {
-        cache.entry(for: quoteId)
+        guard cacheAuthority?.current() == true, localPrivacy(quoteId: quoteId) == .ordinary else {
+            cache = PositiveCache()
+            cacheAuthority = nil
+            return nil
+        }
+        return cache.entry(for: quoteId)
+    }
+
+
+    enum LocalPrivacy: Equatable { case pending, unobserved, ordinary, locked, hidden, retired }
+
+    private struct PermissionRead {
+        let id = UUID()
+        let authority: Authority
+        var callbacks: [(Bool) -> Void]
+    }
+    private static var permissionAuthority: Authority?
+    private static var permissions: BearyEntrySyncStore.QuoteSourceIndex?
+    private static var permissionRead: PermissionRead?
+    private static var legacyCacheAuthority: Authority?
+
+    static func localPrivacy(quoteId: String) -> LocalPrivacy {
+        guard !quoteId.isEmpty else { return .hidden }
+        guard permissionAuthority?.current() == true else {
+            return Authority.capture() == nil ? .hidden : .pending
+        }
+        guard let permissions else { return .hidden }
+        switch permissions.permission(for: quoteId) {
+        case .some(.ordinary(day: _)): return .ordinary
+        case .some(.locked): return .locked
+        case .some(.hidden): return .hidden
+        case .none: return .unobserved
+        }
+    }
+
+    // Every visible request in the same authority epoch joins this one census,
+    // without retaining the decoded library or doing file I/O on main.
+    static func resolvePrivacy(quoteId: String, completion: @escaping (LocalPrivacy) -> Void) {
+        let known = localPrivacy(quoteId: quoteId)
+        guard known == .pending, let authority = Authority.capture() else {
+            completion(known == .pending ? .hidden : known)
+            return
+        }
+        let done: (Bool) -> Void = { accepted in
+            guard accepted, authority.current() else { completion(.retired); return }
+            let current = localPrivacy(quoteId: quoteId)
+            completion(current == .pending ? .retired : current)
+        }
+        if let read = permissionRead, read.authority.current() {
+            permissionRead?.callbacks.append(done)
+            return
+        }
+        let abandoned = permissionRead?.callbacks ?? []
+        let read = PermissionRead(authority: authority, callbacks: [done])
+        permissionRead = read
+        // Detach first. Callbacks can render again, but receipts of retired
+        // requests never acquire the new census or return a readable body.
+        if !abandoned.isEmpty { DispatchQueue.main.async { abandoned.forEach { $0(false) } } }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let index = BearyEntrySyncStore.strictQuoteSourceIndex(accountId: authority.owner.accountId,
+                                                                   source: authority.proof)
+            DispatchQueue.main.async {
+                guard permissionRead?.id == read.id else { return }
+                let callbacks = permissionRead?.callbacks ?? []
+                permissionRead = nil
+                guard authority.current() else { callbacks.forEach { $0(false) }; return }
+                permissionAuthority = authority
+                permissions = index
+                callbacks.forEach { $0(authority.current()) }
+            }
+        }
+    }
+
+    static func legacyCacheIsCurrent() -> Bool {
+        legacyCacheAuthority?.current() == true
+    }
+
+    static func admitLegacyCacheWrite(quoteId: String) -> Bool {
+        let privacy = localPrivacy(quoteId: quoteId)
+        guard privacy == .ordinary || privacy == .unobserved,
+              let authority = permissionAuthority, authority.current() else { return false }
+        legacyCacheAuthority = authority
+        return true
+    }
+
+    // Read only primary, no previous backup, embedded quote, or network.
+    // The strict ID match rejects ambiguous copies and tombstoned sources.
+    private static func primary(quoteId: String, authority: Authority) -> Entry? {
+        guard authority.proof.current(),
+              let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: authority.owner.accountId,
+                                                                matching: [quoteId]),
+              rows.count == 1, let row = rows.first, row.id == quoteId,
+              !row.isArchived, !row.isSample, !row.isPlaceholder,
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: authority.owner.accountId),
+              !blocked.contains(quoteId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: authority.owner.accountId,
+                    expectedSequence: authority.proof.trash, expectedPublication: authority.proof.publication),
+              !trash.contains(quoteId), authority.proof.current() else { return nil }
+        return row
+    }
+
+    private static func owned(_ row: Entry, authority: Authority) -> Bool {
+        guard row.isMine != false else { return false }
+        if let author = row.authorId {
+            return author == -1 || (author > 0 && author == authority.owner.accountId)
+        }
+        return row.isMine == true
+    }
+
+    /// Only the explicit lock action may obtain the locked row for the
+    /// existing diary authentication gate. This is never a readable cache.
+    static func resolveLockedForOpen(quoteId: String, completion: @escaping (Entry?, Authority?) -> Void) {
+        guard let authority = Authority.capture() else { completion(nil, nil); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let row = primary(quoteId: quoteId, authority: authority)
+            DispatchQueue.main.async {
+                guard authority.current(), let row, row.isFaceLocked, !row.isDeviceOnly,
+                      owned(row, authority: authority) else { completion(nil, nil); return }
+                completion(row, authority)
+            }
+        }
     }
 
     static func resolve(quoteId: String, completion: @escaping (Result) -> Void) {
-        if let cached = cache.entry(for: quoteId) {
-            completion(.found(cached))
-            return
-        }
-        if inFlight[quoteId] != nil {
-            inFlight[quoteId]?.append(completion)
-            return
-        }
-        inFlight[quoteId] = [completion]
-        DispatchQueue.global(qos: .userInitiated).async {
-            let local = BearyEntrySyncStore.loadEntries(
-                accountId: SessionManager.localAccountId, byIds: [quoteId])?
-                .first(where: { $0.id == quoteId })
-            DispatchQueue.main.async {
-                let callbacks = inFlight.removeValue(forKey: quoteId) ?? []
-                let result: Result
-                if let local = local {
-                    if local.isContentVisible {
-                        cache.insert(local, for: quoteId)
-                        result = .found(local)
-                    } else {
-                        result = .hidden
+        resolvePrivacy(quoteId: quoteId) { state in
+            switch state {
+            case .locked: completion(.locked); return
+            case .hidden, .pending, .retired: completion(.hidden); return
+            case .unobserved: completion(.missing); return
+            case .ordinary: break
+            }
+            if let cached = cachedEntry(for: quoteId) {
+                completion(.found(cached))
+                return
+            }
+            guard let authority = permissionAuthority, authority.current(),
+                  case .ordinary(let day)? = permissions?.permission(for: quoteId) else {
+                completion(.hidden); return
+            }
+            if let flight = inFlight[quoteId], flight.authority.current() {
+                inFlight[quoteId]?.callbacks.append(completion)
+                return
+            }
+            let abandoned = inFlight[quoteId]?.callbacks ?? []
+            let flight = Flight(authority: authority, callbacks: [completion])
+            inFlight[quoteId] = flight
+            if !abandoned.isEmpty { DispatchQueue.main.async { abandoned.forEach { $0(.hidden) } } }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let local = BearyEntrySyncStore.strictQuotePrimaryEntry(
+                    accountId: authority.owner.accountId, id: quoteId, day: day, source: authority.proof)
+                DispatchQueue.main.async {
+                    guard inFlight[quoteId]?.id == flight.id else { return }
+                    let callbacks = inFlight.removeValue(forKey: quoteId)?.callbacks ?? []
+                    guard authority.current(), let local else {
+                        callbacks.forEach { $0(.hidden) }; return
                     }
-                } else {
-                    result = .missing
+                    if cacheAuthority?.current() != true {
+                        cache = PositiveCache()
+                        cacheAuthority = authority
+                    }
+                    cache.insert(local, for: quoteId)
+                    callbacks.forEach { $0(authority.current() ? .found(local) : .hidden) }
                 }
-                callbacks.forEach { $0(result) }
             }
         }
     }
@@ -525,10 +760,44 @@ enum BearyQuoteLocalResolver {
     /// 被引篇删除／转非公开／编辑时定向失效（卡片引用缓存失效入口同调）。
     static func invalidate(quoteId: String) {
         cache.remove(quoteId)
+        let bodyCallbacks = inFlight.removeValue(forKey: quoteId)?.callbacks ?? []
+        legacyRequests.removeValue(forKey: quoteId)
+        legacyRequestAuthorities.removeValue(forKey: quoteId)
+        deliverLegacyCallbacks(legacyRetirementCallbacks.removeValue(forKey: quoteId) ?? [])
+        permissionAuthority = nil
+        permissions = nil
+        let permissionCallbacks = permissionRead?.callbacks ?? []
+        permissionRead = nil
+        legacyCacheAuthority = nil
+        if !bodyCallbacks.isEmpty || !permissionCallbacks.isEmpty {
+            DispatchQueue.main.async {
+                bodyCallbacks.forEach { $0(.hidden) }
+                permissionCallbacks.forEach { $0(false) }
+            }
+        }
     }
 
     static func invalidateAll() {
         cache = PositiveCache()
+        cacheAuthority = nil
+        let bodyCallbacks = inFlight.values.flatMap { $0.callbacks }
+        inFlight.removeAll()
+        legacyRequests.removeAll()
+        legacyRequestAuthorities.removeAll()
+        let legacyCallbacks = legacyRetirementCallbacks.values.flatMap { $0 }
+        legacyRetirementCallbacks.removeAll()
+        deliverLegacyCallbacks(legacyCallbacks)
+        permissionAuthority = nil
+        permissions = nil
+        let permissionCallbacks = permissionRead?.callbacks ?? []
+        permissionRead = nil
+        legacyCacheAuthority = nil
+        if !bodyCallbacks.isEmpty || !permissionCallbacks.isEmpty {
+            DispatchQueue.main.async {
+                bodyCallbacks.forEach { $0(.hidden) }
+                permissionCallbacks.forEach { $0(false) }
+            }
+        }
     }
 }
 

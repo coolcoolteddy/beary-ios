@@ -113,6 +113,66 @@ extension BearyChromeViewController {
         }
     }
 
+    /// The only new action is a known local locked quote. Use the existing
+    /// diary lock gate and re-read the primary after verification; no detail
+    /// cache, server fallback or placeholder text is ever opened.
+    func openVerifiedLockedQuote(id: String, detail: BearyDetailViewController? = nil,
+                                 stillCurrent: @escaping () -> Bool) {
+        guard !id.isEmpty, SceneDelegate.chrome === self, stillCurrent(),
+              !BearyAppLockManager.shared.isLocked, view.window != nil else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        let page = currentPage
+        let originRowOwner = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let originPresenter = topmostViewController()
+        let splitSource = detail != nil && splitDetailVC === detail
+        let modalSource = detail?.presentingViewController
+        guard let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              let originProof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+        let valid = { [weak self] in
+            guard let self else { return false }
+            return SceneDelegate.chrome === self && self.currentPage == page
+                && self.view.window != nil && owner == BearyBookmarkStore.currentOwner()
+                && originRowOwner == BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                && originProof.current()
+                && BearyLocalClearDurableState.acceptsLocalMutation(clear)
+                && !BearyAppLockManager.shared.isLocked
+        }
+        BearyQuoteLocalResolver.resolveLockedForOpen(quoteId: id) { [weak self, weak detail] row, authority in
+            guard let self, valid(), stillCurrent(), self.topmostViewController() === originPresenter,
+                  let row, authority?.current() == true else { return }
+            // Do not dismiss the source or render a target on cancellation.
+            BearyDiaryLock.openAfterVerification(entry: row) { [weak self, weak detail] in
+                guard let self, valid(), stillCurrent(), self.topmostViewController() === originPresenter,
+                      BearyDiaryLock.isRevealed(entry: row) else { return }
+                BearyQuoteLocalResolver.resolveLockedForOpen(quoteId: id) { [weak self, weak detail] fresh, freshAuthority in
+                    guard let self, valid(), stillCurrent(), self.topmostViewController() === originPresenter,
+                          let fresh, let freshAuthority, freshAuthority.current(), fresh.faceLockedAt == row.faceLockedAt,
+                          BearyDiaryLock.isRevealed(entry: fresh) else { return }
+                    let open = { [weak self] in
+                        guard let self, valid(), freshAuthority.current(),
+                              BearyDiaryLock.isRevealed(entry: fresh) else { return }
+                        let currentPresenter = self.topmostViewController()
+                        guard currentPresenter === (splitSource ? self : (modalSource ?? originPresenter)) else { return }
+                        // Original entry path rechecks the existing diary-lock
+                        // gate. skipSupplement forbids a remote replacement.
+                        self.gotoEntryImmediately(entry: fresh, skipSupplement: true)
+                    }
+                    if let detail {
+                        if self.splitDetailVC === detail {
+                            self.closeSplitDetail()
+                            open()
+                        } else {
+                            guard self.topmostViewController() === detail else { return }
+                            detail.dismiss(animated: BearyMotion.animated(true), completion: open)
+                        }
+                    } else {
+                        open()
+                    }
+                }
+            }
+        }
+    }
+
     /// 只有 id 时（消息/深链/引用卡等无整条 Entry 的入口）：先读磁盘快照，
     /// 有快照即走 gotoEntryImmediately 同款链路先开页、后台补齐；无快照才
     /// 走 fetch-first（先拉单篇，再走同一可见性门；拉不到时 toast，不跳页）。
