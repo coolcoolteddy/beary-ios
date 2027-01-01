@@ -231,6 +231,7 @@ extension BearyComposerViewController {
         guard editDocumentClearIsCurrent else { return .failed }
         attachmentItems.append(item)
         refreshAttachmentRow()
+        updatePublishState()
         scheduleDraftSave()
         return .added
     }
@@ -297,6 +298,7 @@ extension BearyComposerViewController {
         startPendingUndoTimer()
         refreshImageUndoBar()
         refreshAttachmentRow()
+        updatePublishState()
         scheduleDraftSave()
     }
 
@@ -309,6 +311,7 @@ extension BearyComposerViewController {
         attachmentItems.insert(pending.item, at: min(pending.index, attachmentItems.count))
         refreshImageUndoBar()
         refreshAttachmentRow()
+        updatePublishState()
         scheduleDraftSave()
     }
 

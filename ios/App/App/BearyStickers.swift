@@ -640,6 +640,7 @@ private final class ShelfGate: @unchecked Sendable {
             editor.attachmentItems.insert(item, at: min(position ?? index ?? editor.attachmentItems.count,editor.attachmentItems.count))
         }
         editor.refreshAttachmentRow()
+        editor.updatePublishState()
         editor.scheduleDraftSave()
     }
 
