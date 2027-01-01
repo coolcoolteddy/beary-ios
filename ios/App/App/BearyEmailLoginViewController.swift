@@ -84,6 +84,7 @@ final class BearyEmailLoginViewController: UIViewController {
     /// 验码／密码登录在途（欢迎页据此拦左边缘右滑关闭）。
     var isLoginInFlight: Bool { isVerifying || isPasswordLoggingIn }
     private var countdownTimer: Timer?
+    private var countdownDeadline: ContinuousClock.Instant?
     private var countdownSeconds = 0
     private var sendCodeTask: URLSessionDataTask?
     private var verifyTask: URLSessionDataTask?
@@ -119,6 +120,7 @@ final class BearyEmailLoginViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshVisibleCountdown(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
         emailField.becomeFirstResponder()
     }
 
@@ -142,6 +144,7 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         countdownTimer?.invalidate()
         sendCodeTask?.cancel()
         verifyTask?.cancel()
@@ -512,6 +515,7 @@ final class BearyEmailLoginViewController: UIViewController {
         codeStatusLabel.text = nil
         countdownTimer?.invalidate()
         countdownTimer = nil
+        countdownDeadline = nil
         countdownSeconds = 0
     }
 
@@ -802,17 +806,31 @@ final class BearyEmailLoginViewController: UIViewController {
 
     private func startCountdown() {
         countdownTimer?.invalidate()
-        countdownSeconds = 60
-        updateResendButton()
+        countdownDeadline = ContinuousClock().now.advanced(by: .seconds(60))
+        refreshCountdown()
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let strongSelf = self else { timer.invalidate(); return }
-            strongSelf.countdownSeconds -= 1
-            if strongSelf.countdownSeconds <= 0 {
-                timer.invalidate()
-                strongSelf.countdownTimer = nil
-            }
-            strongSelf.updateResendButton()
+            strongSelf.refreshCountdown()
         }
+    }
+
+    @objc private func refreshVisibleCountdown(_ notification: Notification) {
+        refreshCountdown()
+    }
+
+    private func refreshCountdown() {
+        guard let deadline = countdownDeadline else { return }
+        let remaining = ContinuousClock().now.duration(to: deadline)
+        if remaining > .zero {
+            let components = remaining.components
+            countdownSeconds = Int(components.seconds) + (components.attoseconds > 0 ? 1 : 0)
+        } else {
+            countdownSeconds = 0
+            countdownDeadline = nil
+            countdownTimer?.invalidate()
+            countdownTimer = nil
+        }
+        updateResendButton()
     }
 
     private func updateResendButton() {

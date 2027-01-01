@@ -324,8 +324,17 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
                 keyRows.append(row)
             }
         }
-        contentStack.addArrangedSubview(makeGroupCard(
-            title: firstConnection == nil ? NSLocalizedString("settings.security.mcp_keys_title", comment: "") : nil, rows: keyRows))
+        let keyGroup = BearySettingsUI.makeGroupCard(
+            title: firstConnection == nil ? NSLocalizedString("settings.security.mcp_keys_title", comment: "") : nil, rows: keyRows)
+        keyGroup.card.backgroundColor = BearyColors.sheetCard
+        // Only the full-row create/connect action is resized. Existing key
+        // metadata rows and their accessory delete buttons retain their layout.
+        if let createRow = keyGroup.wrappers.first {
+            let minimum = firstConnection == nil && !(createDetail ?? "").isEmpty
+                ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
+            createRow.heightAnchor.constraint(greaterThanOrEqualToConstant: minimum).isActive = true
+        }
+        contentStack.addArrangedSubview(keyGroup.card)
         if firstConnection != nil {
             let note = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
             note.text = NSLocalizedString("settings.security.mcp_connect_note", comment: "")
@@ -356,6 +365,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
             let retryButton = BearyButton.retryInline()
             retryButton.addTarget(self, action: #selector(callsRetryTapped), for: .touchUpInside)
             retryButton.bearyAddPressFeedback()
+            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
             callRows.append(label)
             callRows.append(retryButton)
         } else if let calls = calls {
@@ -752,6 +762,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
 
         // scope 选择：默认只读在前（隐私优先，2026-12-19 Li 定），
         // 读写须显式点选；只读只能查、读写可改删（服务端按 scope 过滤工具）。
+        var scopeRows: [UIView] = []
         for (index, titleKey) in ["settings.security.mcp_create_read",
                                   "settings.security.mcp_create_write"].enumerated() {
             let row = BearySheetCardView.makeActionRow(
@@ -761,6 +772,16 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             row.addTarget(self, action: #selector(scopeTapped(_:)), for: .touchUpInside)
             row.bearyAddPressFeedback()
             scopeCard.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+            row.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+            scopeRows.append(row)
+        }
+        if let first = scopeRows.first {
+            for row in scopeRows.dropFirst() {
+                let equalHeight = row.heightAnchor.constraint(equalTo: first.heightAnchor)
+                // The input sheet still yields to the keyboard before clipping content.
+                equalHeight.priority = UILayoutPriority(rawValue: 970)
+                equalHeight.isActive = true
+            }
         }
         // 卡高由行数定，不吃键盘升档多出的高度（2026-12-18 Li
         // 真机：两行被 fillEqually 拉成巨大行高）。同
@@ -768,7 +789,11 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
         // 余高走卡下方弹性出口（旧底锚等式 900 比卡内 spacer
         // 归零钉 200 贵，余高会撑卡，2026-12-21 同源修）。
         scopeCard.setContentHuggingPriority(.required, for: .vertical)
-        view.addSubview(scopeCard)
+        let actionStack = UIStackView(arrangedSubviews: [scopeCard])
+        actionStack.translatesAutoresizingMaskIntoConstraints = false
+        actionStack.axis = .vertical
+        let actionScroll = BearySettingsActionSizing.scrollableActions(actionStack, in: view)
+        BearySettingsActionSizing.preferVisibleHeader(scrollView)
         bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
         bottomSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
@@ -780,7 +805,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             equalTo: view.safeAreaLayoutGuide.bottomAnchor,
             constant: -BearySystemSheet.contentBottomPadding)
         cardBottomConstraint = cardBottom
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: scopeCard.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionScroll.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 950 同 BearyConfirmSheet：键盘升档 detent 高于内容时
@@ -796,11 +821,11 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             container.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
             container.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
             container.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
-            scopeCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            scopeCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            bottomSpacer.topAnchor.constraint(equalTo: scopeCard.bottomAnchor),
-            bottomSpacer.leadingAnchor.constraint(equalTo: scopeCard.leadingAnchor),
-            bottomSpacer.trailingAnchor.constraint(equalTo: scopeCard.trailingAnchor),
+            actionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            actionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            bottomSpacer.topAnchor.constraint(equalTo: actionScroll.bottomAnchor),
+            bottomSpacer.leadingAnchor.constraint(equalTo: actionScroll.leadingAnchor),
+            bottomSpacer.trailingAnchor.constraint(equalTo: actionScroll.trailingAnchor),
             cardBottom,
         ])
 
@@ -837,7 +862,8 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         BearySystemSheet.applyFittingContentSize(
             for: self,
-            contentViews: [scrollContentView, scopeCard],
+            segments: [BearySystemSheet.FittingSegment(scrollContentView),
+                       BearySystemSheet.FittingSegment(scopeCard, widthInset: BearySpace.lg * 2)],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )

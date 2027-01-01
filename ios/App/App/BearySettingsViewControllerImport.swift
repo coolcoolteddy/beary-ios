@@ -463,6 +463,9 @@ final class BearyDiaryImportCoordinator: NSObject {
             backupCount("settings.backup.draft_count", counts.drafts),
             backupCount("settings.backup.trash_count", counts.trash),
             backupCount("settings.backup.media_count", counts.mediaFiles))
+        if package.conflictCount > 0 {
+            message += "\n" + backupCount("settings.backup.conflicts.import", package.conflictCount)
+        }
         if package.manifest.missingMedia > 0 {
             message += " " + (NSString.localizedStringWithFormat(
                 NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
@@ -510,6 +513,15 @@ final class BearyDiaryImportCoordinator: NSObject {
                        self.backupCount("settings.backup.draft_count", report.drafts),
                        self.backupCount("settings.backup.trash_count", report.trash)),
             ]
+            if report.restoredConflictCount > 0 {
+                parts.append(self.backupCount("settings.backup.conflicts.restored", report.restoredConflictCount))
+            }
+            if report.existingConflictCount > 0 {
+                parts.append(self.backupCount("settings.backup.conflicts.existing", report.existingConflictCount))
+            }
+            if report.skippedConflictCount > 0 {
+                parts.append(self.backupCount("settings.backup.conflicts.skipped", report.skippedConflictCount))
+            }
             if report.incompleteStickerLibrary {
                 parts.append(NSLocalizedString("settings.backup.incomplete_sticker_library", comment: ""))
             }

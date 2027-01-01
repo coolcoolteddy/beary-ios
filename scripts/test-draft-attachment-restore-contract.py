@@ -68,8 +68,9 @@ class DraftAttachmentRestore(unittest.TestCase):
                 "withLocalMutation(clearTicket)", "draftDirectory(", "RENAME_EXCL",
                 "BearyPeoplePublicationFence.shared.installRefetch(", "authorized: authorized,install: install",
                 "guard authorized()", "moveItem(at: staged,to: dest)", "return item")
-        ordered(body("ComposerMedia", "func addAttachmentFile("), "let clearTicket = editDocumentClearTicket",
-                "saveDraftFile(", "clearTicket: clearTicket", "guard editDocumentClearIsCurrent",
+        ordered(body("ComposerMedia", "func addAttachmentFiles("), "let clearTicket = editDocumentClearTicket",
+                "attachmentImportQueue.async", "prepareAttachmentFile(", "DispatchQueue.main.async",
+                "prepared.publish(", "clearTicket: clearTicket", "guard stillCurrent(editor)",
                 "attachmentItems.append(item)", "scheduleDraftSave()")
         ordered(body("ComposerDraft", "func scheduleDraftSave()"), "timer.arm(now: now)", "if isEditMode",
                 "self.saveEditCheckpointNow()")

@@ -1184,6 +1184,7 @@ final class BearyChromeViewController: UIViewController {
     /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     var composerMeWaitPending = false
     var pendingTodayComposer = false
+    var pendingReminderDraftIntent: BearyReminderDraftIntent?
     /// 直达编辑器初始态（voice／photo）等 /me 回包时暂存，补开时带上。
     var pendingCaptureAction: String?
     /// 深链／通知落点排队（冷启动锁未解或 modal 在栈时）：FIFO 队列
@@ -1228,6 +1229,7 @@ final class BearyChromeViewController: UIViewController {
         case .profile: self.showPage(.me)
         case .search: self.showPage(.search)
         case .editor: self.presentComposer()
+        case .reminderEditor(let intent): self.presentComposer(reminderIntent: intent)
         case .handoffDraft(let target): self.openHandoffDraft(target)
         case .entry(let entryId): self.gotoEntry(entryId: entryId)
         case .trash: self.presentTrash()

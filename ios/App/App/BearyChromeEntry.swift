@@ -725,8 +725,12 @@ extension BearyChromeViewController {
     /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
     func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false, captureAction: String? = nil,
                          handoffTarget: BearyHandoffDraftTarget? = nil, handoffVersion: UInt64? = nil,
-                         todayOrigin: Bool = false) {
+                         todayOrigin: Bool = false, reminderIntent: BearyReminderDraftIntent? = nil) {
         if isComposerPresented() { return }
+        if let reminderIntent {
+            guard reminderIntent.isCurrent, !BearyAppLockManager.shared.isLocked,
+                  presentedViewController == nil else { return }
+        }
         if let handoffTarget {
             guard handoffTarget.isCurrent, openingDraft?.draftId == handoffTarget.draftId,
                   handoffVersion == BearyDraftStore.currentCommittedVersion(),
@@ -755,6 +759,7 @@ extension BearyChromeViewController {
             if !startupMeResolved && SessionManager.shared.hasCachedSession {
                 composerMeWaitPending = true
                 pendingTodayComposer = todayOrigin
+                pendingReminderDraftIntent = reminderIntent
                 pendingCaptureAction = captureAction
                 if !silentDisabled { showToast(message: NSLocalizedString("common.opening", comment: "")) }
                 SessionManager.shared.refreshMe { [weak self] _ in
@@ -767,6 +772,7 @@ extension BearyChromeViewController {
         DiagFile.mark("presentComposer-authed")
         retireShareNavigationOrigin()
         let c = BearyComposerViewController()
+        c.initialReminderDraftIntent = reminderIntent
         if let handoffTarget, let openingDraft, let handoffVersion {
             c.initialHandoffDraft = (openingDraft, handoffTarget, handoffVersion)
         }
@@ -871,6 +877,11 @@ extension BearyChromeViewController {
         } else {
             configureComposerPresentation(c, forEdit: false)
         }
+        if let reminderIntent {
+            c.loadViewIfNeeded()
+            guard reminderIntent.isCurrent, !BearyAppLockManager.shared.isLocked,
+                  presentedViewController == nil else { return }
+        }
         // 临时诊断（86 包，定根因后删除）：present 调用之前。
         DiagFile.mark("presentComposer-willPresent")
         // P1-5 关联：modal 路径改从 topmost present（与详情／编辑
@@ -943,20 +954,22 @@ extension BearyChromeViewController {
         composerMeWaitPending = false
         let todayOrigin = pendingTodayComposer
         pendingTodayComposer = false
-        guard !todayOrigin || currentPage == .today else { return }
+        let reminderIntent = pendingReminderDraftIntent
+        pendingReminderDraftIntent = nil
+        guard reminderIntent?.isCurrent != false, !todayOrigin || currentPage == .today else { return }
         startupMeResolved = true
         let captureAction = pendingCaptureAction
         pendingCaptureAction = nil
         if SessionManager.shared.isLoggedIn {
-            presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)
+            presentComposer(captureAction: captureAction, todayOrigin: todayOrigin, reminderIntent: reminderIntent)
         } else if SessionManager.shared.authUnknown {
             // 纯本地定版：身份未确认也先写本地，不等 /me、不弹登录页。
             if !isComposerPresented() && presentedViewController == nil {
-                presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)
+                presentComposer(captureAction: captureAction, todayOrigin: todayOrigin, reminderIntent: reminderIntent)
             }
         } else if !isComposerPresented() && presentedViewController == nil {
             // /me 已确认未登录：本地免登，直接开编辑器。
-            presentComposer(captureAction: captureAction, todayOrigin: todayOrigin)
+            presentComposer(captureAction: captureAction, todayOrigin: todayOrigin, reminderIntent: reminderIntent)
         }
     }
 

@@ -5319,6 +5319,23 @@ enum BearyEntrySyncStore {
         return PaperPage(days: daysByKey, entries: page, exhaustedArchive: true)
     }
 
+    /// The complete/readable archive readers already return the same cursor
+    /// order and newest-per-ID resolution. Select one page without re-sorting
+    /// or retaining a cross-page corpus. Archived rows remain excluded; a
+    /// locked ordinary row is still rendered with the existing card mask.
+    static func retiredTimelinePage(orderedArchive: [Entry], beforeCreatedAt: Int,
+                                    beforeId: String, limit: Int, seenIds: Set<String>) -> LocalArchivePage {
+        var rows: [Entry] = []
+        for entry in orderedArchive {
+            guard !entry.isArchived, let createdAt = entry.createdAt, let entryId = entry.id,
+                  !seenIds.contains(entryId),
+                  createdAt < beforeCreatedAt || (createdAt == beforeCreatedAt && entryId < beforeId) else { continue }
+            if rows.count == limit { return LocalArchivePage(entries: rows, exhaustedArchive: false) }
+            rows.append(entry)
+        }
+        return LocalArchivePage(entries: rows, exhaustedArchive: true)
+    }
+
     static func localArchivePage(
         accountId: Int,
         beforeCreatedAt: Int,
@@ -5803,6 +5820,59 @@ enum BearyEntrySyncStore {
             return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
         }
         return false
+    }
+
+    /// User pin intent: compare the last visible pin, preserve the actual
+    /// primary row, and publish only that row's two pin fields. A missing or
+    /// changed row is not permission to recreate it from a stale card.
+    static func commitPinIntent(accountId: Int, expected: Entry, pinning: Bool, maxPinned: Int?,
+                                admits: () -> Bool) -> Entry? {
+        guard admits(), let source = RowSnapshot.capture(), let id = expected.id, !id.isEmpty,
+              let dir = accountDir(accountId: accountId),
+              BearyTombstoneStore.publicationTombstonesAreClear(entryIds: [id],
+                    accountId: accountId, allowRestored: true),
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+              !trash.contains(where: { $0.id == id }) else { return nil }
+        var target: (String, [Entry], Data)?
+        var pinned = Set<String>()
+        let trashIDs = Set(trash.map(\.id))
+        guard let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let matches = strictReceiptEntries(in: dir, matching: [id], allowMissing: false,
+             inspect: { day, rows, digest in
+                 if rows.contains(where: { $0.id == id }) { target = (day, rows, digest) }
+                 for row in rows where row.isPinned && !row.isArchived && !row.isSample && !row.isPlaceholder {
+                     if let other = row.id, !other.isEmpty, other != id,
+                        !blocked.contains(other), !trashIDs.contains(other) { pinned.insert(other) }
+                 }
+             }), matches.count == 1, let (day, rows, digest) = target,
+              let index = rows.firstIndex(where: { $0.id == id }),
+              !pinning || maxPinned.map({ pinned.count < $0 }) != false else { return nil }
+        let current = rows[index]
+        guard !current.isSample, !current.isPlaceholder,
+              current.authorId == expected.authorId,
+              current.isArchived == expected.isArchived,
+              current.isDeviceOnly == expected.isDeviceOnly,
+              current.isFaceLocked == expected.isFaceLocked,
+              current.isPinned == expected.isPinned,
+              current.pinnedAt == expected.pinnedAt,
+              current.isPinned != pinning else { return nil }
+        var updated = rows
+        updated[index].pinned = pinning ? 1 : 0
+        updated[index].pinnedAt = pinning ? Date.nowMs : nil
+        let oldStamp = current.updatedAt ?? 0
+        guard oldStamp < Int.max else { return nil }
+        updated[index].updatedAt = max(Date.nowMs, oldStamp + 1)
+        var committed: Entry?
+        guard saveDay(accountId: accountId, dayKey: day, entries: updated, admitsDay: { url in
+            guard admits(), let bytes = primaryDayBytes(at: url),
+                  Data(SHA256.hash(data: bytes)) == digest else { return false }
+            return BearyTombstoneStore.publicationTombstonesAreClear(entryIds: [id],
+                       accountId: accountId, allowRestored: true)
+        }, admitsEditBeforePublication: { admits() && source.current() }, primaryVerifiedRows: { rows in
+            committed = rows.first { $0.id == id }
+        }), let committed, committed.isPinned == pinning,
+            committed.pinnedAt == updated[index].pinnedAt else { return nil }
+        return committed
     }
 
     /// Interim local admission only. There is no durable cross-day
@@ -7139,6 +7209,127 @@ enum BearySyncConflictSnapshotStore {
             && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
             return []
         } catch { return nil }
+    }
+
+    struct BackupConflictProjection {
+        let texts: [BearyBackupPackage.ConflictText]
+        fileprivate let stamps: [URL: BearyEditorPreparedFile.Stamp]
+        func currentCheck() -> () -> Bool {
+            let captured = stamps
+            return {
+                captured.allSatisfy {
+                    BearyEditorPreparedFile.safeRestorePath($0.key) &&
+                        BearyEditorPreparedFile.stamp($0.key) == $0.value
+                }
+            }
+        }
+        func isCurrent() -> Bool { currentCheck()() }
+    }
+
+    /// The caller supplies ONLY the strictly admitted live ordinary parents.
+    /// Read those files by exact identity; never enumerate or decode hidden,
+    /// deleted, sample or orphan conflict bodies through the display reader.
+    static func completeBackupConflicts(accountId: Int, parents: Set<String>,
+                                        current: () -> Bool) -> BackupConflictProjection? {
+        queue.sync {
+            backupConflictProjection(parents: parents, current: current) {
+                fileURL(accountId: accountId, entryId: $0)
+            }
+        }
+    }
+
+    private static func backupConflictProjection(parents: Set<String>, current: () -> Bool,
+                                                  resolve: (String) -> URL?) -> BackupConflictProjection? {
+        guard current() else { return nil }
+        var records: [BearyBackupPackage.ConflictText] = []
+        var stamps: [URL: BearyEditorPreparedFile.Stamp] = [:]
+        var bytes = 0
+        for id in parents.sorted() {
+            guard current(), let url = resolve(id),
+                  BearyEditorPreparedFile.safeRestorePath(url),
+                  let before = BearyEditorPreparedFile.stamp(url),
+                  withinBackupConflictFileLimit(before),
+                  let snapshots = strictConflictSnapshots(at: url, entryId: id),
+                  snapshots.count <= maxSnapshotsPerEntry,
+                  BearyEditorPreparedFile.stamp(url) == before else { return nil }
+            stamps[url] = before
+            for snapshot in snapshots {
+                guard let text = backupText(snapshot, entryId: id) else { return nil }
+                let size = text.entryId.utf8.count + (text.title?.utf8.count ?? 0) + text.content.utf8.count
+                guard size <= BearyBackupPackage.maxConflictBytes - bytes,
+                      records.count < BearyBackupPackage.maxConflictTexts else { return nil }
+                bytes += size
+                records.append(text)
+            }
+        }
+        let result = BackupConflictProjection(texts: records, stamps: stamps)
+        guard current(), result.isCurrent(), BearyBackupPackage.validConflictTexts(records) else { return nil }
+        return result
+    }
+
+    #if DEBUG
+    /// Real strict reader, exercised against a unique synthetic directory;
+    /// no test accesses the user's bucket or the presentation-only reader.
+    static func syntheticBackupConflictProjection(in directory: URL, parents: Set<String>) -> BackupConflictProjection? {
+        queue.sync {
+            guard directory.lastPathComponent.hasPrefix("beary-conflict-backup-fixture-"),
+                  BearyEditorPreparedFile.safeRestorePath(directory) else { return nil }
+            return backupConflictProjection(parents: parents, current: { true }) { id in
+                directory.appendingPathComponent(id.sanitizedFileStem(replacingWith: "-") + ".json")
+            }
+        }
+    }
+    #endif
+
+    private static func withinBackupConflictFileLimit(_ stamp: BearyEditorPreparedFile.Stamp) -> Bool {
+        if stamp == .absent { return true }
+        // JSON escaping can expand each UTF-8 byte up to six bytes; bound
+        // physical reads before Data(contentsOf:), in addition to text caps.
+        if case let .present(_, _, mode, bytes, _, _, _, _) = stamp {
+            return mode & UInt16(S_IFMT) == UInt16(S_IFREG) && bytes >= 0 &&
+                bytes <= Int64(BearyBackupPackage.maxConflictRecordBytes * maxSnapshotsPerEntry * 6 + 64 * 1024)
+        }
+        return false
+    }
+
+    private static func backupText(_ row: BearyEntrySnapshot, entryId: String) -> BearyBackupPackage.ConflictText? {
+        guard row.entryId == entryId, let stamp = row.createdAt, let content = row.content else { return nil }
+        let text = BearyBackupPackage.ConflictText(entryId: entryId, title: row.title,
+            content: content, createdAt: stamp)
+        return BearyBackupPackage.validConflictTexts([text]) ? text : nil
+    }
+
+    /// Restore exclusively to the local conflict list. No normal snapshot
+    /// cache, diary update, media import, sync or deletion.
+    static func restoreBackupConflictTexts(_ incoming: [BearyBackupPackage.ConflictText],
+                                           accountId: Int, entryId: String,
+                                           current: () -> Bool) -> (added: Int, duplicates: Int)? {
+        queue.sync {
+            guard current(), let url = fileURL(accountId: accountId, entryId: entryId),
+                  BearyEditorPreparedFile.safeRestorePath(url),
+                  let stamp = BearyEditorPreparedFile.stamp(url),
+                  withinBackupConflictFileLimit(stamp),
+                  let existing = strictConflictSnapshots(at: url, entryId: entryId) else { return nil }
+            let verified = existing.compactMap { backupText($0, entryId: entryId) }
+            guard verified.count == existing.count,
+                  let merge = BearyBackupPackage.mergeConflictTexts(incoming, existing: verified, entryId: entryId),
+                  current(), BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+            if merge.added.isEmpty { return (0, merge.duplicates) }
+            let rows = (existing + merge.added.map {
+                BearyEntrySnapshot(id: nil, entryId: entryId, content: $0.content,
+                                   title: $0.title, createdAt: $0.createdAt, starred: 0)
+            }).sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            guard rows.count <= maxSnapshotsPerEntry, BearyStoreSchema.mayWrite(to: url),
+                  let data = BearyStoreSchema.encodeArray(rows, encoder: BearyJSON.encoder) else { return nil }
+            do {
+                try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+                guard current(), BearyEditorPreparedFile.safeRestorePath(url),
+                      BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+                try data.writeAtomically(to: url)
+                guard current(), strictConflictSnapshots(at: url, entryId: entryId) == rows else { return nil }
+                return (merge.added.count, merge.duplicates)
+            } catch { return nil }
+        }
     }
 
     private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?,

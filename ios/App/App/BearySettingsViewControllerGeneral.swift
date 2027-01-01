@@ -595,11 +595,17 @@ extension BearySettingsViewController {
             (NSLocalizedString("settings.theme.dark_mode", comment: ""), "dark"),
         ]
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.theme.title", comment: ""), message: nil, actions: options.map { option in
-            BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
+            var action = BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
                 guard let self = self else { return }
                 BearyTheme.apply(mode: option.mode, window: self.view.window)
                 self.refreshPersonalizeRowDetails()
             }, isSelected: mode == option.mode)
+            switch option.mode {
+            case "dark": action.previewStyle = .dark
+            case "light": action.previewStyle = .light
+            default: action.previewStyle = .unspecified
+            }
+            return action
         }, illustration: .theme)
     }
 

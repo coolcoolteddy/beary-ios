@@ -56,12 +56,12 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private var sheetHeightCache = BearySystemSheet.HeightCache()
 
     /// 行高随字号算：上留白 11＋时间行高＋行距 3＋副行行高＋下留白 11，
-    /// 常态不低于 64；表最多露 6 行，超出滚动。
+    /// 常态不低于双行下限；表最多露 6 行，超出滚动。
     private static var rowHeight: CGFloat {
         let time = BearyDynamicType.tabularDigitsFont(ofSize: 17, weight: .semibold).lineHeight
         let caption = BearyDynamicType.captionFont().lineHeight
         return BearySheetSizing.adaptiveRowHeight(
-            lineHeights: [time, caption], spacing: 3, verticalInset: 11, minimumHeight: 64) // beary-lint: allow (既有快照行几何，不改定版数值)
+            lineHeights: [time, caption], spacing: 3, verticalInset: 11, minimumHeight: BearySheetChrome.listRowTwoLineMinHeight) // beary-lint: allow (既有快照行几何，不改定版数值)
     }
     private static let maxVisibleRows = 6
 
@@ -124,8 +124,9 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         tableHeightConstraint = tableHeight
         NSLayoutConstraint.activate([
             clearButton.centerYAnchor.constraint(equalTo: descriptionLabel.centerYAnchor),
+            descriptionLabel.heightAnchor.constraint(greaterThanOrEqualTo: clearButton.heightAnchor),
             clearButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
 
             descriptionLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             descriptionLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),

@@ -388,9 +388,9 @@ extension BearyComposerViewController {
             quotePanelSpinner.widthAnchor.constraint(equalToConstant: 20),
             quotePanelSpinner.heightAnchor.constraint(equalToConstant: 20),
             quotePanelSpinnerWrap.heightAnchor.constraint(equalToConstant: 20),
-            // 审计 R9 A：重试钮实高 44pt——命中区完整落在按钮自身 bounds
+            // 审计 R9 A：重试钮采用弹窗单行下限——命中区完整落在按钮自身 bounds
             // 内，不靠 point(inside:) 外扩越过面板底。
-            quotePanelRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            quotePanelRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
             quotePanelSectionLabel.topAnchor.constraint(equalTo: quotePanel.topAnchor, constant: 8),
             quotePanelSectionLabel.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor, constant: 16),
             quotePanelSectionLabel.trailingAnchor.constraint(lessThanOrEqualTo: quotePanel.trailingAnchor, constant: -16),

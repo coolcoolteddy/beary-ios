@@ -166,6 +166,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         view.addSubview(noteLabel)
 
         restoreButton.translatesAutoresizingMaskIntoConstraints = false
+        restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight).bearyPriority998().isActive = true
         restoreButton.addTarget(self, action: #selector(restoreTapped), for: .touchUpInside)
         restoreButton.bearyAddPressFeedback()
         view.addSubview(restoreButton)

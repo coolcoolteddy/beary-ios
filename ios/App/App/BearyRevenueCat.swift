@@ -195,6 +195,12 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
 
     private var cachedProducts: [String: StoreProduct] = [:]
     private var cachedSKProducts: [String: Product] = [:]
+    // Paywall display catalog, separate from the existing entitlement lane.
+    @MainActor private(set) var paywallCatalogRevision: UInt64 = 0
+    @MainActor private var lastOfferingProductIDs: Set<String>?
+    static let paywallCatalogDidChange = Notification.Name("BearyPaywallCatalogDidChange")
+    @MainActor var canReadPaywallCatalog: Bool { isConfigured }
+
 
     private override init() { super.init() }
 
@@ -424,71 +430,45 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
 
     // MARK: - 商品与购买（Plus 页用）
 
-    /// 默认 Offering（Plus 页用）：取 offerings.current 的三档包，按
-    /// packageType 映射到 BearyPlusProduct；包内商品一并写进缓存，
-    /// 供 product(for:) 与 purchase(_:) 用。取不到或无包时回
-    /// .productsUnavailable，由调用方回落 loadProducts。
-    func loadOfferingPackages(completion: @escaping (Result<[BearyPlusProduct: Package], BearyRevenueCatError>) -> Void) {
-        guard isConfigured else { completion(.failure(.productsUnavailable)); return }
+    /// One requested catalog refresh. Preserve the existing offering-first
+    /// network path and its direct-product fallback on request failure only.
+    /// A successful empty/partial offering is authoritative, not a failure.
+    @MainActor func loadPaywallProducts(completion: @escaping () -> Void) {
+        paywallCatalogRevision &+= 1
+        let revision = paywallCatalogRevision
+        cachedProducts.removeAll()
+        cachedSKProducts.removeAll()
+        BearyBroadcast.post(name: Self.paywallCatalogDidChange, object: nil)
+        guard isConfigured else { completion(); return }
         Task {
+            let storeProducts: [StoreProduct]
             do {
                 let offerings = try await Purchases.shared.offerings()
-                guard let current = offerings.current else {
-                    await MainActor.run { completion(.failure(.productsUnavailable)) }
-                    return
-                }
-                var byPlan: [BearyPlusProduct: Package] = [:]
-                for package in current.availablePackages {
-                    let plan: BearyPlusProduct?
-                    switch package.packageType {
-                    case .monthly: plan = .monthly
-                    case .annual: plan = .yearly
-                    case .lifetime: plan = .lifetime
-                    default: plan = BearyPlusProduct.allCases.first { $0.productID == package.storeProduct.productIdentifier }
-                    }
-                    if let plan { byPlan[plan] = package }
-                }
-                await MainActor.run {
-                    var byId = self.cachedProducts
-                    var skById = self.cachedSKProducts
-                    for package in current.availablePackages {
-                        byId[package.storeProduct.productIdentifier] = package.storeProduct
-                        if let sk = package.storeProduct.sk2Product { skById[sk.id] = sk }
-                    }
-                    self.cachedProducts = byId
-                    self.cachedSKProducts = skById
-                    guard !byPlan.isEmpty else {
-                        completion(.failure(.productsUnavailable))
-                        return
-                    }
-                    completion(.success(byPlan))
-                }
+                guard paywallCatalogRevision == revision else { completion(); return }
+                storeProducts = offerings.current?.availablePackages.map(\.storeProduct) ?? []
+                lastOfferingProductIDs = Set(storeProducts.map(\.productIdentifier))
             } catch {
-                await MainActor.run { completion(.failure(.productsUnavailable)) }
+                guard paywallCatalogRevision == revision else { completion(); return }
+                let fetched = await Purchases.shared.products(Self.productIDs)
+                guard paywallCatalogRevision == revision else { completion(); return }
+                let allowed = BearyPlusBenefitsProjection.fallbackProductIDs(
+                    fetched: Set(fetched.map(\.productIdentifier)), lastOffering: lastOfferingProductIDs)
+                storeProducts = fetched.filter { allowed.contains($0.productIdentifier) }
             }
-        }
-    }
-
-    /// 拉三件 Plus 商品＋早鸟免费档（StoreKit Product，供 Plus 页渲染价格）。
-    /// 拉不到任何一件回 .productsUnavailable。
-    func loadProducts(completion: @escaping (Result<[Product], BearyRevenueCatError>) -> Void) {
-        guard isConfigured else { completion(.failure(.productsUnavailable)); return }
-        Task {
-            let storeProducts = await Purchases.shared.products(Self.productIDs)
-            let products = storeProducts.compactMap { $0.sk2Product }
-            await MainActor.run {
-                var byId: [String: StoreProduct] = [:]
-                for sp in storeProducts { byId[sp.productIdentifier] = sp }
-                self.cachedProducts = byId
-                var skById: [String: Product] = [:]
-                for p in products { skById[p.id] = p }
-                self.cachedSKProducts = skById
-                guard !products.isEmpty else {
-                    completion(.failure(.productsUnavailable))
-                    return
-                }
-                completion(.success(products))
+            guard paywallCatalogRevision == revision else { completion(); return }
+            // Rebuild both dictionaries together; no stale product survives
+            // a missing plan or a failed/empty fallback.
+            var byID: [String: StoreProduct] = [:]
+            var skByID: [String: Product] = [:]
+            for item in storeProducts {
+                let id = item.productIdentifier
+                byID[id] = item
+                if let sk = item.sk2Product, sk.id == id { skByID[id] = sk }
             }
+            cachedProducts = byID
+            cachedSKProducts = skByID
+            BearyBroadcast.post(name: Self.paywallCatalogDidChange, object: nil)
+            completion()
         }
     }
 

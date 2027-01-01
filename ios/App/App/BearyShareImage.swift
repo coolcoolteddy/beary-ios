@@ -55,7 +55,7 @@ private enum BearyShareImageMetrics {
     /// 不让一次卡死的下载堵死分享。
     static let missingPhotoDownloadTimeout: TimeInterval = 15
     /// 分享钮高（BearyButton primaryPill 同档）。
-    static let shareButtonHeight: CGFloat = 44
+    static let shareButtonHeight: CGFloat = BearySheetChrome.listRowMinHeight
     /// 开关页实时预览高（aspectFit，长图等比缩进此高，不裁剪）。
     static let previewHeight: CGFloat = 300
     /// polish-p2-18: fixed canvas font sizes, no Dynamic Type scaling.
@@ -948,6 +948,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         cardView.layer.cornerRadius = BearyCorners.groupedCard
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
+        cardStack.distribution = .fillEqually
         cardStack.spacing = BearySpace.md
         cardStack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -960,7 +961,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             isOn: options.showAuthor && nickname != nil,
             isEnabled: nickname != nil,
             disabledHint: NSLocalizedString("share_image.avatar_name_unavailable_hint", comment: ""),
-            minHeight: BearySwitchStyle.rowMinHeight,
+            minHeight: max(BearySwitchStyle.rowMinHeight, BearySheetChrome.listRowMinHeight),
             target: self,
             action: #selector(authorSwitchChanged(_:))))
         cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
@@ -970,7 +971,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             isOn: options.showDate && dateString != nil,
             isEnabled: dateString != nil,
             disabledHint: NSLocalizedString("share_image.date_unavailable_hint", comment: ""),
-            minHeight: BearySwitchStyle.rowMinHeight,
+            minHeight: max(BearySwitchStyle.rowMinHeight, BearySheetChrome.listRowMinHeight),
             target: self,
             action: #selector(dateSwitchChanged(_:))))
         cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
@@ -980,7 +981,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             isOn: options.showLogo,
             isEnabled: options.showAuthor,
             disabledHint: NSLocalizedString("share_image.logo_follows_author_hint", comment: ""),
-            minHeight: BearySwitchStyle.rowMinHeight,
+            minHeight: max(BearySwitchStyle.rowMinHeight, BearySheetChrome.listRowMinHeight),
             target: self,
             action: #selector(logoSwitchChanged(_:))))
 
@@ -1027,6 +1028,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         previewImageView.accessibilityLabel = NSLocalizedString("diary.save_image", comment: "")
 
         shareButton.translatesAutoresizingMaskIntoConstraints = false
+        shareButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyShareImageMetrics.shareButtonHeight).bearyPriority998().isActive = true
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
 
         view.addSubview(scrollView)
@@ -1079,10 +1081,10 @@ final class BearyShareImageOptionsViewController: UIViewController {
         BearySystemSheet.applyCachedFittingContentSize(
             for: self,
             cache: sheetHeightCache,
-            contentKey: 0,
-            segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2)],
-            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.md
-                + BearyShareImageMetrics.shareButtonHeight + BearySpace.sm
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize,
+            segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2),
+                       BearySystemSheet.FittingSegment(shareButton, widthInset: BearySpace.lg * 2)],
+            bottomPadding: BearySheetChrome.titleTopInset + BearySpace.md + BearySpace.sm
         )
     }
 

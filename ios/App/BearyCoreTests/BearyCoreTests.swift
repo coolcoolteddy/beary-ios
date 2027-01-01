@@ -1117,6 +1117,28 @@ private func bearyTestUser(id: Int) throws -> MeUser {
     return try XCTUnwrap(me.user)
 }
 
+final class BearyRetiredTimelinePageTests: XCTestCase {
+    func testOrderedArchivePagePreservesCursorTiesVisibilityAndLookahead() throws {
+        let current = try bearyTestEntry(id: "z", createdAt: 300)
+        let sameTime = try bearyTestEntry(id: "a", createdAt: 300)
+        var archived = try bearyTestEntry(id: "hidden", createdAt: 250)
+        archived.archived = 1
+        let alreadyShown = try bearyTestEntry(id: "known", createdAt: 220)
+        let older = try bearyTestEntry(id: "older", createdAt: 200)
+        let last = try bearyTestEntry(id: "last", createdAt: 100)
+        let undated = try bearyTestEntry(id: "undated", createdAt: nil)
+        let archive = [current, sameTime, archived, alreadyShown, older, last, undated]
+        let first = BearyEntrySyncStore.retiredTimelinePage(orderedArchive: archive,
+            beforeCreatedAt: 300, beforeId: "z", limit: 2, seenIds: ["z", "known"])
+        XCTAssertEqual(first.entries.compactMap(\.id), ["a", "older"])
+        XCTAssertFalse(first.exhaustedArchive)
+        let tail = BearyEntrySyncStore.retiredTimelinePage(orderedArchive: archive,
+            beforeCreatedAt: 200, beforeId: "older", limit: 2, seenIds: ["z", "a", "known", "older"])
+        XCTAssertEqual(tail.entries.compactMap(\.id), ["last"])
+        XCTAssertTrue(tail.exhaustedArchive)
+    }
+}
+
 final class BearyCleanupBindingTests: XCTestCase {
     func testRestoredBindingOnlyAuthorizesLocalCleanup() throws {
         typealias Admission = BearyTombstonePropagation.CleanupAdmission

@@ -587,7 +587,13 @@ extension BearyChromeViewController {
             review.preferredContentSize = CGSize(width: view.bounds.width, height: view.bounds.height)
             BearySystemSheet.present(review, from: self)
         case .annualreport:
-            // 年度报告：种子篇当今年全量，真实入口同款全屏 present。
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-BearyAnnualAlbumFixture") {
+                presentAnnualAlbumFixture()
+                return
+            }
+            #endif
+            // Legacy synthetic screenshot of the old controller only.
             // 金句页几何断言在截图测试 test58（列宽塌窄一字一行防复发）。
             let year = Calendar.current.component(.year, from: Date())
             let report = BearyAnnualReportViewController(
@@ -693,6 +699,46 @@ extension BearyChromeViewController {
 
     /// 截图测试专用：全屏 modal 子页（那年今日／Plus 权益／全量照片／
     /// 设置子页）统一用 EdgeDismiss present；生产代码不调它。
+    #if targetEnvironment(simulator)
+    // The retired album is exercised only with the explicitly named seed
+    // fixture. No production button, deep link, or private diary can enter.
+    private func presentAnnualAlbumFixture() {
+        guard BearyScreenshotSeed.isSeedEnabled,
+              BearyScreenshotSeed.requestedPage == .annualreport,
+              ProcessInfo.processInfo.arguments.contains("-BearyAnnualAlbumFixture"),
+              let now = BearyScreenshotSeed.annualInstant,
+              SessionManager.shared.currentUser?.id == BearyScreenshotSeed.seedUserId else { return }
+        let seed = BearyScreenshotSeed.seedUserId
+        let expected = Set(BearyScreenshotSeed.makeEntries().compactMap(\.id))
+        guard expected.count == 16, expected.allSatisfy({ $0.hasPrefix("seed-annual-") }) else { return }
+        let opening = BearyProfilePhotoSource()
+        guard opening.owner.accountId == seed else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let complete = BearyEntrySyncStore.loadAllEntries(accountId: seed, requireComplete: true),
+                  complete.count == expected.count, Set(complete.compactMap(\.id)) == expected,
+                  complete.allSatisfy({ $0.authorId == seed && $0.isMine == true }),
+                  let ticket = opening.readingAnnual(for: seed),
+                  let rows = ticket.proof?.annualRows, rows.count == expected.count,
+                  Set(rows.compactMap(\.id)) == expected,
+                  rows.allSatisfy({ $0.authorId == seed && $0.isContentExposable }),
+                  let album = AnnualAlbum(rows, year: 2026, now: now, cancelled: { false }) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.viewIfLoaded?.window != nil, self.presentedViewController == nil,
+                      SessionManager.shared.currentUser?.id == seed,
+                      ticket.owner == BearyBookmarkStore.currentOwner(), ticket.isCurrent else { return }
+                let report = BearyAnnualReportViewController(data: album.data, entries: [], accountKey: "local")
+                report.album = album
+                report.modalPresentationStyle = .fullScreen
+                let presentation = BearyReviewPresentation(report, source: ticket, annual: true)
+                report.reviewSource = presentation
+                presentation.onReportRetire = { [weak report] in report?.withdrawAnnualReport() }
+                guard presentation.canShareAnnualReport else { report.withdrawAnnualReport(); return }
+                self.present(report, animated: BearyMotion.animated(true))
+            }
+        }
+    }
+    #endif
+
     func presentScreenshotSubpage(_ vc: UIViewController) {
         vc.modalPresentationStyle = .fullScreen
         let edgeDismiss = BearyEdgeDismissController()

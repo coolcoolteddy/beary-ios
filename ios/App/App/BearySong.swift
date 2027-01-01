@@ -906,7 +906,12 @@ final class BearySongCell: UITableViewCell {
         contentView.addSubview(artistLabel)
         contentView.addSubview(playButton)
         playButton.pickerArtworkHitView = artworkView
+        titleLabel.adjustsFontForContentSizeCategory = true
+        artistLabel.adjustsFontForContentSizeCategory = true
         NSLayoutConstraint.activate([
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowTwoLineMinHeight).bearyPriority998(),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: BearySpace.sm).bearyPriority998(),
+            artistLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -BearySpace.sm).bearyPriority998(),
             artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
             artworkView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             artworkView.widthAnchor.constraint(equalToConstant: 48),
@@ -1012,6 +1017,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         tableView.register(BearySongCell.self, forCellReuseIdentifier: "song")
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = BearySheetChrome.listRowTwoLineMinHeight
         tableView.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = BearyDynamicType.captionFont()
         statusLabel.textColor = BearyColors.gray

@@ -325,7 +325,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         stackView.setCustomSpacing(BearySpace.lg, after: paletteScroll)
         let stackTop = stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.sm)
         scrollCompensation = stackTop
-        let headerHeight = header.heightAnchor.constraint(equalToConstant: 52)
+        let headerHeight = header.heightAnchor.constraint(equalToConstant: BearySheetChrome.listRowMinHeight)
         headerHeight.priority = .defaultHigh
         headerHeight.isActive = true
         let stackWidth = stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2)
@@ -334,19 +334,19 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            header.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            header.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
             cancel.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             cancel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            cancel.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: 4),
-            cancel.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -4),
+            cancel.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor),
+            cancel.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor),
             cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
             saveButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             saveButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            saveButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: 4),
-            saveButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -4),
+            saveButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor),
+            saveButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor),
             saveButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
             title.centerXAnchor.constraint(equalTo: header.centerXAnchor),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             title.leadingAnchor.constraint(greaterThanOrEqualTo: cancel.trailingAnchor, constant: BearySpace.sm),
@@ -612,7 +612,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
                 for: [BearySystemSheet.FittingSegment(stackView, widthInset: BearySpace.lg * 2, maxWidth: 432)],
                 sheetWidth: BearySystemSheet.sheetWidth(for: self)
             ),
-            bottomPadding: BearySpace.lg + BearySpace.sm * 3 + 52 + 200,
+            bottomPadding: BearySpace.lg + BearySpace.sm * 3 + BearySheetChrome.listRowMinHeight + 200,
             extraBottomInset: extraBottomInset
         )
         if transitionCoordinator != nil {

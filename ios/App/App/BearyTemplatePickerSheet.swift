@@ -78,7 +78,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
             contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 10000 + CGFloat(presetStack.arrangedSubviews.count * 100 + customStack.arrangedSubviews.count),
             segments: [BearySystemSheet.FittingSegment(scrollContentView)],
             bottomPadding: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight
-                + BearySpace.xs + 44 + BearySpace.xs + BearySpace.sm,
+                + BearySpace.xs + BearySheetChrome.listRowMinHeight + BearySpace.xs + BearySpace.sm,
             extraBottomInset: extraBottomInset
         )
     }
@@ -110,7 +110,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
             saveButton.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + BearySpace.xs),
             saveButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             saveButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySheetChrome.listRowMinHeight),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: saveButton.bottomAnchor, constant: BearySpace.xs),

@@ -408,7 +408,50 @@ extension BearySettingsViewController {
     /// Device authentication is required even for an ordinary unencrypted backup.
     /// 不含暗格。缺媒体数在分享前明说并确认，不静默丢。
     @objc func backupButtonTapped() {
-        guard !isBackingUp, let scope = BearyOrdinaryExportScope(includeDrafts: true) else { return }
+        guard canChooseManualBackupOptions else { return }
+        guard let scope = BearyOrdinaryExportScope(includeDrafts: true) else {
+            showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+            return
+        }
+        // One choice belongs to this presentation only. No persistent setting
+        // or conflict-store read before the ordinary device authentication.
+        var includeConflicts = false
+        let toggle = BearyConfirmSheet.Toggle(
+            title: NSLocalizedString("settings.backup.conflicts.include", comment: ""),
+            subtitle: NSLocalizedString("settings.backup.conflicts.scope", comment: ""),
+            isOn: false, onChange: { includeConflicts = $0 })
+        BearyConfirmSheet.show(
+            from: self, title: NSLocalizedString("settings.backup.title", comment: ""),
+            message: NSLocalizedString("settings.backup.conflicts.warning", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("settings.backup.conflicts.create", comment: ""),
+                    style: .default, handler: { [weak self] in
+                        guard let self, self.canChooseManualBackupOptions else { return }
+                        guard scope.current() else {
+                            self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                            return
+                        }
+                        self.authenticateManualBackup(scope: scope, includeConflicts: includeConflicts)
+                    }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ], toggle: toggle)
+    }
+
+    private var canChooseManualBackupOptions: Bool {
+        guard !isBackingUp, !isDiaryImporting, !isExporting, !isMarkdownExporting,
+              UIApplication.shared.applicationState == .active,
+              viewIfLoaded?.window != nil, viewIfLoaded?.isHidden == false else { return false }
+        var node: UIViewController? = self
+        while let current = node {
+            guard current.presentedViewController == nil, !current.isBeingDismissed,
+                  !current.isMovingFromParent else { return false }
+            node = current.parent
+        }
+        return true
+    }
+
+    private func authenticateManualBackup(scope: BearyOrdinaryExportScope, includeConflicts: Bool) {
         isBackingUp = true
         importExportDetailLabel.text = NSLocalizedString("settings.backup.exporting", comment: "")
         BearyAppLockSettings.evaluate(
@@ -419,7 +462,7 @@ extension BearySettingsViewController {
                     self.finishBackupGate()
                     return
                 }
-                self.startBackupExport(scope: scope)
+                self.startBackupExport(scope: scope, includeConflicts: includeConflicts)
             }
         }
     }
@@ -429,9 +472,9 @@ extension BearySettingsViewController {
         importExportDetailLabel.text = ""
     }
 
-    private func startBackupExport(scope: BearyOrdinaryExportScope) {
+    private func startBackupExport(scope: BearyOrdinaryExportScope, includeConflicts: Bool) {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        BearyBackup.exportAll(accountId: accountId, scope: scope) { [weak self] result in
+        BearyBackup.exportAll(accountId: accountId, scope: scope, includeConflicts: includeConflicts) { [weak self] result in
             guard let self = self else {
                 if case .success(let report) = result {
                     try? FileManager.default.removeItem(at: report.zipURL)
@@ -466,10 +509,43 @@ extension BearySettingsViewController {
                         try? FileManager.default.removeItem(at: report.zipURL)
                     }
                 }
+                // A copy can be removed while the confirmation is open. The
+                // receipt contains file stamps only. Never scan files on main.
+                let confirmShare: () -> Void = { [weak self] in
+                    guard report.conflictCount > 0 else { share(); return }
+                    guard let self, self.canChooseManualBackupOptions, scope.current() else {
+                        try? FileManager.default.removeItem(at: report.zipURL)
+                        return
+                    }
+                    self.isBackingUp = true
+                    let conflictsCurrent = report.conflictsCurrent
+                    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                        let unchanged = conflictsCurrent()
+                        DispatchQueue.main.async { [weak self] in
+                            self?.finishBackupGate()
+                            guard let self, self.canChooseManualBackupOptions, scope.current(), unchanged else {
+                                try? FileManager.default.removeItem(at: report.zipURL)
+                                if let self, self.canChooseManualBackupOptions {
+                                    let message = unchanged
+                                        ? NSLocalizedString("settings.export.failed_retry", comment: "")
+                                        : NSLocalizedString("settings.backup.conflicts.unavailable", comment: "")
+                                    self.showToast(message: message)
+                                }
+                                return
+                            }
+                            share()
+                        }
+                    }
+                }
                 // 分享确认恒显：先明示备份包未加密，缺媒体再
                 // 拼一行缺数，不静默丢也不静默分享。弹窗在途时
                 // ConfirmSheet 从最上层呈现（main 口径），不中止。
                 var message = NSLocalizedString("settings.backup.unencrypted_notice", comment: "")
+                if includeConflicts {
+                    message += "\n" + (NSString.localizedStringWithFormat(
+                        NSLocalizedString("settings.backup.conflicts.included", comment: "") as NSString,
+                        report.conflictCount) as String)
+                }
                 if report.missingMedia > 0 {
                     message += "\n" + (NSString.localizedStringWithFormat(
                         NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
@@ -482,7 +558,7 @@ extension BearySettingsViewController {
                     actions: [
                         BearyConfirmSheet.Action(
                             title: NSLocalizedString("settings.export.continue_share", comment: ""),
-                            style: .default, handler: { share() }),
+                            style: .default, handler: confirmShare),
                         BearyConfirmSheet.Action(
                             title: NSLocalizedString("common.cancel", comment: ""),
                             style: .cancel, handler: {
@@ -496,6 +572,9 @@ extension BearySettingsViewController {
                 if let exportError = error as? BearyBackup.ExportError,
                    exportError == .empty {
                     self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                } else if let exportError = error as? BearyBackup.ExportError,
+                          exportError == .conflictsUnavailable {
+                    self.showToast(message: NSLocalizedString("settings.backup.conflicts.unavailable", comment: ""))
                 } else if let exportError = error as? BearyBackup.ExportError,
                           exportError == .incomplete {
                     self.showToast(message: NSLocalizedString("settings.repair.done.incomplete", comment: ""))
@@ -1239,6 +1318,25 @@ struct BearyOrdinaryExportScope {
                 && draftURL.flatMap { BearyEditorPreparedFile.stamp($0) } == stamp
         }
         guard current() else { return nil }
+    }
+
+    // Restore already holds its original account / clear / session admission.
+    // Capture a fresh complete local projection AFTER the diary is installed;
+    // do not use display-normalized rows or the pre-restore allowlist.
+    static func forConflictRestore(accountId: Int, admitted: @escaping () -> Bool) -> Self? {
+        guard admitted(), let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+        let sequence = BearyTrashSyncStore.currentWriteSequence()
+        let current = {
+            admitted() && BearyPeoplePublicationFence.shared.current() == publication
+                && BearyTrashSyncStore.currentWriteSequence() == sequence
+        }
+        guard current() else { return nil }
+        return Self(accountId: accountId, publication: publication, sequence: sequence, current: current)
+    }
+
+    private init(accountId: Int, publication: Int, sequence: Int, current: @escaping () -> Bool) {
+        self.accountId = accountId; self.publication = publication
+        self.sequence = sequence; self.current = current
     }
 
     static func canonical(_ key: String) -> Bool {
