@@ -69,14 +69,15 @@ final class BearyWidgetPrivacyTests: XCTestCase {
 /// P16-01：两端共编的手表快照隐私契约，使用纯合成数据。
 final class BearyWatchSnapshotPrivacyTests: XCTestCase {
     private func snapshot(privacy: BearyWatchSnapshotPrivacy?, version: Int = BearyWatchShared.snapshotVersion,
-                          redacted: Bool = false) -> BearyWatchSnapshot {
+                          redacted: Bool = false, summarySharingEnabled: Bool? = true) -> BearyWatchSnapshot {
         BearyWatchSnapshot(
             version: version, updatedAtMs: 1000,
             redacted: redacted, appLockPrivacy: privacy,
             wroteToday: true, weekCount: 3,
             items: [BearyWatchItem(id: "local", dayLabel: "day", timeLabel: "time", summary: "synthetic")],
             historySummary: "history", historyDayLabel: "history-day",
-            lastAckDraftId: "ack", lastDeletedDraftId: "deleted")
+            lastAckDraftId: "ack", lastDeletedDraftId: "deleted",
+            summarySharingEnabled: summarySharingEnabled)
     }
 
     func testWatchOwnerDistinguishesUnresolvedGuestFromOfflineLocalProfile() throws {
@@ -138,6 +139,16 @@ final class BearyWatchSnapshotPrivacyTests: XCTestCase {
         }
         XCTAssertNil(snapshot(privacy: .noScheduledRedaction, version: 1)
             .visible(at: Date(timeIntervalSince1970: 1)))
+    }
+
+    func testWatchSnapshotWithoutExplicitConsentCannotRevealEvenWhenUnlocked() throws {
+        for consent in [nil, false] as [Bool?] {
+            let sent = snapshot(privacy: .noScheduledRedaction, summarySharingEnabled: consent)
+            let decoded = try JSONDecoder().decode(BearyWatchSnapshot.self, from: JSONEncoder().encode(sent))
+            XCTAssertNil(decoded.visible(at: Date(timeIntervalSince1970: 1)))
+            XCTAssertEqual(decoded.lastAckDraftId, "ack")
+            XCTAssertEqual(decoded.lastDeletedDraftId, "deleted")
+        }
     }
 
     func testPhonePrivacyPolicyAndRedactionKeepsOnlyAcknowledgements() {

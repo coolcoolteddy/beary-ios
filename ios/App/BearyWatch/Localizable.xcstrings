@@ -1,6 +1,6 @@
 {
   "sourceLanguage": "zh-Hans",
-  "strings": {
+  "strings": {"watch.summary_disabled":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Diary summaries and statistics are off. You can enable them on your iPhone."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日记摘要与统计已关闭，可在 iPhone 上开启。"}}}},
     "watch.previous_draft_unconfirmed": {
       "localizations": {
         "zh-Hans": {

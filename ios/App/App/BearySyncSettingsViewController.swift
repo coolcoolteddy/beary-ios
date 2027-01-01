@@ -29,6 +29,9 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             self, selector: #selector(syncStateChanged),
             name: .bearySyncStateDidPublish, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(watchSummaryStateChanged),
+            name: BearyWatchBridge.summaryConsentChanged, object: nil)
         render()
     }
 
@@ -158,6 +161,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             iCloudFootnoteKey ?? "",
             String(conflictCount),
             String(isDeletingData),
+            String(BearyWatchBridge.summarySharingEnabled),
         ].joined(separator: "|")
     }
 
@@ -242,6 +246,15 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         // 局域网组：开关＋（开了才展开）设备在线行＋配对新设备，
         // 同组内展开，不进新页。
         contentStack.addArrangedSubview(lanSection.sectionView)
+        if BearyWatchBridge.supportsSummarySetting {
+            let (watchRow, _) = bearySettingsSwitchContent(
+                title: NSLocalizedString("settings.watch.summary_title", comment: ""),
+                detail: NSLocalizedString("settings.watch.summary_detail", comment: ""),
+                isOn: BearyWatchBridge.summarySharingEnabled,
+                target: self,
+                action: #selector(watchSummaryChanged(_:)))
+            contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [watchRow]))
+        }
         addDAVButton(to: contentStack)
         renderDeleteDataCard()
     }
@@ -249,6 +262,20 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
 
 
+
+    @objc private func watchSummaryStateChanged() {
+        guard viewIfLoaded?.window != nil else { return }
+        renderSyncStateDirect()
+    }
+
+    @objc private func watchSummaryChanged(_ sender: UISwitch) {
+        guard BearyWatchBridge.shared.setSummarySharingEnabled(sender.isOn) else {
+            sender.setOn(false, animated: BearyMotion.animated(true))
+            BearyToast.show(in: view, message: NSLocalizedString("settings.watch.summary_needs_pair", comment: ""))
+            return
+        }
+        renderSyncStateDirect()
+    }
 
     @objc private func wifiOnlyChanged(_ sender: UISwitch) {
         BearySyncPreferences.wifiOnly = sender.isOn

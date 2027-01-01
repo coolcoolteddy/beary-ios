@@ -60,11 +60,13 @@ struct BearyWatchSnapshot: Codable, Equatable {
     var draftProtocolVersion: Int? = nil
     var draftSessionToken: String? = nil
     var draftReceipts: [BearyWatchDraftReceipt]? = nil
+    // Optional on the wire for legacy peer decoding. Missing is never consent.
+    var summarySharingEnabled: Bool? = nil
 
     /// 时间线与回顾共用，不允许缺失/旧契约、已遮蔽或过期快照露出任何内容。
     func visible(at date: Date) -> BearyWatchSnapshot? {
         guard version == BearyWatchShared.snapshotVersion, !redacted,
-              let appLockPrivacy else { return nil }
+              summarySharingEnabled == true, let appLockPrivacy else { return nil }
         switch appLockPrivacy {
         case .noScheduledRedaction: return self
         case .redactAtMs(let ms):

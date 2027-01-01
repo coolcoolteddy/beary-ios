@@ -45,6 +45,59 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private var pendingRefresh: DispatchWorkItem?
     private let pendingLock = NSLock()
 
+    // Local, explicit consent is bound to the currently paired Watch and the
+    // resolved local owner. No default, migration or existing context grants it.
+    private static let summaryConsentKey = "beary.watch.summaryConsent.v1"
+    private static let summaryConsentLock = NSLock()
+    static let summaryConsentChanged = Notification.Name("beary.watch.summaryConsent.changed")
+
+    private struct SummaryConsent: Equatable {
+        let owner: Int
+        let pairing: String
+
+        static func current() -> SummaryConsent? {
+            guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+                  WCSession.default.isPaired, let directory = WCSession.default.watchDirectoryURL,
+                  let owner = BearyWatchBridge.currentWatchOwner() else { return nil }
+            return SummaryConsent(owner: owner.accountId, pairing: directory.absoluteString)
+        }
+
+        var isEnabled: Bool {
+            guard let stored = UserDefaults.standard.dictionary(forKey: BearyWatchBridge.summaryConsentKey),
+                  let savedOwner = stored["owner"] as? Int, let savedPairing = stored["pairing"] as? String else { return false }
+            return savedOwner == owner && savedPairing == pairing
+        }
+    }
+
+    static var supportsSummarySetting: Bool { WCSession.isSupported() }
+    static var summarySharingEnabled: Bool { SummaryConsent.current()?.isEnabled == true }
+
+    // Only the user-facing switch calls this. Never write true at launch,
+    // activation, reconnect or when processing a Watch request.
+    @discardableResult
+    func setSummarySharingEnabled(_ enabled: Bool) -> Bool {
+        if enabled {
+            guard let consent = SummaryConsent.current() else { return false }
+            Self.summaryConsentLock.lock()
+            UserDefaults.standard.set(["owner": consent.owner, "pairing": consent.pairing],
+                                      forKey: Self.summaryConsentKey)
+            Self.summaryConsentLock.unlock()
+            refresh(immediate: true)
+        } else {
+            Self.summaryConsentLock.lock()
+            UserDefaults.standard.removeObject(forKey: Self.summaryConsentKey)
+            Self.summaryConsentLock.unlock()
+            withdrawAndRefresh()
+        }
+        return true
+    }
+
+    private func notifySummarySettingChanged() {
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: Self.summaryConsentChanged, object: nil)
+        }
+    }
+
     // Read-only provenance. None of these internal account or revision IDs
     // enter the Watch DTO or the application context.
     private struct SnapshotSource: Equatable {
@@ -177,7 +230,8 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private func withdrawAndRefresh() {
         queue.async { [weak self] in
             guard let self else { return }
-            let cleared = self.attachingDraftSession(to: self.buildSnapshot(visible: [], privacy: .redacted))
+            var cleared = self.attachingDraftSession(to: self.buildSnapshot(visible: [], privacy: .redacted))
+            cleared.summarySharingEnabled = false
             if let data = try? JSONEncoder().encode(cleared) {
                 try? WCSession.default.updateApplicationContext([BearyWatchShared.snapshotKey: data])
             }
@@ -188,7 +242,9 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private func performRefresh() {
         queue.async { [weak self] in
             guard let self else { return }
-            let privacy = Self.currentPrivacy()
+            let consent = SummaryConsent.current()
+            let sharingEnabled = consent?.isEnabled == true
+            let privacy = sharingEnabled ? Self.currentPrivacy() : .redacted
             let source = privacy == .redacted ? nil : Self.currentSnapshotSource()
             let snapshot: BearyWatchSnapshot
             if privacy != .redacted, let source, let visible = Self.eligibleEntries(source: source) {
@@ -198,23 +254,40 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
             }
             // A failed or stale source replaces the old context with a
             // redacted snapshot. Receipts are independent of content.
-            let sendPrivacy = Self.currentPrivacy()
+            let sameConsent = sharingEnabled && consent == SummaryConsent.current() && consent?.isEnabled == true
+            let sendPrivacy = sameConsent ? Self.currentPrivacy() : .redacted
             let current = !snapshot.redacted && source != nil && Self.currentSnapshotSource() == source
             var final = self.attachingDraftSession(to: snapshot.applyingPrivacy(current ? sendPrivacy : .redacted))
+            final.summarySharingEnabled = sameConsent
             guard var data = try? JSONEncoder().encode(final) else { return }
             // Encoding may outlive an account switch or privacy write; always
             // revalidate at the last possible point before replacing context.
             if !final.redacted {
-                let latestPrivacy = Self.currentPrivacy()
-                let latestSource = Self.currentSnapshotSource()
+                let latestConsent = sharingEnabled && consent == SummaryConsent.current() && consent?.isEnabled == true
+                let latestPrivacy = latestConsent ? Self.currentPrivacy() : .redacted
+                let latestSource = latestConsent ? Self.currentSnapshotSource() : nil
                 let checkedPrivacy = latestSource == source ? latestPrivacy : .redacted
                 if final.appLockPrivacy != checkedPrivacy {
-                    guard let checked = try? JSONEncoder().encode(final.applyingPrivacy(checkedPrivacy)) else { return }
+                    final = final.applyingPrivacy(checkedPrivacy)
+                    guard let checked = try? JSONEncoder().encode(final) else { return }
                     data = checked
                 }
             }
             if self.draftSession?.isCurrent == false {
                 final = self.attachingDraftSession(to: final.applyingPrivacy(.redacted))
+                guard let checked = try? JSONEncoder().encode(final) else { return }
+                data = checked
+            }
+            // Consent may have changed during a long source read or encoding.
+            // Do not publish the old payload; keep draft protocol/receipts.
+            let latestConsent = SummaryConsent.current()
+            // Serialize final consent read/context publication against the local
+            // switch write. No main.sync or archive read under this lock.
+            Self.summaryConsentLock.lock()
+            defer { Self.summaryConsentLock.unlock() }
+            if !sharingEnabled || consent != latestConsent || consent?.isEnabled != true {
+                final = final.applyingPrivacy(.redacted)
+                final.summarySharingEnabled = false
                 guard let checked = try? JSONEncoder().encode(final) else { return }
                 data = checked
             }
@@ -310,12 +383,19 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         refresh()
+        notifySummarySettingChanged()
+    }
+
+    func sessionWatchStateDidChange(_ session: WCSession) {
+        withdrawAndRefresh()
+        notifySummarySettingChanged()
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
 
     func sessionDidDeactivate(_ session: WCSession) {
         WCSession.default.activate()
+        notifySummarySettingChanged()
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {

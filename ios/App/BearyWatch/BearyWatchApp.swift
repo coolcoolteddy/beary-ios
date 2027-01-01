@@ -75,6 +75,7 @@ final class BearyWatchStore: NSObject, ObservableObject, WCSessionDelegate {
     @Published private var snapshot: BearyWatchSnapshot?
     private var privacyTimer: Timer?
     var visibleSnapshot: BearyWatchSnapshot? { snapshot?.visible(at: Date()) }
+    @Published private(set) var summarySharingEnabled: Bool?
     @Published private(set) var draftSessionToken: String?
     @Published private(set) var legacyDraftPeer = false
     @Published private(set) var editor = BearyWatchDraftEditorState()
@@ -312,6 +313,9 @@ final class BearyWatchStore: NSObject, ObservableObject, WCSessionDelegate {
         let decoded = (context[BearyWatchShared.snapshotKey] as? Data)
             .flatMap { try? JSONDecoder().decode(BearyWatchSnapshot.self, from: $0) }
         DispatchQueue.main.async {
+            // Legacy contexts may carry content but never explicit consent.
+            self.summarySharingEnabled = decoded?.version == BearyWatchShared.snapshotVersion
+                ? decoded?.summarySharingEnabled : nil
             self.snapshot = decoded?.visible(at: Date())
             self.refreshPrivacyProjection()
             // Legacy id-only receipts cannot identify a submitted revision
@@ -382,6 +386,8 @@ struct BearyWatchTimelineView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                } else if store.summarySharingEnabled == false {
+                    Text("watch.summary_disabled").foregroundStyle(.secondary)
                 } else {
                     Text("watch.waiting_phone").foregroundStyle(.secondary)
                 }
@@ -489,6 +495,8 @@ struct BearyWatchReviewView: View {
                         }
                     }
                     LabeledContent("watch.week_count", value: "\(snapshot.weekCount)")
+                } else if store.summarySharingEnabled == false {
+                    Text("watch.summary_disabled").foregroundStyle(.secondary)
                 } else {
                     Text("watch.waiting_phone").foregroundStyle(.secondary)
                 }

@@ -20,7 +20,31 @@ struct BearyLocalClearIntent {
     let requiresFreshConfirmation: Bool
 }
 
+// Bound at the first sheet. A new login, including the same account, must
+// start over rather than inheriting a confirmation or a verification code.
+private struct BearyLegacyDeletionIntent {
+    let account: Int
+    let epoch: Int
+    let generation: Int
+
+    @MainActor init?() {
+        guard let id = SessionManager.shared.currentUser?.id, id > 0 else { return nil }
+        account = id
+        epoch = BearyAPI.shared.authEpoch
+        generation = SessionManager.shared.currentSessionGeneration
+    }
+
+    @MainActor var isCurrent: Bool {
+        SessionManager.shared.currentUser?.id == account &&
+            BearyAPI.shared.authEpoch == epoch &&
+            SessionManager.shared.currentSessionGeneration == generation
+    }
+}
+
 extension BearySettingsViewController {
+    private func acceptsDeletion(_ intent: BearyLegacyDeletionIntent) -> Bool {
+        intent.isCurrent && viewIfLoaded?.window != nil && !isBeingDismissed
+    }
 
     // MARK: - 注销账户（2026-12-20 Li 定：首 sheet 带导出入口，继续后
     // 先再验证、再二次确认，取代 2026-12-09 一次确认；单桶后只删服务器）
@@ -31,43 +55,45 @@ extension BearySettingsViewController {
     /// 只在本地、服务端无从核验），被拦下时自动转验证码步。
     /// 注销前给真备份（可恢复，D25），不给分享格式。
     @objc func deleteButtonTapped() {
-        guard !isDeleting else { return }
+        guard !isDeleting, let intent = BearyLegacyDeletionIntent(), acceptsDeletion(intent) else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("account.delete_confirm_title", comment: ""), message: NSLocalizedString("account.delete_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), style: .default, handler: { [weak self] in
-                self?.backupButtonTapped()
+                guard let self, self.acceptsDeletion(intent) else { return }
+                self.backupButtonTapped()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("account.delete.continue_action", comment: ""), style: .destructive, handler: { [weak self] in
-                self?.verifyThenConfirmDeleteAccount()
+                self?.verifyThenConfirmDeleteAccount(intent)
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
         ])
     }
 
-    private func verifyThenConfirmDeleteAccount() {
-        guard !isDeleting else { return }
+    private func verifyThenConfirmDeleteAccount(_ intent: BearyLegacyDeletionIntent) {
+        guard !isDeleting, acceptsDeletion(intent) else { return }
         // 无生物识别也无设备密码：evaluate 必失败，跳过本地验证直接二次
         // 确认；服务端拦下老会话时转邮箱验证码（见 confirmDeleteAccount）。
         // 不能在此先发码：无真实邮箱的账号重新登录后靠新鲜会话放行，
         // 先发码会把这类账号永远拦在发码步（Ember 复核指出）。
         guard BearyAppLockSettings.canEvaluateDeviceOwnerAuth else {
-            confirmAgainDeleteAccount(code: nil)
+            confirmAgainDeleteAccount(intent, code: nil)
             return
         }
         let reason = String(format: NSLocalizedString("account.delete.verify_reason", comment: ""), BearyAppLockSettings.biometryName)
         BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
-            guard let self = self else { return }
+            guard let self, self.acceptsDeletion(intent) else { return }
             guard success else {
                 self.showToast(message: NSLocalizedString("account.delete.verify_failed", comment: ""))
                 return
             }
-            self.confirmAgainDeleteAccount(code: nil)
+            self.confirmAgainDeleteAccount(intent, code: nil)
         }
     }
 
-    private func confirmAgainDeleteAccount(code: String?) {
+    private func confirmAgainDeleteAccount(_ intent: BearyLegacyDeletionIntent, code: String?) {
+        guard !isDeleting, acceptsDeletion(intent) else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("account.delete.confirm_again_title", comment: ""), message: NSLocalizedString("account.delete_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("account.delete.confirm_delete", comment: ""), style: .destructive, handler: { [weak self] in
-                self?.confirmDeleteAccount(code: code)
+                self?.confirmDeleteAccount(intent, code: code)
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
         ])
@@ -77,17 +103,18 @@ extension BearySettingsViewController {
     /// 核登录态与邮箱一致才用注销文案），输入型 sheet 收 6 位码后回调。
     /// 无真实邮箱的账号（如 Apple 未给邮箱）发不了码，提示重新登录后注销
     /// （新会话 10 分钟内服务端直接放行）。发码失败只提示、不回调。
-    private func sendDeleteCodeThenPrompt(onCode: @escaping (String) -> Void) {
+    private func sendDeleteCodeThenPrompt(_ intent: BearyLegacyDeletionIntent, onCode: @escaping (String) -> Void) {
+        guard acceptsDeletion(intent) else { return }
         guard let email = SessionManager.shared.currentUser?.email, !email.isEmpty, !email.lowercased().hasSuffix(".local") else {
             showToast(message: NSLocalizedString("account.delete.relogin_required", comment: ""))
             return
         }
         BearyAPI.shared.sendCode(email: email, purpose: "delete") { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, self.acceptsDeletion(intent) else { return }
                 switch result {
                 case .success:
-                    self.promptDeleteCode(email: email, onCode: onCode)
+                    self.promptDeleteCode(intent, email: email, onCode: onCode)
                 case .failure(.cancelled):
                     return
                 case .failure(.server(let message, _)):
@@ -99,7 +126,8 @@ extension BearySettingsViewController {
         }
     }
 
-    private func promptDeleteCode(email: String, onCode: @escaping (String) -> Void) {
+    private func promptDeleteCode(_ intent: BearyLegacyDeletionIntent, email: String, onCode: @escaping (String) -> Void) {
+        guard acceptsDeletion(intent) else { return }
         BearyInputSheet.show(from: self,
                              title: NSLocalizedString("account.delete.code_title", comment: ""),
                              message: String(format: NSLocalizedString("account.delete.code_message", comment: ""), email),
@@ -108,63 +136,41 @@ extension BearySettingsViewController {
                              keyboardType: .numberPad,
                              textContentType: .oneTimeCode,
                              emptyTextMessage: NSLocalizedString("login.email.empty_code", comment: "")) { [weak self] text in
+            guard self?.acceptsDeletion(intent) == true else { return }
             let code = text.trimmed
             guard code.count == 6, code.allSatisfy({ $0.isNumber }) else {
                 self?.showToast(message: NSLocalizedString("login.email.code_placeholder", comment: ""))
-                self?.promptDeleteCode(email: email, onCode: onCode)
+                self?.promptDeleteCode(intent, email: email, onCode: onCode)
                 return
             }
             onCode(code)
         }
     }
 
-    func confirmDeleteAccount(code: String? = nil) {
+    private func confirmDeleteAccount(_ intent: BearyLegacyDeletionIntent, code: String?) {
+        // This UI is available only for a live legacy account. Never submit
+        // without the corresponding completion path or during another request.
+        guard !isDeleting, acceptsDeletion(intent), let finishDeletion = onAccountDeleted else { return }
         isDeleting = true
         setDeleteBusy(true)
-        // 第八轮审计 01：注销成功回调验证发起时身份——只拦切换入口不够，
-        // 1.2 秒提示窗口内仍可能切号；onAccountDeleted 清的是当时当前账号，
-        // 失配时放弃清理、只复位。代次只在登录/切号/退出/401 清态时推进，
-        // 同一登录态内日常 /me 成功不推进，不会误判。
-        let requestAccountId = SessionManager.shared.currentUser?.id
-        let requestEpoch = BearyAPI.shared.authEpoch
         BearyAPI.shared.requestAccountDelete(code: code) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                defer {
+                    self?.isDeleting = false
+                    self?.setDeleteBusy(false)
+                }
+                guard intent.isCurrent else { return }
                 switch result {
-                case .success:
-                    // 回包前已切号：A 的注销服务端已生效，但本地不再是 A 的
-                    // 会话——不排清理定时器，只复位。
-                    guard SessionManager.shared.currentUser?.id == requestAccountId,
-                          BearyAPI.shared.authEpoch == requestEpoch else {
-                        self.isDeleting = false
-                        self.setDeleteBusy(false)
+                case .success(let response):
+                    guard response.ok == true else {
+                        self?.showToast(message: NSLocalizedString("settings.account_delete.failed", comment: ""))
                         return
                     }
-                    // 单桶定版（2026-12-15）：注销只删服务器账号，本地
-                    // 日记不动——不再落待清理标记、不再清本机数据。
-                    // onAccountDeleted 仍在 1.2 秒后走（清 cookie/退出/
-                    // 关页）；容器侧若仍调清本地，须同步改掉（本文件外）。
-                    // 网页口径：提示后 1.2 秒回首页；原生等价为提示后走 onAccountDeleted（容器清态并关闭本页）。
-                    // 审计 P2：1.2 秒窗口内 isDeleting 保持 true，直至 onAccountDeleted 执行后才复位，
-                    // 防止窗口内重复点注销。
-                    self.showToast(message: NSLocalizedString("settings.account_delete.submitted", comment: ""))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                        guard let self = self else { return }
-                        // 1.2 秒窗口内又切了号：同上，放弃清理，只复位。
-                        guard SessionManager.shared.currentUser?.id == requestAccountId,
-                              BearyAPI.shared.authEpoch == requestEpoch else {
-                            self.isDeleting = false
-                            self.setDeleteBusy(false)
-                            return
-                        }
-                        self.onAccountDeleted?()
-                        self.isDeleting = false
-                        // 忙碌态与 isDeleting 同窗口复位（1.2 秒内仍防重入）。
-                        self.setDeleteBusy(false)
-                    }
+                    // Never put a UI timer or a weak settings presenter in
+                    // front of the existing same-session completion handler.
+                    finishDeletion()
                 case .failure(let error):
-                    self.isDeleting = false
-                    self.setDeleteBusy(false)
+                    guard let self, self.acceptsDeletion(intent) else { return }
                     if case .unauthorized = error {
                         self.onRequireLogin?()
                         return
@@ -178,24 +184,24 @@ extension BearySettingsViewController {
                     // 验证码步（已二次确认过，输码后直接注销、不再确认）；
                     // 码错重输（不重发）、过期重发、锁定只提示。
                     if case .server(let serverCode, _) = error, serverCode == "reauth_required" {
-                        self.sendDeleteCodeThenPrompt { [weak self] code in
-                            self?.confirmDeleteAccount(code: code)
+                        self.sendDeleteCodeThenPrompt(intent) { [weak self] code in
+                            self?.confirmDeleteAccount(intent, code: code)
                         }
                         return
                     }
                     if case .server(let serverCode, _) = error, serverCode == "wrong" {
                         self.showToast(message: NSLocalizedString("account.delete.code_wrong", comment: ""))
                         if let email = SessionManager.shared.currentUser?.email {
-                            self.promptDeleteCode(email: email) { [weak self] code in
-                                self?.confirmDeleteAccount(code: code)
+                            self.promptDeleteCode(intent, email: email) { [weak self] code in
+                                self?.confirmDeleteAccount(intent, code: code)
                             }
                         }
                         return
                     }
                     if case .server(let serverCode, _) = error, serverCode == "expired" {
                         self.showToast(message: NSLocalizedString("account.delete.code_expired", comment: ""))
-                        self.sendDeleteCodeThenPrompt { [weak self] code in
-                            self?.confirmDeleteAccount(code: code)
+                        self.sendDeleteCodeThenPrompt(intent) { [weak self] code in
+                            self?.confirmDeleteAccount(intent, code: code)
                         }
                         return
                     }
