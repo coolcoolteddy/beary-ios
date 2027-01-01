@@ -91,13 +91,13 @@ extension BearyDetailViewController {
         closeButton.bearyAddPressFeedback()
         view.addSubview(closeButton)
         view.addSubview(topCenterLabel)
+        // Keep the date centred until doing so would truncate it beside a visible bookmark.
+        let titleCenter = topCenterLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor)
+        titleCenter.priority = UILayoutPriority(UILayoutPriority.defaultLow.rawValue - 1)
         NSLayoutConstraint.activate([
-            topCenterLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            titleCenter,
             topCenterLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            // 左右各让出页边距＋玻璃圆 44＋间隔，长日期不压钮；
-            // 对称限宽保标题居中，宽屏同口径不另放宽。
-            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg + 44 + 44 + BearySpace.sm),
-            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -(BearySpace.lg + 44 + 44 + BearySpace.sm)),
+            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: BearySpace.sm),
         ])
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -264,6 +264,7 @@ extension BearyDetailViewController {
             // （2026-12-16 Li 定玻璃圆不对齐正文边距）。
             moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearyDetailLayoutMetrics.topSideInset),
             moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -BearySpace.sm),
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
         ])
@@ -283,6 +284,8 @@ extension BearyDetailViewController {
             bookmarkButton.widthAnchor.constraint(equalToConstant: 44),
             bookmarkButton.heightAnchor.constraint(equalToConstant: 44),
         ])
+        titleBeforeBookmark = topCenterLabel.trailingAnchor.constraint(
+            lessThanOrEqualTo: bookmarkButton.leadingAnchor, constant: -BearySpace.sm)
         refreshBookmarkButton()
 
     }

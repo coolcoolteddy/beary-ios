@@ -89,7 +89,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private lazy var portraitTop = portrait.topAnchor.constraint(equalTo: topAnchor, constant: 32)
     private lazy var nameGap = name.topAnchor.constraint(equalTo: portrait.bottomAnchor, constant: 3)
     private let edit = UIButton(type: .custom)
-    private let back = UIButton(type: .system)
+    private let back = BearyGlassButton.navCircle(type: .system)
     private let done = UIButton(type: .system)
     private let picker = UIScrollView()
     private let grid = UIStackView()
@@ -208,7 +208,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             done.leadingAnchor.constraint(greaterThanOrEqualTo: portrait.trailingAnchor),
             back.leadingAnchor.constraint(equalTo: leadingAnchor)
         ])
-        for button in [done, back] {
+        for button in [done, back] as [UIButton] {
             NSLayoutConstraint.activate([
                 button.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.md),
                 button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),

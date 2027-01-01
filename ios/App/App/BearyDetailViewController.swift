@@ -206,7 +206,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 返回钮：icon_back 图标钮、顶栏高 60（2026-12-17 Li 定与全站统一，
     // 玻璃圆 44 在栏内上下各留 8）；
     // Hit44 扩热区，视觉不动。
-    let closeButton = UIButton(type: .custom)
+    let closeButton = BearyGlassButton.navCircle(type: .custom)
     /// 页标题位常驻日期时间（2026-12-17 Li 定：日期时间挪到页标题，
     /// 进页就显、不等滚动；正文顶部不再重复日期行）。含星期；
     /// 编辑于只进本标签无障碍文案。字号走页标题档 20 bold（2026-12-17
@@ -332,9 +332,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 挂顶栏右上角、与返回钮同一中心线（2026-11-12 Li 定：从作者行挪上来）；
     /// 作者行不再给 ⋯ 留位。套液态玻璃圆与左上返回钮同款
     /// （2026-12-14 Li 定：三点加上液态玻璃圆套着）。
-    let moreButton = UIButton(type: .custom)
+    let moreButton = BearyGlassButton.navCircle(type: .custom)
     /// The fixed top-right marker uses the original cancellation action.
     let bookmarkButton = BearyHit44Button(type: .custom)
+    var titleBeforeBookmark: NSLayoutConstraint?
     private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
     let bookmarkEntryOwner: BearyBookmarkProjection.Owner
 
@@ -821,6 +822,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     func refreshBookmarkButton(projection: BearyBookmarkProjection = BearyBookmarkStore.currentProjection()) {
         let bookmarked = projection.owner == bookmarkEntryOwner && projection.contains(entry.id)
         bookmarkButton.isHidden = !bookmarked
+        titleBeforeBookmark?.isActive = bookmarked
     }
 
     @objc func bookmarkTapped() {

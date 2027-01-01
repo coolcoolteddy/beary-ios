@@ -117,7 +117,7 @@ final class BearyLightCamera: UIViewController {
     private let engine = LightSession()
     private let paper = UIImageView()
     private let preview = AVCaptureVideoPreviewLayer()
-    private let close = UIButton(type: .system)
+    private let close = BearyGlassButton.navCircle(type: .system)
     private let flip = UIButton(type: .system)
     private let zoom = UIButton(type: .system)
     private let shutter = UIButton(type: .system)

@@ -807,7 +807,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         // 头行：左返回（取消草稿）、标题居中、右等宽占位保居中。
         let headerView = UIView()
         headerView.translatesAutoresizingMaskIntoConstraints = false
-        let backButton = UIButton(type: .custom)
+        let backButton = BearyGlassButton.navCircle(type: .custom)
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
