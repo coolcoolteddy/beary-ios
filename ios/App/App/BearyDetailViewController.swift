@@ -579,6 +579,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }
 
     func retireCommentWork() {
+        cancelCommentSendFlight()
         commentPresentation = UUID()
         cancelCommentPicker()
         if let attempt = commentSendAttempt {
