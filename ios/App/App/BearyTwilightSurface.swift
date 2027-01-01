@@ -64,6 +64,62 @@ enum BearyTwilightCopy {
     }
 }
 
+/// Bridge the two Twilight navigation controls to the same interactive
+/// native glass circle used by the rest of Beary. It retains the system
+/// material fallback on iOS 17–25 and keeps the visual and hit size at 44pt.
+@MainActor struct BearyTwilightNavGlassButton: UIViewRepresentable {
+    enum Kind { case close, back }
+
+    let kind: Kind
+    let accessibilityName: String
+    let foreground: UIColor
+    let onSky: Bool
+    var enabled = true
+    let action: () -> Void
+
+    @MainActor final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func tapped() { action() }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeUIView(context: Context) -> BearyGlassButton {
+        let button = BearyGlassButton.navCircle(type: .system)
+        switch kind {
+        case .close:
+            button.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24)
+                ?? UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
+                for: .normal)
+        case .back:
+            // Preserve the catalog's approved chevron, not a different glyph.
+            button.setImage(UIImage(systemName: "chevron.backward",
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .headline)), for: .normal)
+        }
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        return button
+    }
+
+    func updateUIView(_ button: BearyGlassButton, context: Context) {
+        context.coordinator.action = action
+        button.accessibilityLabel = accessibilityName
+        if button.isEnabled != enabled { button.isEnabled = enabled }
+        // The sky is always dark enough for the white opening glyph. Match
+        // the fallback material to that context too (including Reduce Transparency).
+        let style: UIUserInterfaceStyle = onSky ? .dark : .unspecified
+        if button.overrideUserInterfaceStyle != style { button.overrideUserInterfaceStyle = style }
+        if button.tintColor != foreground { button.tintColor = foreground }
+    }
+}
+
 /// A value projection of the existing host. No SDK, account or transaction objects.
 @MainActor struct BearyTwilightSurface<Plan: Hashable>: View {
     enum Intent {
@@ -121,13 +177,16 @@ enum BearyTwilightCopy {
     }
     let s: Snapshot
     @ObservedObject var opening: BearyTwilightOpening
+    let fillsPresentedSheetTop: Bool
     let columnLimit: @MainActor (CGFloat) -> CGFloat
     let send: @MainActor (Intent) -> Void
 
-    init(s: Snapshot, opening: BearyTwilightOpening, columnLimit: @escaping @MainActor (CGFloat) -> CGFloat,
+    init(s: Snapshot, opening: BearyTwilightOpening, fillsPresentedSheetTop: Bool = false,
+         columnLimit: @escaping @MainActor (CGFloat) -> CGFloat,
          send: @escaping @MainActor (Intent) -> Void) {
         self.s = s
         self.opening = opening
+        self.fillsPresentedSheetTop = fillsPresentedSheetTop
         self.columnLimit = columnLimit
         self.send = send
     }
@@ -562,12 +621,12 @@ enum BearyTwilightCopy {
             paywallHeights = heights
         }
         .overlay(alignment: .topTrailing) {
-            Button { opening.settle(); send(.close) } label: {
-                Image(decorative: "icon_close").renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: 24, height: 24).frame(width: 44, height: 44)
-                    .foregroundStyle(.white).shadow(color: .black.opacity(0.65), radius: 1)
-                    .background(.black.opacity(compact ? 0.33 : 0.18), in: Circle()).contentShape(Rectangle())
-            }.padding(6).accessibilityLabel(l("common.close")).disabled(s.busy)
+            BearyTwilightNavGlassButton(kind: .close, accessibilityName: l("common.close"),
+                                        foreground: .white, onSky: true, enabled: !s.busy) {
+                opening.settle()
+                send(.close)
+            }
+            .frame(width: 44, height: 44).padding(BearySpace.tightGap)
         }
     }
 
@@ -581,6 +640,10 @@ enum BearyTwilightCopy {
                     }
             }
         }
+        // On the phone the sheet already starts below the status bar. Its
+        // own top edge must show the actual sky image, not the host's paper
+        // background or a second safe-area band. Preserve iPad/fullscreen.
+        .ignoresSafeArea(.container, edges: fillsPresentedSheetTop ? .top : [])
         .onChange(of: scene) { _, phase in
             // Mounting the host can deliver an inactive scene value before
             // UIKit finishes presenting it. Never consume a waiting opener.

@@ -1041,7 +1041,7 @@ extension BearyComposerViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.presentedViewController == nil else { return }
             let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
-            if self.traitCollection.horizontalSizeClass == .compact {
+            if !page.configurePhoneSheet(from: self), self.traitCollection.horizontalSizeClass == .compact {
                 page.modalPresentationStyle = .fullScreen
                 let edgeDismiss = BearyEdgeDismissController()
                 edgeDismiss.attach(to: page)

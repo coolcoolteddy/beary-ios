@@ -221,6 +221,10 @@ enum BearyPlusGate {
         let presenter = topPresenter(from: presenter)
         guard presenter.presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: isRealPlus(user: SessionManager.shared.currentUser))
+        if page.configurePhoneSheet(from: presenter) {
+            presenter.present(page, animated: BearyMotion.animated(true))
+            return
+        }
         if presenter.traitCollection.horizontalSizeClass == .compact {
             page.modalPresentationStyle = .fullScreen
             let edgeDismiss = BearyEdgeDismissController()

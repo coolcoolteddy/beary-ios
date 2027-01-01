@@ -114,8 +114,10 @@ final class BearyPlusBenefitsViewController: UIViewController, UIViewControllerT
 
     func interruptibleAnimator(using context: UIViewControllerContextTransitioning) -> UIViewImplicitlyAnimating {
         if let active { return active }
-        guard let from = context.view(forKey: .from), let to = context.view(forKey: .to),
-              let destination = context.viewController(forKey: .to) else {
+        guard let source = context.viewController(forKey: .from),
+              let destination = context.viewController(forKey: .to),
+              let from = context.view(forKey: .from) ?? source.viewIfLoaded,
+              let to = context.view(forKey: .to) ?? destination.viewIfLoaded else {
             let cancelled = UIViewPropertyAnimator(duration: 0, curve: .linear, animations: {})
             cancelled.addCompletion { _ in context.completeTransition(false) }
             active = cancelled
@@ -124,14 +126,22 @@ final class BearyPlusBenefitsViewController: UIViewController, UIViewControllerT
         let container = context.containerView
         let page = entering ? to : from
         let base = entering ? from : to
-        to.frame = context.finalFrame(for: destination)
-        if entering { container.addSubview(to) }
-        else { container.insertSubview(to, belowSubview: from) }
-        let shade = UIView(frame: container.bounds)
+        let contextual = (entering ? destination : source).modalPresentationStyle == .overCurrentContext
+        // A contextual presentation retains the paywall in its sheet. Do not
+        // reparent, resize or remove that existing view on a cancelled return.
+        let ownsDestination = entering || !contextual || to.superview == nil
+        if ownsDestination {
+            to.frame = context.finalFrame(for: destination)
+            if entering { container.addSubview(to) }
+            else { container.insertSubview(to, belowSubview: from) }
+        } else if to.superview === container {
+            container.insertSubview(to, belowSubview: from)
+        }
+        let shade = UIView(frame: contextual ? page.frame : container.bounds)
         shade.isUserInteractionEnabled = false
         shade.backgroundColor = UIColor(red: 16/255, green: 13/255, blue: 32/255, alpha: 1)
         container.insertSubview(shade, belowSubview: page)
-        let width = container.bounds.width
+        let width = contextual ? page.bounds.width : container.bounds.width
         let duration = transitionDuration(using: context)
         func draw(_ p: CGFloat) {
             page.transform = CGAffineTransform(translationX: p * width, y: 0)
@@ -146,7 +156,7 @@ final class BearyPlusBenefitsViewController: UIViewController, UIViewControllerT
             self?.active = nil
             let complete = !context.transitionWasCancelled
             shade.removeFromSuperview()
-            if !complete { to.removeFromSuperview() }
+            if !complete && ownsDestination { to.removeFromSuperview() }
             context.completeTransition(complete)
             from.transform = .identity
             to.transform = .identity
@@ -337,11 +347,11 @@ private struct CatalogBounds: PreferenceKey {
                     Text(l("all")).font(.headline).padding(.top, safe)
                         .frame(maxWidth: .infinity).frame(height: top).background(paper).accessibilityHidden(true)
                 }
-                Button(action: close) {
-                    Image(systemName: "chevron.backward").font(.headline)
-                        .foregroundStyle(condensed || offset > hero + safe - 85 ? ink : .white)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(l("back"))
+                let onSky = !(condensed || offset > hero + safe - 85)
+                BearyTwilightNavGlassButton(kind: .back, accessibilityName: l("back"),
+                                            foreground: onSky ? .white : UIColor(ink), onSky: onSky,
+                                            action: close)
+                    .frame(width: 44, height: 44)
                     .padding(.top, safe + 4).padding(.leading, 6)
                     .frame(width: column, alignment: .leading)
             }.foregroundStyle(ink).ignoresSafeArea()

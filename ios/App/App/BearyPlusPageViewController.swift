@@ -2,7 +2,7 @@ import StoreKit
 import SwiftUI
 import UIKit
 
-final class BearyPlusPageViewController: UIViewController {
+final class BearyPlusPageViewController: UIViewController, UISheetPresentationControllerDelegate {
 
     private var isPlusValue: Bool
     /// 会员来源三态（2026-12-29 专家 G 组 N20-2）：商店订阅在期／
@@ -75,6 +75,33 @@ final class BearyPlusPageViewController: UIViewController {
         return nil
     }
 
+    // All iPhone entry points use the same actual sheet, never a fullscreen
+    // view painted to look like one. Keep iPad's existing presentation policy.
+    private var usesPhoneSheet = false
+
+    @discardableResult
+    func configurePhoneSheet(from presenter: UIViewController) -> Bool {
+        guard presenter.traitCollection.userInterfaceIdiom == .phone else { return false }
+        usesPhoneSheet = true
+        modalPresentationStyle = .pageSheet
+        transitioningDelegate = nil
+        modalPresentationCapturesStatusBarAppearance = false
+        definesPresentationContext = true
+        if let sheet = sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.selectedDetentIdentifier = .large
+            sheet.prefersGrabberVisible = false
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            sheet.prefersEdgeAttachedInCompactHeight = true
+            sheet.delegate = self
+        }
+        return true
+    }
+
+    func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+        !isPurchasing && !isRestoring && presentedViewController == nil
+    }
+
     private let opening = BearyTwilightOpening()
     private var hosting: BearyTwilightHost<BearyPlusProduct>?
     private var loadingProducts = true
@@ -85,6 +112,9 @@ final class BearyPlusPageViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
+        // The intro deliberately lets the artwork overflow the inner scroll.
+        // The outer sheet is the actual viewport and must remain clipped.
+        if usesPhoneSheet { view.clipsToBounds = true }
         opening.allowsIdle = BearyMotion.allowsPersistentAnimation
         // Show already verified permanent access on the first frame, even offline.
         // Do not turn an unresolved subscriber into a purchase offer.
@@ -173,7 +203,7 @@ final class BearyPlusPageViewController: UIViewController {
                 && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
             title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
             disclosure: renewalDisclosure())
-        return BearyTwilightPaywall(s: state, opening: opening) { [weak self] action in
+        return BearyTwilightPaywall(s: state, opening: opening, fillsPresentedSheetTop: usesPhoneSheet) { [weak self] action in
             guard let self else { return }
             guard owner == self.pageOwner, owner == .current else { self.reconcileOwner(); return }
             switch action {
@@ -494,7 +524,10 @@ final class BearyPlusPageViewController: UIViewController {
     @objc private func benefitsEntryTapped() {
         guard presentedViewController == nil else { return }
         let vc = BearyPlusBenefitsViewController()
-        vc.modalPresentationStyle = .fullScreen
+        // The approved catalog slides over the current paywall canvas, not
+        // over the phone's status bar or a second vertically stacked sheet.
+        vc.modalPresentationStyle = usesPhoneSheet ? .overCurrentContext : .fullScreen
+        if usesPhoneSheet { vc.modalPresentationCapturesStatusBarAppearance = false }
         vc.transitioningDelegate = vc
         present(vc, animated: BearyMotion.animated(true))
     }

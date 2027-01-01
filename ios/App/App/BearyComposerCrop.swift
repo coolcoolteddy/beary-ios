@@ -1540,11 +1540,11 @@ extension BearyComposerViewController {
         }
     }
 
-    /// Plus 页（个人页皇冠点按同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
+    /// Plus 页：手机大 sheet，iPad 保留原呈现。
     func presentPlusPage() {
         guard presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
-        if traitCollection.horizontalSizeClass == .compact {
+        if !page.configurePhoneSheet(from: self), traitCollection.horizontalSizeClass == .compact {
             page.modalPresentationStyle = .fullScreen
             let edgeDismiss = BearyEdgeDismissController()
             edgeDismiss.attach(to: page)

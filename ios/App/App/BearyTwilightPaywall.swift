@@ -13,8 +13,9 @@ extension BearyTwilightCopy {
 }
 
 extension BearyTwilightSurface where Plan == BearyPlusProduct {
-    init(s: Snapshot, opening: BearyTwilightOpening, send: @escaping @MainActor (Intent) -> Void) {
-        self.init(s: s, opening: opening, columnLimit: { width in
+    init(s: Snapshot, opening: BearyTwilightOpening, fillsPresentedSheetTop: Bool = false,
+         send: @escaping @MainActor (Intent) -> Void) {
+        self.init(s: s, opening: opening, fillsPresentedSheetTop: fillsPresentedSheetTop, columnLimit: { width in
             BearyDesktop.isWide(width) ? BearyDesktop.columnWidth : .infinity
         }, send: send)
     }
