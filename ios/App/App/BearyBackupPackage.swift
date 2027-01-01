@@ -103,9 +103,22 @@ enum BearyBackupPackage {
         var updatedAtMs: Int64? = nil
     }
 
+    static func mergedTemplateBackupTombstones(_ source: [BearyDiaryTemplateStore.Tombstone],
+                                               _ incoming: [BearyDiaryTemplateStore.Tombstone]) -> [BearyDiaryTemplateStore.Tombstone]? {
+        var markers: [String: BearyDiaryTemplateStore.Tombstone] = [:]
+        for marker in source + incoming {
+            guard !marker.id.hasPrefix("preset-"), BearyTemplateSync.record(forTombstone: marker) != nil else { return nil }
+            if markers[marker.id].map({ $0.deletedAt >= marker.deletedAt }) != true {
+                markers[marker.id] = marker
+            }
+        }
+        return markers.values.sorted { $0.id < $1.id }
+    }
+
     static func restoreTemplates(_ incoming: [BearyDiaryTemplate], accountId: Int,
+                                 backupTombstones: [BearyDiaryTemplateStore.Tombstone]? = nil,
                                  shouldContinue: () -> Bool) -> (saved: Int, failed: Int) {
-        guard !incoming.isEmpty else { return (0, 0) }
+        guard !incoming.isEmpty || backupTombstones?.isEmpty == false else { return (0, 0) }
         return BearyDiaryTemplateStore.withSyncStateTransaction {
             guard shouldContinue(), var state = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) else { return (0, 1) }
             var rows = [String: BearyDiaryTemplate]()
@@ -113,7 +126,10 @@ enum BearyBackupPackage {
             var seen = Set<String>()
             var repeated = Set<String>()
             for row in incoming where !seen.insert(row.id).inserted { repeated.insert(row.id) }
-            let deleted = Dictionary(grouping: state.tombstones, by: { $0.id })
+            // Backup markers are restore-only. Do not install them in the sync tombstone table.
+            guard let backupMarkers = mergedTemplateBackupTombstones(state.backupRestoreTombstones ?? [], backupTombstones ?? []) else { return (0, 1) }
+            let markerChange = backupMarkers != (state.backupRestoreTombstones ?? [])
+            let deleted = Dictionary(grouping: state.tombstones + backupMarkers, by: { $0.id })
             var changed = Set<String>()
             var rejected = Set<String>()
             for var row in incoming where !row.id.hasPrefix("preset-") {
@@ -155,7 +171,8 @@ enum BearyBackupPackage {
                 rows[row.id] = row
                 changed.insert(row.id)
             }
-            guard !changed.isEmpty else { return (0, rejected.count) }
+            guard !changed.isEmpty || markerChange else { return (0, rejected.count) }
+            state.backupRestoreTombstones = backupMarkers.isEmpty ? nil : backupMarkers
             state.templates = rows.values.sorted { $0.createdAt < $1.createdAt }
             guard shouldContinue(), BearyDiaryTemplateStore.saveState(
                 accountId: accountId, state: state, shouldContinue: shouldContinue) else {
@@ -288,6 +305,7 @@ enum BearyBackupPackage {
         var drafts: [BearyDraft] = []
         var trash: [TrashItem] = []
         var templates: [BearyDiaryTemplate] = []
+        var templateBackupTombstones: [BearyDiaryTemplateStore.Tombstone]? = nil
         var settings: [SettingEntry] = []
         var media: [MediaRef] = []
         var attachments: [AttachmentRef] = []
@@ -318,7 +336,7 @@ enum BearyBackupPackage {
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case diaries, collections, drafts, trash, templates, settings, media
             case attachments, voice, draftFiles, attachmentTombstones, avatar, transcriptSidecars
-            case songs, draftSongs, stickerLibrary, conflictSnapshots
+            case songs, draftSongs, stickerLibrary, conflictSnapshots, templateBackupTombstones
         }
 
         /// The stream uses the same exhaustive key list as synthesized v1
@@ -335,6 +353,7 @@ enum BearyBackupPackage {
                 case .songs: return songs != nil
                 case .draftSongs: return draftSongs != nil
                 case .conflictSnapshots: return conflictSnapshots != nil
+                case .templateBackupTombstones: return templateBackupTombstones != nil
                 default: return true
                 }
             }
@@ -357,6 +376,7 @@ enum BearyBackupPackage {
                 case .songs: try writer.array(songs ?? [])
                 case .draftSongs: try writer.array(draftSongs ?? [])
                 case .conflictSnapshots: try writer.array(conflictSnapshots ?? [])
+                case .templateBackupTombstones: try writer.array(templateBackupTombstones ?? [])
                 }
             }
         }

@@ -41,6 +41,8 @@ enum BearyDiaryTemplateStore {
         var templates: [BearyDiaryTemplate] = []
         /// 老文件缺键按空解码（合成 Codable 认默认值）。
         var tombstones: [Tombstone] = []
+        // Imported backup receipts only: not part of the sync snapshot.
+        var backupRestoreTombstones: [Tombstone]? = nil
     }
 
     static func fileURL(accountId: Int) -> URL? {

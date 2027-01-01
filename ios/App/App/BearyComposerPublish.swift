@@ -1056,7 +1056,7 @@ extension BearyComposerViewController {
     func presentPlusPageForVideoLimit() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.presentedViewController == nil else { return }
-            let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+            let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser), allowsCatalogOnDisplay: true)
             if !page.configurePhoneSheet(from: self), self.traitCollection.horizontalSizeClass == .compact {
                 page.modalPresentationStyle = .fullScreen
                 let edgeDismiss = BearyEdgeDismissController()
