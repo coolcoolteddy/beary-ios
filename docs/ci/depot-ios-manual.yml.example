@@ -16,6 +16,10 @@ on:
         type: string
         required: true
         description: Reviewed integration tree (40 characters)
+      dav_head:
+        type: string
+        required: false
+        description: Exact integration commit explicitly approved for four isolated DAV tests
       capture:
         description: Capture the existing baseline UI clip on a new synthetic simulator
         type: boolean
@@ -44,10 +48,12 @@ jobs:
           HEAD_ID: ${{ inputs.head }}
           TREE: ${{ inputs.tree }}
           CAPTURE: ${{ inputs.capture }}
+          DAV_HEAD: ${{ inputs.dav_head }}
         run: |
           set -euo pipefail
           args=(--base "$BASE" --head "$HEAD_ID" --tree "$TREE")
           if [[ "$CAPTURE" == true ]]; then args+=(--capture); fi
+          if [[ -n "$DAV_HEAD" ]]; then args+=(--dav-head "$DAV_HEAD"); fi
           python3 scripts/run-beary-batch-mac.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         with:
