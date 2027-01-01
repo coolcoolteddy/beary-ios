@@ -37,7 +37,8 @@ extension BearyEntrySync {
     /// 回前台不再触发整轮同步（2026-12-21 Li 定），只留下拉手动。
     /// MCP 收编不是同步腿（服务器中转队列），触发仍在 SceneDelegate。
     func kickAll(userId: Int, force: Bool = false, preferLAN: Bool = false,
-                 fallback: ManualFallback? = nil) {
+                 fallback: ManualFallback? = nil,
+                 manualLocalLAN: (transport: BearyLANSync, scope: BearyLANSync.MediaAdmission)? = nil) {
         guard !DAVLocalDispatch.intercept(.kick,account:userId),!BearyPaths.restoreAdmission.blocked else {
             if let fallback { DispatchQueue.main.async { fallback.finish() } }
             return
@@ -67,6 +68,13 @@ extension BearyEntrySync {
         if userId != BearyGuestLANIdentity.accountId {
             BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
             BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
+        } else if let manual = manualLocalLAN, road.kind == .lan,
+                  let lan = road.transport as? BearyLANSync, lan === manual.transport,
+                  manual.scope.allows(lan) {
+            BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road,
+                                               manualLANScope: manual.scope)
+            BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road,
+                                              manualLANScope: manual.scope)
         }
         // 模板单桶：游客 LAN 与登录 iCloud 都跑（摆设审计第 9 条）。
         BearyTemplateSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
@@ -96,6 +104,15 @@ extension BearyEntrySync {
         // Manual sync bypasses the first-sync gate: check availability on
         // the raw transport (override first in tests), confirm the peer,
         // then let the forced kick resolve the road (now confirmed).
+        // Capture the peer at the actual user gesture, before queueing or
+        // confirmation. A replacement peer is not authorized by this tap.
+        let manualLocalLAN: (transport: BearyLANSync, scope: BearyLANSync.MediaAdmission)?
+        if uid == BearyGuestLANIdentity.accountId, preferLAN,
+           let lan = BearySyncRouter.lanTransport(for: uid) {
+            manualLocalLAN = (lan, BearyLANSync.MediaAdmission(lan))
+        } else {
+            manualLocalLAN = nil
+        }
         let fallback = prepareManualLAN(uid: uid)
         // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
         // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
@@ -105,7 +122,8 @@ extension BearyEntrySync {
         if SessionManager.shared.currentUser != nil {
             BearyEntrySync.onKickForLoggedInUser?(uid)
         }
-        kickAll(userId: uid, force: true, preferLAN: preferLAN, fallback: fallback)
+        kickAll(userId: uid, force: true, preferLAN: preferLAN, fallback: fallback,
+                manualLocalLAN: manualLocalLAN)
     }
 
     private func prepareManualLAN(uid: Int) -> ManualFallback? {

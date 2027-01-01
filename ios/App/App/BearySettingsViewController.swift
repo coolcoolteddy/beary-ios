@@ -172,7 +172,6 @@ final class BearySettingsViewController: UIViewController {
     weak var shareBearyRowWrapper: UIView?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
-    weak var aboutUIDButton: UIButton?
 
 
     // Plus 分组

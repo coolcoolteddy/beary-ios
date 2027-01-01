@@ -277,7 +277,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
             visible: benefits.prefix(6).map(BearyTwilightPaywall.entry), benefitCount: benefits.count,
             hasPlannedBenefits: !store.plannedBenefits.isEmpty,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
-            busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
+            busy: busy, confirming: confirming, guest: false,
             comparisonLines: comparisonLines(),
             restoreEmptyAt: membershipState == .storeSubscription || membershipState == .lifetime
                 ? nil : restoreNoneDate,
@@ -759,21 +759,6 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         updateMembership()
     }
 
-    private func requireLogin(then action: @escaping () -> Void) -> Bool {
-        if SessionManager.shared.isLoggedIn { return true }
-        guard presentedViewController == nil else { return false }
-        let welcome = BearyLoginSheet.make()
-        welcome.onLoggedIn = { [weak self, weak welcome] _ in
-            welcome?.dismiss(animated: BearyMotion.animated(true)) { action() }
-            _ = self
-        }
-        welcome.onCancelled = { [weak welcome] in
-            welcome?.dismiss(animated: BearyMotion.animated(true))
-        }
-        present(welcome, animated: BearyMotion.animated(true))
-        return false
-    }
-
     private func purchaseButtonTapped(shownQuote: BearyPlusBenefitsProjection.DisplayedQuote?) {
         guard !isPurchasing, !isRestoring,
               !isConfirmingEntitlement || membershipState == .storeSubscription else { return }
@@ -807,9 +792,13 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
             else { applyMainButtonState() }
             return
         }
-        guard requireLogin(then: { [weak self] in
-            self?.purchasePlan(plan, intent: intent, shownQuote: shownQuote, fromSelection: fromSelection)
-        }) else { return }
+        // Existing verified account owners retain their original store path.
+        // Without an admitted local membership resolver, never start a charge
+        // or ask for a retired Beary sign-in.
+        guard SessionManager.shared.isLoggedIn else {
+            showPurchaseToast(key: "plus.purchase.benefits_unavailable")
+            return
+        }
         reconcileOwner()
         guard !isPurchasing, !isRestoring, !isConfirmingEntitlement, hasPurchasableDisclosure,
               !loadingProducts, !fromSelection || plan == selectedPlan,
@@ -978,7 +967,12 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         // 让曾买过的人把商店权益绑回账号，不必等授予到期断档。
         guard !isRestoring, !isPurchasing,
               membershipState == .none || membershipState == .serverGrant else { return }
-        guard requireLogin(then: { [weak self] in self?.restoreButtonTapped() }) else { return }
+        // Missing a verified local binding is not evidence of an empty Apple
+        // purchase history. Keep the old account path and report unconfirmed.
+        guard SessionManager.shared.isLoggedIn else {
+            showPurchaseToast(key: "plus.restore.unconfirmed")
+            return
+        }
         reconcileOwner()
         guard let origin = BearyRevenueCat.shared.beginCommerce(), origin.owner == pageOwner else {
             showPurchaseToast(key: "plus.restore.failed")
