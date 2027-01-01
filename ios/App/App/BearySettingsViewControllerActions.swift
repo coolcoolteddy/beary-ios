@@ -242,15 +242,9 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         name.text = local ? BearyLocalDisplayName.value : accountName
         edit.accessibilityValue = name.text
         let owner = BearyAvatarLocal.accountId
-        portrait.bearySetImage(url: nil, placeholder: BearyWinkfoldAvatars.defaultImage(accountId: owner))
-        if canReadProfile, let asset = BearyCrayonPortraits.selectedName(accountId: owner),
-           let image = BearyCrayonPortraits.image(asset) {
-            portrait.image = image
-        } else if canReadProfile, let data = BearyProfileAssetsStore.avatarData(accountId: owner) {
-            portrait.image = UIImage(data: data) ?? portrait.image
-        } else if let id = user?.id, let url = BearyAvatarLocal.ownAvatarURL(serverPath: user?.avatar, accountId: id) {
-            portrait.bearySetImage(url: url)
-        }
+        let asset = canReadProfile ? BearyCrayonPortraits.presentationName(accountId: owner)
+                                   : BearyCrayonPortraits.defaultName(accountId: owner)
+        portrait.bearySetImage(url: nil, placeholder: BearyCrayonPortraits.image(asset))
     }
 
     override func layoutSubviews() {
@@ -320,12 +314,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         }
         originalName = original
         name.text = original
-        if let hash = record.hash {
-            initialAsset = BearyCrayonPortraits.name(forHash: hash)
-                ?? BearyProfileAssetsStore.avatarData(accountId: -1).flatMap { BearyWinkfoldAvatars.assetName(forData: $0) }
-        } else {
-            initialAsset = BearyWinkfoldAvatars.defaultAssetName(accountId: -1)
-        }
+        initialAsset = BearyCrayonPortraits.name(forHash: record.hash)
+            ?? BearyCrayonPortraits.defaultName(accountId: -1)
         selectedAsset = initialAsset
         if choices.isEmpty { buildGrid(host) }
         displayPack(groups.firstIndex { $0.slugs.contains(initialAsset ?? "") } ?? 0)
@@ -355,7 +345,7 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             grid.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor),
             picker.contentLayoutGuide.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor)
         ])
-        grid.addArrangedSubview(packControl)
+        // One approved pack: show the portraits directly, without a redundant tab.
         packControl.onSelect = { [weak self] index in
             guard let self, self.valid?() == true, self.packControl.selectedIndex != index else { return }
             self.name.resignFirstResponder()
@@ -538,7 +528,8 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             return
         }
         let data = selectedAsset.flatMap { asset -> Data? in
-            guard asset != initialAsset, let image = portrait.image else { return nil }
+            guard asset != initialAsset, BearyCrayonPortraits.names.contains(asset),
+                  let image = portrait.image else { return nil }
             return BearyWinkfoldAvatars.pickerData(asset, image: image)
         }
         guard (initialAsset == selectedAsset || data != nil), commit(draft, data) else {

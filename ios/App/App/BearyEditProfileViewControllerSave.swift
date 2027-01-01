@@ -7,6 +7,7 @@ extension BearyEditProfileViewController {
     // MARK: - 保存（网页 edSaveAll 顺序：先 handle、后 profile）
 
     private func saveVerifiedAvatar(_ data: Data, owner: Int) -> Bool {
+        guard BearyCrayonPortraits.name(forHash: BearyCrypto.sha256Hex(data)) != nil else { return false }
         func current() -> Bool {
             let session = SessionManager.shared
             let matchesOwner = isGuestProfile

@@ -47,31 +47,30 @@ class CrayonPortraits(unittest.TestCase):
                 labels.add(unit['value'])
             self.assertEqual(len(labels), 21)
 
-    def test_opt_in_only(self):
-        seed = WINK.split('func defaultAssetName', 1)[1].split('func defaultImage', 1)[0]
-        self.assertIn('let names = groups.flatMap', seed)
-        self.assertNotIn('pickerGroups', seed)
-        self.assertIn('{ [allGroups[0]] }', WINK)
-        self.assertIn('groups + [(BearyCrayonPortraits.pack, BearyCrayonPortraits.names)]', WINK)
-        self.assertIn('BearyCrayonPortraits.data(name) : image.pngData()', WINK)
+    def test_personal_profile_uses_only_approved_portraits(self):
+        picker = WINK.split('static var pickerGroups', 1)[1].split('static func pickerTitle', 1)[0]
+        self.assertIn('[(BearyCrayonPortraits.pack, BearyCrayonPortraits.names)]', picker)
+        self.assertNotIn('groups +', picker)
+        self.assertIn('BearyProfileAssetsStore.deviceId', WINK)
+        self.assertIn('selectedName(accountId: accountId) ?? defaultName(accountId: accountId)', WINK)
+        self.assertIn('BearyCrayonPortraits.data(name)', WINK)
         self.assertIn('BearyCrayonPortraits.name(forHash: BearyCrypto.sha256Hex(data))', WINK)
         cell = WINK.split('cellForItemAt indexPath:', 1)[1].split('didHighlightItemAt', 1)[0]
-        static = cell.split('if group.title == BearyCrayonPortraits.pack')[1].split('} else')[0]
-        self.assertIn('scaleAspectFit', static)
-        self.assertNotIn('Animated', static)
+        self.assertIn('scaleAspectFit', cell)
+        self.assertNotIn('Animated', cell)
         self.assertIn('pickerData(name, image: image)', WINK)
 
     def test_commit_and_today_guards(self):
         settings = source('BearySettingsViewControllerActions')
         for token in ['replaceLocalAvatar(data, expected: record', 'currentAuthEpoch == epoch',
                       'acceptsLocalMutation(ticket)', 'pickerData(asset, image: image)',
-                      'asset != initialAsset', 'packControl.onSelect', 'offset + item']:
+                      'asset != initialAsset', 'BearyCrayonPortraits.names.contains(asset)', 'offset + item']:
             self.assertIn(token, settings)
         today = source('BearyToday')
         refresh = today.split('private func refreshPortrait()', 1)[1].split('private func receive', 1)[0]
         for token in ['selected, foreground', '!manager.isLocked', 'session.handoffLocalOwner()',
                       'acceptsLocalMutation(ticket)', 'session.currentSessionGeneration == owner.generation',
-                      'session.currentAuthEpoch == epoch', 'selectedName(accountId: account)']:
+                      'session.currentAuthEpoch == epoch', 'presentationName(accountId: account)']:
             self.assertIn(token, refresh)
         self.assertNotIn('avatarData(', refresh)
         self.assertNotIn('URL(', refresh)
@@ -97,12 +96,12 @@ class CrayonPortraits(unittest.TestCase):
         refresh = today.split('private func refreshPortrait()', 1)[1].split('private func receive', 1)[0]
         start, callback = refresh.split('BearyCrayonPortraits.load(', 1)
         admission = 'manager.capturePrivateRead(on: window, owner: owner)'
-        self.assertLess(start.index(admission), start.index('selectedName('))
+        self.assertLess(start.index(admission), start.index('presentationName('))
         self.assertIn('BearyAppLockOwner(id: account, generation: session.currentSessionGeneration)', start)
         for guard in [admission, 'permit.isCurrent', 'self.paper.window === window',
                       'self.portraitRevision == revision', 'session.handoffLocalOwner() == account',
                       'session.currentAuthEpoch == epoch', 'session.currentSessionGeneration == owner.generation',
-                      'acceptsLocalMutation(ticket)', 'selectedName(accountId: account) == asset']:
+                      'acceptsLocalMutation(ticket)', 'presentationName(accountId: account) == asset']:
             self.assertLess(callback.index(guard), callback.index('self.paper.showPortrait(asset'))
 
     def test_bounded_worker_and_reuse(self):
@@ -133,7 +132,7 @@ class CrayonPortraits(unittest.TestCase):
             'permit': 'permit.isCurrent', 'owner': 'session.handoffLocalOwner() == account',
             'generation': 'session.currentSessionGeneration == owner.generation',
             'epoch': 'session.currentAuthEpoch == epoch', 'ticket': 'acceptsLocalMutation(ticket)',
-            'asset': 'selectedName(accountId: account) == asset',
+            'asset': 'presentationName(accountId: account) == asset',
         }
         active = [key for key, expression in checks.items() if expression in callback]
         old = dict(revision=1, window='W', permit=1, owner=-1, generation=3, epoch=4, ticket=8, asset='01')

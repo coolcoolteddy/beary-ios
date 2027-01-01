@@ -197,6 +197,10 @@ final class BearyScreenshotTests: XCTestCase {
         entry.tap()
         let first = app.buttons["settings.avatar.0"]
         XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let firstReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            first.isEnabled && app.buttons["settings.avatar.1"].isEnabled
+        }, object: nil)
+        wait(for: [firstReady], timeout: 15)
         let original = first.isSelected
         let choice = original ? "settings.avatar.1" : "settings.avatar.0"
         XCTAssertFalse(app.buttons["profile.localSave"].isEnabled)
@@ -228,39 +232,30 @@ final class BearyScreenshotTests: XCTestCase {
         let entry = app.buttons["settings.identity"]
         XCTAssertTrue(entry.waitForExistence(timeout: 30))
         entry.tap()
-        let pack = app.buttons["Crayon portraits"]
-        XCTAssertTrue(pack.waitForExistence(timeout: 5))
-        for _ in 0..<2 {
-            pack.tap()
-            app.buttons["Doodles"].tap()
-            XCTAssertTrue(app.buttons["settings.avatar.0"].isEnabled)
-            XCTAssertFalse(app.buttons["settings.avatar.20"].exists)
-        }
-        pack.tap()
         let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            (20..<40).allSatisfy { app.buttons["settings.avatar.\($0)"].isEnabled }
+            (0..<20).allSatisfy { app.buttons["settings.avatar.\($0)"].isEnabled }
         }, object: nil)
         wait(for: [loaded], timeout: 15)
-        for index in 20..<40 {
+        XCTAssertFalse(app.buttons["Doodles"].exists)
+        XCTAssertFalse(app.buttons["settings.avatar.20"].exists)
+        for index in 0..<20 {
             let portrait = app.buttons["settings.avatar.\(index)"]
             XCTAssertTrue(portrait.exists && portrait.isEnabled)
             XCTAssertFalse(portrait.label.isEmpty)
         }
-        let identifier = app.buttons["settings.avatar.20"].isSelected ? "settings.avatar.21" : "settings.avatar.20"
+        let identifier = app.buttons["settings.avatar.0"].isSelected ? "settings.avatar.1" : "settings.avatar.0"
         let target = app.buttons[identifier]
         let save = app.buttons["profile.localSave"]
         XCTAssertFalse(save.isEnabled)
         target.tap()
-        app.buttons["Doodles"].tap()
-        XCTAssertTrue(app.buttons["settings.avatar.0"].exists)
-        pack.tap()
         XCTAssertTrue(target.isSelected)
         app.buttons["settings.identity.back"].tap()
         XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
         app.buttons["Discard"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
-        pack.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in target.isEnabled }, object: nil)
+        wait(for: [restored], timeout: 15)
         XCTAssertFalse(target.isSelected)
         target.tap()
         save.tap()
