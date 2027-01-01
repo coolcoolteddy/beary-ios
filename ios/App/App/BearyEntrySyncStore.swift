@@ -1003,6 +1003,34 @@ enum BearyEntrySyncStore {
         return nil
     }
 
+    // Ordinary diary replicas use the existing CloudKit reference-only wire
+    // shape: no embedded source body, author metadata or media keys. The
+    // host's quoteId is an existing link field, not another diary payload.
+    static func referenceOnlyLiveReplica(_ source: Entry) -> Entry {
+        var row = source
+        row.quote = nil
+        return row
+    }
+
+    // Only retain an existing local snapshot on an identical host revision.
+    // It is never taken from the remote, never written back onto the wire,
+    // and a newer host or changed/cleared quoteId must not regain old content.
+    static func preservingLocalQuoteProjection(_ source: Entry, local: Entry) -> Entry {
+        guard source.quote == nil, local.quote != nil, let id = source.id, id == local.id,
+              source.createdAt == local.createdAt,
+              (source.updatedAt ?? source.createdAt) == (local.updatedAt ?? local.createdAt),
+              source.quoteId == local.quoteId,
+              local.quoteId == nil || local.quote?.id == nil || local.quote?.id == local.quoteId,
+              source.authorId == nil || local.authorId == nil || source.authorId == local.authorId,
+              local.isMine != false, !local.isSample, !local.isPlaceholder, !local.isDeviceOnly,
+              source.isArchived == local.isArchived, source.isFaceLocked == local.isFaceLocked,
+              source.isPinned == local.isPinned,
+              contentFingerprint(source) == contentFingerprint(local) else { return source }
+        var row = source
+        row.quote = local.quote
+        return row
+    }
+
     // Only call on a current private CK or paired LAN reply, never disk reads.
     static func admittedReplica(_ source: Entry, account: Int) throws -> Entry {
         guard let id = source.id, BearyDiaryAttachmentStore.isValidSyncId(id), source.authorId == nil || source.authorId == account,
@@ -3923,6 +3951,7 @@ enum BearyEntrySyncStore {
             for index in entries.indices {
                 guard let id = entries[index].id else { continue }
                 if let old = oldById[id] {
+                    entries[index] = preservingLocalQuoteProjection(entries[index], local: old)
                     entries[index] = overlayingLocalHashMedia(entries[index], local: old)
                 }
                 if !(entries[index].images ?? []).contains(where: { isContentHashMediaKey($0) }),
@@ -4281,6 +4310,7 @@ enum BearyEntrySyncStore {
                 // visibility／isPublic 不随 iCloud 同步（映射不带），
                 // 拉回版恒 nil：以本地为准保留，不被整篇覆盖洗掉。
                 if let local = byId[id] {
+                    pulled = preservingLocalQuoteProjection(pulled, local: local)
                     if pulled.visibility == nil { pulled.visibility = local.visibility }
                     if pulled.isPublic == nil { pulled.isPublic = local.isPublic }
                 }

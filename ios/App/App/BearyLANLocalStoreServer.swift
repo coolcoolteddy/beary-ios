@@ -170,6 +170,8 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     func servePublishEntry(body: [String: Any], completion: @escaping (Result<BearyPublishResult, APIError>) -> Void) {
         var dict = body
+        // Old or malformed peers must not introduce an embedded source copy.
+        dict.removeValue(forKey: "quote")
         // 只留本机是纯本地标记（2026-12-09 暗格）：远端发来的 publish 绝不能
         // 给本机种上这个标记——对方的只留本机篇本就不该发过来，万一发了
         // 也在这里摘掉（落盘时 saveDay 的 nil 沿用旧值兜底）。
@@ -224,6 +226,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // Overlay the caller's fields; explicit nulls clear (mirror the
         // cloud update body: a null value means "remove this field").
         for (key, value) in body {
+            if key == "quote" { continue }
             if value is NSNull {
                 dict.removeValue(forKey: key)
             } else {
@@ -243,8 +246,16 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         dict.removeValue(forKey: "device_only")
         dict.removeValue(forKey: "local_origin")
         dict["updated_at"] = Date.nowMs
-        guard let entry = BearyLANJSON.decode(Entry.self, from: dict),
-              BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
+        guard var entry = BearyLANJSON.decode(Entry.self, from: dict) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN update could not be stored")))))
+            return
+        }
+        // This is an actual editor update, not a projected fetch: a cleared
+        // or changed reference invalidates the old local snapshot.
+        if entry.quoteId != existing.quoteId || body["quote_id"] is NSNull || body["quoteId"] is NSNull {
+            entry.quote = nil
+        }
+        guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN update could not be stored")))))
             return
         }
