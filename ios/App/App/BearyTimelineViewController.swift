@@ -733,7 +733,12 @@ class BearyTimelineViewController: UIViewController {
     let stickyHeaderContainer = UIView()
     /// 吸顶条与真实组头共用同一组件（BearyTimelineDayHeaderView），指标单源。
     let stickyHeaderView = BearyTimelineDayHeaderView(kind: .date)
+    let stickyIncomingHeaderView = BearyTimelineDayHeaderView(kind: .date)
     var stickyHeaderTopConstraint: NSLayoutConstraint?
+    var stickyHeaderHeightConstraint: NSLayoutConstraint?
+    var stickyPrimaryHeightConstraint: NSLayoutConstraint?
+    var stickyIncomingHeightConstraint: NSLayoutConstraint?
+    var stickyIncomingHeaderTitle: String?
     /// 统一收起进度在本页的落位值（容器同拍写入，吸顶线按它算）。
     var stickyChromeProgress: CGFloat = 0
     /// 刷新失败条目标显隐（setRefreshFailedBannerVisible 同步；淡出中途也按目标态让位）。

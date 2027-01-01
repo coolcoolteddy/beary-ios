@@ -316,6 +316,46 @@ final class BearyTimelineDayHeaderView: UIView {
     @objc private func retryTapped() { onRetry?() }
 }
 
+/// Scroll distance only; no timer, deferred callback or independent animator.
+private enum BearyStickyDateMotion {
+    static func ease(_ value: CGFloat) -> CGFloat {
+        let t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
+    }
+
+    // Approved preview: next meta bottom 47pt below to 7pt above the
+    // attachment line; old/new move by 19pt inside a single cropped strip.
+    static func handoff(top: CGFloat, meta: CGFloat) -> CGFloat {
+        ease((top - meta + 47) / 54)
+    }
+
+    static func firstAppearance(top: CGFloat, meta: CGFloat) -> CGFloat {
+        ease((top - meta + 10) / 30)
+    }
+
+    static func sourceOpacity(top: CGFloat, meta: CGFloat, hasPrevious: Bool) -> CGFloat {
+        1 - ease((top - meta + (hasPrevious ? 47 : 26)) / 32)
+    }
+}
+
+private struct BearyStickyDateRun {
+    let sourceSection: Int
+    let title: String
+    let eligible: Bool
+    var start: CGFloat
+    var end: CGFloat
+    let meta: CGFloat?
+    var sources: [(cell: BearyTimelineCell, meta: CGFloat)]
+    var lastPath: IndexPath?
+}
+
+private struct BearyStickyDateSlot {
+    let section: Int
+    let title: String
+    let opacity: CGFloat
+    let offset: CGFloat
+}
+
 extension BearyTimelineViewController {
 
     // MARK: - 表头搭建
@@ -330,7 +370,7 @@ extension BearyTimelineViewController {
     /// 无障碍隐藏（真实组头已可读，不重复播报）。
     func setupStickyHeader() {
         stickyHeaderContainer.translatesAutoresizingMaskIntoConstraints = false
-        stickyHeaderContainer.backgroundColor = .clear
+        stickyHeaderContainer.backgroundColor = BearyColors.bg
         stickyHeaderContainer.isUserInteractionEnabled = false
         stickyHeaderContainer.clipsToBounds = true
         stickyHeaderContainer.isHidden = true
@@ -343,15 +383,26 @@ extension BearyTimelineViewController {
             stickyHeaderContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stickyHeaderContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        stickyHeaderView.translatesAutoresizingMaskIntoConstraints = false
-        stickyHeaderView.isUserInteractionEnabled = false
-        stickyHeaderContainer.addSubview(stickyHeaderView)
-        NSLayoutConstraint.activate([
-            stickyHeaderView.topAnchor.constraint(equalTo: stickyHeaderContainer.topAnchor),
-            stickyHeaderView.leadingAnchor.constraint(equalTo: stickyHeaderContainer.leadingAnchor),
-            stickyHeaderView.trailingAnchor.constraint(equalTo: stickyHeaderContainer.trailingAnchor),
-            stickyHeaderView.bottomAnchor.constraint(equalTo: stickyHeaderContainer.bottomAnchor),
-        ])
+        let containerHeight = stickyHeaderContainer.heightAnchor.constraint(equalToConstant: 34)
+        stickyHeaderHeightConstraint = containerHeight
+        containerHeight.isActive = true
+        for header in [stickyHeaderView, stickyIncomingHeaderView] {
+            header.translatesAutoresizingMaskIntoConstraints = false
+            header.backgroundColor = .clear
+            header.isUserInteractionEnabled = false
+            header.accessibilityElementsHidden = true
+            stickyHeaderContainer.addSubview(header)
+            let height = header.heightAnchor.constraint(equalToConstant: 34)
+            if header === stickyHeaderView { stickyPrimaryHeightConstraint = height }
+            else { stickyIncomingHeightConstraint = height }
+            NSLayoutConstraint.activate([
+                header.topAnchor.constraint(equalTo: stickyHeaderContainer.topAnchor),
+                header.leadingAnchor.constraint(equalTo: stickyHeaderContainer.leadingAnchor),
+                header.trailingAnchor.constraint(equalTo: stickyHeaderContainer.trailingAnchor),
+                height,
+            ])
+        }
+        stickyIncomingHeaderView.isHidden = true
         statusBarBgView.translatesAutoresizingMaskIntoConstraints = false
         statusBarBgView.backgroundColor = BearyColors.bg
         statusBarBgView.isUserInteractionEnabled = false
@@ -373,24 +424,31 @@ extension BearyTimelineViewController {
     /// 失败条在屏时贴失败条底边；否则贴顶栏底边（60），开发者
     /// 横幅开着再叠其高。收起位移不改约束，由统一进度 transform
     /// 与顶栏同拍上移（applyStickyChromeProgress），模型位恒定。
-    func stickyHeaderTopOffset() -> CGFloat {
-        if stickyBannerVisible {
-            let bannerHeight = max(44, refreshFailedBanner.bounds.height)
-            let bannerTop = (refreshFailedBannerTopConstraint?.constant ?? 0)
-            return bannerTop + bannerHeight
-        }
-        return 60 + (SceneDelegate.chrome?.devBannerReservedHeight
-            ?? BearyDeveloperMode.shared.devBannerInset)
+    private var stickyChromeTravel: CGFloat {
+        BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom)
     }
 
-    /// 统一收起进度落位（容器 applyChromeHideProgress 同拍调用）：
-    /// 吸顶容器与失败条同走 60pt 行程，顶边全程贴顶栏底边，
-    /// 不再与顶栏各跑动画裂缝。落位后按呈现位置重算吸顶内容。
+    private var stickyHeaderTranslation: CGFloat {
+        batchSelect?.isActive == true ? 0 : -stickyChromeTravel * stickyChromeProgress
+    }
+
+    func stickyHeaderTopOffset() -> CGFloat {
+        var normal = stickyChromeTravel + (SceneDelegate.chrome?.devBannerReservedHeight
+            ?? BearyDeveloperMode.shared.devBannerInset)
+        if stickyBannerVisible {
+            normal = (refreshFailedBannerTopConstraint?.constant ?? 0) + max(44, refreshFailedBanner.bounds.height)
+        }
+        if let batchSelect, batchSelect.isActive {
+            let selection = batchSelect.stickyDateBarBottom(in: view).map { $0 - view.safeAreaInsets.top } ?? 60
+            return max(selection, stickyBannerVisible ? normal - stickyChromeTravel * stickyChromeProgress : 0)
+        }
+        return normal
+    }
+
+    /// Chrome and its failed-refresh banner use the actual 48/60pt travel.
     func applyStickyChromeProgress(_ progress: CGFloat) {
         stickyChromeProgress = progress
-        let transform = CGAffineTransform(translationX: 0, y: -60 * progress)
-        stickyHeaderContainer.transform = transform
-        refreshFailedBanner.transform = transform
+        refreshFailedBanner.transform = CGAffineTransform(translationX: 0, y: -stickyChromeTravel * progress)
         updateStickyHeader()
     }
 
@@ -427,68 +485,220 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 普通日组不再有独立表头。等首篇日期和菜单滚出后才吸顶，
-    /// 下一组首篇按行顶推走旧日期，不盖住新菜单。置顶区和当日面板仍不吸顶。
+    /// Rebuild at most the on-screen date runs. Multi-select may place a
+    /// paper in another physical section; its actual source path determines
+    /// the displayed date, never the placeholder slot.
+    private func stickyDateRuns(sections: [DaySection], count: Int, top: CGFloat) -> [BearyStickyDateRun] {
+        let selecting = batchSelect?.isActive == true
+        var runs: [BearyStickyDateRun] = []
+        let cells = tableView.visibleCells.compactMap { $0 as? BearyTimelineCell }.map { cell in
+            (cell: cell, frame: cell.layer.animation(forKey: "paper.move") != nil
+                ? (cell.layer.presentation()?.frame ?? cell.frame) : cell.frame)
+        }.sorted { $0.frame.minY < $1.frame.minY }
+        for (cell, frame) in cells where frame.height > 0.5 {
+            guard let display = tableView.indexPath(for: cell) else { continue }
+            let source: IndexPath
+            if selecting {
+                guard let mapped = batchSelect?.paperSourcePath(display) else { continue }
+                source = mapped
+            } else {
+                guard let row = entryRow(forTableRow: display.row, section: display.section) else { continue }
+                source = IndexPath(row: row, section: display.section)
+            }
+            guard source.section < count, sections[source.section].entries.indices.contains(source.row),
+                  let id = sections[source.section].entries[source.row].id,
+                  cell.displayedEntryId == id else { continue }
+            // Dates are public card metadata only. A retired picked-paper
+            // source must not supply an old date through an overwritten slot.
+            if let allows = cell.paperReadingAllowed, !allows() { continue }
+            let eligible = !isDayPanelSection(source.section, in: sections)
+                && !isPinnedSection(source.section, in: sections)
+            let sourceCell = eligible && cell.hasStickyDateSource ? cell : nil
+            let rowMeta = min(frame.maxY, frame.minY + max(0, cell.dateRowBottom))
+            if let last = runs.indices.last, runs[last].sourceSection == source.section {
+                runs[last].end = max(runs[last].end, frame.maxY)
+                runs[last].lastPath = display
+                if let sourceCell { runs[last].sources.append((sourceCell, rowMeta)) }
+                continue
+            }
+            // An offscreen first paper has already passed the sticky line.
+            // Folded/reordered selection uses the first actual visual slot.
+            let meta: CGFloat? = (sourceCell != nil || selecting || source.row == 0) ? rowMeta : nil
+            let sources: [(cell: BearyTimelineCell, meta: CGFloat)] = sourceCell.map { [($0, rowMeta)] } ?? []
+            runs.append(BearyStickyDateRun(sourceSection: source.section,
+                                          title: sections[source.section].title, eligible: eligible,
+                                          start: frame.minY, end: frame.maxY,
+                                          meta: meta, sources: sources, lastPath: display))
+        }
+        if !selecting {
+            for index in runs.indices {
+                let section = runs[index].sourceSection
+                let rect = tableView.rect(forSection: section)
+                runs[index].start = rect.minY
+                runs[index].end = rect.maxY
+            }
+            // As the previous row passes outside UITableView's visible bounds,
+            // Retain the preceding logical day until both handoff and
+            // first-appearance curves have reached 1. Otherwise the incoming
+            // date would briefly dim as the old cell leaves visibleCells.
+            // No arbitrary distance cap: accessibility-sized rows can be tall.
+            if let first = runs.first, let meta = first.meta,
+               first.sourceSection > 0, top < meta + 20 {
+                let previous = first.sourceSection - 1
+                let rect = tableView.rect(forSection: previous)
+                if rect.height > 0, top >= rect.minY {
+                    let eligible = !isDayPanelSection(previous, in: sections)
+                        && !isPinnedSection(previous, in: sections)
+                    runs.insert(BearyStickyDateRun(sourceSection: previous,
+                        title: sections[previous].title, eligible: eligible,
+                        start: rect.minY, end: rect.maxY, meta: nil,
+                        sources: [], lastPath: nil), at: 0)
+                }
+            }
+        } else if let last = runs.indices.last, let path = runs[last].lastPath,
+                  path.section != count - 1 || path.row != tableView.numberOfRows(inSection: path.section) - 1 {
+            // The far edge is not known from a small visible run while the
+            // selection pile is rearranged. Do not fade at the viewport edge.
+            runs[last].end = .greatestFiniteMagnitude
+        }
+        return runs
+    }
+
+    /// Scroll-progress appearance, date-to-date handoff and final retreat.
+    /// Two reusable labels in one crop, source dates faded independently. The
+    /// hand never waits for animation completion; reverse scrolling is exact.
     func updateStickyHeader() {
         guard tableView.window != nil else { hideStickyHeader(); return }
         let sections = currentSections()
         let count = min(tableView.numberOfSections, sections.count)
         guard count > 0 else { hideStickyHeader(); return }
-        // 吸顶线在内容坐标里的位置：容器顶边（视图坐标）换算到表内容。
-        // 吸顶线按模型位＋进度位移算：滚动逐帧时即呈现位置；
-        // 吸附动画时即终态位置，顶替位移同在动画块内写终值，
-        // 容器与顶替同拍插值，不留动画后 stale 偏移。
-        let stickyTopInView = view.safeAreaInsets.top
-            + stickyHeaderTopOffset() - 60 * stickyChromeProgress
+        let targetOffset = stickyHeaderTopOffset()
+        if stickyHeaderTopConstraint?.constant != targetOffset {
+            stickyHeaderTopConstraint?.constant = targetOffset
+        }
+        let translation = stickyHeaderTranslation
+        if stickyHeaderContainer.transform.ty != translation {
+            stickyHeaderContainer.transform = CGAffineTransform(translationX: 0, y: translation)
+        }
+        let stickyTopInView = view.safeAreaInsets.top + targetOffset + translation
         let top = tableView.contentOffset.y + (stickyTopInView - tableView.frame.minY)
-        var current: Int?
-        for cell in tableView.visibleCells {
-            guard let path = tableView.indexPath(for: cell), path.section < count,
-                  cell.frame.minY <= top, cell.frame.maxY > top else { continue }
-            if path.row == 0, let row = cell as? BearyTimelineCell,
-               cell.frame.minY + row.dateRowBottom > top { continue }
-            current = path.section
-            break
-        }
-        guard let current,
-              !isDayPanelSection(current, in: sections),
-              !isPinnedSection(current, in: sections) else {
-            hideStickyHeader()
-            return
-        }
-        let title = sections[current].title
-        if stickyHeaderCurrentSection != current || stickyHeaderCurrentTitle != title {
-            stickyHeaderView.configure(title: title)
-            stickyHeaderCurrentSection = current
-            stickyHeaderCurrentTitle = title
-        }
-        var offset: CGFloat = 0
-        let next = current + 1
-        if next < count {
-            let headerHeight = stickyHeaderView.height(title: title, width: stickyHeaderContainer.bounds.width)
-            let nextHeaderTop = tableView.rect(forSection: next).minY
-            if nextHeaderTop < top + headerHeight {
-                offset = max(nextHeaderTop - (top + headerHeight), -headerHeight)
+        let runs = stickyDateRuns(sections: sections, count: count, top: top)
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        let width = max(stickyHeaderContainer.bounds.width, tableView.bounds.width)
+        var slots: [BearyStickyDateSlot] = []
+        var sourceOpacity: [ObjectIdentifier: CGFloat] = [:]
+
+        for index in runs.indices {
+            let run = runs[index]
+            guard run.eligible, !run.title.isEmpty else { continue }
+            let previous = index > 0 && runs[index - 1].eligible
+            let next = index + 1 < runs.count ? runs[index + 1] : nil
+            var enter: CGFloat = 1
+            if let meta = run.meta {
+                if reduced {
+                    enter = top >= meta ? 1 : 0
+                } else {
+                    enter = previous ? BearyStickyDateMotion.handoff(top: top, meta: meta)
+                        : BearyStickyDateMotion.firstAppearance(top: top, meta: meta)
+                }
+            } else if top < run.start {
+                enter = 0
             }
+            // A moved selection sheet can introduce an additional actual day
+            // mark in the same visual run. Each real mark uses its own meta.
+            for (sourceIndex, source) in run.sources.enumerated() {
+                sourceOpacity[ObjectIdentifier(source.cell)] = reduced ? (top >= source.meta ? 0 : 1)
+                    : BearyStickyDateMotion.sourceOpacity(top: top, meta: source.meta,
+                                                        hasPrevious: previous || sourceIndex > 0)
+            }
+
+            // Exit is a scroll-distance rule; do not measure every visible
+            // title on each tick. Only the two rendered labels need fitting.
+            let height = max(34, ceil(BearyDynamicType.daySectionHeaderFont().lineHeight) + 14)
+            let exit: CGFloat
+            if let next, next.eligible {
+                let nextMeta = next.meta ?? next.start
+                exit = reduced ? (top >= nextMeta ? 1 : 0)
+                    : BearyStickyDateMotion.handoff(top: top, meta: nextMeta)
+            } else {
+                let end = min(run.end, next?.start ?? run.end)
+                exit = reduced ? (top >= end ? 1 : 0)
+                    : BearyStickyDateMotion.ease((top - end + height) / height)
+            }
+            let opacity = previous ? sqrt(max(0, enter * (1 - exit)))
+                : enter * sqrt(max(0, 1 - exit))
+            guard opacity > 0.001 else { continue }
+            let offset: CGFloat = reduced ? 0
+                : (previous ? 19 * (1 - enter - exit) : -8 * (1 - enter) - 19 * exit)
+            slots.append(BearyStickyDateSlot(section: run.sourceSection, title: run.title,
+                                             opacity: opacity, offset: offset))
         }
-        if stickyHeaderView.transform.ty != offset {
-            stickyHeaderView.transform = CGAffineTransform(translationX: 0, y: offset)
+        for case let cell as BearyTimelineCell in tableView.visibleCells {
+            cell.setStickyDateSourceOpacity(sourceOpacity[ObjectIdentifier(cell)] ?? 1)
         }
-        if stickyHeaderContainer.isHidden {
-            stickyHeaderContainer.isHidden = false
+
+        // Very short folded sheets can overlap three handoff windows. Keep
+        // the two strongest actual sources, preserving their visual order.
+        if slots.count > 2 {
+            let sorted = slots.enumerated().sorted { $0.element.opacity > $1.element.opacity }
+            slots = sorted.prefix(2).sorted { $0.offset < $1.offset }.map { $0.element }
         }
+        guard let first = slots.first else { hideStickyHeader(resetSources: false); return }
+        let second = slots.count > 1 ? slots[1] : nil
+        if stickyHeaderCurrentSection != first.section || stickyHeaderCurrentTitle != first.title {
+            stickyHeaderView.configure(title: first.title)
+            stickyHeaderCurrentSection = first.section
+            stickyHeaderCurrentTitle = first.title
+        }
+        let firstHeight = max(34, stickyHeaderView.height(title: first.title, width: width))
+        if stickyPrimaryHeightConstraint?.constant != firstHeight {
+            stickyPrimaryHeightConstraint?.constant = firstHeight
+        }
+        var cropHeight = firstHeight
+        if let second {
+            if stickyIncomingHeaderTitle != second.title {
+                stickyIncomingHeaderView.configure(title: second.title)
+                stickyIncomingHeaderTitle = second.title
+            }
+            let height = max(34, stickyIncomingHeaderView.height(title: second.title, width: width))
+            if stickyIncomingHeightConstraint?.constant != height {
+                stickyIncomingHeightConstraint?.constant = height
+            }
+            cropHeight = max(cropHeight, height)
+            stickyIncomingHeaderView.isHidden = false
+            stickyIncomingHeaderView.alpha = second.opacity
+            stickyIncomingHeaderView.transform = CGAffineTransform(translationX: 0, y: second.offset)
+        } else {
+            stickyIncomingHeaderView.isHidden = true
+            stickyIncomingHeaderTitle = nil
+        }
+        if stickyHeaderHeightConstraint?.constant != cropHeight {
+            stickyHeaderHeightConstraint?.constant = cropHeight
+        }
+        // The single backdrop fades with the first/last date; during a real
+        // handoff it is opaque so the underlying paper is not a third date.
+        stickyHeaderContainer.alpha = second == nil ? first.opacity : 1
+        stickyHeaderView.alpha = second == nil ? 1 : first.opacity
+        stickyHeaderView.transform = CGAffineTransform(translationX: 0, y: first.offset)
+        stickyHeaderContainer.isHidden = false
     }
 
-    func hideStickyHeader() {
-        if stickyHeaderContainer.isHidden == false {
-            stickyHeaderContainer.isHidden = true
+    func hideStickyHeader(resetSources: Bool = true) {
+        if resetSources {
+            for case let cell as BearyTimelineCell in tableView.visibleCells {
+                cell.setStickyDateSourceOpacity(1)
+            }
         }
-        // 注意：此处不再藏 statusBarBgView——换日交接时吸顶头藏起的那几帧，
-        // 正是真实组头滑进状态栏区的时刻，底色必须留着盖住它。
+        stickyHeaderContainer.isHidden = true
+        // Keep the status-bar cover even when no date owns the attachment line.
+        stickyHeaderContainer.alpha = 1
         stickyHeaderCurrentSection = nil
         stickyHeaderCurrentTitle = nil
-        // 顶替位移归零，不留残位移给下次出现（容器不可见，无可见跳变）。
+        stickyIncomingHeaderTitle = nil
+        stickyHeaderView.alpha = 1
         stickyHeaderView.transform = .identity
+        stickyIncomingHeaderView.isHidden = true
+        stickyIncomingHeaderView.transform = .identity
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

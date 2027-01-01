@@ -50,9 +50,20 @@ class SealedRows(unittest.TestCase):
 
     def test_geometry_before_measurement(self):
         for name, method in [('TimelineTableView', 'estimatedTimelineRowHeight'), ('DiaryCardCell', 'estimatedCardHeight')]:
-            estimate = source(name).split('func ' + method, 1)[1]
-            self.assertLess(estimate.index('if BearyDiaryLock.isLockedUnrevealed'), estimate.index('entry.content'))
-            self.assertLess(estimate.index('return BearyDiaryLock.maskedHeight'), estimate.index('entry.content'))
+            estimate = source(name).split('func ' + method, 1)[1].split('\n    }', 1)[0]
+            if name == 'TimelineTableView':
+                self.assertLess(estimate.index('let sealed = BearyDiaryLock.isLockedUnrevealed(entry: entry)'), estimate.index('if sealed {'))
+                boundary = 'return ceil(insets + date.height + BearySpace.sm + slot)'
+                before = estimate.split(boundary, 1)[0]
+                self.assertIn('if sealed {', before)
+                self.assertIn('let slot = entry.hasSealedMediaSlot', before)
+                self.assertIn('BearySealArtwork.mediaFrame(width: width).maxY : BearySealArtwork.textHeight', before)
+                for read in ('Geometry(entry)', 'entry.content', 'entry.title', 'entry.images', 'entry.imgDims', 'entry.weather'):
+                    self.assertNotIn(read, before)
+            else:
+                boundary = 'return BearyDiaryLock.maskedHeight'
+                self.assertLess(estimate.index('if BearyDiaryLock.isLockedUnrevealed'), estimate.index(boundary))
+            self.assertLess(estimate.index(boundary), estimate.index('entry.content'))
         self.assertIn('var hasSealedMediaSlot: Bool { images?.isEmpty == false }', source('SealRows'))
 
     def test_dissolve_needs_commit(self):
@@ -63,7 +74,12 @@ class SealedRows(unittest.TestCase):
         self.assertIn('committing && visible && BearyDiaryLock.isRevealed(entry: entry)', bind)
         for name, count in [('DiaryCardCellConfigure', 2), ('TimelineCell', 1)]:
             code = source(name)
-            self.assertEqual(code.count('if BearyDiaryLock.isLockedUnrevealed(entry: entry) {\n            configureSealedCard'), count)
+            # Today clears its reusable clock and sky first. No content may be installed here.
+            prelude = ('            sheetClock?.text = nil\n'
+                       '            sheetSky?.image = nil\n'
+                       '            sheetSky?.accessibilityLabel = nil\n') if name == 'TimelineCell' else ''
+            self.assertEqual(code.count('if BearyDiaryLock.isLockedUnrevealed(entry: entry) {\n' +
+                                        prelude + '            configureSealedCard'), count)
             self.assertEqual(code.count('lockBlurView.bind(entry.cardCallbackBinding, host:'), count)
             self.assertIn('guardLockAccessThen', code)
         for token in ('self.generation == token', 'self.visible && self.lockedState == true',

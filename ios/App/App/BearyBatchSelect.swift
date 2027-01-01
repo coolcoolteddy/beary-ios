@@ -154,6 +154,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
     }
 
     private let topBar = UIView()
+
+    /// Read-only geometry for the diary's sticky date. Respect a taller
+    /// accessibility selection bar rather than placing dates behind its controls.
+    func stickyDateBarBottom(in view: UIView) -> CGFloat? {
+        guard ownsGlobalSelection, topBar.superview != nil, topBar.bounds.height > 0 else { return nil }
+        return topBar.convert(topBar.bounds, to: view).maxY
+    }
     private let cancelButton = UIButton(type: .system)
     private let countPill = UILabel()
     /// 计数胶囊影宿主：label 本体不接影子层（文字在 layer contents、
@@ -455,6 +462,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         config.onActiveChanged?(true)
         (host as? BearyTimelineViewController)?.updateFooter()
         publishPapers(animated: true, reveal: entryId)
+        (host as? BearyTimelineViewController)?.updateStickyHeader()
         if paperTable != nil { layoutChecks() }
         UIAccessibility.post(notification: .announcement,
                              argument: NSLocalizedString("batch.mode_on", comment: ""))
@@ -490,6 +498,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         tapGesture = nil
         removeRowShift(animated: !replacing)
         publishPapers(animated: !replacing)
+        (host as? BearyTimelineViewController)?.updateStickyHeader()
         // 淡出中栏不可点（旧写法 allowUserInteraction＋钮未禁用，
         // 退出动画里还能点完成/操作）；重进时 buildOverlay 恢复。
         topBar.isUserInteractionEnabled = false

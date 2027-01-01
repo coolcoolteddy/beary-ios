@@ -909,10 +909,11 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         }
     }
 
-    /// The card receives only counts, never comment bodies/images.
+    /// Count only ordinary replies after visibility, deduplication and deletion checks.
+    /// A note keeps its identity even when its anchor no longer resolves inline.
     func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
         var counts: [String: Int] = [:]
-        for record in displayableComments(visibleEntryIDs: visibleEntryIDs) {
+        for record in displayableComments(visibleEntryIDs: visibleEntryIDs) where record.anchor == nil {
             counts[record.entryId, default: 0] += 1
         }
         return counts

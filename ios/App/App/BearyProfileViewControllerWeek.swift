@@ -3,6 +3,7 @@ import UIKit
 extension BearyProfileViewController {
     func installReviewWeek() {
         reviewMoment.rail.onPick = { [weak self] in self?.pickReviewDay($0, animate: true) }
+        reviewMoment.rail.onScrubEnd = { [weak self] in self?.settleReviewPeek() }
         reviewMoment.rail.onOpenSelected = { [weak self] in self?.readReviewMoment() }
         reviewMoment.read.addTarget(self, action: #selector(readReviewMoment), for: .touchUpInside)
         reviewMoment.more.addTarget(self, action: #selector(showReviewDay), for: .touchUpInside)
@@ -140,17 +141,70 @@ extension BearyProfileViewController {
         let day = week.days[index]
         let entry = day.ids.first.flatMap { week.resolve($0, in: exposure) }
         guard entry != nil || day.ids.isEmpty else { withdrawReviewWeek(); refreshFooter(); return }
+        let previous = reviewSlot
+        let moves = animate && previous != index && week.days.indices.contains(previous) &&
+            !week.days[previous].ids.isEmpty && entry != nil && reviewMoment.canAnimatePeek &&
+            yearReviewPageActive && !moduleScrollView.isDragging && !moduleScrollView.isDecelerating
+        let live = moves && reviewMoment.rail.isScrubbing
+        let oldHeight = reviewMoment.displayedPeekHeight
+        reviewMoment.finishPeekResize()
+        if live { reviewMoment.holdPeekHeight() }
+        else { reviewMoment.releasePeekHold() }
         reviewSlot = index
         reviewRetainedOwner = photoSource?.owner
         reviewRetainedDate = day.date
+        // Replace authoritatively visible text *before* any visual transition.
         reviewMoment.render(week, at: index, entry: entry, owner: self, animate: animate)
-        if animate, let footer = cachedPhotosFooterView, !footer.isHidden,
-           photoSourceIsCurrent, let projection = reviewIndex,
-           cachedPreviewIDs == reviewWall(in: projection).map(\.id) {
-            layoutModuleLayer(photosView: footer, footerWidth: footer.frame.width)
-        } else {
+        if !animate {
             refreshFooter()
+            return
         }
+        layoutReviewPeek(from: oldHeight, animateHeight: moves && !live)
+        if moves { reviewMoment.revealSelectedDay(direction: index > previous ? 1 : -1, live: live) }
+    }
+
+    private func settleReviewPeek() {
+        let height = reviewMoment.displayedPeekHeight
+        guard reviewMoment.releasePeekHold() else { return }
+        guard currentReviewExposure() != nil else {
+            withdrawReviewWeek()
+            refreshFooter()
+            return
+        }
+        layoutReviewPeek(from: height, animateHeight: reviewMoment.canAnimatePeek && yearReviewPageActive)
+    }
+
+    /// Only geometry moves, using the existing module layout. A changed photo
+    /// wall or stale projection takes the existing immediate full-refresh path.
+    private func layoutReviewPeek(from oldHeight: CGFloat, animateHeight: Bool) {
+        let width = headerWidthValue > 0 ? headerWidthValue : moduleScrollView.bounds.width
+        let footer = cachedPhotosFooterView.flatMap {
+            $0.superview === moduleContentView && !$0.isHidden ? $0 : nil
+        }
+        guard width > 0, photoSourceIsCurrent, let projection = reviewIndex,
+              cachedPreviewIDs == reviewWall(in: projection).map(\.id),
+              footer != nil || cachedPreviewIDs.isEmpty else {
+            reviewMoment.releasePeekHold()
+            refreshFooter()
+            return
+        }
+        // Determine the same natural height that layoutModuleLayer will use.
+        let columnWidth = max(width - 2 * reviewSectionInset, 0)
+        let weekWidth = min(width, max(7 * 44, columnWidth))
+        reviewMoment.fit(width: weekWidth, inset: (weekWidth - columnWidth) / 2)
+        let difference = abs(reviewMoment.targetPeekHeight - oldHeight)
+        let layout = { [weak self, weak footer] in
+            guard let self else { return }
+            self.layoutModuleLayer(photosView: footer, footerWidth: width)
+            self.moduleContentView.layoutIfNeeded()
+        }
+        guard animateHeight, oldHeight.isFinite, oldHeight > 0, difference >= 0.5,
+              reviewMoment.canAnimatePeek, currentReviewExposure() != nil else {
+            UIView.performWithoutAnimation(layout)
+            return
+        }
+        let duration = min(0.248, 0.180 + 0.00057 * Double(difference))
+        reviewMoment.resizePeek(duration: duration, layout: layout)
     }
 
     @objc private func readReviewMoment() {

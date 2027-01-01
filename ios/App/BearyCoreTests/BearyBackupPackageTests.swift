@@ -1054,6 +1054,37 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: UInt64.max, centralBytes: UInt64.max))
     }
 
+    func testClassicStoredZipPreflightExactSectionBoundaries() {
+        let maximum = UInt64(UInt32.max)
+        XCTAssertTrue(BearyBackupPackage.classicStoredZipCanFitEntries(65534))
+        XCTAssertFalse(BearyBackupPackage.classicStoredZipCanFitEntries(65535))
+        var boundary = BearyBackupPackage.ClassicStoredZipPreflight()
+        XCTAssertTrue(boundary.include(nameBytes: 1, payloadBytes: maximum - 31))
+        XCTAssertEqual(boundary.localBytes, maximum)
+        XCTAssertFalse(boundary.include(nameBytes: 1, payloadBytes: 0))
+        XCTAssertEqual(boundary.localBytes, maximum)
+        var oversized = BearyBackupPackage.ClassicStoredZipPreflight()
+        XCTAssertFalse(oversized.include(nameBytes: 1, payloadBytes: maximum + 1))
+        XCTAssertFalse(oversized.include(nameBytes: Int(UInt16.max) + 1, payloadBytes: 0))
+    }
+
+    func testZipPreflightRejectsLaterMissingSourceBeforeAnyReadOrWrite() throws {
+        let source = writeFile("preflight-source", "synthetic")
+        let missing = tempDir.appendingPathComponent("missing")
+        let destination = tempDir.appendingPathComponent("preflight.zip")
+        var reads = 0
+        var writes = 0
+        let io = BearyBackupPackage.ZipIO(read: { _, _ in reads += 1; return nil },
+                                          write: { _, _ in writes += 1 })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: [
+            ("first", .file(source)), ("second", .file(missing))
+        ], to: destination, io: io))
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(writes, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [source.lastPathComponent])
+    }
+
     func testZipOutputWriteSyncAndCloseFailuresNeverPublishOrChangeSource() throws {
         let source = writeFile("zip-source", "synthetic original")
         let original = try Data(contentsOf: source)
@@ -1207,6 +1238,27 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertEqual(diary["face_locked"] as? Int, 1)
         XCTAssertEqual(diary["pinned"] as? Int, 1)
         XCTAssertEqual(diary["transcript_text"] as? String, "hello")
+    }
+
+    func testRestoreRequiresExtractionAndInstallationBeforeStarting() {
+        let reserve: Int64 = 16 * 1024 * 1024
+        let bytes: Int64 = 800_000_000
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: bytes + reserve,
+            extraction: bytes, installation: bytes), .shortage(bytes))
+        XCTAssertNil(BearyBackupPackage.restoreSpaceIssue(available: 2 * bytes + reserve,
+            extraction: bytes, installation: bytes))
+        // The extracted directory is already reflected in the available space.
+        XCTAssertNil(BearyBackupPackage.restoreSpaceIssue(available: bytes + reserve, installation: bytes))
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: bytes + reserve - 1,
+            installation: bytes), .shortage(1))
+    }
+
+    func testRestoreCannotProceedWithUnknownOrOverflowingCapacity() {
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: nil, installation: 0), .unavailable)
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: -1, installation: 1), .unavailable)
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: .max,
+            extraction: .max, installation: 1), .unavailable)
+        XCTAssertEqual(BearyBackupPackage.restoreSpaceIssue(available: .max, installation: .max), .unavailable)
     }
 
     func testNativeBackupCapacityAllowsRealLargeStoredMediaWithoutAllocatingIt() {

@@ -38,8 +38,8 @@ extension BearyChromeViewController {
             }
             return
         }
-        // 剧透泡沫：已上锁未揭示先验锁，验过卡上泡沫逐行消散再进详情；
-        // 揭示期内免验直进。找不到在屏卡（深链等）消散步自动跳过。
+        // 点上锁卡片首次只验锁并原地揭示；再次点按才开详情。
+        // 深链和引用没有可供再次点按的来源，仍在验证成功后直接打开。
         BearyDiaryLock.openAfterVerification(entry: entry) { [weak self] in
             self?.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source, todaySource: todaySource)
         }

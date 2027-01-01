@@ -43,7 +43,13 @@ final class BearyAnnotationBodyTextView: UITextView {
 /// 小孩手绘的歪扭粗细不均；同条每次一致、不同条不同。
 final class BearyAnnotationLineView: UIView {
     weak var textView: UITextView?
-    var items: [BearyAnnotationLayoutItem] = []
+    var items: [BearyAnnotationLayoutItem] = [] {
+        didSet {
+            // No annotations means this transparent, noninteractive overlay
+            // has nothing to rasterize, even on a very tall diary.
+            if isHidden != items.isEmpty { isHidden = items.isEmpty }
+        }
+    }
     /// 覆盖层相对正文框的横向扩边（线走页边距不压字）与纵向扩边。
     var sideInset: CGFloat = 14
     /// 纵向扩边须容下段顶横段＋抖动＋线宽：首段段顶线离正文顶
@@ -54,6 +60,7 @@ final class BearyAnnotationLineView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        isHidden = true
         contentMode = .redraw
     }
 

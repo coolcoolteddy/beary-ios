@@ -468,7 +468,7 @@ extension BearyDiaryCardCell {
 
 
     /// 上锁入口统一门：已上锁未揭示先验 Face ID，通过后泡沫逐行消散、
-    /// 卡片同步揭示终值，再执行动作（开灯箱／实况播放）；验失败不动。
+    /// 本次只揭示卡片，不接着执行动作；验失败不动。
     /// 未上锁或已揭示直接执行。复用换篇后旧回调作废，防串篇。
     func guardLockAccessThen(_ action: @escaping () -> Void) {
         guard let entry = currentEntry else { return }

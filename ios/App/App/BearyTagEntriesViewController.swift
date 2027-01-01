@@ -1448,8 +1448,12 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
         // 骨架行点按不进详情（此时 entries 为空，越界会崩）。
         guard hierarchySourceIsCurrent, !showingSkeleton, indexPath.row >= 0, indexPath.row < entries.count else { return }
         let cell = tableView.cellForRow(at: indexPath) as? BearyDiaryCardCell
+        let entry = entries[indexPath.row]
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            guard cell?.lockBlurView.matches(entry) == true else { return }
+        }
         BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
-            onOpenEntry?(entries[indexPath.row])
+            onOpenEntry?(entry)
         }
     }
 

@@ -5,7 +5,7 @@ import UIKit
 // 圆点遮罩＋时间行小锁，时间／菜单／操作行清晰），
 // 点开、编辑、删除、看快照、引用都要先过 Face ID；置顶、收藏不露内容，不用验。
 // 验证复用应用锁同款 LAContext（BearyAppLockSettings.evaluate，生物识别或
-// 设备密码均可，取消／失败返回 false、无跳过）；每次点开都验，不做会话内免验。
+// 设备密码均可，取消／失败返回 false、无跳过）；首次点卡只揭示，再点才打开；揭示失效后重新验。
 // 锁态以本机日文件为准（BearyEntrySyncStore.loadDay 直读）：时间线／个人页／
 // 搜索等各页手里的 Entry 副本在别处切锁后会过期，只信传入的 flag 会漏验。
 // 锁标记 faceLocked／faceLockedAt 跟日记一起走同步：CloudKit 映射与
@@ -751,6 +751,9 @@ enum BearyDiaryLock {
         let detail = chrome.splitDetailVC.map { ObjectIdentifier($0) }
         let composer = chrome.splitComposerVC.map { ObjectIdentifier($0) }
         let candidates = visibleFoams(for: entry)
+        // Capture the gesture now: withTappedFoam is scoped to the synchronous tap.
+        // A deep link may find a visible copy too, but has no second tap target.
+        let revealOnly = sourceView != nil || tappedFoam != nil
         let visible = sourceView ?? tappedFoam ?? candidates.first
         if let visible, !candidates.contains(where: { $0 === visible }) { return }
         let needsSource = visible != nil
@@ -814,6 +817,9 @@ enum BearyDiaryLock {
                 guard foams.allSatisfy({ $0.visibleRow?.table.hasUncommittedUpdates == false }) else { return }
                 markRevealed(key: key)
                 commitReveal(foams, anchoredAt: view)
+                // The first tap ends on the revealed card, including sealed media.
+                // Only a fresh tap may take the already-revealed fast path above.
+                guard !revealOnly else { return }
                 guard pendingOpen === request, isRevealed(entry: entry),
                       BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
                 action()
