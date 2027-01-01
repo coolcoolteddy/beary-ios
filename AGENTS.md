@@ -1,11 +1,66 @@
-# Beary · 设计和实现前
+# Beary iOS｜仓库地图
 
-每次收到新需求、修改意见或新的子任务，先读最新定稿和实际入口，再依次应用 **ui-walkthrough**、**ponytail**。两者是前置条件，不是事后审查。适用于整个仓库，包括设计草图、HTML、图片、动效、修复和委派。纯只读进度问答不需要回执。
+Swift + UIKit 为主，主 App 最低 iOS 17。下列路径从仓根算起。
+这里维护客户端；服务器实现、线上变更与 App 发版是不同任务。
 
-1. 在仓库根目录执行 `node scripts/beary-preflight.cjs read TURN`（TURN 用钩子本轮提供的 32 位编号）。读两份技能正文；没有本机原件时，输出会标明是项目精简清单，不声称加载原版。技能是方法，不授予额外操作权限。不要运行其中的安装、上传或测试示例。
-2. 只读核对入口、最后决定和原稿，走一遍用户路径。以三项简短的**可观察验收标准**完成检查。第一项写入口或依据与正常结果；第二项写容易漏掉的另一种合理用法或中断结果；第三项写复用何处、最小改动及需保留的行为。
-3. 在第一次出设计、写代码或委派前，用上步末尾的 CODE 和三项真实标准（每项 4–160 字符，英文双引号，不含命令符号、私人数据或占位词）执行：
-   `node scripts/beary-preflight.cjs confirm TURN CODE "入口与用户目标" "另一种用法或中断" "最小改法和保留项"`。从子目录调用时请把 shell 的工作目录设为仓库根目录，不要串联命令。执行者自己完成，不能让用户填写。需求更改后按新需求重做。
-4. 对 UI 按现有 beary-design-parity 核对最终预览；审查要核实三个结果，不因有回执就视为通过。TF 不为猜测加二次确认或无关流程。把源码、合入、编译、实机结果分开说，未验证就如实标明。
+## 先定位需求
+每次新需求、修订或子任务，先读 [仓内方法与验收清单](docs/agent-workflow.md)。
+- 从真实入口跟到数据来源，读最后确认的规格和后续修订。
+- 设计、实现和委派前，先按 ui-walkthrough 走一遍用户操作：
+  正常结果是什么？还有哪种合理用法或中断需要保留？
+- 再按 ponytail 选最小完整改法：复用哪个入口，哪些行为保持不变？
+- 由执行者自己写出三项具体验收结果，按结果复核，回执只记录步骤。
+- 原生对稿按相同状态比画面，转场另看过程和中断；编译与实机结果分列。
 
-仅作用于本项目。支持 Node 18+、已信任本项目钩子的 Codex 和已加载项目插件的 OpenCode 2。不要关闭或绕过工具自身的安全、权限和信任检查。未激活的客户端、托管生图、纯文本设计以及不经过本地工具的操作不保证能被拦截；这些场景同样先按上面两项做人工检查。钩子只检查步骤，不能判断设计对错。
+## 目录导航
+以下文件名相对 ios/App/App/。
+- 场景和导航：SceneDelegate.swift、BearyChromePages.swift
+- 今日纸张：BearyToday.swift
+- 日记列表：BearyTimelineTableView.swift；与今日共用 BearyTimelineCell.swift
+- 详情和共享转场：BearyDetailViewController*.swift
+- 编辑器：BearyComposer*.swift；贴纸和轮廓绕排：BearyStickers.swift
+- 回顾：BearyReview*.swift；个人页：BearyProfileViewController*.swift
+- 设置与子页：BearySettings*.swift
+- 字号与公共样式：BearyDynamicType.swift、BearyNativeDesign.swift
+- 日记存储与草稿：BearyEntrySyncStore.swift、BearyDraftStore*.swift
+- 附件：BearyDiaryAttachments.swift；同步选择：BearySyncRouting.swift
+- WebDAV：BearyWebDAV.swift；备份恢复：BearyBackup.swift
+- 导出：BearyPDFEngine.swift、BearyMarkdownExport.swift
+- 身份与权益：SessionManager.swift、BearyPlusGate.swift
+- 设备与收件：BearyMCPInboxSync.swift
+- 工程及目标归属：ios/App/App.xcodeproj/project.pbxproj（仓根路径）
+
+## 按需阅读（仓根路径）
+- 定稿还原：.agents/skills/beary-design-parity/SKILL.md
+- 本地优先与联网例外：docs/local-first.md
+- 数据结构：docs/cloudkit/SCHEMA.md、docs/cloudkit/schema.ckdb
+- 本地化：以目标对应的 xcstrings 为准；docs/i18n-plan.md 仅参考键与格式约定。
+- 已知跳过与设备要求：docs/testing-register.md
+- 外部接口兼容与回滚：docs/operations/release-rollback.md
+- PR 入口：.github/workflows/ios.yml；手动构建：.depot/workflows/ios.yml
+
+## 命令地图（仅在任务授权范围内使用）
+从仓根执行；下面按任务选用，不是每次都跑的清单。
+接入前置钩子时用 Node 18+，TURN、CODE 和三段答案换为本轮实际值。
+未接入时按开头三个问题人工核对；纯只读进度问答无需回执。
+
+    node scripts/beary-preflight.cjs read TURN
+    node scripts/beary-preflight.cjs confirm TURN CODE "入口与用户目标" "另一种用法或中断" "最小改法和保留项"
+
+三段占位词只作格式解释，必须填写本轮实际结果。
+
+PR 检查（前两项按增量）：BASE_SHA 预先设为本次 PR 的实际基线提交。
+
+    bash tools/beary-lint.sh --base "$BASE_SHA"
+    python3 scripts/check-i18n-hardcoded.py --base "$BASE_SHA"
+    python3 scripts/check-usage-descriptions.py
+    python3 scripts/check-beary-page-wiring.py
+
+授权编译时，在装有 Xcode 和对应 SDK 的 Mac 上使用：
+
+    xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+
+## 架构边界
+1. 日记与附件由本地存储负责，联网只走登记的同步与授权路径；私密内容不属于会员服务。
+2. 按真实归属和解锁状态决定可见内容；列表、缓存和导出也可能泄露隐私。
+3. 保留工具的权限与信任检查。预检不授予测试、联网、提交或发布权限。

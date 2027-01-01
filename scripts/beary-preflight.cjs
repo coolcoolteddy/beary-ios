@@ -2,7 +2,6 @@
 // Beary project guard only. No network, subprocess, prompt/transcript or diary reads.
 const fs = require('node:fs')
 const path = require('node:path')
-const os = require('node:os')
 const {createHash} = require('node:crypto')
 const root = path.resolve(__dirname, '..')
 const dir = path.join(root, '.beary-preflight')
@@ -10,35 +9,21 @@ const hash = s => createHash('sha256').update(s).digest('hex')
 const brief = id => [
   'Beary: before design, mockups, code or delegation, apply ui-walkthrough then ponytail.',
   'First check the latest accepted reference and the real entry point, not a retired screen.',
-  'Read both skills with: node scripts/beary-preflight.cjs read ' + id,
+  'Read both repository checklists with: node scripts/beary-preflight.cjs read ' + id,
   'Then run from repo root: node scripts/beary-preflight.cjs confirm ' + id + ' CODE "entry and goal" "counter-scenario" "minimal solution"',
-  'Replace CODE with the receipt printed after both skills. Use 3 distinct task-specific short statements, not placeholders. No private data.',
+  'Replace CODE with the receipt printed after both repository checklists. Use 3 distinct task-specific short statements, not placeholders. No private data.',
   'No extra user confirmation or testing is implied. A correction starts a new check. Pure read-only status replies need no receipt.'
 ].join('\n')
 
-const fallback = {
-  'ui-walkthrough': 'Trace the actual entry and approved final design. Identify the normal goal, an opposite valid use, empty/error states, interruption, undo and a visible result. Do not invent consent. Static review is not device verification.',
-  ponytail: 'Read the active caller and its constraints. Reuse a native component or existing path. Solve the cause with the smallest complete change. Do not introduce modes, extra prompts or services for hypothetical cases. Preserve data, privacy and accessibility.'
-}
 function material() {
-  const bases = [
-    ['.config', 'magpie', 'library', 'skills'],
-    ['.codex', 'skills', 'magpie-skills', '.skills'],
-    ['.config', 'opencode', 'skills', 'magpie-skills', '.skills']
-  ]
-  const parts = Object.keys(fallback).map(name => {
-    for (const base of bases) {
-      try {
-        const f = path.join(os.homedir(), ...base, name, 'SKILL.md')
-        const stat = fs.statSync(f)
-        if (!stat.isFile() || stat.size > 128 * 1024) continue
-        const text = fs.readFileSync(f, 'utf8').trim()
-        if (text && !text.includes('\0')) return '## ' + name + ' (installed)\n' + text
-      } catch { /* Try the next known location, never scan home. */ }
-    }
-    return '## ' + name + ' (Beary checklist only; original unavailable)\n' + fallback[name]
-  })
-  const text = parts.join('\n\n')
+  const file = path.join(root, 'docs', 'agent-workflow.md')
+  const stat = fs.lstatSync(file)
+  if (!stat.isFile() || stat.size > 128 * 1024 ||
+      fs.realpathSync(file) !== path.join(fs.realpathSync(root), 'docs', 'agent-workflow.md'))
+    throw Error('Invalid Beary workflow file')
+  const text = fs.readFileSync(file, 'utf8').trim()
+  if (text.includes('\0') || !/^## ui-walkthrough\r?\n\s*[^#\s][\s\S]*?^## ponytail\r?\n\s*[^#\s]/m.test(text))
+    throw Error('Missing Beary workflow checklist')
   return {text, code: hash(text).slice(0,16)}
 }
 
@@ -111,6 +96,8 @@ function packet(e) {
     return {}
   }
   if (event !== 'PreToolUse') return {}
+  const reason = require('./beary-guards.cjs')(e.tool_name, e.tool_input, e.cwd)
+  if (reason) return {hookSpecificOutput:{hookEventName:event,permissionDecision:'deny',permissionDecisionReason:reason}}
   if (id && permit(id,e.tool_name,e.tool_input)) return {}
   if (!id && classify(e.tool_name,e.tool_input,'')==='inspect') return {}
   return {hookSpecificOutput:{hookEventName:event,permissionDecision:'deny',

@@ -1,6 +1,7 @@
 // OpenCode 2.x project hook: no global changes or edits to user prompts.
 import {randomBytes} from 'node:crypto'
 import gate from '../../scripts/beary-preflight.cjs'
+import guard from '../../scripts/beary-guards.cjs'
 
 export default {
   id: 'beary-preflight',
@@ -21,6 +22,8 @@ export default {
     })
     await ctx.tool.hook('execute.before', event => {
       const id = ticket(event.sessionID)
+      const reason = guard(event.tool,event.input,ctx.directory)
+      if (reason) throw new Error(reason)
       if (!gate.permit(id,event.tool,event.input)) throw new Error(gate.brief(id))
     })
   }
