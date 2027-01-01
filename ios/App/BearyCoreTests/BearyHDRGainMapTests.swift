@@ -46,7 +46,24 @@ final class BearyHDRGainMapTests: XCTestCase {
             of: base, format: .RGBAf, colorSpace: p3,
             options: [CIImageRepresentationOption.hdrGainMapImage: gain])
         let hdr = try XCTUnwrap(data)
-        XCTAssertTrue(BearyHDRGainMap.hasGainMap(hdr), "fixture itself must carry a gain map")
+        // Diagnose the encoder separately from the app's legacy-map detector.
+        // No fallback, skip or relaxed assertion: the original fixture must
+        // still pass exactly the same hasGainMap condition.
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(hdr as CFData, nil))
+        let type = CGImageSourceGetType(source).map { $0 as String } ?? "unknown"
+        let count = CGImageSourceGetCount(source)
+        var rawMaps: [String] = []
+        for index in 0..<count {
+            let apple = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kCGImageAuxiliaryDataTypeHDRGainMap)
+            var iso = "unavailable"
+            if #available(iOS 18.0, *) {
+                iso = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kCGImageAuxiliaryDataTypeISOGainMap) == nil ? "absent" : "present"
+            }
+            rawMaps.append("index=\(index) apple=\(apple == nil ? "absent" : "present") iso=\(iso)")
+        }
+        let diagnostic = "type=\(type) bytes=\(hdr.count) count=\(count) \(rawMaps.joined(separator: "; "))"
+        print("BEARY_HDR_FIXTURE_RAW: \(diagnostic)")
+        XCTAssertTrue(BearyHDRGainMap.hasGainMap(hdr), "fixture itself must carry a gain map; \(diagnostic)")
         return hdr
     }
 

@@ -305,7 +305,11 @@ enum BearyScreenshotSeed {
                     // 种子诊断行：导航瞬间会话是否立起来（run 日志里搜 ScreenshotSeed）。
                     NSLog("[ScreenshotSeed] navigate page=\(page.rawValue) \(diagnosis)")
                 }
-                chrome.screenshotNavigate(to: page, entry: makeDetailEntry(), tag: tagName)
+                // Only these routes consume a detail fixture. The first-entry
+                // proof intentionally seeds zero rows; do not index a third row
+                // while opening its ordinary timeline.
+                let detailEntry: Entry? = (page == .detail || page == .snapshotlist) ? makeDetailEntry() : nil
+                chrome.screenshotNavigate(to: page, entry: detailEntry, tag: tagName)
                 #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-BearyParity161Clip") {
                     DispatchQueue.main.async { parity161ClipStart(chrome: chrome) }
@@ -1483,10 +1487,19 @@ extension BearyScreenshotSeed {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { work() }
         }
         var failed = false
+        var reviewDiagnosis: String?
         func stop() {
             if failed { return }
             failed = true
-            signal("failed")
+            if let diagnosis = reviewDiagnosis {
+                // Synthetic probe state only: boolean flags and counts, never
+                // actual rows, text, image hashes or user identifiers.
+                NSLog("[ParityClip] review admission: %@", diagnosis)
+                let marker = tmp.appendingPathComponent("BearyParity161Clip-failed")
+                try? Data(diagnosis.utf8).write(to: marker, options: .atomic)
+            } else {
+                signal("failed")
+            }
         }
         func button(_ id: String, under view: UIView) -> UIButton? {
             guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return nil }
@@ -1603,12 +1616,28 @@ extension BearyScreenshotSeed {
             }
         }
         func reviewPrintsReady() -> Bool {
-            guard fixtureCurrent(), chrome.currentPage == .me, let profile = chrome.profileVC,
-                  !profile.reviewMoment.isHidden, !profile.reviewMoment.photos.isHidden else { return false }
-            let prints = profile.reviewMoment.photos
-            return prints.ids.count == 2 && prints.prints.prefix(2).allSatisfy {
+            guard fixtureCurrent() else { reviewDiagnosis = "review fixture-current=false"; return false }
+            guard chrome.currentPage == .me, let profile = chrome.profileVC else {
+                reviewDiagnosis = "review selected-or-controller=false"; return false
+            }
+            let moment = profile.reviewMoment
+            let prints = moment.photos
+            if moment.isHidden || prints.isHidden {
+                reviewDiagnosis = "review moment-hidden=\(moment.isHidden) prints-hidden=\(prints.isHidden) ids=\(prints.ids.count)"
+                return false
+            }
+            let ready = prints.ids.count == 2 && prints.prints.prefix(2).allSatisfy {
                 !$0.isHidden && $0.window != nil && $0.image(for: .normal) != nil
             }
+            if ready {
+                reviewDiagnosis = nil
+            } else {
+                let buttons = prints.prints.prefix(2)
+                let mounted = buttons.filter { !$0.isHidden && $0.window != nil }.count
+                let decoded = buttons.filter { $0.image(for: .normal) != nil }.count
+                reviewDiagnosis = "review ids=\(prints.ids.count) mounted=\(mounted) decoded=\(decoded)"
+            }
+            return ready
         }
 
         func bookButton(_ view: UIView) -> UIButton? {
