@@ -139,6 +139,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
             clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
             clearRow.bearyAddPressFeedback()
             clearCard.addRow(clearRow)
+            if BearySettingsActionSizing.applies(to: self) { BearySettingsActionSizing.preferSingleHeight(clearRow) }
             buttonStack.addArrangedSubview(clearCard)
         }
         let confirmButton = BearyButton.sheetPrimary()
@@ -146,6 +147,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         confirmButton.setTitle(NSLocalizedString("common.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
+        if BearySettingsActionSizing.applies(to: self) { BearySettingsActionSizing.preferSingleHeight(confirmButton) }
         buttonStack.addArrangedSubview(confirmButton)
         view.addSubview(buttonStack)
 

@@ -761,6 +761,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             row.addTarget(self, action: #selector(scopeTapped(_:)), for: .touchUpInside)
             row.bearyAddPressFeedback()
             scopeCard.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+            BearySettingsActionSizing.preferSingleHeight(row)
         }
         // 卡高由行数定，不吃键盘升档多出的高度（2026-12-18 Li
         // 真机：两行被 fillEqually 拉成巨大行高）。同

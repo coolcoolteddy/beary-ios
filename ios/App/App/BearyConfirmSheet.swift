@@ -15,6 +15,34 @@ import UIKit
 // （secondaryFont）；按钮走 BearyButton 工厂（常规 16 semibold）。无 ×。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+@MainActor
+enum BearySettingsActionSizing {
+    static let single: CGFloat = 56
+    static let detailed: CGFloat = 68
+    private static let origins = NSHashTable<UIViewController>.weakObjects()
+
+    static func mark(_ controller: UIViewController) { origins.add(controller) }
+
+    static func applies(to presenter: UIViewController) -> Bool {
+        var current: UIViewController? = presenter
+        var visited = Set<ObjectIdentifier>()
+        while let controller = current, visited.insert(ObjectIdentifier(controller)).inserted {
+            if controller is BearySettingsViewController || controller is BearySettingsSubpageViewController ||
+                origins.contains(controller) { return true }
+            current = controller.parent ?? controller.presentingViewController
+        }
+        return false
+    }
+
+    // Input sheets can be squeezed by a keyboard. Text and the original
+    // minimum tap area have priority over this extra vertical padding.
+    static func preferSingleHeight(_ row: UIView) {
+        let preferred = row.heightAnchor.constraint(greaterThanOrEqualToConstant: single)
+        preferred.priority = UILayoutPriority(rawValue: 970)
+        preferred.isActive = true
+    }
+}
+
 enum BearyConfirmSheet {
 
     struct Action {
@@ -118,6 +146,9 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private var resolved = false
 
     private var illustration: BearyIllustration?
+    private var usesRoomyActions: Bool {
+        illustration != nil || BearySettingsActionSizing.applies(to: self)
+    }
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let heightCache = BearySystemSheet.HeightCache()
@@ -278,6 +309,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 区分（default／取消 ink 字、destructive 红字、选中行右侧官方
         // icon_check 图标不加粗（单操作分支才加粗），
         // 取消仍垫底）。
+        let usesRoomyActions = self.usesRoomyActions
         if !forceGroupedCards, orderedActions.count == 1, let only = orderedActions.first {
             let button: BearyButton
             switch only.style {
@@ -318,6 +350,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             // 单钮不吃栈的多余高度（去拉伸，见上）：余高走按钮组
             // 下方弹性出口，钮高不动；最小高与内边距同由组件自带，
             // 大字号随字长高。
+            if usesRoomyActions {
+                button.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
+            }
             buttonStack.addArrangedSubview(button)
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
@@ -329,6 +365,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 let card = BearyGroupedSheetCardView()
                 // 卡高由行数定，不吃栈的多余高度（去拉伸，见上）。
                 card.setContentHuggingPriority(.required, for: .vertical)
+                // Align sibling choices even if only one of them has a subtitle.
+                let minimum = group.contains { !($0.subtitle ?? "").isEmpty } ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
                 for action in group {
                     let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
                     let row = BearySheetCardView.makeActionRow(title: action.title, subtitle: action.subtitle, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
@@ -337,15 +375,49 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                     row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
                     row.bearyAddPressFeedback()
                     let defaultHeight = BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg)
-                    let roomyTheme = illustration == .theme &&
-                        !traitCollection.preferredContentSizeCategory.isAccessibilityCategory &&
-                        traitCollection.verticalSizeClass != .compact
-                    card.addRow(row, height: roomyTheme ? max(56, defaultHeight) : defaultHeight)
+                    card.addRow(row, height: usesRoomyActions ? max(minimum, defaultHeight) : defaultHeight)
+                    if usesRoomyActions {
+                        row.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
+                    }
                 }
                 buttonStack.addArrangedSubview(card)
             }
         }
-        view.addSubview(buttonStack)
+        // Keep short controls stationary. On a short screen the action list
+        // itself can scroll instead of pushing its last choices offscreen.
+        let actionArea: UIView
+        if usesRoomyActions && !orderedActions.isEmpty {
+            let viewport = UIScrollView()
+            viewport.translatesAutoresizingMaskIntoConstraints = false
+            viewport.contentInsetAdjustmentBehavior = .never
+            viewport.delaysContentTouches = false
+            view.addSubview(viewport)
+            viewport.addSubview(buttonStack)
+            let content = viewport.contentLayoutGuide
+            let fit = viewport.heightAnchor.constraint(equalTo: buttonStack.heightAnchor)
+            fit.priority = UILayoutPriority(rawValue: 740)
+            NSLayoutConstraint.activate([
+                buttonStack.topAnchor.constraint(equalTo: content.topAnchor),
+                buttonStack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                buttonStack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                buttonStack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                buttonStack.widthAnchor.constraint(equalTo: viewport.frameLayoutGuide.widthAnchor),
+                viewport.heightAnchor.constraint(lessThanOrEqualTo: buttonStack.heightAnchor),
+                fit,
+            ])
+            let actionFloor = viewport.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single)
+            actionFloor.priority = UILayoutPriority(rawValue: 985)
+            actionFloor.isActive = true
+            if hasTitle || hasMessage || toggleCard != nil {
+                let headerFloor = scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single)
+                headerFloor.priority = UILayoutPriority(rawValue: 980)
+                headerFloor.isActive = true
+            }
+            actionArea = viewport
+        } else {
+            view.addSubview(buttonStack)
+            actionArea = buttonStack
+        }
         bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
         bottomSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
@@ -395,7 +467,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         }
         // 滚动区底边贴按钮组顶边（999：容器封顶压短 sheet 时先断这条，
         // 按钮组仍贴底可见，滚动区塌短、内容纵滚，不动按钮高）。
-        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: actionArea.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 滚动区高贴内容高（2026-12-16 Li 真机：说明与选项卡中间
@@ -406,7 +478,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 950 断、滚动区塌短纵滚，按钮组仍贴底不溢出，长内容
         // 口径不变。
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
-        scrollHeight.priority = UILayoutPriority(rawValue: 950)
+        scrollHeight.priority = UILayoutPriority(rawValue: usesRoomyActions ? 730 : 950)
         scrollHeight.isActive = true
         // 按钮组贴底走弹性出口：出口底钉安全区底减底边距、顶贴
         // 按钮组底，常态高 0。detent 偏高时余高全进出口（hugging
@@ -415,11 +487,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 不断底锚，即 2026-12-21 编辑内容卡过高根因。封顶压短
         // 时出口塌到 0、按钮组贴底不溢出，短缺由滚动区塌短吸收。
         NSLayoutConstraint.activate([
-            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            bottomSpacer.topAnchor.constraint(equalTo: buttonStack.bottomAnchor),
-            bottomSpacer.leadingAnchor.constraint(equalTo: buttonStack.leadingAnchor),
-            bottomSpacer.trailingAnchor.constraint(equalTo: buttonStack.trailingAnchor),
+            actionArea.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            actionArea.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            bottomSpacer.topAnchor.constraint(equalTo: actionArea.bottomAnchor),
+            bottomSpacer.leadingAnchor.constraint(equalTo: actionArea.leadingAnchor),
+            bottomSpacer.trailingAnchor.constraint(equalTo: actionArea.trailingAnchor),
             bottomSpacer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }

@@ -82,6 +82,10 @@ enum BearySystemSheet {
             }
             return false
         }
+        // UIKit presentation and the preflight sizing immediately below are synchronous.
+        MainActor.assumeIsolated {
+            if BearySettingsActionSizing.applies(to: presenter) { BearySettingsActionSizing.mark(sheet) }
+        }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
         // 玻璃半透、透出背后内容；改走实色 sheetBackground（浅纯白／深 surface1，2026-12-16 统一弹窗底）。
         sheet.view.backgroundColor = BearyColors.sheetBackground
