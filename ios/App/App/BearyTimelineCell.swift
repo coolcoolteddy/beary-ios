@@ -498,6 +498,15 @@ final class BearyTimelineCell: UITableViewCell {
             page.bottomAnchor.constraint(equalTo: cardView.bottomAnchor)
         ])
         paperFace = page
+        if reuseIdentifier != "Beary.SelectedPaper" {
+            for name in [BearyAppLockManager.privateReadsRetired, BearyAppLockManager.privateReadsActivated,
+                         BearyAppLockManager.didInstallLock, BearyDiaryLock.revealClearedNotification,
+                         BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+                         .bearyUserDidChange, .bearyPeoplePrivacySourcesDidChange, .bearyPeopleExposureDidChange,
+                         .bearyLocalEntriesDidChange, BearyAPI.authEpochDidChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(paperStampEvent(_:)), name: name, object: nil)
+            }
+        }
         bookPaper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         bookPaper.frame = page.bounds
         bookPaper.clipsToBounds = true
@@ -537,7 +546,8 @@ final class BearyTimelineCell: UITableViewCell {
             ? (text?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont ?? fallback)
             : fallback
         let pitch = font.lineHeight + BearyDynamicType.bodyLineSpacing(for: font)
-        let top = contentLabel.isHidden ? 0 : contentLabel.convert(contentLabel.bounds, to: face).minY
+        let body = visiblePaperBody
+        let top = body.isHidden ? 0 : body.convert(body.bounds, to: face).minY
         bookPaper.apply(style: style, lineHeight: pitch, firstBaseline: top + font.ascender, miniature: false)
     }
 
@@ -684,6 +694,72 @@ final class BearyTimelineCell: UITableViewCell {
     }()
     private let recipientLabel = UILabel()
     private let contentLabel = BearyActivateLabel()
+    private var stampRead: BlockOperation?
+    private var stampBody: PaperStampBody?
+    private var visiblePaperBody: UIView { stampBody ?? (contentLabel as UIView) }
+
+    private func removePaperStamps() {
+        stampRead?.cancel()
+        stampRead = nil
+        guard let body = stampBody else { return }
+        bodyGIFOverlay.clear()
+        bodyMoodOverlay.clear()
+        body.removeFromSuperview()
+        stampBody = nil
+        contentLabel.isHidden = false
+        cardStackReference?.setCustomSpacing(Geometry.textGap, after: contentLabel)
+        revokeMeasuredHeight()
+        if window != nil { BearyLockRowUpdate.scheduleRelockLayout(for: self) }
+    }
+
+    private func loadPaperStamps() {
+        guard DiaryStamp.enabled, paperFace != nil, reuseIdentifier != "Beary.SelectedPaper",
+              stampRead == nil, let window, let entry = currentEntry,
+              !entry.isSample, !entry.isPlaceholder, !entry.isArchived,
+              !lockBlurView.isSealed(entry), !isLockFoamActive,
+              let owner = footerRenderedOwner, owner == BearyBookmarkStore.currentOwner() else { return }
+        let binding = lockBlurView.bindingGeneration
+        let work = BlockOperation()
+        stampRead = work
+        PaperStampBody.load(work, entry: entry, window: window, owner: owner, label: contentLabel) {
+            [weak self, weak work] body in
+            guard let self, let work, self.stampRead === work, self.window != nil,
+                  self.lockBlurView.bindingGeneration == binding, !self.isLockFoamActive,
+                  self.footerRenderedOwner == owner, self.currentEntry?.id == entry.id,
+                  let stack = self.cardStackReference,
+                  let index = stack.arrangedSubviews.firstIndex(of: self.contentLabel) else { return }
+            self.revokeMeasuredHeight()
+            self.stampBody = body
+            stack.setCustomSpacing(0, after: self.contentLabel)
+            self.contentLabel.isHidden = true
+            stack.insertArrangedSubview(body, at: index + 1)
+            stack.setCustomSpacing(Geometry.textGap, after: body)
+            self.refreshGIFOverlays()
+            BearyLockRowUpdate.scheduleRelockLayout(for: self)
+        }
+    }
+
+    @objc private nonisolated func paperStampEvent(_ event: Notification) {
+        let name = event.name
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { receivePaperStampEvent(name) }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.receivePaperStampEvent(name) }
+        }
+    }
+
+    private func receivePaperStampEvent(_ name: Notification.Name) {
+        if name == BearyAppLockManager.privateReadsRetired || name == BearyLocalClearDurableState.didBeginNotification ||
+           name == BearyAPI.authEpochDidChange || name == BearyDiaryLock.revealClearedNotification {
+            PaperStampBody.retireReader()
+        }
+        removePaperStamps()
+        if name == BearyAppLockManager.privateReadsActivated || name == .bearyLocalEntriesDidChange ||
+           name == .bearyPeoplePrivacySourcesDidChange || name == .bearyPeopleExposureDidChange ||
+           name == .bearyUserDidChange || name == BearyDiaryLock.revealClearedNotification {
+            DispatchQueue.main.async { [weak self] in self?.loadPaperStamps() }
+        }
+    }
     /// 审计 P2-12：时间线补标题行（卡片同款 18 粗体、空标题不占位）。
     /// 展示审计 G1-10：与卡片一致放宽到 2 行截断（规范 v28 §九表：时间线标题 2 行截断）。
     private let titleLabel: BearyActivateLabel = {
@@ -1197,7 +1273,9 @@ final class BearyTimelineCell: UITableViewCell {
         if horizontal == .required {
             updateDeskInsets(width: targetSize.width)
             updatePaperWidth(targetSize.width)
-            dateRow.prepareForWidth(targetSize.width - cardLeading.constant + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0))
+            let column = targetSize.width - cardLeading.constant + cardTrailing.constant - Geometry.inset - Geometry.trailing(margin: paperMargin) - paperMargin - paperRail(paperMargin) - (reuseIdentifier == "Beary.SelectedPaper" ? 7 : 0)
+            dateRow.prepareForWidth(column)
+            stampBody?.prepareForWidth(column)
         }
         let size = super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
                                                  verticalFittingPriority: vertical)
@@ -1223,7 +1301,8 @@ final class BearyTimelineCell: UITableViewCell {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { releasePaper(); stopPaperPin() }
+        if window == nil { removePaperStamps(); releasePaper(); stopPaperPin() }
+        else { loadPaperStamps() }
         // 离屏即停播（cell 复用池离树时动画不空转）；入窗后刷新（可见才播）。
         // 上锁泡沫盖着时内联 GIF 不播（糊着动也漏轮廓），揭示后恢复。
         let visible = window != nil && !isLockFoamActive
@@ -1264,16 +1343,15 @@ final class BearyTimelineCell: UITableViewCell {
         }
         gifOverlaysHadTokens = true
         let keys = currentEntry?.images ?? []
-        bodyGIFOverlay.attach(
-            to: contentLabel,
-            gifKeys: keys
-        )
+        if let stampBody { bodyGIFOverlay.attach(to: stampBody, gifKeys: keys) }
+        else { bodyGIFOverlay.attach(to: contentLabel, gifKeys: keys) }
         titleGIFOverlay.attach(
             to: titleLabel,
             gifKeys: keys
         )
         let dark = traitCollection.userInterfaceStyle == .dark
-        bodyMoodOverlay.attach(to: contentLabel, dark: dark)
+        if let stampBody { bodyMoodOverlay.attach(to: stampBody, dark: dark) }
+        else { bodyMoodOverlay.attach(to: contentLabel, dark: dark) }
         titleMoodOverlay.attach(to: titleLabel, dark: dark)
     }
 
@@ -1319,6 +1397,7 @@ final class BearyTimelineCell: UITableViewCell {
         let bodySource = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink,
             paragraphStyle: paragraph, dark: bodyDark, gifImageKeys: entry.images)
         contentLabel.attributedText = BearyFusionLayout.label(bodySource, font: bodyFont, dark: bodyDark)
+        stampBody?.updateText(contentLabel)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -1536,6 +1615,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     override func prepareForReuse() {
+        removePaperStamps()
         resetHeroBinding()
         onMeasuredHeight = nil
         BearyBatchOperations.invalidateRowPresentation(self)
@@ -1798,6 +1878,7 @@ final class BearyTimelineCell: UITableViewCell {
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         resetHeroBinding()
         setPaperUnfoldPending(false, animated: false)
+        removePaperStamps()
         paperConfiguring = true
         defer {
             paperConfiguring = false
@@ -1832,6 +1913,7 @@ final class BearyTimelineCell: UITableViewCell {
         defer {
             finishTodaySheet(entry)
             refreshBookPaperStyle()
+            loadPaperStamps()
         }
         currentEntry = entry
         lockBlurView.bind(entry.cardCallbackBinding, host: cardView, fading: [titleLabel, contentLabel, thumbsScrollView])
@@ -2207,7 +2289,10 @@ final class BearyTimelineCell: UITableViewCell {
     func bindFooterSourceIfUnproved(_ provenOwner: BearyBookmarkProjection.Owner?) {
         // May fill an initially unproved row only from the accepted corpus.
         // Never relabel a previously bound old-account row.
-        if footerRenderedOwner == nil { footerRenderedOwner = provenOwner }
+        if footerRenderedOwner == nil {
+            footerRenderedOwner = provenOwner
+            loadPaperStamps()
+        }
     }
 
     func refreshCardCommentProjection(_ projection: BearyBookmarkStore.CardCommentProjection,
@@ -2698,9 +2783,17 @@ final class BearyTimelineCell: UITableViewCell {
                     self.hiddenHeroViews[ObjectIdentifier(view)] = box
                 }],
                 makeFlyView: makeFlyView,
-                isStillValid: { [weak self] in
+                isStillValid: { [weak self, weak view] in
                     guard let self, self.heroBinding == revision, self.lockBlurView.bindingGeneration == binding,
                           !self.isLockFoamActive, let current = self.currentEntry else { return false }
+                    if key == "body" {
+                        guard let view, view === self.visiblePaperBody else { return false }
+                        if view is PaperStampBody {
+                            guard let ticket, current.isContentExposable, !BearyAppLockManager.shared.isLocked,
+                                  self.footerRenderedOwner == owner, BearyBookmarkStore.currentOwner() == owner,
+                                  BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return false }
+                        }
+                    }
                     return current.id == entryId && !current.isFaceLocked
                 },
                 image: image, paperOrigin: origin
@@ -2734,9 +2827,13 @@ final class BearyTimelineCell: UITableViewCell {
             let clone = bearySharedLabelClone(of: titleLabel)
             add(key: "title", view: titleLabel, makeFlyView: { clone })
         }
-        if contentLabel.attributedText != nil, !(entry.content ?? "").isEmpty {
+        let allowStampFlight = stampBody == nil || (entry.isContentExposable && footerRenderedOwner == owner &&
+            !BearyAppLockManager.shared.isLocked && ticket.map { BearyLocalClearDurableState.acceptsLocalMutation($0) } == true)
+        if allowStampFlight, contentLabel.attributedText != nil, !(entry.content ?? "").isEmpty {
+            // Keep the original text-only flight. Geometry and hiding must
+            // follow the visible body, never snapshot private sticker pixels.
             let clone = bearySharedLabelClone(of: contentLabel)
-            add(key: "body", view: contentLabel, makeFlyView: { clone })
+            add(key: "body", view: visiblePaperBody, makeFlyView: { clone })
         }
         // 图片逐张飞（横列／轮播档）。图条可见区外的图不飞。
         // 九宫格档不逐格飞（Li 2026-12-21）：整格组作元数据项

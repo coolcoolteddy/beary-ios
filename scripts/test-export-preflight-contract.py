@@ -1,4 +1,5 @@
 """Synthetic source contract: known bounds precede expensive export stages."""
+import re
 from pathlib import Path
 
 app = Path(__file__).resolve().parents[1] / "ios/App/App"
@@ -11,8 +12,22 @@ studio = (app / "BearyPDFStudio.swift").read_text(encoding="utf-8")
 assert 'BearyPDFEngine.render(requested,source:store)' in studio
 pages = "rows.count <= 500 - (options.collection && options.cover ? 1 : 0)"
 assert pdf.index(pages) < pdf.index("UIGraphicsPDFRenderer(bounds:")
-assert pdf.index("imagesForRow.count <= 200 - photos") < pdf.index('let title = entry.title')
-assert "summaries.count < 500" in pdf and "photos <= 200" in pdf
+assert "summaries.count < 500" in pdf
+# Check the entry body, excluding cover drawing and comments.
+code = re.sub(r"//[^\n]*|/\*.*?\*/", " ", pdf, flags=re.S)
+entry = re.search(r"(?m)^\s*try\s+source\.forEachEntry\s*\(\s*rows\s*\)\s*\{[^\n]*\bin\b", code)
+assert entry
+row = code[entry.end():]
+limit = re.match(
+    r"\s*try\s+check\s*\(\s*\)\s*"
+    r"guard\s+imagesForRow\.count\s*<=\s*200\s*-\s*photos\s+else\s*\{\s*throw\s+PDFIssue\.size\s*\}\s*"
+    r"photos\s*\+=\s*imagesForRow\.count\s*(?=\blet\s+title\s*=\s*entry\.title\b)",
+    row,
+)
+assert limit
+first = re.search(r"\bimagesForRow\.first\.map\s*\(\s*load\s*\)", row)
+draw = re.search(r"\b(?:dateInk|label|cg\.fillEllipse|first\.draw)\s*\(", row)
+assert first and draw and limit.end() < first.start() < draw.start()
 assert "source.current()" in pdf
 for row_count, cover, expected in [(500,False,True),(501,False,False),
                                    (499,True,True),(500,True,False)]:
