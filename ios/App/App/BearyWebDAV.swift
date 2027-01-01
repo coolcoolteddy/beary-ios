@@ -529,9 +529,9 @@ enum BearyWebDAV {
     static var trial: Bool {
         #if DEBUG
         return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
-        #elseif BEARY_INTERNAL_TF_DAV && !targetEnvironment(simulator)
-        return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
-            && Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #elseif !targetEnvironment(simulator)
+        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current)
+            && BearyDistributionChannel.isCurrentTestFlight
         #else
         return false
         #endif
