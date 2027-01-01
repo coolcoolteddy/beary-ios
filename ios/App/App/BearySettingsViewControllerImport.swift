@@ -1171,12 +1171,24 @@ final class BearyDiaryImportCoordinator: NSObject {
         manual.modalPresentationStyle = .fullScreen
         manual.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         manual.onConfirm = { [weak self, weak manual] mapping in
-            // 等 dismiss 动画完成再弹预览：动画期间 presentedViewController
-            // 仍是手动页，presentSettingsPage 的 guard 会把预览吞掉且
-            // 导入行锁死（D11-1）。
-            manual?.dismiss(animated: BearyMotion.animated(true)) {
+            guard let manual else { return }
+            guard let self, self.admitsGeneralImport(accountId, generation: generation) else {
+                manual.finishMapping()
+                return
+            }
+            let built = BearyDiaryImport.buildEntries(from: structure, mapping: mapping)
+            guard !built.entries.isEmpty else {
+                manual.showEmptyMapping(skipped: built.skipped)
+                return
+            }
+            let result = BearyDiaryImport.ParseResult(
+                kind: .generic, entries: built.entries,
+                skippedEntries: built.skipped,
+                skippedMedia: structure.skippedImageCount)
+            // 退场结束后再次核对本轮身份，再展示预览。
+            manual.finishMapping { [weak self] in
                 guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
-                self.confirmManualMapping(structure: structure, mapping: mapping, accountId: accountId)
+                self.presentImportPreview(result: result, accountId: accountId)
             }
         }
         manual.onCancel = { [weak self] in
@@ -1186,31 +1198,6 @@ final class BearyDiaryImportCoordinator: NSObject {
             guard let self, self.admitsGeneralImport(accountId, generation: generation) else { return }
             self.presentPage(manual)
         }
-    }
-
-    /// 手动页确认映射后：按映射建待导入篇，0 篇仍 toast；有篇进现有预览页，
-    /// 再由用户点「导入」才开始导。
-    private func confirmManualMapping(
-        structure: BearyDiaryImport.UnrecognizedStructure,
-        mapping: BearyDiaryImport.FieldMapping,
-        accountId: Int
-    ) {
-        guard admitsGeneralImport(accountId, generation: flowGeneration) else { return }
-        let built = BearyDiaryImport.buildEntries(from: structure, mapping: mapping)
-        guard !built.entries.isEmpty else {
-            resetDiaryImportState()
-            let empty = NSLocalizedString("settings.import.empty", comment: "")
-            let message = built.skipped > 0
-                ? empty + " · " + String(format: NSLocalizedString("settings.import.skipped", comment: ""), built.skipped)
-                : empty
-            presenter?.showToast(message: message)
-            return
-        }
-        let result = BearyDiaryImport.ParseResult(
-            kind: .generic, entries: built.entries,
-            skippedEntries: built.skipped,
-            skippedMedia: structure.skippedImageCount)
-        presentImportPreview(result: result, accountId: accountId)
     }
 
     /// 预览页确认后：后台串行导，行副文案显示进度；完成 toast 说清完整度

@@ -26,6 +26,10 @@ struct BearyCaptureTextIntent: AppIntent {
             return .result(dialog: IntentDialog(
                 LocalizedStringResource("capture.intent.text.empty")))
         }
+        guard trimmed.count <= BearyCaptureQueue.maxTextCount else {
+            return .result(dialog: IntentDialog(
+                LocalizedStringResource("capture.text.too_long")))
+        }
         guard BearyCaptureQueue.enqueueText(trimmed, source: "intent") != nil else {
             return .result(dialog: IntentDialog(
                 LocalizedStringResource("capture.intent.failed")))

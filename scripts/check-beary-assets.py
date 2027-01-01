@@ -73,6 +73,7 @@ LITERAL_RE = re.compile(
     r"^(?:icon|emote|side|badge)_[a-z0-9_]+$"
     r"|^Icon[A-Z][A-Za-z0-9]*$"
     r"|^LogoHorizontal$|^bear_watermark$|^crown$"
+    r"|^Twilight(?:Mark|Plus|Tick)$"
     r"|^beary-[a-z0-9_-]+$"
 )
 STRING_RE = re.compile(r'"((?:\\.|[^"\\])*)"')

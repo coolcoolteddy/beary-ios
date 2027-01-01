@@ -91,6 +91,50 @@ enum BearyWebDAV {
         var key: Data
         var create: Bool
         var automatic: Bool?
+        // Credential changes are a single Keychain operation. Only the random
+        // generation is compared here. A password change never rewrites a sync tip.
+        var credentialGeneration: UUID? = nil
+        struct Consent: Codable, Equatable {
+            let id: UUID
+            let storage: DAVStorageIdentity
+            let generation: UUID?
+        }
+        var consent: Consent? = nil
+        var automaticAllowed: Bool {
+            guard automatic == true, let consent, consent.storage == storage,
+                  consent.storage.route == route, consent.storage.account == account,
+                  consent.generation == credentialGeneration else { return false }
+            return true
+        }
+        var canStartAutomatic: Bool {
+            canDisconnect && !create && !needsRecoveryChoice && davPending == nil &&
+            davInstall == nil && storage != nil && BearyWebDAV.hasManualReceipt(self)
+        }
+
+        func setAutomatic(_ enabled: Bool, grant: Grant) throws {
+            let lease = try DAVProcessLease(Self.url(account).deletingLastPathComponent(), "round")
+            defer { withExtendedLifetime(lease) {} }
+            let owner = Owner(webDAV: grant)
+            guard (enabled ? owner.current() : (automaticAllowed && grant.localOwnerValid && owner.original.current())),
+                  grant.account == account, grant.target == target,
+                  try Self.read(account) == self, clearPlan == nil,
+                  let pin = BearyEntrySyncStore.RowSnapshot.capture() else { throw F.stale }
+            var next = self
+            next.automatic = enabled
+            next.consent = nil
+            if enabled {
+                guard canStartAutomatic, let storage else { throw F.stale }
+                func current() -> Bool {
+                    owner.current() && pin.current() && !BearyPaths.restoreAdmission.blocked &&
+                    (try? readIdentity()) == storage && (try? Self.read(account)) == self
+                }
+                BearyDAVWire.forgetWriteProof()
+                try BearyDAVWire.verifyWrites(self, owner, pin: pin, current: current)
+                guard current() else { throw F.stale }
+                next.consent = Consent(id: UUID(), storage: storage, generation: credentialGeneration)
+            }
+            try next.save(add: false, owner: owner, source: pin)
+        }
         struct RowIntent:Codable,Equatable {
             let route:UUID; let parent:String; let id:String; let desired:String; let revision:String
         }
@@ -171,7 +215,12 @@ enum BearyWebDAV {
         var sequence: UUID? = nil
         var cleanup: Set<String>? = nil
         var originalScope: String? = nil
-        struct Credentials: Codable { let user: String; let password: String; let key: Data }
+        struct Credentials: Codable {
+            let user: String
+            let password: String
+            let key: Data
+            var generation: UUID? = nil
+        }
         struct Transaction: Codable, Equatable {
             let version: Int
             let owner: String
@@ -226,7 +275,7 @@ enum BearyWebDAV {
             var stored:CFTypeRef?
             guard SecItemCopyMatching(check as CFDictionary,&stored) == errSecSuccess,stored as? Data == key else { throw F.denied }
             var reset = Self(account:account,endpoint:endpoint,user:user,password:password,key:key,create:false)
-            reset.sequence = sequence;reset.automatic = false
+            reset.sequence = sequence;reset.automatic = false;reset.credentialGeneration = credentialGeneration
             reset.excluded = Set(live.compactMap(\.id)).union(bin.map(\.id)).union(table.keys)
             reset.storage = try reset.readIdentity(create:true)
             let grant = Grant(self);defer { grant.revoke() }
@@ -288,6 +337,11 @@ enum BearyWebDAV {
             let plain = try AES.GCM.open(AES.GCM.SealedBox(combined:sealed),using:SymmetricKey(data:secret.key),authenticating: Data("journal-v1-\(account)".utf8))
             var result = try JSONDecoder().decode(Config.self,from:plain)
             guard result.account == account, result.user == secret.user, (result.transaction?.version ?? 2) == 2 else { throw F.invalid }
+            result.credentialGeneration = secret.generation
+            if result.automatic == true && !result.automaticAllowed {
+                result.automatic = false
+                result.consent = nil
+            }
             result.password = secret.password
             result.key = secret.key
             return result
@@ -308,7 +362,13 @@ enum BearyWebDAV {
                   owner.current(),source.current() else { throw F.stale }
             var next = self;next.password = replacement
             if replacement == password { return next }
-            let secret = try JSONEncoder().encode(Credentials(user:user,password:replacement,key:key))
+            next.credentialGeneration = UUID()
+            if next.automatic == true {
+                next.automatic = false
+                next.consent = nil
+            }
+            let secret = try JSONEncoder().encode(Credentials(user:user,password:replacement,key:key,
+                generation: next.credentialGeneration))
             let query = Self.query(account) as CFDictionary
             let changes = [kSecValueData as String:secret] as CFDictionary
             try Self.commitPasswordChange(current:{owner.current() && source.current()},commit:{
@@ -335,10 +395,19 @@ enum BearyWebDAV {
                 guard !add,clearAuthorization(),BearyLocalClearDurableState.explicitClearDrained else { throw F.stale }
             } else {
                 guard let owner,let source,owner.grant.account == account,owner.grant.target == target,
-                      owner.current(),source.current(),prior?.clearPlan == nil,
+                      source.current(),prior?.clearPlan == nil,
                       !BearyLocalClearDurableState.hasUnresolved else { throw F.stale }
+                if !owner.current() {
+                    // iCloud can block network grants, but not revocation of this
+                    // exact local consent. Retain the owner, pin and commit fences.
+                    guard !add, BearyCloudKitSync.isEnabled, owner.grant.localOwnerValid, owner.original.current(),
+                          var paused = prior, paused.automaticAllowed else { throw F.stale }
+                    paused.automatic = false
+                    paused.consent = nil
+                    guard self == paused else { throw F.stale }
+                }
             }
-            guard add || prior?.password == password else { throw F.stale }
+            guard add || (prior?.password == password && prior?.credentialGeneration == credentialGeneration) else { throw F.stale }
             var createdSecret = false
             defer { if createdSecret { SecItemDelete(Self.query(account) as CFDictionary) } }
             if add {
@@ -353,6 +422,7 @@ enum BearyWebDAV {
             var payload = self
             payload.key = Data()
             payload.password = ""
+            payload.credentialGeneration = nil
             let bytes = try journalBytes(payload,key:key)
             let temp = url.deletingLastPathComponent().appendingPathComponent(".dav-" + UUID().uuidString)
             defer { try? FileManager.default.removeItem(at:temp) }
@@ -404,11 +474,12 @@ enum BearyWebDAV {
         private var retired = false
         private var task: URLSessionTask?
         init(_ c: Config) { account = c.account; target = c.target }
-        var valid: Bool {
+        var valid: Bool { !BearyCloudKitSync.isEnabled && localOwnerValid }
+        var localOwnerValid: Bool {
             BearyWebDAV.trial && BearyWebDAV.dataAvailable && BearyWebDAV.confirmedAccount() == account &&
             SessionManager.shared.confirmsCleanupOwner(account,revision:revision,scope:.transport) && session == SessionManager.shared.currentSessionGeneration &&
             BearyAPI.shared.authEpoch == auth && // local-first: allow local identity fence only
-            !BearyCloudKitSync.isEnabled && route == BearySyncRouter.iCloudEpoch && lock.withLock { !retired }
+            route == BearySyncRouter.iCloudEpoch && lock.withLock { !retired }
         }
         func admit(_ action: () -> Bool) -> Bool { lock.withLock { !retired && action() } }
         // Called only inside Owner.commit -> admit with the grant locked.
@@ -437,8 +508,17 @@ enum BearyWebDAV {
         return availabilityLock.withLock { if unlocked == nil { unlocked = value };return unlocked == true }
     }
     private static let revokeObservers = [UIApplication.protectedDataWillBecomeUnavailableNotification,
-        UIApplication.protectedDataDidBecomeAvailableNotification, BearyLocalClearDurableState.didBeginNotification, UIApplication.willTerminateNotification].map { name in
+        UIApplication.protectedDataDidBecomeAvailableNotification, BearyLocalClearDurableState.didBeginNotification,
+        UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification, UIApplication.willTerminateNotification].map { name in
         NotificationCenter.default.addObserver(forName:name,object:nil,queue:nil) { _ in
+            if name == UIApplication.didBecomeActiveNotification {
+                resumeInterruptedKick()
+                return
+            }
+            if name == UIApplication.didEnterBackgroundNotification {
+                stopTransfer(background: true)
+                return
+            }
             if name == UIApplication.protectedDataDidBecomeAvailableNotification {
                 availabilityLock.withLock { unlocked = true };return
             }
@@ -449,6 +529,9 @@ enum BearyWebDAV {
     static var trial: Bool {
         #if DEBUG
         return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
+        #elseif BEARY_INTERNAL_TF_DAV && !targetEnvironment(simulator)
+        return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
+            && Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
         #else
         return false
         #endif
@@ -463,25 +546,165 @@ enum BearyWebDAV {
     }
     private static var active: Grant?
     static var running: Bool { mutex.withLock { active != nil } }
-    static func cancel() {
+    private struct ManualReceipt {
+        let grant: Grant
+        let sequence: UUID
+        let storage: DAVStorageIdentity
+        let generation: UUID?
+    }
+    private static var manualReceipt: ManualReceipt?
+    static func hasManualReceipt(_ config: Config) -> Bool {
+        guard let receipt = mutex.withLock({ manualReceipt }) else { return false }
+        return receipt.grant.valid && receipt.grant.account == config.account &&
+            receipt.grant.target == config.target && receipt.storage == config.storage &&
+            receipt.storage.route == config.route && receipt.generation == config.credentialGeneration &&
+            receipt.sequence == config.sequence
+    }
+
+    // Keep only a route-specific consent ID and local session identity on interruption.
+    private struct Kick {
+        let account: Int
+        let revision: UUID
+        let consent: UUID
+    }
+    private static var pendingKick: UUID?
+    private static var queued: Kick?
+    private static var scheduledActive: Kick?
+    private static var interrupted: Kick?
+
+    static func scheduleAutomatic(_ account: Int) {
+        enqueue(account, resuming: nil)
+    }
+    private static func resumeInterruptedKick() {
+        let kick = mutex.withLock { () -> Kick? in
+            defer { interrupted = nil }
+            return interrupted
+        }
+        if let kick { enqueue(kick.account, resuming: kick) }
+    }
+    private static func enqueue(_ account: Int, resuming: Kick?) {
+        guard trial, !BearyCloudKitSync.isEnabled, confirmedAccount() == account else { return }
+        _ = revokeObservers
+        let manager = SessionManager.shared
+        let session = manager.currentSessionGeneration
+        let revision = manager.mcpSessionRevision
+        guard resuming == nil || resuming?.revision == revision else { return }
+        let token = UUID()
+        mutex.withLock { pendingKick = token; queued = nil }
+        queue.async {
+            guard mutex.withLock({ pendingKick == token }),
+                  manager.currentSessionGeneration == session, manager.mcpSessionRevision == revision,
+                  confirmedAccount() == account, !BearyCloudKitSync.isEnabled,
+                  !BearyPaths.restoreAdmission.blocked, !BearySyncPreferences.autoSyncBlockedByWifiOnly(),
+                  let config = try? Config.read(account), config.automaticAllowed,
+                  let consent = config.consent, resuming == nil || resuming?.consent == consent.id,
+                  (try? config.readIdentity()) == consent.storage else { return }
+            let kick = Kick(account: account, revision: revision, consent: consent.id)
+            mutex.withLock { if pendingKick == token { queued = kick } }
+            queue.asyncAfter(deadline: .now() + 1) {
+                guard mutex.withLock({ pendingKick == token }), (try? Config.read(account)) == config else {
+                    mutex.withLock { if pendingKick == token { pendingKick = nil; queued = nil } }
+                    return
+                }
+                DispatchQueue.main.async {
+                    guard mutex.withLock({ pendingKick == token }),
+                          manager.currentSessionGeneration == session, manager.mcpSessionRevision == revision,
+                          confirmedAccount() == account, !BearyCloudKitSync.isEnabled,
+                          !BearyPaths.restoreAdmission.blocked, !BearySyncPreferences.autoSyncBlockedByWifiOnly(),
+                          UIApplication.shared.applicationState == .active,
+                          !DAVLocalDispatch.intercept(.kick, account: account),
+                          BearyEntrySync.shared.resolveRoad(accountId: account).kind == .local else {
+                        mutex.withLock { if pendingKick == token { pendingKick = nil; queued = nil } }
+                        return
+                    }
+                    startRound(config, token: token) { _ in }
+                }
+            }
+        }
+    }
+    static func cancel() { stopTransfer(background: false) }
+    private static func stopTransfer(background: Bool) {
+        let grant = mutex.withLock { () -> Grant? in
+            interrupted = background ? (queued ?? scheduledActive) : nil
+            if !background { manualReceipt = nil; last = nil }
+            pendingKick = nil
+            queued = nil
+            scheduledActive = nil
+            return active
+        }
+        grant?.revoke()
         BearyDAVWire.forgetWriteProof()
         BearyDAVTransport.retire()
-        mutex.withLock { active }?.revoke()
+    }
+
+    static func changeAutomatic(_ config: Config, enabled: Bool, completion: @escaping (String) -> Void) {
+        let grant = Grant(config)
+        guard (enabled ? grant.valid : grant.localOwnerValid), mutex.withLock({ () -> Bool in
+            guard active == nil else { return false }
+            pendingKick = nil
+            queued = nil
+            interrupted = nil
+            active = grant
+            return true
+        }) else { completion(NSLocalizedString("settings.sync.dav_status0", comment: "")); return }
+        BearyBroadcast.post(name: changed, object: nil)
+        queue.async {
+            let message: String
+            do {
+                try config.setAutomatic(enabled, grant: grant)
+                if !enabled {
+                    BearyDAVWire.forgetWriteProof()
+                    BearyDAVTransport.retire()
+                    mutex.withLock { manualReceipt = nil; last = nil }
+                }
+                message = enabled ? NSLocalizedString("settings.sync.dav_auto_on", comment: "")
+                    : NSLocalizedString("settings.sync.dav_auto_paused", comment: "")
+            } catch let check as BearyDAVWire.WriteCheck { message = check.message }
+              catch { message = NSLocalizedString("settings.sync.dav_save_failed", comment: "") }
+            mutex.withLock { pendingKick = nil; queued = nil; active = nil }
+            DispatchQueue.main.async {
+                BearyBroadcast.post(name: changed, object: nil)
+                completion((enabled ? grant.valid : grant.localOwnerValid) ? message : NSLocalizedString("settings.sync.dav_status8", comment: ""))
+                grant.revoke()
+            }
+        }
     }
     static func syncManually(_ config: Config, completion: @escaping (String) -> Void) {
+        startRound(config, token: nil, completion: completion)
+    }
+
+    private static func startRound(_ config: Config, token: UUID?, completion: @escaping (String) -> Void) {
+        let scheduled = token != nil
         let grant = Grant(config)
         guard grant.valid, mutex.withLock({ () -> Bool in
             guard active == nil else { return false }
+            if let token {
+                guard pendingKick == token, let kick = queued, kick.account == config.account,
+                      kick.revision == grant.revision, config.automaticAllowed,
+                      config.consent?.id == kick.consent else { return false }
+                scheduledActive = kick
+            } else { manualReceipt = nil }
+            pendingKick = nil
+            queued = nil
+            interrupted = nil
             active = grant; return true
         }) else { completion(NSLocalizedString("settings.sync.dav_status0", comment: "")); return }
         BearyBroadcast.post(name: changed, object: nil)
         queue.async {
             var result = NSLocalizedString("settings.sync.dav_status1", comment: "")
             let transport = BearyDAVTransport(config)
-            var verified = false
+            var completed = false
+            var remoteSequence: UUID?
             do {
-                try transport.round(config, manualGrant: grant, approval: { grant.valid })
-                if grant.valid { verified = true; result = NSLocalizedString("settings.sync.dav_manual_verified", comment: "") }
+                remoteSequence = try transport.round(config, manualGrant: grant, scheduled: scheduled, approval: {
+                    grant.valid && (!scheduled || !BearySyncPreferences.autoSyncBlockedByWifiOnly())
+                })
+                if grant.valid {
+                    completed = true
+                    result = remoteSequence == nil
+                        ? NSLocalizedString("settings.sync.dav_local_finished", comment: "")
+                        : NSLocalizedString("settings.sync.dav_manual_verified", comment: "")
+                }
             } catch DAVGeneration.Fault.unsupportedDateMove { result = NSLocalizedString("settings.sync.dav_date_conflict", comment: "") }
               catch let check as BearyDAVWire.WriteCheck { result = check.message }
               catch DAVGeneration.Fault.competing { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
@@ -490,10 +713,23 @@ enum BearyWebDAV {
               catch BearyDAVWire.Failure.conflict { result = NSLocalizedString("settings.sync.dav_status3", comment: "") }
               catch { }
             let message = grant.valid ? result : NSLocalizedString("settings.sync.dav_status8", comment: "")
-            mutex.withLock { last = (grant,message); active = nil }
+            var receipt: ManualReceipt?
+            if !scheduled, completed, let remoteSequence, grant.valid, let latest = try? Config.read(config.account),
+               latest.route == config.route, latest.target == config.target,
+               latest.credentialGeneration == config.credentialGeneration, latest.storage == config.storage,
+               let storage = latest.storage, let sequence = latest.sequence, sequence == remoteSequence {
+                receipt = ManualReceipt(grant: grant, sequence: sequence, storage: storage,
+                                        generation: latest.credentialGeneration)
+            }
+            mutex.withLock {
+                if !scheduled { manualReceipt = receipt }
+                scheduledActive = nil
+                last = (grant,message)
+                active = nil
+            }
             DispatchQueue.main.async {
                 BearyBroadcast.post(name: changed, object: nil)
-                if verified,grant.valid,!BearyPaths.restoreAdmission.blocked,
+                if completed,grant.valid,!BearyPaths.restoreAdmission.blocked,
                    BearyWebDAV.confirmedAccount() == config.account {
                     BearyBroadcast.post(name:DAVLocalDispatch.released,object:nil,userInfo:["accountId":config.account])
                 }
@@ -652,9 +888,9 @@ final class BearyDAVTransport: BearySyncTransport {
     }
     static func selected(_ account: Int) -> BearyDAVTransport? {
         guard BearyWebDAV.trial, BearyWebDAV.dataAvailable,!BearyCloudKitSync.isEnabled,
-              let config = try? BearyWebDAV.Config.read(account),config.storage != nil,(try? config.readIdentity()) == config.storage,config.automatic == true else { return nil }
+              let config = try? BearyWebDAV.Config.read(account),config.storage != nil,(try? config.readIdentity()) == config.storage,config.automaticAllowed,BearyWebDAV.confirmedAccount() == account else { return nil }
         return lock.withLock {
-            if let old = selectedTransport, old.route == config.route, old.account == account, old.isAvailable { return old }
+            if let old = selectedTransport, old.route == config.route, old.account == account, old.isAvailable, old.consentID == config.consent?.id { return old }
             selectedTransport?.lifecycle?.revoke()
             generation &+= 1
             let new = BearyDAVTransport(config)
@@ -666,8 +902,10 @@ final class BearyDAVTransport: BearySyncTransport {
     let lifecycle: BearyTransportLifetime? = BearyTransportLifetime()
     let account: Int
     let route: UUID
+    private let consentID: UUID?
     let owner: BearyEntrySync.RefetchOwner
     init(_ c: BearyWebDAV.Config) {
+        consentID = c.consent?.id
         account = c.account
         route = c.route
         owner = .init(accountId:c.account,davLocal:c.account == SessionManager.localAccountId)
@@ -675,7 +913,7 @@ final class BearyDAVTransport: BearySyncTransport {
     var isAvailable: Bool { BearyWebDAV.dataAvailable && isLifecycleActive && owner.current() && !BearyCloudKitSync.isEnabled }
     func synchronize(force: Bool) {
         guard isAvailable, let config = try? BearyWebDAV.Config.read(account),config.route == route,
-              config.automatic == true, force || !BearySyncPreferences.autoSyncBlockedByWifiOnly() else { return }
+              config.automaticAllowed, config.consent?.id == consentID, force || !BearySyncPreferences.autoSyncBlockedByWifiOnly() else { return }
         pageQueue.async { [self] in
             do {
                 do { try round(config) }
@@ -771,7 +1009,7 @@ final class BearyDAVTransport: BearySyncTransport {
                 let lease = try DAVProcessLease(BearyWebDAV.Config.url(account).deletingLastPathComponent(),"round")
                 defer { withExtendedLifetime(lease) {} }
                 guard isAvailable, let config = try BearyWebDAV.Config.read(account),config.route == route,
-                      config.davInstall == nil,config.roundJournal == nil,config.storage != nil,try config.readIdentity() == config.storage,
+                      config.automaticAllowed, config.consent?.id == consentID, config.davInstall == nil,config.roundJournal == nil,config.storage != nil,try config.readIdentity() == config.storage,
                       let source = BearyEntrySyncStore.RowSnapshot.capture(),
                       let admission = BearyEntrySync.diaryAdmission(accountId:account) else { throw BearyWebDAV.F.stale }
                 let grant = BearyWebDAV.Grant(config)
@@ -779,7 +1017,7 @@ final class BearyDAVTransport: BearySyncTransport {
                 let requestOwner = BearyWebDAV.Owner(webDAV:grant)
                 let library = BearyWebDAV.hash(Data("Beary14.library".utf8) + config.key)
                 let graph = DAVGeneration(library:library,key:SymmetricKey(data:config.key)) { [self] path,body,tag in
-                    guard isAvailable,source.current(),admission.current,let current = try BearyWebDAV.Config.read(account),current.route == route,current.automatic == true else { throw BearyWebDAV.F.stale }
+                    guard isAvailable,source.current(),admission.current,let current = try BearyWebDAV.Config.read(account),current.route == route,current.automaticAllowed, current.consent == config.consent, current.credentialGeneration == config.credentialGeneration else { throw BearyWebDAV.F.stale }
                     let reply = try BearyDAVWire.request(config,requestOwner,body == nil ? "GET":"PUT",path,body:body,condition:tag,pin:source)
                     return .init(status:reply.status,bytes:reply.data,tag:body == nil ? try reply.strong() : "")
                 }
@@ -796,7 +1034,7 @@ final class BearyDAVTransport: BearySyncTransport {
                     try BearyDAVWire.verifyWrites(config, requestOwner, pin: source) { [self] in
                         guard isAvailable, admission.current, let saved = try? BearyWebDAV.Config.read(account)
                         else { return false }
-                        return saved.route == route && saved.automatic == true
+                        return saved.route == route && saved.automaticAllowed && saved.consent == config.consent && saved.credentialGeneration == config.credentialGeneration
                     }
                     try graph.requireHead(snapshot)
                 }
@@ -941,7 +1179,7 @@ final class BearyDAVTransport: BearySyncTransport {
                 }
                 rows["media"]?.sort { $0.id < $1.id }
             }
-            guard var journal = try BearyWebDAV.Config.read(account),journal.route == route,journal.automatic == true,
+            guard var journal = try BearyWebDAV.Config.read(account),journal.route == route,journal.automaticAllowed,
                   let source = BearyEntrySyncStore.RowSnapshot.capture(),admission.current else { throw DAVGeneration.Fault.forbidden }
             let grant = BearyWebDAV.Grant(journal); defer { grant.revoke() }
             let bound = BearyWebDAV.Owner(webDAV:grant)
@@ -1058,7 +1296,7 @@ final class BearyDAVTransport: BearySyncTransport {
             guard let row = s.rows["media"]?.first(where:{ $0.id == hash }),
                   let source = BearyEntrySyncStore.RowSnapshot.capture(),
                   s.rows["entry",default:[]].contains(where:{ $0.dependencies.contains(hash) }) else { throw DAVGeneration.Fault.incomplete }
-            guard var c = try BearyWebDAV.Config.read(account),c.route == route,c.automatic == true,
+            guard var c = try BearyWebDAV.Config.read(account),c.route == route,c.automaticAllowed,
                   c.publication == nil,c.clearPlan == nil,c.davPending == nil,
                   let identity = c.storage,try c.readIdentity() == identity,
                   let admission = BearyTombstonePropagation.CleanupAdmission.capture(account,scope:.transport),
@@ -1069,7 +1307,7 @@ final class BearyDAVTransport: BearySyncTransport {
             func current() -> Bool {
                 guard self.isAvailable,source.current(),ticket.current(),admission.valid(self.account),cleanup.current,
                       let latest = try? BearyWebDAV.Config.read(self.account),latest.sequence == c.sequence,
-                      latest.route == self.route,latest.automatic == true,(try? latest.readIdentity()) == identity else { return false }
+                      latest.route == self.route,latest.automaticAllowed,(try? latest.readIdentity()) == identity else { return false }
                 return true
             }
             let binding = try identity.binding
@@ -1684,12 +1922,13 @@ extension BearyDAVTransport {
         rows["media"]?.sort { $0.id < $1.id };return rows
     }
     // Reopen only the authenticated original installation. No remote request on replay.
-    fileprivate func round(_ initial:BearyWebDAV.Config,localOnly:Bool = false,resuming:Bool = false,manualGrant:BearyWebDAV.Grant? = nil,approval:@escaping () -> Bool = { true }) throws {
+    @discardableResult
+    fileprivate func round(_ initial:BearyWebDAV.Config,localOnly:Bool = false,resuming:Bool = false,manualGrant:BearyWebDAV.Grant? = nil,scheduled:Bool = false,approval:@escaping () -> Bool = { true }) throws -> UUID? {
         let cleanup = BearyTombstonePropagation.CleanupAdmission.capture(account,scope:.transport)
         let lease = try DAVProcessLease(C.url(account).deletingLastPathComponent(),"round")
         defer { withExtendedLifetime(lease) {} }
         guard manualGrant.map({ $0.account == account && $0.target == initial.target && $0.valid }) ?? true,
-              initial.clearPlan == nil,let cleanup,cleanup.valid(account),try C.read(account) == initial,(localOnly || manualGrant != nil || initial.automatic == true),
+              initial.clearPlan == nil,let cleanup,cleanup.valid(account),try C.read(account) == initial,(localOnly || (manualGrant != nil && !scheduled) || initial.automaticAllowed),
               initial.route == route,isAvailable,!initial.needsRecoveryChoice,initial.davPending == nil,initial.transaction == nil,
               let storage = initial.storage,try initial.readIdentity() == storage else { throw G.Fault.forbidden }
         let ownerBinding = try storage.binding
@@ -1715,7 +1954,7 @@ extension BearyDAVTransport {
         func current() -> Bool {
             guard approval(),(resuming || !DAVLocalDispatch.present(paused)),!BearyPaths.restoreAdmission.blocked,self.isAvailable,ticket.current(),cleanup.valid(self.account),
                   (try? initial.readIdentity()) == storage,let latest = try? C.read(self.account) else { return false }
-            return latest.route == self.route && latest.storage == storage && latest.sequence == c.sequence && (localOnly || manualGrant != nil || latest.automatic == true)
+            return latest.route == self.route && latest.storage == storage && latest.sequence == c.sequence && (localOnly || (manualGrant != nil && !scheduled) || (latest.automaticAllowed && latest.consent == initial.consent))
         }
         func publishLocal(_ rows:G.Inventory,_ local:Local,_ plan:C.InstallPlan,_ publication:DAVPublicationCut) throws {
             guard current(),try BearyWebDAV.hash(G.encode(rows)) == publication.digest else { throw G.Fault.competing }
@@ -1832,7 +2071,7 @@ extension BearyDAVTransport {
             try DAVStageOwner.cleanup(root,config:c,identity:storage,valid:current)
             c.singleMedia = nil;c.staged = nil;c.installBinding = nil
             try c.save(add:false,owner:ticket,source:pin)
-            return
+            return nil
         }
         if let publication = initial.publication {
             if localOnly { guard try publication.check(root,key:initial.key),approval() else { throw G.Fault.forbidden } }
@@ -1854,7 +2093,7 @@ extension BearyDAVTransport {
                 }
             }
 
-            return
+            return nil
         }
         guard !localOnly,!BearyPaths.restoreAdmission.blocked,c.davInstall == nil,c.installTip == nil,current() else { throw G.Fault.forbidden }
         guard let source = BearyEntrySyncStore.RowSnapshot.capture() else { throw G.Fault.forbidden }
@@ -2052,7 +2291,9 @@ extension BearyDAVTransport {
             try c.save(add:false,owner:ticket,source:source)
             try publishLocal(rows,local,plan,publication)
         }
-
+        // Only the audited remote head followed by a finished local publication
+        // can supply an authorization receipt. Local repair returns nil above.
+        return c.sequence
     }
 }
 
@@ -2840,7 +3081,7 @@ struct DAVExplicitClear {
             return try gate.withDAVPublication {
               try Self.execute(root:root,plan:plan,valid:valid,ordinary:ordinary) {
                 var reset = BearyWebDAV.Config(account:account,endpoint:c.endpoint,user:c.user,password:c.password,key:c.key,create:false)
-                reset.sequence = c.sequence;reset.automatic = false
+                reset.sequence = c.sequence;reset.automatic = false;reset.credentialGeneration = c.credentialGeneration
                 try claim?.retire(root,key:c.key,valid:valid)
                 guard authorized(),drained(),try load(account) == c,try !DAVStageOwner.pending(root) else { throw DAVGeneration.Fault.competing }
                 try save(&reset)

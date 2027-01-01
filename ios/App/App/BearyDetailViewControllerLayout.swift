@@ -517,7 +517,7 @@ extension BearyDetailViewController {
     }
 
     /// 附件行移除钮（仅作者可见）：危险操作走确认底 sheet（删除后无法恢复）。
-    /// 确认后先重写 meta.json、再删盘、再刷新；空列时整目录随 meta 一起清掉。
+    /// 清单提交后按实际列表展示，仅原附件仍可删除时提示重试。
     @objc func detailAttachmentDeleteTapped(_ sender: UIButton) {
         let admission = BearyPaths.restoreAdmission
         guard let revision = attachmentReadRevision,
@@ -541,8 +541,11 @@ extension BearyDetailViewController {
                           self.detailAttachments[index] == item else { return }
                     guard self.entry.id == entryId, BearyDraftStore.currentAccountId == accountId,
                           !self.bodyStack.isHidden else { return }
-                    BearyDiaryAttachmentStore.removeDisplayedAttachment(item,entryId: entryId,accountId: accountId)
+                    let committed = BearyDiaryAttachmentStore.removeDisplayedAttachment(item, entryId: entryId, accountId: accountId)
                     self.renderAttachments()
+                    if committed == false, self.detailAttachments.contains(item) {
+                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.deleteFailedRetry)
+                    }
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             ]

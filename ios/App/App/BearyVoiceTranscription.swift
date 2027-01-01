@@ -869,6 +869,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private let actionRow = UIStackView()
     private let textView = UITextView()
     private let insertButton = BearyHit44Button(type: .system)
+    private let refineLimit = UILabel()
     private let refineButton = BearyHit44Button(type: .system)
 
     private weak var presenter: UIViewController?
@@ -995,6 +996,11 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         actionRow.axis = .horizontal
         actionRow.alignment = .center
         expandStack.addArrangedSubview(actionRow)
+        refineLimit.font = BearyDynamicType.secondaryFont()
+        refineLimit.adjustsFontForContentSizeCategory = true
+        refineLimit.textColor = BearyColors.gray
+        refineLimit.numberOfLines = 0
+        expandStack.addArrangedSubview(refineLimit)
 
         let stack = UIStackView(arrangedSubviews: [rowButton, expandStack])
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1260,6 +1266,12 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private var billedMinutes: Int { BearyTranscriptQuota.billedMinutes(durationSeconds: durationSeconds) }
     private var singleLimit: Int { BearyTranscriptQuota.singleLimitMinutes(isPlus: isPlus) }
     private var isTooLong: Bool { durationSeconds > Double(singleLimit * 60) }
+    private var canIdentifyCloudAccount: Bool {
+        SessionManager.shared.isLoggedIn && accountId != nil && BearyAPI.shared.authAccountId == accountId
+    }
+    private var refineLimitMessage: String {
+        String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit)
+    }
     private var isQuotaInsufficient: Bool {
         if record.failureCode == "quota" { return true }
         guard let remaining = BearyTranscriptQuota.knownRemainingMinutes(accountId: accountId) else { return false }
@@ -1273,9 +1285,14 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         // 转写为空（没说话）：不显灰块；详情无操作行时整区无可展开，
         // 连 chevron 一起藏。编辑器仍留操作行，云端精修可再试一次。
         let hasText = !(record.transcriptText ?? "").trimmed.isEmpty
+        let localRetry = record.state == .failed && record.source != "cloud"
+        let cloudAction = !localRetry && !(record.source == "cloud" && record.state == .done) && canIdentifyCloudAccount
+        let showLimit = cloudAction && isTooLong
+        let canExpand = hasText || (showsActions && cloudAction)
         if record.state == .done {
             text = NSLocalizedString("transcript.done_view", comment: "")
-            chevronHidden = !(hasText || showsActions)
+            chevronHidden = !canExpand
+            rowEnabled = canExpand
         } else if record.state == .transcribing {
             text = NSLocalizedString("transcript.transcribing", comment: "")
             rowEnabled = false
@@ -1298,7 +1315,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         textView.isHidden = !hasText
         textView.isEditable = showsActions && record.state != .transcribing && !sourceMismatch
         actionRow.isHidden = !showsActions
-        expandStack.isHidden = !(expanded && (hasText || (record.state == .done && showsActions)))
+        expandStack.isHidden = !(expanded && (hasText || (record.state == .done && canExpand)))
         if (hasText || record.state == .done), textView.text != (pendingText ?? record.transcriptText ?? "") {
             textView.text = pendingText ?? record.transcriptText ?? ""
         }
@@ -1306,7 +1323,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         insertButton.isEnabled = !record.inserted && !pendingInserted && hasText && record.state != .transcribing && !sourceMismatch
         insertButton.accessibilityLabel = insertButton.title(for: .normal)
         refineButton.setTitle(NSLocalizedString(record.state == .failed ? "transcript.failed_retry" : "transcript.cloud_refine", comment: ""), for: .normal)
-        refineButton.isHidden = record.source == "cloud" && record.state == .done
+        refineButton.isHidden = !localRetry && (!cloudAction || showLimit)
+        refineLimit.isHidden = !showsActions || !showLimit
+        refineLimit.text = showLimit ? refineLimitMessage : nil
         refineButton.isEnabled = record.state != .transcribing && !verifyingAudio
         refineButton.accessibilityLabel = refineButton.title(for: .normal)
     }
@@ -1380,12 +1399,13 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             startTranscription(mode: .onDevice, userInitiated: true)
             return
         }
-        guard SessionManager.shared.isLoggedIn else {
+        guard canIdentifyCloudAccount else {
+            refresh()
             onRequireLogin?()
             return
         }
         guard !isTooLong else {
-            showToast(String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit))
+            showToast(refineLimitMessage)
             return
         }
         if BearyTranscriptConsent.hasConsented(accountId: accountId) {
@@ -1522,7 +1542,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                     case .exportFailed:
                         self.showToast(NSLocalizedString("transcript.export_failed_toast", comment: ""))
                     case .unauthorized:
-                        self.showToast(NSLocalizedString("transcript.need_login", comment: ""))
+                        if !self.showsActions {
+                            self.showToast(NSLocalizedString("transcript.need_login", comment: ""))
+                        }
                         self.onRequireLogin?()
                     case .onDeviceUnavailable:
                         self.showToast(NSLocalizedString("transcript.ondevice_unavailable_toast", comment: ""))

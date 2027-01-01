@@ -3239,18 +3239,37 @@ extension BearyDiaryAttachmentStore {
         } ?? false
     }
 
-    static func removeDisplayedAttachment(_ item: BearyDiaryAttachment,entryId: String,accountId: Int?) {
+    static func removeDisplayedAttachment(_ item: BearyDiaryAttachment, entryId: String, accountId: Int?) -> Bool? {
         metaLock.lock()
         defer { metaLock.unlock() }
-        guard var rows = completeExportAttachments(entryId: entryId,accountId: accountId),
-              let index = rows.firstIndex(of: item),
-              rows.filter({ $0.storedName == item.storedName || $0.id == item.id }).count == 1 else { return }
-        rows.remove(at: index)
-        saveEntryAttachments(rows,entryId: entryId,accountId: accountId)
-        guard completeExportAttachments(entryId: entryId,accountId: accountId) == rows,
-              let url = entryFileURL(for: item,entryId: entryId,accountId: accountId) else { return }
-        try? FileManager.default.removeItem(at: url)
+        guard let meta = entryMetaURL(entryId: entryId, accountId: accountId),
+              let prior = BearyEditorPreparedFile.stamp(meta), prior != .absent,
+              let rows = completeExportAttachments(entryId: entryId, accountId: accountId),
+              rows.contains(item),
+              rows.filter({ $0.storedName == item.storedName || $0.id == item.id }).count == 1 else { return nil }
+        guard let url = entryFileURL(for: item, entryId: entryId, accountId: accountId),
+              let stamp = BearyEditorPreparedFile.stamp(url), stamp != .absent else { return nil }
 
+        // Use the editor's reversible manifest swap, even for the last attachment.
+        // The deletion marker must not precede a verified manifest write.
+        let expected = rows.filter { $0.id != item.id }.map {
+            seededItem($0, entryId: entryId, accountId: accountId)
+        }
+        let effects = EditAttachmentEffects()
+        guard let snapshot = effects.snapshot(entryId: entryId, original: rows),
+              let data = BearyStoreSchema.encodeArray(expected, encoder: JSONEncoder()),
+              let index = BearyEditorPreparedFile.prepareEditIndex(data, target: meta, prior: prior) else { return false }
+        let plan = PreparedEditAttachments(entryId: entryId, accountId: accountId, expected: expected,
+            removed: [seededItem(item, entryId: entryId, accountId: accountId)],
+            stamps: [url: stamp], files: [], hasChanges: true,
+            effects: effects, effectSnapshot: snapshot, restoredIds: [], replacementIndex: index)
+        let finished = withPreparedEditAttachments(plan) { commitPreparedEditAttachments(plan) }
+        if finished == true { return true }
+        // Cleanup can fail after publication. Only an unchanged manifest allows a retry.
+        guard let current = completeExportAttachments(entryId: entryId, accountId: accountId) else { return nil }
+        if current == expected { return true }
+        guard current == rows, BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+        return false
     }
 }
 

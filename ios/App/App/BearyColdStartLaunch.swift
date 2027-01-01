@@ -41,6 +41,10 @@ enum BearyColdStartSync {
     }
 
     static func noteFirstScreenShown(currentUserId: Int?, currentEpoch: Int) {
+        if !firstScreenShown, currentUserId == nil, BearyWebDAV.trial,
+           SessionManager.shared.isConfirmedLocalGuest {
+            BearyWebDAV.scheduleAutomatic(SessionManager.localAccountId)
+        }
         firstScreenShown = true
         flushIfReady(currentUserId: currentUserId, currentEpoch: currentEpoch)
     }
@@ -62,5 +66,6 @@ enum BearyColdStartSync {
         pendingUserId = nil
         pendingEpoch = nil
         BearyEntrySync.shared.kickAll(userId: userId)
+        if BearyWebDAV.trial { BearyWebDAV.scheduleAutomatic(userId) }
     }
 }

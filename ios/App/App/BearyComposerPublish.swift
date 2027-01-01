@@ -2186,6 +2186,8 @@ extension BearyComposerViewController {
                         self.saveEditCheckpointNow { saved in
                             if saved { self.presentEditConflictCopy(confirmedChange: hasNewRevision) } else { self.showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: "")) }
                         }
+                    } else if installedPrimary != nil && attemptIsCurrent() {
+                        self.failEditSave(message: NSLocalizedString("composer.edit.incomplete", comment: ""))
                     } else { self.failEditSave() }
                     return
                 }
@@ -2234,6 +2236,10 @@ extension BearyComposerViewController {
                     return
                 }
                 self.onUpdated?(committedEntry)
+                if !deviceOnly, committedEntry.isContentExposable, !committedEntry.isDeviceOnly,
+                   committedEntry.isLocked != true, BearyWebDAV.trial {
+                    BearyWebDAV.scheduleAutomatic(bucketAccountId)
+                }
                 // 非只留本机／非游客：kick 同步轮次推本次编辑
                 // （无路时轮次自拦，条目待同步保留）。
                 if BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: deviceOnly, guestLocalEdit: guestLocal) {

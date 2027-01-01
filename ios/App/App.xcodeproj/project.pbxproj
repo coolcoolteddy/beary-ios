@@ -1632,6 +1632,7 @@
 		C1221223000000000000000A /* BearyCaptureShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212230000000000000009 /* BearyCaptureShortcuts.swift */; };
 		C1221223000000000000000C /* BearyCaptureDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1221223000000000000000B /* BearyCaptureDraft.swift */; };
 		C12212230000000000000011 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212230000000000000010 /* ShareViewController.swift */; };
+		C12212230000000000000024 /* BearyLanguageResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E2409F2B61644E8BF742C1D /* BearyLanguageResolver.swift */; };
 		C12212230000000000000015 /* BearyShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C12212230000000000000014 /* BearyShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C12212230000000000000021 /* BearyCaptureQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212230000000000000020 /* BearyCaptureQueueTests.swift */; };
 		C12212230000000000000022 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
@@ -6682,6 +6683,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C12212230000000000000011 /* ShareViewController.swift in Sources */,
+				C12212230000000000000024 /* BearyLanguageResolver.swift in Sources */,
 				C12212230000000000000004 /* BearyCaptureQueue.swift in Sources */,
 				C12212230000000000000023 /* BearyColors.swift in Sources */,
 			);

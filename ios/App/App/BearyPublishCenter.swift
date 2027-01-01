@@ -1107,6 +1107,13 @@ final class BearyPublishCenter {
            BearyLocalClearDurableState.acceptsLocalMutation(snapshot.songClearTicket) {
             BearyEntrySync.shared.kickForCurrentUser()
         }
+        if !snapshot.deviceOnly, BearyWebDAV.trial {
+            if let account = snapshot.accountId {
+                BearyWebDAV.scheduleAutomatic(account)
+            } else if snapshot.localBucket {
+                BearyWebDAV.scheduleAutomatic(SessionManager.localAccountId)
+            }
+        }
         runningJob.job.onPublished?(entryId, runningJob.job.publishToken)
         // 两阶段上传：发布已成功，原图档的图在后台补传、换 key（静默）。
         // transport 路发布的原图同样补传，走 transport 换 key。

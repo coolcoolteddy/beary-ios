@@ -6,13 +6,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs biometrics (Face ID or Touch ID) to unlock the app, view vault and locked diaries, and confirm it is you when exporting locked diaries."
+            "value": "Beary can use Face ID or Touch ID to unlock the app, open the vault, view locked entries and verify your identity before JSON export or manual backup. You may also use your device passcode."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要使用生物识别（面容识别或触控 ID），以便解锁 App、查看暗格与上锁日记，并在导出含上锁日记时确认是你本人。"
+            "value": "Beary 可使用面容 ID 或触控 ID 解锁 App、打开暗格、查看上锁日记，以及在导出 JSON 或手动备份前验证身份。也可使用设备密码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary 可使用 Face ID 或 Touch ID 解鎖 App、開啟暗格、查看上鎖日記，以及在匯出 JSON 或手動備份前驗證身分。也可使用裝置密碼。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary はアプリのロック解除、保管庫やロック済みの日記の閲覧、JSON 書き出しや手動バックアップ前の本人確認に Face ID または Touch ID を使用できます。端末のパスコードも使えます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary는 앱 잠금 해제, 비밀 보관함과 잠긴 일기 열람, JSON 내보내기 또는 수동 백업 전 본인 확인에 Face ID나 Touch ID를 사용할 수 있습니다. 기기 암호도 사용할 수 있습니다."
           }
         }
       }

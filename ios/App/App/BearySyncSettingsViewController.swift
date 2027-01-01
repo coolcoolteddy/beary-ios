@@ -379,7 +379,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         }
         guard scope != .cloud else {
             if let intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
-            verifyCloudDeleteAction(authority: cloudAuthority) { [weak self] in
+            verifyCloudDeleteAction(authority: cloudAuthority,
+                                    reason: NSLocalizedString("settings.sync.delete_cloud_data.verify_reason", comment: "")) { [weak self] in
                 self?.performDeleteData(scope: .cloud, cloudAuthority: cloudAuthority)
             }
             return
@@ -400,6 +401,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     /// authentication. A rejected, cancelled, detached or stale reply never
     /// dispatches a destructive action.
     private func verifyCloudDeleteAction(authority: BearyCloudKitSync.CloudDeleteAuthority?,
+                                         reason: String,
                                          action: @escaping () -> Void) {
         guard !isDeletingData, !isVerifyingCloudDelete else { return }
         if let authority, !authority.isCurrent {
@@ -409,7 +411,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         let probe = AccountProbe()
         let verification = UUID()
         cloudDeleteVerification = verification
-        let reason = NSLocalizedString("settings.sync.delete_cloud_data.verify_reason", comment: "")
         BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
             guard let self, self.cloudDeleteVerification == verification else { return }
             self.cloudDeleteVerification = nil
@@ -613,7 +614,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         BearyToast.show(in: view,
             message: NSLocalizedString("settings.sync.delete_cloud_data.checkpoint_pending", comment: ""),
             actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
-                self?.verifyCloudDeleteAction(authority: nil) { [weak self] in
+                self?.verifyCloudDeleteAction(authority: nil,
+                                               reason: NSLocalizedString("settings.sync.delete_cloud_data.checkpoint_verify_reason", comment: "")) { [weak self] in
                     self?.retryCloudCheckpointCleanup()
                 }
             })
@@ -702,6 +704,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     @objc private func iCloudSwitchChanged(_ sender: UISwitch) {
         BearyCloudKitSync.isEnabled = sender.isOn
+        if sender.isOn, BearyWebDAV.trial { BearyWebDAV.cancel() }
         BearySyncRouter.invalidateICloudRuns()
         if !sender.isOn {
             // 关即停引擎：缓存 transport 全部丢弃（全局开关不分账号），
