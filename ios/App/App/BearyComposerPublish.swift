@@ -810,6 +810,15 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.marked_text_unfinished", comment: ""))
             return
         }
+        // Ordinary new-diary adoption requires all attachment bytes. Do not
+        // begin publication with a known missing file; keep the editable draft.
+        if !isEditMode, attachmentItems.contains(where: {
+            $0.diaryStamp == nil && attachmentPreviewURL(for: $0) == nil
+        }) {
+            refreshAttachmentRow()
+            showToast(message: NSLocalizedString("attachment.preview_unavailable", comment: ""))
+            return
+        }
         let trimmed = trimmedContent()
         if trimmed.isEmpty && !hasPublishableContent() {
             // 空正文安全网：按钮现为真禁用（见 updatePublishState），正常流程到不了

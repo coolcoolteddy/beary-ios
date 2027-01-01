@@ -95,7 +95,7 @@ final class BearySprout: NSObject {
     }
 
     let button = BearyGlassButton.navCircle(type: .custom)
-    private let dot = UIView(frame: CGRect(x: 32, y: 4, width: 8, height: 8))
+    private let dot = UIView(frame: CGRect(x: 35, y: 2, width: 7, height: 7))
     private weak var host: BearyProfileViewController?
     private var projection: Projection?
     private var presentation: SproutPresentation?
@@ -112,6 +112,8 @@ final class BearySprout: NSObject {
         button.addTarget(self, action: #selector(open), for: .touchUpInside)
         dot.backgroundColor = BearyColors.blue
         dot.layer.cornerRadius = dot.bounds.height / 2
+        dot.layer.borderWidth = 1
+        dot.layer.borderColor = BearyColors.bg.cgColor
         dot.isUserInteractionEnabled = false
         button.addSubview(dot)
     }
@@ -122,16 +124,24 @@ final class BearySprout: NSObject {
             c.setLineWidth(1.75)
             c.setLineCap(.round)
             c.setLineJoin(.round)
-            c.move(to: CGPoint(x: 5, y: 13))
-            c.addLine(to: CGPoint(x: 19, y: 13))
-            c.addLine(to: CGPoint(x: 17, y: 20))
-            c.addQuadCurve(to: CGPoint(x: 7, y: 20), control: CGPoint(x: 12, y: 22))
+            // Exact line path in the approved Garden iframe, using the
+            // existing template tint rather than an independent artwork.
+            c.move(to: CGPoint(x: 12, y: 12))
+            c.addQuadCurve(to: CGPoint(x: 10, y: 6.6), control: CGPoint(x: 12.6, y: 8))
+            c.addQuadCurve(to: CGPoint(x: 4.1, y: 5.2), control: CGPoint(x: 8, y: 5))
+            c.addQuadCurve(to: CGPoint(x: 11.5, y: 9.2), control: CGPoint(x: 5.5, y: 10))
+            c.move(to: CGPoint(x: 12, y: 9))
+            c.addCurve(to: CGPoint(x: 20, y: 2.8), control1: CGPoint(x: 12.2, y: 4), control2: CGPoint(x: 16.4, y: 2.9))
+            c.addQuadCurve(to: CGPoint(x: 12.6, y: 8.4), control: CGPoint(x: 19.1, y: 8))
+            c.move(to: CGPoint(x: 4.7, y: 12.2))
+            c.addQuadCurve(to: CGPoint(x: 19.2, y: 12), control: CGPoint(x: 11, y: 11.7))
+            c.addLine(to: CGPoint(x: 19, y: 14.9))
+            c.addQuadCurve(to: CGPoint(x: 4.9, y: 15), control: CGPoint(x: 12, y: 15.3))
             c.closePath()
-            c.move(to: CGPoint(x: 12, y: 13))
-            c.addCurve(to: CGPoint(x: 20, y: 3), control1: CGPoint(x: 11, y: 7), control2: CGPoint(x: 15, y: 3))
-            c.addQuadCurve(to: CGPoint(x: 12, y: 10), control: CGPoint(x: 19, y: 10))
-            c.addQuadCurve(to: CGPoint(x: 4, y: 5), control: CGPoint(x: 11, y: 5))
-            c.addQuadCurve(to: CGPoint(x: 12, y: 11), control: CGPoint(x: 5, y: 11))
+            c.move(to: CGPoint(x: 6.4, y: 15.3))
+            c.addLine(to: CGPoint(x: 7.6, y: 20))
+            c.addQuadCurve(to: CGPoint(x: 15.6, y: 21), control: CGPoint(x: 8, y: 21.6))
+            c.addQuadCurve(to: CGPoint(x: 17.6, y: 15.1), control: CGPoint(x: 16.6, y: 21))
             c.strokePath()
         }.withRenderingMode(.alwaysTemplate)
     }
@@ -141,7 +151,10 @@ final class BearySprout: NSObject {
     func dismiss() {
         let retiring = sheet
         sheet = nil
-        retiring?.removeFromSuperview()
+        retiring?.retire()
+        button.alpha = 1
+        button.isUserInteractionEnabled = true
+        button.accessibilityElementsHidden = false
     }
 
     func withdraw() {
@@ -191,6 +204,7 @@ final class BearySprout: NSObject {
     }
 
     private func updateDot() {
+        dot.layer.borderColor = BearyColors.bg.resolvedColor(with: button.traitCollection).cgColor
         dot.isHidden = memory.pending == nil
         button.accessibilityValue = dot.isHidden ? nil : NSLocalizedString("review.sprout.new", comment: "")
     }
@@ -220,8 +234,7 @@ final class BearySprout: NSObject {
         panel.close = { [weak self, weak panel] in
             guard let panel, self?.sheet === panel else { return }
             let announce = panel.valid()
-            self?.sheet?.removeFromSuperview()
-            self?.sheet = nil
+            self?.dismiss()
             if announce { UIAccessibility.post(notification: .screenChanged, argument: self?.button) }
         }
         panel.turn = { [weak self, weak panel] direction in
@@ -230,7 +243,7 @@ final class BearySprout: NSObject {
             self.memory.bend(after: day, direction: direction)
             self.persist()
         }
-        panel.present(in: host.view) { [weak self, weak panel] in
+        panel.present(in: host.view, from: button) { [weak self, weak panel] in
             guard let self, let panel, self.sheet === panel, panel.window != nil, panel.valid(),
                   let current = self.projection, Date() < current.next else { return }
             self.memory.read()

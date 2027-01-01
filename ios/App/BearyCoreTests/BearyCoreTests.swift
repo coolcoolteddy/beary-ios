@@ -2301,6 +2301,53 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
 
 
 final class BearyDiaryImportDesensitizeTests: XCTestCase {
+    func testNumericDatesKeepLegacySecondsAndAdmitHistoricalMilliseconds() throws {
+        typealias Parser = BearyDiaryImportDesensitize
+        let examples: [(Double, Double)] = [
+            (946_684_800_000, 946_684_800), // 2000 milliseconds
+            (1_000_000_000_000, 1_000_000_000),
+            (1_700_000_000, 1_700_000_000), // existing valid seconds
+            (1_700_000_000_000, 1_700_000_000),
+            (4_102_444_800, 4_102_444_800), // preserve existing seconds upper edge
+            (4_102_444_801, 4_102_444.801),
+            (4_102_444_800_000, 4_102_444_800),
+        ]
+        for (input, expected) in examples {
+            XCTAssertEqual(try XCTUnwrap(Parser.numericImportDate(input)).timeIntervalSince1970, expected, accuracy: 0.001)
+        }
+        for invalid in [0.0, 1, -1, 999_999_999, Double.nan, Double.infinity, 4_102_444_800_001] {
+            XCTAssertNil(Parser.numericImportDate(invalid))
+        }
+        XCTAssertNil(Parser.numericImportDate(NSNumber(value: true)))
+        XCTAssertNil(Parser.numericImportDate(NSNumber(value: false)))
+    }
+
+    func testJSONTimeZoneAliasesMatchManualAndGenericImportPolicy() throws {
+        typealias Parser = BearyDiaryImportDesensitize
+        let fallback = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        for key in ["timeZone", "timezone", "tz", "tzName", "tz_name"] {
+            XCTAssertEqual(Parser.jsonTimeZoneName([key: "Asia/Shanghai"], fallback: fallback), "Asia/Shanghai")
+        }
+        XCTAssertEqual(Parser.jsonTimeZoneName(["timeZone": "invalid", "tz_name": "Asia/Shanghai"], fallback: fallback), "Asia/Shanghai")
+        XCTAssertEqual(Parser.jsonTimeZoneName(["timeZone": "UTC", "tz_name": "Asia/Shanghai"], fallback: fallback), "UTC")
+        XCTAssertEqual(Parser.jsonTimeZoneName(["tz_name": "invalid"], fallback: fallback), fallback.identifier)
+    }
+
+    func testAutomaticSegmentationNeverAcceptsTruncatedInput() throws {
+        typealias Parser = BearyDiaryImportDesensitize
+        let lines = ["2025-01-01", "private fixture body", "", "2025-01-02", "fixture"]
+        let complete = try XCTUnwrap(Parser.completeAutomaticInput(lines: lines))
+        XCTAssertFalse(complete.wasTruncated)
+        XCTAssertEqual(complete.sentLines.count, lines.count)
+        XCTAssertFalse(complete.sentLines.joined().contains("private fixture"))
+        XCTAssertNil(Parser.completeAutomaticInput(lines: Array(repeating: "", count: 1_334)))
+        XCTAssertNil(Parser.completeAutomaticInput(lines: Array(repeating: "fixture body", count: 1000)))
+        let old = Parser.desensitize(lines: Array(repeating: "fixture body", count: 1000))
+        XCTAssertTrue(old.wasTruncated)
+        XCTAssertLessThan(old.sentLines.count, old.lineCount)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: old.structure), encoding: .utf8)).count, 4000)
+    }
+
     func testBatchDatesPreservePerRowZonesAndFallbackOrder() throws {
         let dates = BearyDiaryImportDesensitize.DateParser()
         let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))

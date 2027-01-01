@@ -63,10 +63,11 @@ extension BearyDraftStore {
 
     static func deleteAsyncReporting(draftId: String, forAccount accountId: Int?,
                                      ticket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                     preservingAttachment: BearyDiaryAttachment? = nil,
                                      completion: @escaping (Bool) -> Void) {
         ioQueue.async {
             let ok = performAdmittedAsyncMutation(ticket: ticket) {
-                delete(draftId: draftId, forAccount: accountId)
+                delete(draftId: draftId, forAccount: accountId, preservingAttachment: preservingAttachment)
             }
             DispatchQueue.main.async {
                 completion(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))

@@ -38,6 +38,20 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         recoveredPhotoRequestInFlight = false
         recoveredPhotoToken = nil
     }
+    private var tinyImageRequest: URLSessionDataTask?
+    private var fullImageRequest: URLSessionDataTask?
+
+    private func cancelImageRequests() {
+        tinyImageRequest?.cancel()
+        fullImageRequest?.cancel()
+        tinyImageRequest = nil
+        fullImageRequest = nil
+    }
+
+    deinit {
+        tinyImageRequest?.cancel()
+        fullImageRequest?.cancel()
+    }
 
     /// r13-#5：读屏用的照片序号（1 起，由 cellForItemAt 传入）。
     private var photoIndex: Int = 0
@@ -183,6 +197,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         photoImageView.layer.cornerRadius = BearyCorners.single
         loadGeneration += 1
         resetRecoveredPhotoRequest()
+        cancelImageRequests()
         loadingKey = nil
         configuredPhotoID = nil
         sourceIsCurrent = nil
@@ -249,6 +264,9 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 盖掉完整图、或盖在失败占位上）。代次守卫与原来一致。
     func configure(imageKey: String, index: Int, total: Int = 0, photoID: BearyProfilePhotoID? = nil,
                    sourceIsCurrent: (() -> Bool)? = nil) {
+        loadGeneration += 1
+        cancelImageRequests()
+        let requestGeneration = loadGeneration
         resetRecoveredPhotoRequest()
         configuredPhotoID = photoID
         self.sourceIsCurrent = sourceIsCurrent
@@ -265,8 +283,6 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         photoImageView.layer.removeAllAnimations()
         failedLabel.isHidden = true
         updateAccessibility()
-        loadGeneration += 1
-        let requestGeneration = loadGeneration
         // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不置失败态。
         if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
             isFailed = false
@@ -293,14 +309,14 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         }
         let startedAt = Date()
         let downsampleWidth = (bounds.width > 0 ? bounds.width : 120) * UIScreen.main.scale
-        BearyImageLoader.shared.load(url: url, downsampleToWidth: 32) { [weak self] tinyImage in
+        tinyImageRequest = BearyImageLoader.shared.load(url: url, downsampleToWidth: 32) { [weak self] tinyImage in
             guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration,
                   strongSelf.configuredPhotoID == photoID, strongSelf.sourceIsCurrent?() != false,
                   strongSelf.fullImageShownGeneration != requestGeneration, !strongSelf.isFailed, let tinyImage else { return }
             strongSelf.photoImageView.image = tinyImage
             strongSelf.updateAccessibility()
         }
-        BearyImageLoader.shared.load(url: url, downsampleToWidth: downsampleWidth) { [weak self] imageValue in
+        fullImageRequest = BearyImageLoader.shared.load(url: url, downsampleToWidth: downsampleWidth) { [weak self] imageValue in
             guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration,
                   strongSelf.configuredPhotoID == photoID, strongSelf.sourceIsCurrent?() != false else { return }
             if let imageValue {
