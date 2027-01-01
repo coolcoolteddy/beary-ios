@@ -650,7 +650,11 @@ extension BearyLANSync {
     }
 
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
-        let scope = MediaAdmission(self)
+        syncDrafts(local, scope: MediaAdmission(self), completion: completion)
+    }
+
+    func syncDrafts(_ local: [BearyDraftSyncRecord], scope: MediaAdmission,
+                    completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
         guard scope.allows(self), let connection = scope.connection else { return completion(.failure(.cancelled)) }
         let ticket = scope.bind(exportSubmission(on: connection, rows: false), on: self)
         guard let dicts = BearyLANJSON.array(from: local) else {
@@ -838,8 +842,16 @@ extension BearyLANSync {
     }
 
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
-        guard let connection = liveConnection() else { completion(.failure(.cancelled)); return }
-        let ticket = exportSubmission(on: connection, rows: true)
+        syncBooks(local, scope: nil, completion: completion)
+    }
+
+    func syncBooks(_ local: BearyBookSyncSet, scope: MediaAdmission?,
+                   completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
+        guard let connection = liveConnection(),
+              scope.map({ $0.allows(self) && $0.connection === connection }) != false
+        else { completion(.failure(.cancelled)); return }
+        let submission = exportSubmission(on: connection, rows: true)
+        let ticket = scope?.bind(submission, on: self) ?? submission
         if !local.assignments.isEmpty {
             guard let proof = BearyEntrySync.diaryAdmission(accountId: accountId),
                   local.assignments.allSatisfy({ proof.permits(.assignment, $0.entryId) }), proof.current
@@ -849,7 +861,10 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBooks local set does not encode")))))
             return
         }
-        sendRequest(op: Self.opSyncBooks, submission: ticket, payload: ["books": dict]) { result in
+        sendRequest(op: Self.opSyncBooks, submission: ticket, payload: ["books": dict]) { [weak self] result in
+            if let scope {
+                guard let self, scope.allows(self) else { completion(.failure(.cancelled)); return }
+            }
             switch result {
             case .success(let reply):
                 guard let payload = reply.payload,

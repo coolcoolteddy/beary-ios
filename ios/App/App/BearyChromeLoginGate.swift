@@ -4,14 +4,9 @@ import UIKit
 
 extension BearyChromeViewController {
 
-    // MARK: - 受限动作登录门
-
-    /// 受限动作统一入口：直走登录底 sheet（2026-11-02 起登录提示 Sheet 已删，
-    /// 登录弹窗关闭即回原地，与“暂不”同效）。
-    /// 原有 onRequireLogin 调用点一律改走本方法；顶栏登录钮（didTapLogin）
-    /// 与登录页本身仍直走 presentLogin。
+    /// The local diary never redirects to a Beary login flow.
     func presentLoginGate() {
-        presentLogin()
+        showToast(message: NSLocalizedString("common.operation_unavailable", comment: ""))
     }
 
     /// Toast 落点用：底栏胶囊在 container 坐标系中的 layout 顶边。

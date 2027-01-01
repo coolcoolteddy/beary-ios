@@ -308,6 +308,8 @@ final class BearyDraftSync {
     /// 组合态汇报的轮次号（只在自家队列上递增）：收尾凭它对账。
     private var runCounter = 0
     private var currentRunId = 0
+    private var manualLANRunId: Int?
+    private var deferredOrdinaryKick: (() -> Void)?
 
     /// 同步水位（只在同步串行队列上读写，不另加锁）。
     private struct SyncState: Codable, Equatable {
@@ -1217,6 +1219,10 @@ final class BearyDraftSync {
                       road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
                       bypassLaunchDedupe: Bool = false,
                       deletionOwner: BearyDraftExchangeOwner? = nil,
+                      manualLANScope: BearyLANSync.MediaAdmission? = nil,
+                      retainedIdentity: BearyTransportCommitIdentity? = nil,
+                      retainedOwnerAdmission: (() -> Bool)? = nil,
+                      replayLANScope: BearyLANSync.MediaAdmission? = nil,
                       onWifiBlocked: (() -> Void)? = nil) {
         guard !BearyPaths.restoreAdmission.blocked else { onWifiBlocked?(); return }
         if let deletionOwner, deletionOwner.accountId != userId { return }
@@ -1241,12 +1247,56 @@ final class BearyDraftSync {
             }
             return
         }
-        let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
+        if let manualLANScope {
+            guard let lan = road.transport as? BearyLANSync, road.kind == .lan,
+                  manualLANScope.allows(lan) else { return }
+        }
+        if let retainedIdentity {
+            guard let transport = road.transport,
+                  retainedIdentity.isCurrent(transport: transport),
+                  retainedOwnerAdmission?() == true else { return }
+        }
+        let identity = retainedIdentity ?? road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
+        let ordinaryLANScope = replayLANScope ?? (road.transport as? BearyLANSync).map { BearyLANSync.MediaAdmission($0) }
         let owner = deletionOwner ?? BearyDraftExchangeOwner(accountId: userId)
         queue.async { [weak self] in
             // 删除请求排队期间可能已切换会话，不能改动新轮次的在途标志。
             guard let self = self, deletionOwner?.isCurrent() != false else { return }
+            if let retainedIdentity {
+                guard let transport = road.transport, retainedIdentity.isCurrent(transport: transport),
+                      retainedOwnerAdmission?() == true else { return }
+            }
+            if let manualLANScope {
+                guard let lan = road.transport as? BearyLANSync,
+                      manualLANScope.allows(lan), owner.isCurrent() else { return }
+            }
             if self.syncingAccountId == userId {
+                // A second manual tap never authorizes a generic replay.
+                if manualLANScope != nil { return }
+                // Ordinary independent save/delete requests retain their own
+                // route and authority, rather than inheriting the LAN tap.
+                if self.manualLANRunId == self.currentRunId || retainedIdentity != nil {
+                    guard let transport = road.transport, let identity,
+                          identity.isCurrent(transport: transport), owner.isCurrent() else { return }
+                    if let scope = ordinaryLANScope {
+                        guard let lan = transport as? BearyLANSync, scope.allows(lan) else { return }
+                    }
+                    let originalOwnerCurrent = { owner.isCurrent() && (retainedOwnerAdmission?() != false) }
+                    self.deferredOrdinaryKick = { [weak self] in
+                        guard let self, originalOwnerCurrent(), identity.isCurrent(transport: transport) else { return }
+                        if let scope = ordinaryLANScope {
+                            guard let lan = transport as? BearyLANSync, scope.allows(lan) else { return }
+                        }
+                        self.kickIfNeeded(userId: userId, force: force, road: road,
+                                          bypassLaunchDedupe: true,
+                                          deletionOwner: deletionOwner,
+                                          retainedIdentity: identity,
+                                          retainedOwnerAdmission: originalOwnerCurrent,
+                                          replayLANScope: ordinaryLANScope,
+                                          onWifiBlocked: onWifiBlocked)
+                    }
+                    return
+                }
                 self.needsKick = true
                 if force { self.needsForceKick = true }
                 return
@@ -1254,18 +1304,25 @@ final class BearyDraftSync {
             if self.syncedAccountIdThisLaunch == userId && !self.needsKick && !force && !bypassLaunchDedupe {
                 return
             }
+            // A replacement owner must not consume the retiring owner's deferred request.
+            if let previous = self.syncingAccountId, previous != userId {
+                self.deferredOrdinaryKick = nil
+            }
             self.syncingAccountId = userId
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
             self.needsForceKick = false
             self.runCounter += 1
             self.currentRunId = self.runCounter
+            self.manualLANRunId = manualLANScope == nil ? nil : self.currentRunId
             let runId = self.currentRunId
             BearyEntrySync.shared.reportLegStarted(.drafts, accountId: userId, runId: runId, roadKind: road.kind)
             // 路在 kick 时已定死（整轮入口传入或本腿选一次），
             // 队列上不再选第二次，整轮走到底。
             if let transport = road.transport {
-                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity, owner: owner)
+                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity, owner: owner,
+                                  manualLANScope: manualLANScope ?? replayLANScope,
+                                  retainedOwnerAdmission: retainedOwnerAdmission)
             } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
                 self.run(accountId: userId, runId: runId)
             } else {
@@ -1315,7 +1372,11 @@ final class BearyDraftSync {
             self.needsKick = true
             self.pendingChangeWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
-                self?.kickIfNeeded(userId: accountId)
+                guard let self else { return }
+                // A manual run can finish between scheduling and this
+                // ordinary save's debounce. Preserve the actual dirty intent.
+                self.needsKick = true
+                self.kickIfNeeded(userId: accountId)
             }
             self.pendingChangeWorkItem = item
             self.queue.asyncAfter(deadline: .now() + BearyDraftSync.changeDebounceSeconds, execute: item)
@@ -1379,6 +1440,8 @@ final class BearyDraftSync {
     func noteLoggedOut() {
         queue.async { [weak self] in
             guard let self = self else { return }
+            self.deferredOrdinaryKick = nil
+            self.manualLANRunId = nil
             self.syncingAccountId = nil
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
@@ -1392,8 +1455,10 @@ final class BearyDraftSync {
     /// transport 交换一轮：本地全集交 transport 合并存回，回来
     /// 的合并集落盘；失败静默，下次 kick 重试（待删不清、水位不动）。
     private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
-                              identity: BearyTransportCommitIdentity?, owner: BearyDraftExchangeOwner) {
-        guard let identity, identity.isCurrent(transport: transport), owner.isCurrent() else {
+                              identity: BearyTransportCommitIdentity?, owner: BearyDraftExchangeOwner,
+                              manualLANScope: BearyLANSync.MediaAdmission? = nil,
+                              retainedOwnerAdmission: (() -> Bool)? = nil) {
+        guard retainedOwnerAdmission?() != false, let identity, identity.isCurrent(transport: transport), owner.isCurrent() else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
@@ -1401,16 +1466,29 @@ final class BearyDraftSync {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        guard identity.isCurrent(transport: transport), owner.isCurrent() else {
+        guard retainedOwnerAdmission?() != false, identity.isCurrent(transport: transport), owner.isCurrent() else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        transport.syncDraftsWithReceipt(snapshot.records) { [weak self] result in
+        let completion: (Result<BearyDraftExchangeReceipt, APIError>) -> Void = { [weak self] result in
             guard let self else { return }
             self.queue.async {
+                guard retainedOwnerAdmission?() != false else {
+                    self.finishRun(accountId: accountId, runId: runId, synced: false)
+                    return
+                }
+                if let manualLANScope {
+                    guard let lan = transport as? BearyLANSync, manualLANScope.allows(lan),
+                          self.currentRunId == runId, self.syncingAccountId == accountId
+                    else { self.finishRun(accountId: accountId, runId: runId, synced: false); return }
+                }
                 switch result {
                 case .success(let receipt):
                     let applied = identity.commit(transport: transport) {
+                        guard retainedOwnerAdmission?() != false else { return false }
+                        if let manualLANScope {
+                            guard let lan = transport as? BearyLANSync, manualLANScope.allows(lan) else { return false }
+                        }
                         guard self.applyExchangeResult(receipt, accountId: accountId,
                             expectedVersion: snapshot.version, lease: snapshot.lease,
                             materializedLocalRecords: snapshot.records, owner: owner) else { return false }
@@ -1426,6 +1504,17 @@ final class BearyDraftSync {
                     self.finishRun(accountId: accountId, runId: runId, synced: false)
                 }
             }
+        }
+        if let manualLANScope {
+            guard let lan = transport as? BearyLANSync, manualLANScope.allows(lan) else {
+                finishRun(accountId: accountId, runId: runId, synced: false)
+                return
+            }
+            lan.syncDrafts(snapshot.records, scope: manualLANScope) {
+                completion($0.map { BearyDraftExchangeReceipt.unproven($0) })
+            }
+        } else {
+            transport.syncDraftsWithReceipt(snapshot.records, completion: completion)
         }
     }
 
@@ -1453,6 +1542,25 @@ final class BearyDraftSync {
         syncingAccountId = nil
         if synced {
             syncedAccountIdThisLaunch = accountId
+        }
+        if manualLANRunId == runId {
+            manualLANRunId = nil
+            // A scheduled ordinary work item still runs independently; it
+            // is not a reason to immediately reselect a road from this tap.
+            needsKick = false
+            needsForceKick = false
+        }
+        if let deferred = deferredOrdinaryKick {
+            deferredOrdinaryKick = nil
+            needsKick = false
+            needsForceKick = false
+            if abandoned {
+                BearyEntrySync.shared.reportLegCleared(.drafts, accountId: accountId, runId: runId)
+            } else {
+                BearyEntrySync.shared.reportLegFinished(.drafts, accountId: accountId, runId: runId, succeeded: synced)
+            }
+            deferred()
+            return
         }
         if needsKick {
             // 紧接着再跑一轮：不先报收尾免得状态闪一下终态，
@@ -1489,6 +1597,18 @@ final class BearyDraftSync {
             let stuckAccountId = self.syncingAccountId
             self.syncingAccountId = nil
             self.currentRunId = 0
+            if self.manualLANRunId == runId {
+                self.manualLANRunId = nil
+                self.needsKick = false
+                self.needsForceKick = false
+            }
+            if let deferred = self.deferredOrdinaryKick {
+                self.deferredOrdinaryKick = nil
+                self.needsKick = false
+                self.needsForceKick = false
+                deferred()
+                return
+            }
             if self.needsKick, let stuckAccountId = stuckAccountId {
                 self.needsKick = false
                 let pendingForce = self.needsForceKick
