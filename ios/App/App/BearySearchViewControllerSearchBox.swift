@@ -65,9 +65,14 @@ extension BearySearchViewController {
         // 组词，当前文本只是中间态；提交后 editingChanged 会再触发，届时
         // markedTextRange 已空、防抖计时重新开始，才真正发起搜索。
         if searchField.markedTextRange != nil { return }
+        let query = (searchField.text ?? "").trimmed
+        // Keyboard deletion stays on this page. No query or new index lease is needed.
+        guard !query.isEmpty else {
+            resetDiscardedSearchDisplay()
+            return
+        }
         let ticket = searchPresentationIntent.begin(
-            owner: currentSearchPresentationOwner(),
-            query: (searchField.text ?? "").trimmed, sequence: searchSeq)
+            owner: currentSearchPresentationOwner(), query: query, sequence: searchSeq)
         // 网页 input 监听口径：250ms 防抖后执行（计时走共用防抖器）。
         searchDebouncer.schedule { [weak self] in
             guard let self = self else { return }
@@ -278,10 +283,19 @@ extension BearySearchViewController {
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        searchDebouncer.cancel()
-        // 键盘「搜索」提交的才是最终用词：记一次最近搜索。
-        recordRecentSearch(textField.text ?? "")
-        runSearch(query: textField.text ?? "")
+        guard textField === searchField, stateEmptyDecorPageActive, !view.isHidden,
+              textField.markedTextRange == nil else { return false }
+        // A Return on a programmatically cleared field (or an IME commit
+        // without editingChanged) must still retire the old accepted display.
+        let query = (textField.text ?? "").trimmed
+        if query.isEmpty {
+            searchFieldChanged()
+        } else {
+            searchDebouncer.cancel()
+            // 键盘「搜索」提交的才是最终用词：记一次最近搜索。
+            recordRecentSearch(query)
+            runSearch(query: query)
+        }
         textField.resignFirstResponder()
         return true
     }

@@ -19,7 +19,10 @@ for token in ('resetSearchPagination()','lastRenderedData = nil','lastRenderedQu
 assert 'clearResultRows()' not in reset
 assert 'func backTapped() {\n        onBack?()' in nav
 assert 'vc.onBack = { [weak self] in self?.showPage(.timeline) }' in chrome
-assert 'if previousPage == .search {\n                outgoing.isHidden = true' in chrome
+# Search bypasses the tab crossfade on entry and exit.
+immediate=chrome.split('|| page == .search || previousPage == .search {',1)[1].split('} else if let old = outgoingView',1)[0]
+assert 'outgoingView?.isHidden = true' in immediate and 'incomingView.alpha = 1' in immediate
+assert 'stopCoverMotionForLeavingPage(previousPage)' in immediate
 assert 'if !searchFieldFocusedOnce' in life and '!self.searchFieldFocusedOnce' in life
 assert 'compareAndCancel(expectedGeneration: generation)' in vc
 field=box.split('func searchFieldChanged()',1)[1].split('func clearTapped()',1)[0]

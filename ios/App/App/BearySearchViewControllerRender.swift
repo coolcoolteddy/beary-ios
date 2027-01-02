@@ -90,9 +90,7 @@ extension BearySearchViewController {
         // （clearResultRows / syncResultRowsReuse 已摘旧横幅；新词成功渲染时
         // 本调用自行摘横幅）。放行入场动画之前，横幅先占位、行在其下入场。
         // 部分归档横幅同此刷新（只在断网本地兜底渲染时 partialArchiveNotice 为真）。
-        updateStaleResultsBanner()
-        updatePartialArchiveBanner()
-        updateLocalOnlyBanner()
+        updateResultStatusBanner()
         updateSnapshotStaleBanner()
         // 第七轮 02：横幅也可能插在结果上方，恢复放在横幅落位之后、
         // 入场动画之前，一次把锚点行顶回原视口位置。

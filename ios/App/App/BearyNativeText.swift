@@ -757,8 +757,7 @@ enum BearyText {
     static let baseMoodKeys: Set<String> = Set(bearMoodKeys.prefix(32))
     /// 记号正则单例（10 一般 6）：列表逐行渲染反复编译同一正则
     /// 是固定税；NSRegularExpression 线程安全，全仓共用一份。
-    static let inlineTokenRegex = try? NSRegularExpression(
-        pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: [])
+    static let inlineTokenRegex = BearyInlineToken.tokenRegex
     static let sentenceRegex = try? NSRegularExpression(
         pattern: "[^。！？!?\\n]+[。！？!]?", options: [])
     static let trailingPartialTokenRegex = try? NSRegularExpression(

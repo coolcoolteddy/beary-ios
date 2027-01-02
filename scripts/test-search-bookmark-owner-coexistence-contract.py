@@ -9,7 +9,17 @@ nav=read("BearySearchViewControllerNavigation.swift").split("func discardOwnedSe
 rows=read("BearySearchViewControllerRows.swift")
 assert first.index("let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()") < first.index("searchMine(query:")
 assert first.index("searchPresentationIntent.finish(ticket") < first.index("searchPaginationIntent.commitFirst(ticket)") < first.index("self.searchBookmarkDataOwner = bookmarkSourceOwner == BearyBookmarkStore.currentOwner()") < first.index("self.renderResults(data:") < first.index("self.bindFreshSearchBookmarkMarkers(entries: mineResult.entries)")
-assert "searchBookmarkDataOwner = nil" in first.split("if trimmed.isEmpty",1)[1].split("showInitialState()",1)[0]
+# Empty admission must clear bookmark proof before showing the initial page;
+# it now shares the reset helper instead of clearing a single field inline.
+empty=first.split("guard !trimmed.isEmpty else {",1)[1].split("\n        }",1)[0]
+assert first.index("guard !trimmed.isEmpty") < first.index("BearyMineSearchIndex.shared.beginSearch()")
+assert empty.index("searchSeq += 1") < empty.index("searchPresentationIntent.reset()") < empty.index("resetDiscardedSearchDisplay()") < empty.index("return")
+reset=nav.split("func resetDiscardedSearchDisplay()",1)[1].split("func clearRetainedSearchDisplayIfOwnerChanged",1)[0]
+assert reset.index("searchBookmarkDataOwner = nil") < reset.index("lastRenderedData = nil") < reset.index("showInitialState()")
+initial=read("BearySearchViewControllerSearch.swift").split("func showInitialState()",1)[1].split("\n    }",1)[0]
+assert "showState(title: nil" in initial
+state=read("BearySearchViewControllerSearch.swift").split("func showState(",1)[1].split("\n    }",1)[0]
+assert state.index("showingResults = false") < state.index("clearResultRows()")
 assert first.index("case .discarded:") < first.index("self.discardOwnedSearchPresentation") < first.index("case .obsolete:") < first.index("self.searchBookmarkDataOwner = bookmarkSourceOwner")
 assert "return" in first.split("case .obsolete:",1)[1].split("self.resetBoxSearchIcon()",1)[0]
 assert nav.index("searchSeq == sequence, searchPresentationIntent.pending == nil") < nav.index("searchBookmarkDataOwner = nil") < nav.index("clearResultRows()")
