@@ -109,7 +109,7 @@ extension BearyProfileViewController {
 
     /// 模块滚动层内边距：底按底栏口径（与旧抽屉铬同值），顶为 0（页眉在滚动层之外）。
     func updateModuleScrollInsets() {
-        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
+        let bottom = BearyChrome.chromeBottomInset(includesFab: false, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if moduleScrollView.contentInset.top != 0 || moduleScrollView.contentInset.bottom != bottom {
             moduleScrollView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
             moduleScrollView.scrollIndicatorInsets = moduleScrollView.contentInset
