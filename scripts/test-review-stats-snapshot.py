@@ -82,7 +82,7 @@ def package(directory):
         *(member(day, "static func " + key) for key in
           ("components(ofMs ms: Int, tzName", "dayKey(ofMs ms: Int, tzName", "pad2(", "dayKey(year:")),
         "}", day[day.index("extension Date {"):],
-        part(read("APIModels"), "struct Entry: Codable {", "    /// WatchConnectivity leaves"),
+        part(read("APIModels"), "struct Entry: Codable {", "    /// 系统搜索（Spotlight）可进"),
         "var placeholder: Bool?\n}",
         "enum BearyText {", part(text, "static let bearMoodKeys:", "\n    ]") + "\n    ]",
         part(text, "static let baseMoodKeys:", "    static let sentenceRegex"),

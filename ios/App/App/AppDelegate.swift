@@ -126,7 +126,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         if !projectionsStarted {
             projectionsStarted = true
             BearyVoiceRecovery.runInBackground()
-            BearyWatchBridge.shared.start()
         }
         BearyPeopleStore.reconcileBirthdayPrivacy()
         BearySpotlightIndex.refreshIfNeeded()

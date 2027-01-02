@@ -64,8 +64,6 @@ enum BearyAppLockSettings {
         // 并全量重算恢复内容），不等回前台。
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
         BearyWidgetSnapshotWriter.refresh()
-        // 手表同口径：关锁恢复摘要、开锁按当前锁态重算，不等同步广播。
-        BearyWatchBridge.shared.refresh(immediate: true)
     }
 
     // 隐私遮罩开关（2026-11-04 Li 定，独立于锁开关）：默认开；
@@ -217,7 +215,6 @@ private final class BearyAppLockUI: BearyAppLockEffects {
     @MainActor
     func redact() {
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
-        BearyWatchBridge.shared.refresh(immediate: true)
     }
 
     /// N24：logo 定框高按当前资产宽高比（普通 620×220→28，
@@ -350,7 +347,6 @@ private final class BearyAppLockUI: BearyAppLockEffects {
         BearyHaptics.selection()
         // 隐私 b：解锁即重算小组件快照恢复内容（遮蔽时刻清 nil）。
         BearyWidgetSnapshotWriter.refresh()
-        BearyWatchBridge.shared.refresh(immediate: true)
         lockStatusLabel = nil
         lockUnlockButton = nil
         let previousFocusedElement = lockPreviousFocusedElement
