@@ -870,8 +870,20 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                                       todayYear: todayYear, todayMonth: todayMonth, todayDay: todayDay)
     }
 
+    // applyPreparedModel publishes the day buckets, their time zone and the
+    // civil date together. Use that snapshot, not the device's current zone.
+    // Only the year summary uses these totals; a different window must recount.
+    private var preparedYearSummary: BearyHeatmapPreparedModel? {
+        guard scope == .year, let model = preparedModel,
+              model.todayYear == todayYear, model.todayMonth == todayMonth, model.todayDay == todayDay,
+              monthsList.elementsEqual(model.allMonths, by: { $0.year == $1.year && $0.month == $1.month }),
+              model.dayCounts == dayCounts else { return nil }
+        return model
+    }
+
     private func rangeTotal() -> Int {
-        BearyHeatmapGridModel.rangeTotal(months: monthsList.map { BearyHeatmapMonth(year: $0.year, month: $0.month) },
+        if let model = preparedYearSummary { return model.yearRangeTotal }
+        return BearyHeatmapGridModel.rangeTotal(months: monthsList.map { BearyHeatmapMonth(year: $0.year, month: $0.month) },
                                         dayCounts: dayCounts, todayYear: todayYear, todayMonth: todayMonth, todayDay: todayDay)
     }
 
@@ -879,7 +891,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 全历史口径一致，不只算近 12 月显示窗，R3-05-02）。dayCounts 键
     /// 为各篇自身时区定日的 yyyy-MM-dd；未来日不计。
     private func longestStreak() -> Int {
-        BearyHeatmapGridModel.longestStreak(dayCounts: dayCounts, todayYear: todayYear,
+        if let model = preparedYearSummary { return model.longestStreak }
+        return BearyHeatmapGridModel.longestStreak(dayCounts: dayCounts, todayYear: todayYear,
                                            todayMonth: todayMonth, todayDay: todayDay)
     }
 
