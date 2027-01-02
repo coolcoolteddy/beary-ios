@@ -1612,9 +1612,18 @@ final class BearyDetailEditPaper {
     private var readyToEdit: Bool {
         guard let detail, samePage, motionAllowed, !detail.isBeingDismissed,
               detail.presentedViewController == nil, detail.onCloseRequest == nil,
-              Self.commentsIdle(detail), Self.plainDetail(detail), detail.bodyLabel.text == detail.entry.content,
-              origin(detail.bodyLabel, in: detail.scrollView) != nil else { return false }
-        return true
+              Self.commentsIdle(detail), Self.plainDetail(detail), detail.bodyLabel.text == detail.entry.content else { return false }
+        if origin(detail.bodyLabel, in: detail.scrollView) != nil { return true }
+        // The full native sheet may retain the original detail. Shared-element
+        // animation still needs the first caret at its original geometry.
+        let body = detail.bodyLabel
+        let scroll = detail.scrollView
+        guard scroll.contentOffset.y + scroll.adjustedContentInset.top >= 1,
+              let window = visibleBodyWindow(body, in: scroll), scroll.window === window else { return false }
+        let visible = body.convert(body.bounds, to: window)
+            .intersection(scroll.convert(scroll.bounds, to: window))
+            .intersection(window.bounds)
+        return !visible.isNull && !visible.isEmpty
     }
 
     var canOpen: Bool { readyToEdit && authorized }
@@ -1919,11 +1928,10 @@ final class BearyDetailEditPaper {
         return true
     }
 
-    private func origin(_ body: UITextView, in scroll: UIScrollView) -> CGPoint? {
+    private func visibleBodyWindow(_ body: UITextView, in scroll: UIScrollView) -> UIWindow? {
         guard let window = body.window, !body.isHidden, body.alpha == 1,
               body.bounds.width > 0, body.bounds.height > 0,
               !scroll.isHidden, !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating,
-              abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 1,
               body.markedTextRange == nil, body.selectedRange.length == 0,
               let text = body.text, !text.isEmpty, !text.contains("\u{FFFC}") else { return nil }
         var ancestor = body.superview
@@ -1931,6 +1939,12 @@ final class BearyDetailEditPaper {
             guard !view.isHidden, view.alpha == 1 else { return nil }
             ancestor = view.superview
         }
+        return window
+    }
+
+    private func origin(_ body: UITextView, in scroll: UIScrollView) -> CGPoint? {
+        guard let window = visibleBodyWindow(body, in: scroll),
+              abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 1 else { return nil }
         let caret = body.caretRect(for: body.beginningOfDocument)
         let rect = body.convert(caret, to: window)
         guard rect.height > 0, body.bounds.contains(CGPoint(x: caret.midX, y: caret.midY)),
