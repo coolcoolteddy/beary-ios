@@ -162,12 +162,13 @@ enum BearySyncOutbox {
         lock.lock()
         defer { lock.unlock() }
         var items = loadLocked(accountId: accountId)
-        upsertLocked(&items, entryId: entryId, op: op, nowMs: nowMs)
+        let index = items.firstIndex(where: { $0.entryId == entryId })
+        upsertLocked(&items, index: index, entryId: entryId, op: op, nowMs: nowMs)
         return saveLocked(accountId: accountId, items: items)
     }
 
-    private static func upsertLocked(_ items: inout [Item], entryId: String, op: Op, nowMs: Int) {
-        if let index = items.firstIndex(where: { $0.entryId == entryId }) {
+    private static func upsertLocked(_ items: inout [Item], index: Int?, entryId: String, op: Op, nowMs: Int) {
+        if let index {
             if items[index].op != op {
                 items[index] = Item(entryId: entryId, op: op, attempts: 0,
                                     nextRetryAtMs: nowMs, lastError: nil, updatedAtMs: nowMs)
@@ -191,11 +192,24 @@ enum BearySyncOutbox {
         lock.lock()
         defer { lock.unlock() }
         var items = loadLocked(accountId: accountId)
-        for entryId in saves.subtracting(deletes) where !entryId.isEmpty {
-            upsertLocked(&items, entryId: entryId, op: .save, nowMs: nowMs)
+        // loadLocked already deduplicates IDs; keep the same array and append order.
+        let pendingSaves = saves.subtracting(deletes)
+        let useIndex = pendingSaves.count + deletes.count > 1
+        var positions: [String: Int] = [:]
+        if useIndex {
+            positions.reserveCapacity(items.count)
+            for index in items.indices { positions[items[index].entryId] = index }
+        }
+        func seed(_ entryId: String, op: Op) {
+            let index = useIndex ? positions[entryId] : items.firstIndex(where: { $0.entryId == entryId })
+            if useIndex, index == nil { positions[entryId] = items.count }
+            upsertLocked(&items, index: index, entryId: entryId, op: op, nowMs: nowMs)
+        }
+        for entryId in pendingSaves where !entryId.isEmpty {
+            seed(entryId, op: .save)
         }
         for entryId in deletes where !entryId.isEmpty {
-            upsertLocked(&items, entryId: entryId, op: .delete, nowMs: nowMs)
+            seed(entryId, op: .delete)
         }
         _ = saveLocked(accountId: accountId, items: items)
         return items
