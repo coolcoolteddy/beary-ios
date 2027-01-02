@@ -1217,21 +1217,21 @@ final class BearySheetCardView: UIView {
         rowCount += 1
     }
 
-    /// 分组卡片里的单行操作行（44pt、标题 16 semibold）：确认弹窗的操作钮、
+    /// 分组卡片里的操作/选择行（最小 48/60pt，操作 16 semibold、选择 15 medium）：确认弹窗的操作钮、
     /// 输入弹窗的清除行、软更新弹窗的两行共用。样式只分字色：default／取消
     /// 走 ink，destructive 走 destructiveText 红字；选中行右侧官方
     /// icon_check（15pt，现行选中口径，不用文字 ✓）＋ .selected trait；
-    /// 标题一律 buttonFont（16 semibold，无 16 bold 语义入口，不另立）。
+    /// 选择副标题 13 regular；危险后果文字保留原 15 regular。
     /// iconName 有值时行首渲染该图标（21pt，字色 tint），label 左缘改
     /// 图标右缘＋12；与 isSelected 的行尾 icon_check 互斥。
     /// iconTintColor 有值时图标单独按此色 tint、标题仍走字色
     /// （收藏已收藏态传 bookmarkGold）；nil 时图标随字色。
     /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
     /// actions，流程不动）。
-    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil, selectionMark: ((UIImageView) -> Void)? = nil) -> BearyHit44Button {
+    static func makeActionRow(title: String, subtitle: String? = nil, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil, selectionMark: ((UIImageView) -> Void)? = nil, isChoice: Bool = false, preservesConsequenceSubtitle: Bool = false) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
-        // Shared action rows use the same floors even outside confirmation sheets.
-        let rowFloor = (subtitle ?? "").isEmpty ? BearySheetChrome.listRowMinHeight : BearySheetChrome.listRowTwoLineMinHeight
+        // Shared action rows use the same floors without changing content lists.
+        let rowFloor = BearySettingsActionSizing.minimumHeight(for: subtitle)
         button.bearyApplyUnifiedButtonRules(minimumHeight: rowFloor)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = subtitle.map { title + "，" + $0 } ?? title
@@ -1241,7 +1241,8 @@ final class BearySheetCardView: UIView {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.text = title
-        label.font = BearyDynamicType.buttonFont()
+        label.font = (isChoice || isSelected || selectionMark != nil)
+            ? BearySettingsActionSizing.selectionTitleFont() : BearyDynamicType.buttonFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = textColor
         // polish-p3-24：长标题多行换行不尾截，上下留白撑行高。
@@ -1256,7 +1257,8 @@ final class BearySheetCardView: UIView {
             let subtitleLabel = UILabel()
             subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
             subtitleLabel.text = subtitle
-            subtitleLabel.font = BearyDynamicType.secondaryFont()
+            subtitleLabel.font = preservesConsequenceSubtitle
+                ? BearyDynamicType.secondaryFont() : BearySettingsActionSizing.selectionSubtitleFont()
             subtitleLabel.adjustsFontForContentSizeCategory = true
             subtitleLabel.textColor = BearyColors.gray
             subtitleLabel.numberOfLines = 0

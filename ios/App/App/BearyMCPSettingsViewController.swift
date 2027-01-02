@@ -1232,11 +1232,11 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
                                   "settings.security.mcp_create_write"].enumerated() {
             let row = BearySheetCardView.makeActionRow(
                 title: NSLocalizedString(titleKey, comment: ""),
-                textColor: BearyColors.ink, isSelected: false, isEnabled: true)
+                textColor: BearyColors.ink, isSelected: false, isEnabled: true, isChoice: true)
             row.tag = index
             row.addTarget(self, action: #selector(scopeTapped(_:)), for: .touchUpInside)
             row.bearyAddPressFeedback()
-            scopeCard.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+            scopeCard.addRow(row, height: BearySettingsActionSizing.single)
             row.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
             scopeRows.append(row)
         }

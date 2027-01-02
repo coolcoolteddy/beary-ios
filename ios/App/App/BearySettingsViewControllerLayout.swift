@@ -236,7 +236,6 @@ extension BearySettingsViewController {
         dataFeedbackWrap.alignment = .fill
         buildDataFeedbackSection()
 
-        buildAccountActionSection()
         buildVersionFooter()
 
         contentStack.addArrangedSubview(loadingView)
@@ -494,28 +493,15 @@ extension BearySettingsViewController {
         let mcpContent = makeRow(title: NSLocalizedString("settings.security.mcp_title", comment: ""), iconName: "icon_link", showChevron: true)
         let mcpButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_title", comment: ""), target: self, action: #selector(openMCPSettingsPage))
         let mcpRow = makeSettingsTappableRow(content: mcpContent, button: mcpButton)
-        // 注销作本卡末行灰字（2026-12-23 设置整合：「备份与导出」
-        // 重复行删、「账号更多」折叠取消）；行本体在
-        // buildAccountActionSection 建好后塞进容器，游客整行藏。
-        let logout = NSLocalizedString("settings.logout_confirm_title", comment: "")
-        let logoutContent = makeRow(title: logout, iconName: "icon_logout")
-        let logoutButton = BearySettingsUI.makeCoverButton(accessibilityLabel: logout, target: self, action: #selector(logoutButtonTapped))
-        logoutButton.accessibilityIdentifier = "settings.account.logout"
-        deleteAccountRowContainer.translatesAutoresizingMaskIntoConstraints = false
+        // 本地设置只保留 UID、隐私、安全与 MCP，不再呈现旧账号退出和注销操作。
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString(profileGroupKey, comment: ""), rows: [
             accountRowsContainer,
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
             mcpRow,
-            makeSettingsTappableRow(content: logoutContent, button: logoutButton),
-            deleteAccountRowContainer,
         ], paperStyle: true, captureTitle: { [weak self] in self?.profileGroupTitle = $0 })
-        mcpRowWrapper = group.wrappers[group.wrappers.count - 3]
-        mcpRowSeparator = group.separators[group.separators.count - 3]
-        logoutWrapper = group.wrappers[group.wrappers.count - 2]
-        logoutSeparator = group.separators[group.separators.count - 2]
-        deleteAccountRowWrapper = group.wrappers.last
-        deleteAccountRowSeparator = group.separators.last
+        mcpRowWrapper = group.wrappers.last
+        mcpRowSeparator = group.separators.last
         accountSecurityWrap.addArrangedSubview(group.card)
         refreshAccountCard()
     }

@@ -129,7 +129,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        buttonStack.spacing = BearySpace.lg
+        buttonStack.spacing = BearySettingsActionSizing.groupSpacing
         // 清除行与确定钮不同类：清除进一张单行 destructive 卡，放在确定钮上方；
         // 确定钮是底部单独主按钮（sheetPrimary，带 1pt ink 25% 描边）。
         if onClear != nil {

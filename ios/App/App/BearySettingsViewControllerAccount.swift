@@ -70,10 +70,6 @@ extension BearySettingsViewController {
         let showMCP = hasLiveAccount || MCPDevicePilot.local || MCPDevicePilot.hasDevice
         if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !showMCP) }
         if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !showMCP) }
-        if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount) }
-        if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !hasLiveAccount) }
-        if let logoutWrapper { setSettingsWrapHidden(logoutWrapper, !hasLiveAccount) }
-        if let logoutSeparator { setSettingsWrapHidden(logoutSeparator, !hasLiveAccount) }
         // The header continues to edit avatar and nickname in place.
         let uid = UIButton(type: .system)
         uid.accessibilityIdentifier = "settings.profile.uid"
