@@ -211,8 +211,14 @@ extension BearyProfileViewController {
         let preparingFirstWeek = modulesCorpusComplete && photoSourceIsCurrent
             && (reviewPhotoPending != nil || reviewWeekPending)
         let readingFirstCorpus = !modulesCorpusComplete && modulesRetrying
+        // A resumed week has already withdrawn its private preview. Do not
+        // collapse the entire settled page into the cold-start placeholder
+        // while that preview is being rebuilt for the same current source.
+        let resumingAttachedModules = reviewActivationHandled && modulesCorpusComplete && photoSourceIsCurrent
+            && reviewInactiveSource != nil && reviewInactiveSource === photoSource
+            && modulesContainer.superview === moduleContentView && !modulesContainer.isHidden
         if !withdrawalOnly, isOwnProfile, !modulesCorpusPartial, !modulesLoadFailed,
-           reviewMoment.isHidden, preparingFirstWeek || readingFirstCorpus {
+           !resumingAttachedModules, reviewMoment.isHidden, preparingFirstWeek || readingFirstCorpus {
             retain(reviewPreparingLabel)
             let height = ceil(reviewPreparingLabel.sizeThatFits(
                 CGSize(width: columnWidth, height: .greatestFiniteMagnitude)).height)
