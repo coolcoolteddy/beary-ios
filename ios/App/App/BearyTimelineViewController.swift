@@ -139,10 +139,8 @@ class BearyTimelineViewController: UIViewController {
     var tagFilterUnavailableKey: String?
     var tagFilterRetryScheduled = false
 
-    /// 审计 r18 第 37 项：dayKey／组标题缓存——dayKey 只由 createdAt 决定
-    /// (创建后不变)，按 entry id／dayKey 缓存后 buildSections 重建时
-    /// 不再逐条跑 Date＋Calendar 换算；无 id 的条目仍现算。
-    var dayKeyCacheByEntryId: [String: String] = [:]
+    /// 每篇只留最近一次换算。编辑日期或同步时区后，同一 ID 可以落在另一天。
+    var dayKeyCacheByEntryId: [String: (createdMs: Int, tzName: String?, key: String)] = [:]
     var dayTitleCacheByKey: [String: String] = [:]
 
     private func revalidateLockMenu() {
@@ -283,6 +281,9 @@ class BearyTimelineViewController: UIViewController {
     var loginNotified = false
 
     var calendarCache: [String: BearyCalendarMonthResponse] = [:]
+    // 改日不清整月；只重计受影响的日，并拒收保存前发出的旧月历。
+    var pendingEditedDays = Set<String>()
+    var calendarEditVersion: [String: UInt64] = [:]
     var calendarFetching: Set<String> = []
     /// 本地现算合并在途月份（快照/缓存命中触发，防同月叠读盘）。
     var calendarLocalMerging: Set<String> = []
@@ -481,6 +482,8 @@ class BearyTimelineViewController: UIViewController {
         // 统计会先闪在新号页上，直至网络回包纠正）。落盘按 uid 分桶不动，
         // 切号后恢复走新号自己的落盘（见 fetchCalendarMonthsForCurrentView）。
         calendarCache.removeAll()
+        pendingEditedDays.removeAll()
+        calendarEditVersion.removeAll()
         calendarLocalMerging.removeAll()
         calendarFailed.removeAll()
         calendarSnapshotRestoreTried.removeAll()

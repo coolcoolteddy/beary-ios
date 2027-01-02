@@ -371,13 +371,12 @@ extension BearyTimelineViewController {
         return .day(sections[section].title)
     }
 
-    /// 审计 r18 第 37 项：按 entry id 取 dayKey——命中缓存即不跑日历换算；
-    /// 未命中时现算并记入缓存；无 id 的条目不缓存、每次现算。
-    /// 日记时区：按 entry 自身时区换算（entry 时区固定，按 id 缓存安全）。
+    /// 普通列表与标签筛选共用，只有日期换算的两个输入都没变才复用。
     func cachedDayKey(for entry: Entry, createdMs: Int) -> String? {
-        if let entryId = entry.id, let cached = dayKeyCacheByEntryId[entryId] { return cached }
+        if let id = entry.id, let cached = dayKeyCacheByEntryId[id],
+           cached.createdMs == createdMs, cached.tzName == entry.tzName { return cached.key }
         guard let key = BearyBeijingDay.dayKey(ofMs: createdMs, tzName: entry.tzName) else { return nil }
-        if let entryId = entry.id { dayKeyCacheByEntryId[entryId] = key }
+        if let id = entry.id { dayKeyCacheByEntryId[id] = (createdMs, entry.tzName, key) }
         return key
     }
 
