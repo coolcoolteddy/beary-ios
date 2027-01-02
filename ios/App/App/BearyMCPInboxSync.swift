@@ -1422,22 +1422,25 @@ enum BearyMCPCommandExecutor {
                 bookId != nil && state.assignments[$0.id ?? ""] == bookId
             }
         }
-        if let date = string(payload, ["date"]), !date.isEmpty {
-            entries = entries.filter { dayKey(of: $0) == date }
-        }
-        if let from = string(payload, ["from", "start_date", "date_from"]), !from.isEmpty {
-            entries = entries.filter { (dayKey(of: $0) ?? "") >= from }
-        }
-        if let to = string(payload, ["to", "end_date", "date_to"]), !to.isEmpty {
-            entries = entries.filter { (dayKey(of: $0) ?? "9999-99-99") <= to }
+        let date = string(payload, ["date"])?.nilIfEmpty
+        let from = string(payload, ["from", "start_date", "date_from"])?.nilIfEmpty
+        let to = string(payload, ["to", "end_date", "date_to"])?.nilIfEmpty
+        if date != nil || from != nil || to != nil {
+            entries = entries.filter { entry in
+                let day = dayKey(of: entry)
+                if let date, day != date { return false }
+                if let from, (day ?? "") < from { return false }
+                if let to, (day ?? "9999-99-99") > to { return false }
+                return true
+            }
         }
         if let pinned = bool(payload, ["pinned"]) {
             entries = entries.filter { $0.isPinned == pinned }
         }
+        // One display snapshot per read. Filtering and the returned page must agree.
+        lazy var bookmarks = BearyBookmarkStore.bookmarks(accountId: accountId)
         if let favorite = bool(payload, ["favorite", "favourite", "bookmarked"]) {
-            entries = entries.filter {
-                ($0.id.map { BearyBookmarkStore.isBookmarked(entryId: $0, accountId: accountId) } ?? false) == favorite
-            }
+            entries = entries.filter { BearyBookmarkProjection.contains($0.id, in: bookmarks) == favorite }
         }
         let total = entries.count
         let offset = max(0, int(payload, ["offset"]) ?? 0)
@@ -1447,7 +1450,11 @@ enum BearyMCPCommandExecutor {
             "ok": true,
             "total": total,
             "offset": offset,
-            "entries": page.map { entryDict($0, accountId: accountId, includeContent: true, sourceBooks: sourceBooks) },
+            "entries": page.map {
+                entryDict($0, accountId: accountId, includeContent: true,
+                          confirmedFavorite: BearyBookmarkProjection.contains($0.id, in: bookmarks),
+                          sourceBooks: sourceBooks)
+            },
         ]
     }
 
@@ -1462,10 +1469,12 @@ enum BearyMCPCommandExecutor {
 
     private static func listBooks(accountId: Int, entries: [Entry]) -> ResultDict {
         guard let sourceBooks = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return notFound }
-        let assignments = sourceBooks.assignments
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            if let book = sourceBooks.assignments[entry.id ?? ""] { counts[book, default: 0] += 1 }
+        }
         let books = sourceBooks.books.map { book -> ResultDict in
-            let count = entries.filter { assignments[$0.id ?? ""] == book.id }.count
-            return ["id": book.id, "name": book.name, "entry_count": count]
+            ["id": book.id, "name": book.name, "entry_count": counts[book.id] ?? 0]
         }
         return ["ok": true, "books": books]
     }
@@ -1490,8 +1499,17 @@ enum BearyMCPCommandExecutor {
 
     private static func stats(accountId: Int, entries: [Entry]) -> ResultDict {
         guard let sourceBooks = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return notFound }
-        let days = Set(entries.compactMap { dayKey(of: $0) })
-        let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
+        let bookmarks = entries.isEmpty ? [:] : BearyBookmarkStore.bookmarks(accountId: accountId)
+        var days = Set<String>()
+        var tags = Set<String>()
+        var totalChars = 0, pinnedCount = 0, favoriteCount = 0
+        for entry in entries {
+            if let day = dayKey(of: entry) { days.insert(day) }
+            tags.formUnion(entry.tags ?? [])
+            totalChars += BearyText.plainTextWithoutInlineTokens(entry.content ?? "").count
+            if entry.isPinned { pinnedCount += 1 }
+            if BearyBookmarkProjection.contains(entry.id, in: bookmarks) { favoriteCount += 1 }
+        }
         // 连续天数锚点与 dayKey 同源：最新可见篇时区（R3-05-01，
         // 此前锚北京日与各篇时区日桶混算会凭空断/多一天）；无篇回北京。
         let calendar = BearyBeijingDay.calendar(tzName: entries.first?.tzName)
@@ -1519,14 +1537,12 @@ enum BearyMCPCommandExecutor {
             "days_written": days.count,
             "current_streak_days": streak,
             "book_count": sourceBooks.books.count,
-            "tag_count": Set(entries.flatMap { $0.tags ?? [] }).count,
-            "pinned_count": entries.filter { $0.isPinned }.count,
-            "favorite_count": entries.filter {
-                $0.id.map { BearyBookmarkStore.isBookmarked(entryId: $0, accountId: accountId) } ?? false
-            }.count,
+            "tag_count": tags.count,
+            "pinned_count": pinnedCount,
+            "favorite_count": favoriteCount,
         ]
-        if let first = entries.compactMap({ dayKey(of: $0) }).min() { result["first_date"] = first }
-        if let last = entries.compactMap({ dayKey(of: $0) }).max() { result["last_date"] = last }
+        if let first = days.min() { result["first_date"] = first }
+        if let last = days.max() { result["last_date"] = last }
         return result
     }
 
