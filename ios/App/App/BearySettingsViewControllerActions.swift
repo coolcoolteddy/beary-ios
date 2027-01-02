@@ -109,8 +109,6 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
     private var draft: String { (name.text ?? "").trimmed }
     private var changed: Bool { originalName != draft || initialAsset != selectedAsset }
     private let groups = BearyWinkfoldAvatars.pickerGroups
-    private lazy var packControl = BearyPillSegmentedControl(
-        titles: groups.map { BearyWinkfoldAvatars.pickerTitle($0.title) }, selectedIndex: 0)
     private var assets = [String]()
 
     private var packRevision = 0
@@ -120,7 +118,6 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
         packRevision &+= 1
         let binding = packRevision
         let group = groups[index]
-        packControl.selectedIndex = index
         let offset = groups.prefix(index).reduce(0) { $0 + $1.slugs.count }
         assets = group.slugs.map { BearyWinkfoldAvatars.assetName(packTitle: group.title, slug: $0) }
         for (item, button) in choices.enumerated() {
@@ -132,19 +129,14 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             let asset = assets[item]
             button.thumbnail.image = nil
             button.isEnabled = false
-            if group.title == BearyCrayonPortraits.pack {
-                // Square cell capped at 80 pt, inset to 80% by the grid.
-                let side = min(80, max(44, bounds.width / 5)) * 0.8
-                BearyCrayonPortraits.load(asset, points: side, scale: traitCollection.displayScale) { [weak self, weak button] image in
-                    guard let self, let button, self.packRevision == binding,
-                          self.valid?() == true, self.assets.indices.contains(item),
-                          self.assets[item] == asset, self.choices[item] === button else { return }
-                    button.thumbnail.image = image
-                    button.isEnabled = image != nil
-                }
-            } else {
-                button.thumbnail.image = UIImage(named: asset)
-                button.isEnabled = button.thumbnail.image != nil
+            // Square cell capped at 80 pt, inset to 80% by the grid.
+            let side = min(80, max(44, bounds.width / 5)) * 0.8
+            BearyCrayonPortraits.load(asset, points: side, scale: traitCollection.displayScale) { [weak self, weak button] image in
+                guard let self, let button, self.packRevision == binding,
+                      self.valid?() == true, self.assets.indices.contains(item),
+                      self.assets[item] == asset, self.choices[item] === button else { return }
+                button.thumbnail.image = image
+                button.isEnabled = image != nil
             }
         }
         updateDone()
@@ -356,11 +348,6 @@ final class BearySettingsIdentityHeader: UIView, UITextFieldDelegate {
             picker.contentLayoutGuide.widthAnchor.constraint(equalTo: picker.frameLayoutGuide.widthAnchor)
         ])
         // One approved pack: show the portraits directly, without a redundant tab.
-        packControl.onSelect = { [weak self] index in
-            guard let self, self.valid?() == true, self.packControl.selectedIndex != index else { return }
-            self.name.resignFirstResponder()
-            self.displayPack(index)
-        }
         let capacity = groups.map { $0.slugs.count }.max() ?? 0
         for start in stride(from: 0, to: capacity, by: 5) {
             let row = UIStackView()

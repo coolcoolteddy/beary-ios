@@ -12,12 +12,6 @@ extension BearyTrashViewController {
         // 本处一层。整页转场期三态一律落终值，不与右滑入叠播。
         let loginWasHidden = loginWrap.isHidden
         let hasItems = trashItems.isEmpty == false
-        // 首屏骨架：只在网络首拉在途且尚无行时出；有缓存秒显／静默重拉不出。
-        let showSkeleton = false // 纯本地直接显示（Li 2026-12-16）：不出骨架屏
-        skeletonStack.isHidden = showSkeleton == false
-        for row in skeletonStack.arrangedSubviews {
-            (row as? BearyTrashSkeletonRowView)?.setShimmerActive(showSkeleton)
-        }
         emptyStateView.isHidden = hasItems || trashLoading || trashFirstLoadFailed || trashLoginEmpty || trashStaleEmpty
         contentStack.setCustomSpacing(emptyStateView.isHidden ? 6 : 0, after: headerRow)
         // 失败态：首拉失败仍是「加载失败」；旧空缓存未确认时同一位置显示
@@ -54,31 +48,8 @@ extension BearyTrashViewController {
         emptyAllButton.alpha = trashEmptying ? 0.5 : 1
         // 空态保留期天数跟随当前 Plus 态（免费 30／Plus 90）。
         refreshTrashEmptyState()
-        updateTrashStaleLabel()
     }
 
-    /// C-P1-6：离线标注显隐——仅当 flag 开、本次列表来自本地桶、有保存
-    /// 时间且列表非空时亮；静默刷新成功 / 网络首拉成功后标志已清，
-    /// 这里自然摘掉。文案走 String Catalog（i18n-guard 口径）；相对
-    /// 时间复用全站统一口径 publishedRelativeString（中文存量，英文
-    /// 相对时间随本地化 v7 后续批次统一换）。
-    func updateTrashStaleLabel() {
-        guard BearySnapshotFlags.isDiskSnapshotEnabled,
-              trashShowingLocalSnapshot,
-              trashItems.isEmpty == false,
-              let savedAt = trashSnapshotSavedAt else {
-            trashStaleLabel.isHidden = true
-            return
-        }
-        let ms = Int(savedAt.timeIntervalSince1970 * 1000)
-        guard let relative = BearyVisibilityText.publishedRelativeString(publishedAtMs: ms) else {
-            trashStaleLabel.isHidden = true
-            return
-        }
-        let format = NSLocalizedString("snapshot.stale_data", comment: "")
-        trashStaleLabel.text = String(format: format, relative)
-        trashStaleLabel.isHidden = false
-    }
 
     /// B4-3：刷新改增量（分页追加仍走 appendListRows，不动）。
     /// 仍在新列表里的行复用原视图——不重建、不重播入场、不丢进行中的按钮态；
@@ -372,9 +343,6 @@ extension BearyTrashViewController {
         ])
         restoreEntries.append(button: restoreButton, value: trashValue)
         purgeEntries.append(button: purgeButton, value: trashValue)
-        // 行是新建的，按钮文案回到「恢复」——若该篇曾留过未确认态标记，
-        // 一并清掉，否则按钮写「恢复」、点按却走「重新检查」，文案与行为对不上。
-        trashRecheckIdentifiers.remove(trashValue.entryIdentifier)
         // 真跟手左滑（扫 bug 第 7 项）：回收站为 stack 卡片、无 tableView
         // 滑动 API，故不用系统侧滑，改用每行一个 UIPanGestureRecognizer
         // 做 1:1 跟手拖动——手指左移卡片即左移，松手够 60pt 出菜单、
@@ -421,11 +389,10 @@ extension BearyTrashViewController {
             // 未过阈值弹簧复位：松手速度归一化后传弹簧（松手速度 ÷ 回程
             // 距离），慢拖速度近 0 即约等于 0，快甩则带上真实松手速度（草稿箱同款）。
             let springVelocity = BearySwipeDrag.springVelocity(offset: offset, velocityX: sender.velocity(in: view).x)
+            BearySwipeDrag.reset(rowView, initialSpringVelocity: springVelocity)
             if offset <= -BearySwipeDrag.threshold {
-                resetTrashDragRow(rowView, initialSpringVelocity: springVelocity)
                 presentTrashActionMenu(identifier: identifier, rowView: containerView)
             } else {
-                resetTrashDragRow(rowView, initialSpringVelocity: springVelocity)
                 // 审计-时间线：拖动结束（未出菜单）时应用被冻结的静默刷新。
                 if trashSilentRefreshDeferred {
                     trashSilentRefreshDeferred = false
@@ -434,7 +401,7 @@ extension BearyTrashViewController {
             }
         case .cancelled, .failed:
             trashDraggingRow = nil
-            resetTrashDragRow(rowView)
+            BearySwipeDrag.reset(rowView, initialSpringVelocity: 0)
             // 审计-时间线：拖动取消时复位 transform（resetTrashDragRow）并应用被冻结的静默刷新。
             if trashSilentRefreshDeferred {
                 trashSilentRefreshDeferred = false
@@ -445,10 +412,6 @@ extension BearyTrashViewController {
         }
     }
 
-    /// 拖动结束/取消后卡片归位走 BearySwipeDrag.reset 共享口径。
-    func resetTrashDragRow(_ rowView: UIView, initialSpringVelocity: CGFloat = 0) {
-        BearySwipeDrag.reset(rowView, initialSpringVelocity: initialSpringVelocity)
-    }
 
     /// 左滑菜单本体（原 trashCardSwiped 的弹菜单段原样抽出，触发方式
     /// 由“滑完才弹”改为“跟手拖动 + 松手够距才弹”，菜单内容与后续

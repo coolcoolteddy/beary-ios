@@ -67,7 +67,6 @@ struct BearyToolbarOrder: Codable, Equatable {
         }
         var seen = Set<String>()
         ids = (ids + Self.tools).filter { seen.insert($0).inserted }
-        if list(false, true).isEmpty { hidden.remove("template") }
     }
 
     func list(_ concealed: Bool, _ camera: Bool) -> [String] {

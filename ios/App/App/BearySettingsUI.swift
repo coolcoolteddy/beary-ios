@@ -69,27 +69,7 @@ enum BearySettingsUI {
 
     // MARK: - 法律链接行小件
 
-    /// 法律链接小字钮（Plus 页底隐私／条款现行规格）：caption 灰字、
-    /// 系统钮按压态；欢迎页整行链接文本与设置页导航行形态不同，
-    /// 是否并成一组件属可见改动，待预览后再迁。
-    static func makeLegalLinkButton(title: String, target: Any?, action: Selector) -> UIButton {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle(title, for: .normal)
-        button.setTitleColor(BearyColors.gray, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.captionFont()
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.addTarget(target, action: action, for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        return button
-    }
 
-    /// 法律链接行分隔点（caption 灰「·」）。
-    static func makeLegalSeparator() -> UILabel {
-        let separator = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
-        separator.text = "·"
-        return separator
-    }
 
     /// 导航行右箭头（合集行／标签行现行规格）：icon_chevron_right 16 灰、
     /// 装饰性不单独停靠读屏。
@@ -541,20 +521,6 @@ enum BearySettingsUI {
         return row
     }
 
-    /// 尺寸行（标题＋右对齐大小，存储页现行几何原样）。
-    static func makeValueRow(title: String, sizeText: String) -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
-        titleLabel.text = title
-        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let sizeLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
-        sizeLabel.text = sizeText
-        sizeLabel.textAlignment = .right
-        let row = UIStackView(arrangedSubviews: [titleLabel, sizeLabel])
-        row.axis = .horizontal
-        row.spacing = BearySpace.md
-        row.alignment = .center
-        return row
-    }
 
     // MARK: - 复制行（审查批3条56，MCP 两处逐字重复收口）
 
@@ -674,11 +640,9 @@ final class BearyStatusPill: UIView {
         case device
     }
 
-    private let style: Style
     private let label = UILabel()
 
     init(text: String, style: Style, textColor: UIColor, borderColor: UIColor) {
-        self.style = style
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         layer.borderWidth = 1

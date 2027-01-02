@@ -6,18 +6,6 @@ import UIKit
 
 enum TrashText {
 
-    static func lineSpaced(text: String, font: UIFont, lineHeightMultiple: CGFloat, color: UIColor) -> NSAttributedString {
-        let style = NSMutableParagraphStyle()
-        style.lineHeightMultiple = lineHeightMultiple
-        // P3-3：富文本段落样式会覆盖 label 的 lineBreakMode，此处同步按字符断行（字号行高不动）。
-        style.lineBreakMode = .byCharWrapping
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-            .paragraphStyle: style,
-        ]
-        return NSAttributedString(string: text, attributes: attributes)
-    }
 
     /// [24] 小项 6：日记创建日期一律“/”绝对日期（2026-11-30 Li 定，广场外一律绝对；
     /// 同年 M/d、跨年 yyyy/M/d，按篇时区；见 BearyLocalizedDate.slashDateString）。

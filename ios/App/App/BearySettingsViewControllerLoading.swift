@@ -245,26 +245,15 @@ extension BearySettingsViewController {
                 // 用户可见完整登录史，不过滤）；activeCount 缺失时才回落全量计数，此时不标
                 // “（活跃）”（回落值含过期行，标活跃会误导）。
                 self.setLabelTextFaded(self.deviceCountLabel, resp.deviceCountText)
-                self.rebuildSessions(sessions: list, failed: false)
             case .failure(let error):
                 // 401 由会话统一处理，保留离线账号，不从附属请求拉起登录。
                 if case .unauthorized = error { return }
                 if case .cancelled = error { return }
                 self.sessionsLoadFailed = true
-                self.rebuildSessions(sessions: nil, failed: true)
             }
         }
     }
 
-    /// 2026-10-29 第 11 项：设备列表已抽成独立页——本函数不再内联建设备行，
-    /// 只缓存失败态（列表数据走既有 accountSessions；子页打开时传入，未拉到
-    /// 时子页自己拉一次）。行格式（设备名 15 墨 + 状态 pill：「当前」绿、
-    /// 「已过期」灰 + 「地区 · 上次活跃 dateTime」13 灰，过期行不再降
-    /// 透明度、副文案不再拼「· 已过期」）已原样搬进 BearyDevicesViewController；
-    /// 原错峰淡入 fadeInNewStackRows 随内联列表一并删除（子页内无此动效）。
-    func rebuildSessions(sessions: [BearyAccountSession]?, failed: Bool) {
-        sessionsLoadFailed = failed
-    }
 
     /// 审计 E2 第 23 项：注销请求期的忙碌外观——钮禁用 + 半透明 + 既有
     /// 加载图标旋转；终结时恢复。标题文案与确认步骤不变。

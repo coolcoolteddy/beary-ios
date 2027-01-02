@@ -811,11 +811,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         guard let key = selectedRingKey else { return nil }
         return buttonByKey[key]?.selectedEmote
     }
-    func sharedWeekNumber(_ key: String) -> TimelineInkNumber? {
-        guard lastRenderedMode == .week, let button = buttonByKey[key],
-              button.dayValue?.isOffMonth == false else { return nil }
-        return button.sharedDigit
-    }
     private var returnTodayPending = false
     private weak var returnTodaySnapshot: UIView?
     /// 展开/收起钮（2026-12-08 Li 定：拖拽展开改按钮）：年月标题右侧小箭头，

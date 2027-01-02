@@ -357,16 +357,6 @@ class BearyTimelineViewController: UIViewController {
     /// 避免守卫漏到翻页（tryStepFollowSelection）路径：翻页到全无有篇日时
     /// 必须保留原选区，本标志在当日/月份回包到达时即被消费或清掉。
     var pendingEntryJumpCheck = false
-    /// 6A gotoEntry 定位挂起：定位目标 id + 目标北京日；当日回包尾部消费一次。
-    /// 用户手动切日（非定位触发的 selectDay）即作废，避免之后无故跳转。
-    var pendingLocateEntryId: String?
-    var pendingLocateDayKey: String?
-    /// 定位滚动落定后才闪的高亮挂起：滚动动画结束（或兜底确认静止）
-    /// 时消费一次；用户拖动/新定位即作废。generation 防旧兜底误消费。
-    var pendingLocateHighlight: (path: IndexPath, entryId: String, generation: Int)?
-    var locateHighlightGeneration = 0
-    /// 6A：本次 selectDay 是否由定位触发（是则保留 pending，否则清掉）。
-    var locateDaySelection = false
 
     // Fallback disk reads must not overwrite a model/cache mutation that landed
     // while the worker was reading (edits, pin/lock changes, sync, or clear).
@@ -1281,9 +1271,6 @@ class BearyTimelineViewController: UIViewController {
     /// 表头高度待重算：refreshHeaderHeight 在表宽为 0 时置位，
     /// 宽一就绪即由 viewDidLayoutSubviews 消费重算，不静默丢弃。
     var headerHeightNeedsRefresh = false
-    var lastStatsLineSignature: String?
-    /// 统计行上次渲染的数值（与签名分离：数值段替换时也要同步，供下次比对）。
-    var lastStatsMonthTotal: Int?
 
     // MARK: - 统计行与日历失败态（R15-L1：悬浮条已收掉，重试只留卡内）
 

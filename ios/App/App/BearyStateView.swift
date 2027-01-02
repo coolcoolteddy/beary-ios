@@ -619,10 +619,6 @@ final class BearyStateView: UIView {
 
     private func startFloatingAnimationIfNeeded() {
         stopFloatingAnimation()
-        for (index, floating) in floatingViews.enumerated() {
-            floating.transform = .identity
-            floating.alpha = Self.floatingSpecs[index].alpha
-        }
         guard isEmptyWithIcon, !emptyIllustration.isInstalled, window != nil, !isHidden, !iconWrap.isHidden,
               UIApplication.shared.applicationState == .active,
               BearyMotion.allowsPersistentAnimation else { return }

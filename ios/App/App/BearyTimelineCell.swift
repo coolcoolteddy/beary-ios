@@ -712,7 +712,6 @@ final class BearyTimelineCell: UITableViewCell {
         st.isHidden = true
         return st
     }()
-    private let recipientLabel = UILabel()
     private let contentLabel = BearyActivateLabel()
     private var stampRead: BlockOperation?
     private var stampBody: PaperStampBody?
@@ -1052,8 +1051,6 @@ final class BearyTimelineCell: UITableViewCell {
     private let titleGIFOverlay = BearyInlineGIFOverlay()
     private let bodyMoodOverlay = BearyInlineMoodOverlay()
     private let titleMoodOverlay = BearyInlineMoodOverlay()
-    var onEditEntry: ((Entry) -> Void)?
-    var onDeleteEntry: ((Entry) -> Void)?
     var onQuoteEntry: ((String) -> Void)?
     /// N7 时间线图片灯箱：主图条点按回调（keys=本条过滤后图 key，index=点按位置），
     /// VC 侧复用独立文件内的 BearyEntryImageViewerViewController 全屏弹出；
@@ -1099,16 +1096,6 @@ final class BearyTimelineCell: UITableViewCell {
         weatherLabel.textColor = BearyColors.gray
         weatherLabel.isHidden = true
         // 同行时间和天气在日期行内缩放。
-        // 默认档仍为 12 粗体，仅跟随系统字号，170 上限与单行截断口径不动。
-        recipientLabel.font = BearyDynamicType.smallBoldFont()
-        recipientLabel.adjustsFontForContentSizeCategory = true
-        recipientLabel.textColor = BearyColors.ink
-        // B-G12 (web .tl-to): max-width 170 + single-line ellipsis, never wrap.
-        recipientLabel.numberOfLines = 1
-        recipientLabel.lineBreakMode = .byTruncatingTail
-        recipientLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        recipientLabel.setContentHuggingPriority(.required, for: .horizontal)
-        recipientLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
 
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
         contentLabel.font = BearyDynamicType.diaryBodyFont()
@@ -1490,20 +1477,6 @@ final class BearyTimelineCell: UITableViewCell {
         BearyWeatherLottie.stop(overlay: &weatherEmoteView)
     }
 
-    /// 6A 定位高亮：内容列 surface2 闪一下再回 bg（减动效下只滚动不闪）。
-    /// 复用安全：prepareForReuse 已复位 bg；完成时再核对仍是同一篇才复位。
-    func flashHighlight() {
-        guard UIAccessibility.isReduceMotionEnabled == false else { return }
-        let flashedId = currentEntry?.id
-        cardView.backgroundColor = BearyColors.surface2
-        UIView.animate(withDuration: 0.6, delay: 0.5, options: [], animations: {
-            self.cardView.backgroundColor = BearyColors.bg
-        }, completion: { _ in
-            if self.currentEntry?.id == flashedId {
-                self.cardView.backgroundColor = BearyColors.bg
-            }
-        })
-    }
 
     /// 日期行（含可能折到左下的天气）滚出后再显示吸顶日期。
     var dateRowBottom: CGFloat { dateRow.convert(dateRow.bounds, to: self).maxY }
@@ -1659,8 +1632,6 @@ final class BearyTimelineCell: UITableViewCell {
         releasePaper()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
-        onEditEntry = nil
-        onDeleteEntry = nil
         onQuoteEntry = nil
         onMoreEntry = nil
         onTagTapped = nil
@@ -1848,17 +1819,6 @@ final class BearyTimelineCell: UITableViewCell {
         cardStackReference?.setCustomSpacing(!hasLocation ? 0 : 14, after: timelineLocationStack)
     }
 
-    /// 主图条定宽：广场卡 stripWidth 同口径（网页 stripW）——0.55–2.22 倍高夹取，
-    /// 无尺寸老图默认 280。仅时间线主图条用；引用卡 74 小图不走此路。
-    private func timelineStripWidth(forKey key: String, dims: [String: [Int]]?, height: CGFloat) -> CGFloat {
-        if let dims = dims, let d = dims[key], d.count >= 2, d[0] > 0, d[1] > 0 {
-            let raw = height * CGFloat(d[0]) / CGFloat(d[1])
-            let low = height * 0.55
-            let high = height * 2.22
-            return round(max(low, min(high, raw)))
-        }
-        return 280
-    }
 
     /// 图片条捏合拼图（#429 卡片/详情同款口径）：双指捏合把间距 8 → 0、圆角 12 → 0
     /// （图贴在一起且无圆角），张开恢复 8 / 12。只动 thumbsStack.spacing 与缩略图圆角，
@@ -1869,10 +1829,6 @@ final class BearyTimelineCell: UITableViewCell {
         stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: thumbsScrollView)
     }
 
-    /// 捏合跟手圆角（共享状态机入口）。
-    private func applyImageStripCornerRadius(progress: CGFloat) {
-        stripPinch.applyCornerRadius(thumbImageViews, progress: progress)
-    }
 
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。

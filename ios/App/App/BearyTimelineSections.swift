@@ -895,15 +895,6 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 归档失败 toast 文案（仿 BearyDiaryPin.errorMessage 口径；标签页／
-    /// 日记本页放进暗格失败共用）：未登录走登录提示，其余走通用失败
-    /// 文案，不编造服务端码。
-    static func archiveErrorMessage(for error: APIError) -> String {
-        if case .unauthorized = error {
-            return BearyRepeatedCopy.loginRequired
-        }
-        return NSLocalizedString("diary.archive.failed", comment: "")
-    }
 
     /// 快照列表（与详情页同款入口）：暗格篇照常用快照（2026-12-10
     /// Li 定），但列表入口没过过暗格门——暗格篇先过 VaultGate

@@ -274,25 +274,6 @@ enum BearySnapshotCache {
         return snapshots.filter { $0.isStarred || ($0.createdAt ?? nowMs) >= cutoff }
     }
 
-    /// 本地生成快照（本地化批3 C）：编辑保存成功后把旧版落本地
-    /// 真源（与服务端旧口径同义：快照是改前文字版）。正文与标题
-    /// 与最新一份相同不重复生成（高频保存不膨胀）；本地 id 用
-    /// 负毫秒与服务端正 id 区分。读-改-写在 ioQueue 串行，
-    /// 原子写；待同步账原样保留。
-    static func recordLocalSnapshot(accountId: Int, entryId: String, title: String?, content: String) {
-        recordLocalSnapshot(accountId: accountId, entryId: entryId, title: title, content: content,
-                            editClearTicket: BearyLocalClearDurableState.captureLocalMutation())
-    }
-
-    static func recordLocalSnapshot(accountId: Int, entryId: String, title: String?, content: String,
-                                    editClearTicket: BearyLocalClearDurableState.LocalMutationTicket?) {
-        let capturedGeneration = generation(for: accountId)
-        ioQueue.async {
-            _ = recordLocalSnapshotLocked(accountId: accountId, entryId: entryId, title: title, content: content,
-                capturedGeneration: capturedGeneration, editClearTicket: editClearTicket, authorized: { true }, didWrite: nil)
-        }
-    }
-
     /// The normal editor and MCP update call this from their existing serial
     /// diary writer *before* replacing the primary text. A failed backup
     /// is not a successful edit. The actual old text is verified on disk.

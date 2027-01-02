@@ -67,26 +67,11 @@ extension BearyTrashViewController {
         emptyAllButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
 
 
-        // C-P1-6：离线标注行（初始隐藏；updateTrashStaleLabel 按快照态显隐）。
-        trashStaleLabel.font = BearyDynamicType.secondaryFont()
-        trashStaleLabel.adjustsFontForContentSizeCategory = true
-        trashStaleLabel.textColor = BearyColors.gray
-        trashStaleLabel.numberOfLines = 0
-        trashStaleLabel.isHidden = true
 
         listStack.axis = .vertical
         listStack.spacing = 10 // beary-lint: allow
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
-        // 首屏骨架：3 行回收站形骨架（间距 10 与 listStack 同），只在无缓存
-        // 网络首拉时出；扫光由各行内 BearySkeletonShimmerView 自起停。
-        skeletonStack.axis = .vertical
-        skeletonStack.spacing = 10 // beary-lint: allow
-        skeletonStack.isHidden = true
-        skeletonStack.isUserInteractionEnabled = false
-        for _ in 0..<3 {
-            skeletonStack.addArrangedSubview(BearyTrashSkeletonRowView(frame: .zero))
-        }
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期
         // 信息改写进空态副文案，不常驻页顶。保留期按门控动态天数
@@ -158,9 +143,7 @@ extension BearyTrashViewController {
         headerRow.addArrangedSubview(headerSpacer)
         headerRow.addArrangedSubview(emptyAllButton)
         contentStack.addArrangedSubview(headerRow)
-        contentStack.addArrangedSubview(trashStaleLabel)
         contentStack.addArrangedSubview(listStack)
-        contentStack.addArrangedSubview(skeletonStack)
         // 空／失败／登录态进滚动栈 wrap：wrap 高＝视口高－顶留 8－
         // 头行 44－间距－底留 16，中心坐 wrap 上三分之一。
         stateWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -195,7 +178,6 @@ extension BearyTrashViewController {
         contentStack.addArrangedSubview(loadMoreRetryWrap)
         contentStack.setCustomSpacing(6, after: headerRow)
         // C-P1-6：标注行与首行卡片留 8pt；标注隐藏时栈跳过隐藏视图，
-        contentStack.setCustomSpacing(8, after: trashStaleLabel)
         contentStack.setCustomSpacing(10, after: listStack)
     }
 

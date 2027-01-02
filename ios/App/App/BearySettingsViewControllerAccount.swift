@@ -90,39 +90,6 @@ extension BearySettingsViewController {
         (user.settingsDisplayName, BearyAccountVault.maskedEmail(user.email?.trimmed))
     }
 
-    func buildAccountActionSection() {
-        deleteRowButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteRowButton.setTitle(NSLocalizedString("settings.account.delete_account", comment: ""), for: .normal)
-        deleteRowButton.setTitleColor(BearyColors.gray, for: .normal)
-        deleteRowButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        deleteRowButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        deleteRowButton.addTarget(self, action: #selector(deleteButtonTapped), for: .touchUpInside)
-        let deleteRow = UIView()
-        deleteRow.translatesAutoresizingMaskIntoConstraints = false
-        deleteRow.addSubview(deleteRowButton)
-        // 审计 E2 第 23 项：忙碌图标挂在注销行内、原入口右侧（不改标题、不新增弹窗）。
-        deleteRow.addSubview(deleteSpinner)
-        deleteRow.bearyAddRowPressFeedback()
-        NSLayoutConstraint.activate([
-            deleteRowButton.topAnchor.constraint(equalTo: deleteRow.topAnchor),
-            deleteRowButton.centerXAnchor.constraint(equalTo: deleteRow.centerXAnchor),
-            deleteRowButton.bottomAnchor.constraint(equalTo: deleteRow.bottomAnchor),
-            deleteSpinner.widthAnchor.constraint(equalToConstant: 20),
-            deleteSpinner.heightAnchor.constraint(equalToConstant: 20),
-            deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
-            deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
-        ])
-        // 注销末行塞进账号与隐私卡的容器（容器在
-        // buildPrivacySecuritySection 先建好占末行）。
-        deleteAccountRowContainer.addSubview(deleteRow)
-        NSLayoutConstraint.activate([
-            deleteRow.topAnchor.constraint(equalTo: deleteAccountRowContainer.topAnchor),
-            deleteRow.leadingAnchor.constraint(equalTo: deleteAccountRowContainer.leadingAnchor),
-            deleteRow.trailingAnchor.constraint(equalTo: deleteAccountRowContainer.trailingAnchor),
-            deleteRow.bottomAnchor.constraint(equalTo: deleteAccountRowContainer.bottomAnchor),
-        ])
-        refreshAccountCard()
-    }
 
 
     func buildVersionFooter() {

@@ -27,8 +27,6 @@ extension BearyTimelineViewController {
         return sections.firstIndex { $0.dayKey == key }
     }
 
-    /// 条目序号 → 表行号（写一笔行已去掉，2026-12-13 Li 定：恒等）。
-    func tableRow(forEntryRow row: Int, section: Int) -> Int { row }
     func tableIndexPath(forEntryRow row: Int, section: Int) -> IndexPath {
         IndexPath(row: row, section: section)
     }

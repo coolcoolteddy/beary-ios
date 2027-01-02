@@ -391,8 +391,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                        datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
                        paper: usesDiaryPaper(section: indexPath.section, in: sections), footerSourceOwner: footerCorpusOwner(for: configured))
         cell.onMeasuredHeight = recorder
-        cell.onEditEntry = onEditEntry
-        cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
         let sectionDay = sections[indexPath.section].dayKey

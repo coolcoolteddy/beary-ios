@@ -93,7 +93,6 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         // 去大标题：只留保存日期小灰字（数据），标题语义进日期读屏。
 
         starButton.translatesAutoresizingMaskIntoConstraints = false
-        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 24), for: .normal)
         starButton.addTarget(self, action: #selector(starTapped), for: .touchUpInside)
         starButton.bearyAddPressFeedback()
         // 本地冲突副本无服务端 id、不能星标：藏星标钮，不留点了没反应的钮。

@@ -199,8 +199,6 @@ extension BearyTrashViewController {
                     // 本地桶为准（功能本地化补审 5）：桶存在即权威，
                     // 不再静默翻服务器分页对齐，离线与在线同口径；
                     // 也不立快照标注（不是待对齐的旧快照）。
-                    self.trashShowingLocalSnapshot = false
-                    self.trashSnapshotSavedAt = nil
                     self.updateListRowsIncrementally()
                     self.renderStateViews()
                     // 到期真删走共享收尾（记墓碑＋删附件，与手动彻底
@@ -307,8 +305,6 @@ extension BearyTrashViewController {
                         local: self.trashItems,
                         remote: BearyCursorPageLoad.dedupedById(filtered, id: { $0.id }))
                     // C-P1-6：网络首拉成功即新鲜内容，快照标注不亮。
-                    self.trashShowingLocalSnapshot = false
-                    self.trashSnapshotSavedAt = nil
                     self.trashHasMore = list.hasMore
                     self.updateListRowsIncrementally()
                     self.renderStateViews()
@@ -452,8 +448,6 @@ extension BearyTrashViewController {
                         self.trashItems = mergedItems
                         // C-P1-6：静默刷新成功提交即内容已对齐，摘掉快照标注
                         //（提交守卫丢弃旧快照的分支不走到这里，标注保留）。
-                        self.trashShowingLocalSnapshot = false
-                        self.trashSnapshotSavedAt = nil
                         self.trashHasMore = false
                         // 补齐落盘后桶已存在，后续静默／翻页走本地门控。
                         self.trashBucketPresent = true

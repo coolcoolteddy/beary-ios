@@ -535,7 +535,6 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         primary.showsMenuAsPrimaryAction = false
         primary.isUserInteractionEnabled = inline
         if inline {
-            primary.accessibilityValue = nil
             primary.addAction(UIAction { [weak self] _ in
                 _ = self?.move(id, !concealed, Int.max)
             }, for: .touchUpInside)

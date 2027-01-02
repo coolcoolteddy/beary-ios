@@ -153,13 +153,6 @@ extension BearyChromeViewController {
             self?.timelineVC?.applyVaultChanged(updated)
             self?.profileVC?.reloadProfile()
         }
-        // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
-        // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。
-        page.onOpenUser = { [weak self] userId in
-            // 游客本地日记：作者 id 为游客桶 −1，无个人页可进，直接忽略。
-            guard userId > 0 else { return }
-            self?.presentUserProfile(userId: userId)
-        }
         page.onRequireLogin = { [weak self] in
             self?.presentLoginGate()
         }

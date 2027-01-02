@@ -927,56 +927,6 @@ final class BearyDAVTransport: BearySyncTransport {
             catch { BearyLog.debug(tag:"BearyEntrySync",message:"DAV round remains unconfirmed") }
         }
     }
-    private func reconcile(_ configuration:BearyWebDAV.Config) {
-        inventory({ [self] _,s -> [(Entry,Int?)] in
-            guard let entries = BearyEntrySyncStore.strictSyncOwners(accountId:account),
-                  let admission = BearyEntrySync.diaryAdmission(accountId:account) else { throw DAVGeneration.Fault.forbidden }
-            let remote = Dictionary(uniqueKeysWithValues:s.rows["entry",default:[]].map { ($0.id,$0) })
-            var configuration = configuration
-            if let pending = configuration.davPending {
-                guard pending.route == route else { throw DAVGeneration.Fault.forbidden }
-                if remote[pending.id].map({ BearyWebDAV.hash($0.body) }) == pending.desired {
-                    guard let source = BearyEntrySyncStore.RowSnapshot.capture(),admission.current,isAvailable,
-                          admission.permits(.attachment,pending.id) else { throw DAVGeneration.Fault.forbidden }
-                    let grant = BearyWebDAV.Grant(configuration); defer { grant.revoke() }
-                    configuration.davPending = nil
-                    var base = configuration.davBase ?? [:]; base[pending.id] = pending.desired; configuration.davBase = base
-                    try configuration.save(add:false,owner:BearyWebDAV.Owner(webDAV:grant),source:source)
-                }
-            }
-            var plan = [(Entry,Int?)]()
-            for entry in entries.sorted(by:{ ($0.id ?? "") < ($1.id ?? "") }) {
-                guard let id = entry.id,!configuration.excluded.contains(id),BearyWebDAV.owns(entry.authorId,account:account),
-                      (entry.createdAt ?? 0) > configuration.start,entry.isContentExposable,!entry.isDeviceOnly,
-                      admission.permits(.attachment,id),entry.isLocked != true,entry.quoteId == nil,entry.quote == nil else { continue }
-                let localHash = BearyWebDAV.hash(try DAVGeneration.encode(entry))
-                let remoteHash = remote[id].map { BearyWebDAV.hash($0.body) }
-                if localHash == remoteHash { continue }
-                guard remoteHash == configuration.davBase?[id] else { throw DAVGeneration.Fault.competing }
-                let prior = try remote[id]?.value(Entry.self)
-                plan.append((entry,prior?.updatedAt))
-            }
-            if let pending = configuration.davPending { return plan.filter { $0.0.id == pending.id } }
-            return plan
-        }) { [weak self] result in
-            guard let self,case .success(let plan) = result else { return }
-            self.advance(plan[...],remainingRetries:1)
-        }
-    }
-    private func advance(_ rows:ArraySlice<(Entry,Int?)>,remainingRetries:Int) {
-        guard let (entry,baseline) = rows.first,let id = entry.id,let content = entry.content,isAvailable else { return }
-        sendRow(id,content,entry.title,entry.images ?? [],create:baseline == nil,baseline:baseline) { [weak self] outcome in
-            guard let self else { return }
-            switch outcome {
-            case .success: self.advance(rows.dropFirst(),remainingRetries:remainingRetries)
-            case .failure(.network(let error)):
-                if remainingRetries > 0,let failure = error as? DAVGeneration.Fault,case .competing = failure {
-                    self.advance(rows,remainingRetries:remainingRetries-1)
-                }
-            default: break
-            }
-        }
-    }
     private var unavailable: APIError { .network(URLError(.unsupportedURL)) }
     func fetchEntries(
         scope: BearyAPI.Scope, // local-first: allow protocol scope type only, no server request

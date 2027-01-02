@@ -352,7 +352,6 @@ extension BearyTimelineViewController {
         if isCustomPullRefreshing {
             // 自定义下拉回包到即收回（第 2 项后无 0.5 秒最低展示，消息页同款已同步去掉）。
             self.endCustomPullRefresh()
-        } else {
         }
         completion?()
         // 112：在途跳过时暂存的 completion 在此补调（匹配完成才调；
@@ -1118,13 +1117,12 @@ extension BearyTimelineViewController {
 
     /// 分页追加的行 diff：追加页只能出现在尾部分区（旧分区键序列必须是新分区的前缀，
     /// 旧分区内旧行 id 顺序不变且新增行只在分区尾部），否则返回 nil 回落 reloadData。
-    /// 分页追加 diff：返回旧分区尾部追加行 + 新增分区 + 全部新增行（供错峰映射）。
+    /// 分页追加 diff：返回旧分区尾部追加行及新增分区。
     /// 88 包 H3：新分区必须先插区、其行随区而来，不再单独插行——只插行属非法更新。
-    func appendedPageDiff(oldSections: [DaySection]) -> (rows: [IndexPath], sections: IndexSet, stagger: [IndexPath])? {
+    func appendedPageDiff(oldSections: [DaySection]) -> (rows: [IndexPath], sections: IndexSet)? {
         let newSections = currentSections()
         guard newSections.count >= oldSections.count else { return nil }
         var rows: [IndexPath] = []
-        var stagger: [IndexPath] = []
         for section in 0..<oldSections.count {
             guard oldSections[section].dayKey == newSections[section].dayKey else { return nil }
             let oldRows = oldSections[section].entries
@@ -1136,17 +1134,13 @@ extension BearyTimelineViewController {
             for row in oldRows.count..<newRows.count {
                 let ip = tableIndexPath(forEntryRow: row, section: section)
                 rows.append(ip)
-                stagger.append(ip)
             }
         }
         var sections = IndexSet()
         for section in oldSections.count..<newSections.count {
             sections.insert(section)
-            for row in 0..<newSections[section].entries.count {
-                stagger.append(tableIndexPath(forEntryRow: row, section: section))
-            }
         }
-        return (rows, sections, stagger)
+        return (rows, sections)
     }
 }
 
