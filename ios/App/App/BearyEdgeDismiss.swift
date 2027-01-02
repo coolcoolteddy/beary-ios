@@ -1214,10 +1214,86 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             #endif
             return false
         }
+        var paperSources = sources
+        var paperTargets = targets
+        func visibleMark(_ view: UIView) -> Bool {
+            guard view.window === root.window, !view.bounds.isEmpty else { return false }
+            var node: UIView? = view
+            while let item = node {
+                guard !item.isHidden, item.alpha > 0 else { return false }
+                if item.clipsToBounds, !item.bounds.contains(view.convert(view.bounds, to: item)) { return false }
+                node = item.superview
+            }
+            return true
+        }
+        func weatherImage(_ icon: UIImageView, artwork: String) -> UIImage? {
+            guard visibleMark(icon) else { return nil }
+            let overlays = icon.subviews.compactMap { $0 as? BearyEmoteView }
+            if let overlay = overlays.first {
+                guard overlays.count == 1, visibleMark(overlay),
+                      overlay.emoteKey == BearyText.weatherLottieKey(for: artwork) else { return nil }
+                return overlay.fallbackImageOverride
+            }
+            return icon.image
+        }
+        for key in ["time", "weather"] {
+            guard let source = sources.first(where: { $0.key == key }),
+                  let sourceOrigin = source.paperOrigin, sourceOrigin.matchesDetail(detail.entry),
+                  let rect = sourceOrigin.currentFrame(), Self.samePaperRect(rect, current),
+                  let target = targets.first(where: { $0.key == key }),
+                  let original = source.hideViews.first?.view else { continue }
+            var ancestor: UIView? = original
+            while let view = ancestor, !(view is BearyTimelineCell) { ancestor = view.superview }
+            guard let cell = ancestor as? BearyTimelineCell,
+                  let box = cell.paperMarkBox(source, matching: detail.entry),
+                  let mark = box.view, visibleMark(mark) else { continue }
+            let from = mark.convert(mark.bounds, to: nil)
+            guard current.contains(from) else { continue }
+            let destination: UIView
+            let sourceCopy: UIView
+            let targetCopy: UIView
+            var image: UIImage?
+            if key == "time" {
+                guard target.primaryView === detail.readingTime,
+                      let clock = mark as? UILabel, let text = clock.text, !text.isEmpty,
+                      text == detail.readingTime.text else { continue }
+                destination = detail.readingTime
+                sourceCopy = bearySharedLabelClone(of: clock)
+                targetCopy = bearySharedLabelClone(of: detail.readingTime)
+            } else {
+                guard target.primaryView === detail.weatherGroup,
+                      let icon = mark as? UIImageView, let weather = detail.entry.weather,
+                      weather.nonBlank == weather, BearyText.isValidWeatherKey(weather),
+                      detail.weatherImageView.isDescendant(of: detail.weatherWrapLabel),
+                      detail.weatherWrapLabel.isDescendant(of: detail.weatherGroup) else { continue }
+                let artwork = BearyText.weatherArtwork(weather, createdAt: detail.entry.createdAt, timeZone: detail.entry.diaryTimeZone)
+                guard let first = weatherImage(icon, artwork: artwork),
+                      let last = weatherImage(detail.weatherImageView, artwork: artwork) else { continue }
+                let a = UIImageView(image: first)
+                a.contentMode = icon.contentMode
+                a.tintColor = icon.tintColor
+                let b = UIImageView(image: last)
+                b.contentMode = detail.weatherImageView.contentMode
+                b.tintColor = detail.weatherImageView.tintColor
+                destination = detail.weatherWrapLabel
+                sourceCopy = a
+                targetCopy = b
+                image = first
+            }
+            guard visibleMark(destination) else { continue }
+            let to = destination.convert(destination.bounds, to: root)
+            guard full.inset(by: root.safeAreaInsets).contains(to) else { continue }
+            let flightKey = "paper." + key
+            paperSources.append(BearySharedHeroSource(key: flightKey, entryId: id,
+                frameInWindow: from, hideViews: [box], makeFlyView: { sourceCopy },
+                isStillValid: source.isStillValid, image: image, paperOrigin: sourceOrigin))
+            paperTargets.append(BearySharedHeroTarget(key: flightKey, frameInDetailView: to,
+                hideViews: [BearyWeakViewBox(destination)], makeFlyView: { targetCopy }))
+        }
         var frames: [String: CGRect] = [:]
-        for source in sources { frames[source.key] = context.containerView.convert(source.frameInWindow, from: nil) }
+        for source in paperSources { frames[source.key] = context.containerView.convert(source.frameInWindow, from: nil) }
         let rootOrigin = root.convert(CGPoint.zero, to: context.containerView)
-        let flight = bearyMakeSharedFlight(sources: sources, targets: targets,
+        let flight = bearyMakeSharedFlight(sources: paperSources, targets: paperTargets,
               sourceRestFrames: frames, detailOrigin: rootOrigin, pageWidth: 0)
         // A real, current paper can expand even if its title/body/photo has no
         // matching eligible element. The geometry is authoritative; no
@@ -1237,7 +1313,16 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         mask.name = "beary.detail.paperClip"
         mask.frame = full
         root.layer.mask = mask
-        let targetMeta = BearyMetaTransition.targetItems(targets)
+        let flying = Set(flight?.elements.map { $0.source.key } ?? [])
+        let fading = targets.compactMap { target -> BearySharedHeroTarget? in
+            if target.key == "time", flying.contains("paper.time") { return nil }
+            if target.key == "weather", flying.contains("paper.weather") {
+                return BearySharedHeroTarget(key: target.key, frameInDetailView: target.frameInDetailView,
+                    hideViews: [BearyWeakViewBox(detail.weatherNameLabel), BearyWeakViewBox(detail.weatherTempLabel)])
+            }
+            return target
+        }
+        let targetMeta = BearyMetaTransition.targetItems(fading)
         if opening { BearyMetaTransition.prepareIn(targetMeta) }
         let draw: (CGFloat) -> Void = { [weak root, weak flight] p in
             guard let root, root.layer.mask === mask else { return }
