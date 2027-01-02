@@ -24,18 +24,7 @@ enum BearyGoogleSignIn {
         return true
     }
 
-    /// 官方 Google 登录按钮（品牌规范：直接用 SDK 自带按钮，不改样式）。
-    /// style .wide 撑满行宽；colorScheme 跟随当前深浅。
-    static func makeSignInButton() -> GIDSignInButton {
-        let button = GIDSignInButton()
-        button.style = .wide
-        button.colorScheme = currentColorScheme()
-        return button
-    }
 
-    static func currentColorScheme() -> GIDSignInButtonColorScheme {
-        UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
-    }
 
     enum SignInError: Error {
         /// 用户在 Google 页点了取消（调用方不弹错）。
