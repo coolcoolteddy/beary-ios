@@ -54,7 +54,7 @@ Passkey 凭据 — 你创建 Passkey 登录时保存的公钥凭据 — 仅在�
 
 普通用户账号不设密码，邮箱登录使用 6 位数字验证码，有效期 5 分钟；仅 App Store 审核演示账号可使用密码登录。支付通过 Apple 内购完成，本应用不直接收集银行卡等支付信息；会员权益由 RevenueCat 协助核对。
 
-纯游客（未登录且从未在本设备登录过）冷启动不向服务器请求公告或远程配置。已登录或曾登录时，应用会请求公开公告；该请求不带账号 Cookie 和设备标识，公告已读状态只保存在本机。
+纯游客（未登录且从未在本设备登录过）冷启动不向服务器请求远程配置。
 
 四、位置、天气与导入
 
@@ -152,7 +152,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 十二、政策更新
 
-本政策可能因功能变更、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。变更时会在应用内以公告提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受新政策；如不同意，请停止使用并注销账号。
+本政策可能因功能变更、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。如有变更，你可以在应用内本页查看新版全文、版本号、生效日期和主要变化。收到重大更新后，打开本页时还会显示变更提示。一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受新政策；如不同意，请停止使用并注销账号。
 
 变更记录：2027-01-01：更正录音、评论和批注的同步说明，区分设备同步与云端转录；明确个人设置和头像不随日记同步。本次文字更正不改变同步范围。2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐 Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
 
@@ -234,7 +234,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月�
 
 第五章 免责声明
 
-本服务按“现状”提供，不保证不间断可用，不保证无错误。本服务有权进行维护、升级和功能调整；变更时会在应用内以公告提示。
+本服务按“现状”提供，不保证不间断可用，不保证无错误。本服务有权进行维护、升级和功能调整；如有变更，我们会在应用内告知你。
 
 
 在法律允许的最大范围内，因不可抗力或第三方服务故障导致的服务中断，本服务不承担责任；本服务不对间接损失（包括利润损失、数据丢失）承担责任；累计赔偿责任不超过你过去 12 个月向本服务实际支付的费用总额；因故意或重大过失造成损害的，不适用前述责任限制。
@@ -249,7 +249,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月�
 
 第七章 协议变更
 
-本协议可能因功能调整、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。变更时会在应用内以公告提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受；如不同意，请停止使用并注销账户。
+本协议可能因功能调整、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。如有变更，你可以在应用内本页查看新版全文、版本号、生效日期和主要变化。收到重大更新后，打开本页时还会显示变更提示。一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受；如不同意，请停止使用并注销账户。
 
 变更记录：2027-01-01：更正录音、评论和批注的同步说明，区分设备同步与云端转录；明确个人设置和头像不随日记同步。本次文字更正不改变同步范围。2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）；同日同步范围与注销步骤与实际行为对齐。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
 
@@ -305,7 +305,7 @@ Login credentials are stored in the device keychain and are not stored in plain 
 
 Ordinary user accounts have no password; email login uses a 6-digit verification code valid for 5 minutes. Only the App Store review demo account can log in with a password. Payment is completed through Apple in-app purchases, and the App does not directly collect bank card or other payment information; membership benefits are verified with the assistance of RevenueCat.
 
-A pure guest (not logged in and never logged in on this device) does not request announcements or remote configuration from the server on cold start. When you are logged in or have logged in before, the App requests public announcements; that request carries no account cookie and no device identifier, and announcement read state is stored only on this device.
+A pure guest (not logged in and never logged in on this device) does not request remote configuration from the server on cold start.
 
 4. Location, weather and import
 
@@ -387,7 +387,7 @@ Real name, national identity card number, telephone number, home address; contac
 
 12. Policy updates
 
-This policy may be updated due to feature changes or legal requirements. Each version states its version number and effective date at the top of this page. When this policy changes, we will give notice by announcement in the App, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance of the new policy; if you do not agree, please stop using the App and delete your account.
+This policy may be updated due to feature changes or legal requirements. Each version states its version number and effective date at the top of this page. If this policy changes, you can find the revised text, version number, effective date and main changes on this page in the App. When the App receives a major revision, you’ll also see a notice when you open this page. For general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance of the new policy; if you do not agree, please stop using the App and delete your account.
 
 Change log: 2027-01-01: corrected how recordings, comments and annotations sync, distinguished device sync from cloud transcription, and clarified that personal settings and avatars do not sync with entries. These wording changes do not change what is synced. 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
 
@@ -471,7 +471,7 @@ To keep the Service stable, the Service applies rate limiting, and exceeding the
 
 Chapter 5. Disclaimer
 
-The Service is provided "as is", with no guarantee of uninterrupted availability and no guarantee that it will be error-free. The Service has the right to carry out maintenance, upgrades and feature adjustments; changes will be announced in the App when they are made.
+The Service is provided "as is", with no guarantee of uninterrupted availability and no guarantee that it will be error-free. The Service has the right to carry out maintenance, upgrades and feature adjustments; we will notify you in the App of any such changes.
 
 To the maximum extent permitted by law, the Service bears no responsibility for service interruptions caused by force majeure or third-party service failures; the Service bears no responsibility for indirect losses (including loss of profit and data loss); and its aggregate liability to pay compensation does not exceed the total fees you actually paid to the Service in the preceding 12 months. The exclusions and cap in this paragraph do not apply to liability arising from intentional misconduct or gross negligence.
 
@@ -485,7 +485,7 @@ If a rights holder believes there is an infringement, please contact hi@teddyhn.
 
 Chapter 7. Changes to these terms
 
-These terms may be updated due to feature adjustments or legal requirements. Each version states its version number and effective date at the top of this page. When these terms change, we will give notice by announcement in the App, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance; if you do not agree, please stop using the Service and delete your account.
+These terms may be updated due to feature adjustments or legal requirements. Each version states its version number and effective date at the top of this page. If these terms change, you can find the revised text, version number, effective date and main changes on this page in the App. When the App receives a major revision, you’ll also see a notice when you open this page. For general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance; if you do not agree, please stop using the Service and delete your account.
 
 Change log: 2027-01-01: corrected how recordings, comments and annotations sync, distinguished device sync from cloud transcription, and clarified that personal settings and avatars do not sync with entries. These wording changes do not change what is synced. 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
 
