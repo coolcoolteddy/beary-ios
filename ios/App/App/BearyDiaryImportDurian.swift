@@ -28,6 +28,15 @@ import SQLite3
 extension BearyDiaryImport {
 
     static func parseDurian(files: [ZipReader.FileEntry]) -> ParseResult? {
+        do {
+            return try readDurian(files: files)
+        } catch {
+            return ParseResult(kind: .durian, entries: [], skippedEntries: 0,
+                               skippedMedia: 0, durianReadFailed: true)
+        }
+    }
+
+    private static func readDurian(files: [ZipReader.FileEntry]) throws -> ParseResult? {
         // 库可嵌套在文件夹里（整包再套一层）：取层级最浅的那个，
         // 避免误拿深层备份库；照片认库同目录的 image/，根目录 image/ 兜底。
         // 库文件名认 app_database.db 优先；新版若改名，包内任一
@@ -44,10 +53,10 @@ extension BearyDiaryImport {
         var picked: (entry: ZipReader.FileEntry, database: DurianDatabase)?
         for candidate in dbCandidates {
             guard let database = DurianDatabase(entry: candidate) else { continue }
-            let hasDiary = database.query(
+            let hasDiary = try? database.query(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'diary'")?
                 .isEmpty == false
-            if hasDiary {
+            if hasDiary == true {
                 picked = (candidate, database)
                 break
             }
@@ -71,13 +80,13 @@ extension BearyDiaryImport {
             }
         }
         var tagNames: [String: String] = [:]
-        for row in database.query("SELECT id, name FROM tag") ?? [] {
+        for row in try database.query("SELECT id, name FROM tag") ?? [] {
             if let id = stringValue(row["id"]), let name = row["name"] as? String {
                 tagNames[id] = name
             }
         }
         var diaryTags: [String: [String]] = [:]
-        for row in database.query("SELECT diary_id, tag_id FROM relation_diary_tag") ?? [] {
+        for row in try database.query("SELECT diary_id, tag_id FROM relation_diary_tag") ?? [] {
             guard let diaryId = stringValue(row["diary_id"]),
                   let tagId = stringValue(row["tag_id"]),
                   let name = tagNames[tagId] else { continue }
@@ -85,7 +94,7 @@ extension BearyDiaryImport {
         }
         var diaryPhotos: [String: [PhotoSource]] = [:]
         var diarySkippedMedia: [String: Int] = [:]
-        let imageRows = database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC")
+        let imageRows = try database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC")
             ?? database.query("SELECT diary_id, name FROM image")
             ?? database.query("SELECT diary_id, file_name AS name FROM image")
             ?? database.query("SELECT diary_id, path AS name FROM image")
@@ -113,7 +122,7 @@ extension BearyDiaryImport {
         // 对字段且 0 篇。列名只取 PRAGMA 回的真实列、别名映射到
         // 统一键；缺日期或正文列才判不是榴莲库（return nil 落
         // 其他识别），全删光则回空结果报「库里没可导的篇」。
-        let columns = Set((database.query("PRAGMA table_info(diary)") ?? [])
+        let columns = Set((try database.query("PRAGMA table_info(diary)") ?? [])
             .compactMap { $0["name"] as? String })
         func pick(_ aliases: [String]) -> String? {
             aliases.first { columns.contains($0) }
@@ -140,15 +149,13 @@ extension BearyDiaryImport {
             guard let column = item.column else { return nil }
             return "\"" + column + "\" AS " + item.alias
         }.joined(separator: ", ")
-        // 查询失败（锁／损坏）不是空库：回 nil 落其他识别／手动
-        // 兜底，不报「库里没可导的篇」误导。
-        guard let diaryRows = database.query(
-            "SELECT " + selectList + " FROM diary") else { return nil }
+        guard let diaryRows = try database.query(
+            "SELECT " + selectList + " FROM diary") else { throw DurianDatabase.ReadError.failed }
         // 日记本映射（条10）：book 表读 id→名字。只有默认一本
         // （单本且名字是默认类）不映射、不计数（没有损失）；
         // 多本或名字非默认才建本＋指派，sourceEntryId 对回。
         var bookNames: [String: String] = [:]
-        for row in database.query("SELECT id, name FROM book")
+        for row in try database.query("SELECT id, name FROM book")
             ?? database.query("SELECT id, title AS name FROM book") ?? [] {
             if let id = stringValue(row["id"]),
                let name = (row["name"] as? String)?.trimmed, !name.isEmpty {
@@ -168,7 +175,7 @@ extension BearyDiaryImport {
         // comment／attachment 表非空按行计未导（批次级）。
         var batchSkipped = 0
         for table in ["comment", "attachment"] {
-            if let rows = database.query("SELECT COUNT(*) AS n FROM " + table),
+            if let rows = try database.query("SELECT COUNT(*) AS n FROM " + table),
                let count = rows.first.flatMap({ intValue($0["n"]) }) {
                 batchSkipped += Int(count)
             }
@@ -358,25 +365,30 @@ private final class DurianDatabase {
         }
     }
 
-    /// 只读查询：返回行字典（TEXT→String，INTEGER→Int64，REAL→Double）。
-    /// nil = SQL 备不出来（表／列缺失），与真没行（空数组）分开。
-    func query(_ sql: String) -> [[String: Any]]? {
-        guard let db = db else { return nil }
+    enum ReadError: Error { case failed }
+
+    /// 表／列缺失时返回 nil 兼容旧版；只有正常读完才能返回行（包括空数组）。
+    /// 中途失败必须抛出，避免可选表的 ?? [] 吞掉错误。
+    func query(_ sql: String) throws -> [[String: Any]]? {
+        guard let db = db else { throw ReadError.failed }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let statement = stmt else { return nil }
+        let status = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        if status == SQLITE_ERROR { return nil }
+        guard status == SQLITE_OK, let statement = stmt else { throw ReadError.failed }
         defer { sqlite3_finalize(statement) }
         var rows: [[String: Any]] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return rows }
+            guard step == SQLITE_ROW else { throw ReadError.failed }
             var row: [String: Any] = [:]
             for index in 0..<sqlite3_column_count(statement) {
-                guard let nameC = sqlite3_column_name(statement, index) else { continue }
+                guard let nameC = sqlite3_column_name(statement, index) else { throw ReadError.failed }
                 let name = String(cString: nameC)
                 switch sqlite3_column_type(statement, index) {
                 case SQLITE_TEXT:
-                    if let textC = sqlite3_column_text(statement, index) {
-                        row[name] = String(cString: textC)
-                    }
+                    guard let textC = sqlite3_column_text(statement, index) else { throw ReadError.failed }
+                    row[name] = String(cString: textC)
                 case SQLITE_INTEGER:
                     row[name] = sqlite3_column_int64(statement, index)
                 case SQLITE_FLOAT:
@@ -387,6 +399,5 @@ private final class DurianDatabase {
             }
             rows.append(row)
         }
-        return rows
     }
 }
