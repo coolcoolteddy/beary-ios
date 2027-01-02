@@ -659,7 +659,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
                !UIAccessibility.isReduceMotionEnabled, view.window != nil,
                !isLeavingSheet, !BearyMotion.isPageTransitionActive(self) {
                 contentStack.alpha = 0.82
-                UIView.animate(withDuration: 0.20, delay: 0,
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0,
                                options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.contentStack.alpha = 1
                 }
