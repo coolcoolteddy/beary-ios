@@ -1339,14 +1339,23 @@ extension BearyDetailViewController {
         confirmDeleteComment(key: row.commentKey)
     }
 
+    /// Capture the same admission to ask for a local comment or annotation
+    /// deletion. Each caller still verifies its own visible/source record;
+    /// deleteLocalComment rechecks the captured owner and ticket at confirmation.
+    private func captureCommentDeletionAdmission() -> (owner: BearyBookmarkProjection.Owner, entryId: String,
+                                                          clearTicket: BearyLocalClearDurableState.LocalMutationTicket)? {
+        let owner = BearyBookmarkStore.currentOwner()
+        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
+              let clearTicket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+        return (owner, entryId, clearTicket)
+    }
+
     /// 删除确认（2026-12-15 Li 定长按／左滑出删除＋确认）：确认后
     /// 走既有删除逻辑（本地墓碑＋撤销 toast），取消不动数据。
     func confirmDeleteComment(key: String) {
-        let owner = BearyBookmarkStore.currentOwner()
-        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
-              let clearTicket = BearyLocalClearDurableState.captureLocalMutation(),
+        guard let admission = captureCommentDeletionAdmission(),
               commentDisplayItems.contains(where: { $0.key == key }),
-              let selected = comments.first(where: { $0.uuid == key && $0.entryId == entryId }) else { return }
+              let selected = comments.first(where: { $0.uuid == key && $0.entryId == admission.entryId }) else { return }
         let summary = selected.content.trimmed
         BearyConfirmSheet.show(
             from: self,
@@ -1354,7 +1363,7 @@ extension BearyDetailViewController {
             message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.comments.delete", comment: ""), style: .destructive) { [weak self] in
-                    self?.deleteLocalComment(selected, expectedOwner: owner, clearTicket: clearTicket)
+                    self?.deleteLocalComment(selected, expectedOwner: admission.owner, clearTicket: admission.clearTicket)
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             ]
@@ -2322,10 +2331,8 @@ extension BearyDetailViewController {
     /// 批注删除确认与评论删除同口径：站内底 sheet、红色删除钮，
     /// 说明带批注原文摘要；无底部「取消」，抓手下滑／遮罩点按即取消。
     func confirmDeleteAnnotation(uuid: String) {
-        let owner = BearyBookmarkStore.currentOwner()
-        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
-              let clearTicket = BearyLocalClearDurableState.captureLocalMutation(),
-              let record = comments.first(where: { $0.uuid == uuid && $0.entryId == entryId }) else { return }
+        guard let admission = captureCommentDeletionAdmission(),
+              let record = comments.first(where: { $0.uuid == uuid && $0.entryId == admission.entryId }) else { return }
         let summary = record.content.trimmed
         BearyConfirmSheet.show(
             from: self,
@@ -2333,7 +2340,7 @@ extension BearyDetailViewController {
             message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.annotation.delete", comment: ""), style: .destructive) { [weak self] in
-                    self?.deleteLocalComment(record, expectedOwner: owner, clearTicket: clearTicket)
+                    self?.deleteLocalComment(record, expectedOwner: admission.owner, clearTicket: admission.clearTicket)
                 },
             ]
         )

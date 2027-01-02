@@ -565,29 +565,7 @@ extension BearyComposerViewController {
         for img in images {
             // 媒体迁移片4：旧预上传 failed 有本地文件即闲置。
             let item = createImageItem(localImage: nil, key: img.serverKey, uploading: false, localFile: img.localFile, failed: img.state == .failed && img.localFile == nil && img.serverKey == nil)
-            item.liveVideoKey = img.liveVideoKey
-            // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，
-            // 视频已在服务端，不再读本地 mov）；pending/failed 项按
-            // state 原样建项，续传/重试走下文解码后的同一格（与草稿恢复同款）。
-            if img.liveVideoKey == nil {
-                item.liveVideoFile = img.liveVideoFile
-            }
-            // 上传画质：恢复上传方式标记。老草稿（无方式且无原图文件）
-            // 按压缩计；无方式但有原图文件时按设置走；原图文件已不在
-            // 时按压缩回落，不静默丢图。
-            item.uploadMode = BearyUploadMode(rawValue: img.uploadMode ?? "")
-            item.originalFile = img.originalFile
-            item.originalBytes = img.originalBytes
-            item.originalOversize = img.originalOversize
-            if item.uploadMode == .original, let originalFile = item.originalFile,
-               !BearyDraftImageStore.originalExists(originalFile) {
-                if item.key == nil { item.failed = true }
-                item.fellBackFromOriginal = false
-            } else if item.uploadMode == nil, item.originalFile == nil {
-                item.uploadMode = .compressed
-            } else if item.uploadMode == nil {
-                item.uploadMode = BearyUploadQuality.modeForNewImage
-            }
+            restoreImageItemMediaMetadata(img, into: item)
             insertImageItem(item)
             if img.localFile == nil, let key = img.serverKey, let url = BearyImageURLs.imageURL(key: key, thumb: true) {
                 item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)

@@ -247,14 +247,19 @@ extension BearyDetailViewController {
             // 横列档：时间线横滚偏移定详情首显位置。内容尺寸未落位时
             // 不消费 pending（此刻定偏移会被系统钳回首图），留到
             // viewDidLayoutSubviews 内容尺寸落位后再钳制落位。
-            if let pendingOffset = pendingInitialImageStripOffset,
-               imagesScrollView.bounds.width > 0, imagesScrollView.contentSize.width > 0 {
-                pendingInitialImageStripOffset = nil
-                pendingInitialImagePage = nil
-                let maxOffset = max(0, imagesScrollView.contentSize.width - imagesScrollView.bounds.width)
-                imagesScrollView.setContentOffset(CGPoint(x: max(0, min(maxOffset, pendingOffset)), y: 0), animated: false)
-            }
+            consumePendingInitialImageStripOffsetIfReady()
         }
+    }
+
+    /// Rendering and the later layout pass may both arrive before the strip
+    /// has its size. Consume the same pending position only when it is ready.
+    func consumePendingInitialImageStripOffsetIfReady() {
+        guard let pendingOffset = pendingInitialImageStripOffset,
+              imagesScrollView.bounds.width > 0, imagesScrollView.contentSize.width > 0 else { return }
+        pendingInitialImageStripOffset = nil
+        pendingInitialImagePage = nil
+        let maxOffset = max(0, imagesScrollView.contentSize.width - imagesScrollView.bounds.width)
+        imagesScrollView.setContentOffset(CGPoint(x: max(0, min(maxOffset, pendingOffset)), y: 0), animated: false)
     }
 
     func updateFullWidthMediaHeight(page: Int, width: CGFloat) {

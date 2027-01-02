@@ -467,6 +467,26 @@ extension BearyComposerViewController {
         refreshPublishingInputFreeze()
     }
 
+    /// The draft ID and its time zone are captured together on the first use.
+    /// Exit saving, regular saving and direct publish all reuse the same identity.
+    func ensureCurrentDraftIdentity() {
+        guard currentDraftId == nil else { return }
+        currentDraftId = BearyDraftStore.newDraftId()
+        clearedCurrentDraftId = nil
+        if draftTimeZoneName == nil {
+            draftTimeZoneName = editingEntry?.tzName ?? TimeZone.current.identifier
+        }
+    }
+
+    /// The publication request and draft ID must be allocated before the snapshot
+    /// is persisted; exit saving only needs the ID until saveDraftNow runs.
+    func ensureCurrentDraftPublicationIdentity() {
+        if draftClientReq == nil {
+            draftClientReq = BearyDraftStore.newClientReq()
+        }
+        ensureCurrentDraftIdentity()
+    }
+
     /// R14 P1-6：带版本＋身份复核的退出保存（保留并新建路径；关闭路径的
     /// 版本复核由 #1002 的 performCloseSave 负责，本支不重复，
     /// 合入 rebase 时把本方法的冻结／状态接入 #1002 的 helper 终态分支）。
@@ -480,15 +500,7 @@ extension BearyComposerViewController {
     func saveDraftVersionedForExit(attempt: Int = 0, completion: @escaping (DraftSaveResult) -> Void) {
         let snapshotVersion = editorEditVersion
         let snapshotGeneration = draftDocumentIdentity.generation
-        if currentDraftId == nil {
-            currentDraftId = BearyDraftStore.newDraftId()
-            clearedCurrentDraftId = nil
-            // 日记时区：草稿创建时取一次（见 saveDraftNow 同款口径）——退出保存先建 id 时一并取，
-            // 之后 saveDraftNow 不再重复取；编辑模式取原日记的时区（编辑不改时区）。
-            if draftTimeZoneName == nil {
-                draftTimeZoneName = editingEntry?.tzName ?? TimeZone.current.identifier
-            }
-        }
+        ensureCurrentDraftIdentity()
         let snapshotDraftId = currentDraftId
         setDraftExitSaving(true)
         saveDraftNow { [weak self] result in
@@ -607,17 +619,7 @@ extension BearyComposerViewController {
         } else {
             retryDeletionId = nil
         }
-        if draftClientReq == nil {
-            draftClientReq = BearyDraftStore.newClientReq()
-        }
-        if currentDraftId == nil {
-            currentDraftId = BearyDraftStore.newDraftId()
-            clearedCurrentDraftId = nil
-            // 日记时区：与 draftId 同款创建时取一次——编辑模式取原日记的时区（编辑不改时区）。
-            if draftTimeZoneName == nil {
-                draftTimeZoneName = editingEntry?.tzName ?? TimeZone.current.identifier
-            }
-        }
+        ensureCurrentDraftPublicationIdentity()
         guard let req = draftClientReq, let draftIdValue = currentDraftId else {
             // 上文刚生成过两者，此分支实际不可达；沿旧口径照常回调，不拦后续流程。
             completion?(DraftSaveResult(succeeded: true, hadPreviousSavedVersion: false))
@@ -1411,6 +1413,28 @@ extension BearyComposerViewController {
         replaceDraftDocument(with: draft, accountId: currentAccountIdForPublish())
     }
 
+    /// Both saved drafts and edit checkpoints restore the same Live Photo and
+    /// original-image metadata. Their item admission and async ownership remain separate.
+    func restoreImageItemMediaMetadata(_ img: BearyDraftImageItem, into item: ComposerImageItem) {
+        item.liveVideoKey = img.liveVideoKey
+        if img.liveVideoKey == nil {
+            item.liveVideoFile = img.liveVideoFile
+        }
+        item.uploadMode = BearyUploadMode(rawValue: img.uploadMode ?? "")
+        item.originalFile = img.originalFile
+        item.originalBytes = img.originalBytes
+        item.originalOversize = img.originalOversize
+        if item.uploadMode == .original, let originalFile = item.originalFile,
+           !BearyDraftImageStore.originalExists(originalFile) {
+            if item.key == nil { item.failed = true }
+            item.fellBackFromOriginal = false
+        } else if item.uploadMode == nil, item.originalFile == nil {
+            item.uploadMode = .compressed
+        } else if item.uploadMode == nil {
+            item.uploadMode = BearyUploadQuality.modeForNewImage
+        }
+    }
+
     private func restoreDraftDocumentImages(_ draft: BearyDraft, accountId: Int?, generation: Int) {
         for img in draft.images {
             // 内联图不进图片条（只进 inlineGifKeys，见上）。
@@ -1421,29 +1445,7 @@ extension BearyComposerViewController {
             // 闲置（同 restoreDraft 口径）；无本地文件才真失败。
             let failed = img.state == .failed && img.localFile == nil && img.serverKey.nonBlank == nil
             let item = createImageItem(localImage: nil, key: img.serverKey.nonBlank, uploading: false, localFile: img.localFile, failed: failed)
-            item.liveVideoKey = img.liveVideoKey
-            // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，
-            // 视频已在服务端，不再读本地 mov）；pending/failed 项按
-            // state 原样建项，续传/重试走下文解码后的同一格。
-            if img.liveVideoKey == nil {
-                item.liveVideoFile = img.liveVideoFile
-            }
-            // 上传画质：恢复上传方式标记（与 restoreDraft 同款口径）。
-            // 老草稿（无方式且无原图文件）按压缩计；无方式但有原图文件时按设置走；
-            // 原图文件已不在时按压缩回落，不静默丢图。
-            item.uploadMode = BearyUploadMode(rawValue: img.uploadMode ?? "")
-            item.originalFile = img.originalFile
-            item.originalBytes = img.originalBytes
-            item.originalOversize = img.originalOversize
-            if item.uploadMode == .original, let originalFile = item.originalFile,
-               !BearyDraftImageStore.originalExists(originalFile) {
-                if item.key == nil { item.failed = true }
-                item.fellBackFromOriginal = false
-            } else if item.uploadMode == nil, item.originalFile == nil {
-                item.uploadMode = .compressed
-            } else if item.uploadMode == nil {
-                item.uploadMode = BearyUploadQuality.modeForNewImage
-            }
+            restoreImageItemMediaMetadata(img, into: item)
             insertImageItem(item)
             // 只有 key 的老项走远程缩略图；有本地文件的项等后台解码后填图。
             if img.localFile == nil, let key = img.serverKey.nonBlank,
