@@ -1932,15 +1932,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var name: String
             var count: Int
         }
-        struct PhotoCount {
-            var entry: Entry
-            var count: Int
-            var date: Date
-        }
-        struct MonthPhoto {
-            var entry: Entry
-            var imageKey: String?
-        }
+        typealias PhotoCount = AnnualReportData.PhotoCount
+        typealias MonthPhoto = AnnualReportData.MonthPhoto
 
         let yearEntries: [Entry]
         let total: Int
@@ -1976,11 +1969,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
             total = yearEntries.count
 
             // 写作天数／最长连续：回顾口径日去重，与最小版年报同口径。
-            var days = Set<Date>()
+            var dayCounts: [Date: Int] = [:]
             for entry in yearEntries {
                 guard let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) else { continue }
-                days.insert(day)
+                dayCounts[day, default: 0] += 1
             }
+            let days = Set(dayCounts.keys)
             writtenDays = days
             longestStreak = BearyProfilePersonalLogic.longestStreak(writtenDays: days, calendar: calendar)
 
@@ -2026,11 +2020,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
             averageDaysPerEntry = total > 0 ? Double(elapsedDays) / Double(total) : 0
 
             // 写得最多的一天：回顾口径日计数；平手取最早一天。
-            var dayCounts: [Date: Int] = [:]
-            for entry in yearEntries {
-                guard let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) else { continue }
-                dayCounts[day, default: 0] += 1
-            }
             if let best = dayCounts.max(by: { a, b in
                 if a.value != b.value { return a.value < b.value }
                 return a.key > b.key
@@ -2129,44 +2118,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 return (cityFirstSeen[$0.name] ?? 0) < (cityFirstSeen[$1.name] ?? 0)
             }
 
-            // 照片：总数＋照片最多的一篇（平手取最近）＋每月首张（每月最早的有图篇）。
-            var photoTotal = 0
-            var mostPhotos: PhotoCount?
-            for entry in yearEntries {
-                let count = entry.images?.count ?? 0
-                if !entry.isFaceLocked { photoTotal += count }
-                if !entry.isFaceLocked, count > 0, let createdAt = entry.createdAt {
-                    let date = Date(millisecondsSince1970: createdAt)
-                    if let current = mostPhotos {
-                        if count > current.count || (count == current.count && createdAt > (current.entry.createdAt ?? 0)) {
-                            mostPhotos = PhotoCount(entry: entry, count: count, date: date)
-                        }
-                    } else {
-                        mostPhotos = PhotoCount(entry: entry, count: count, date: date)
-                    }
-                }
-            }
-            totalPhotos = photoTotal
-            mostPhotosEntry = mostPhotos
-            var monthly: [Int: MonthPhoto] = [:]
-            var emptyMonths: [Int] = []
+            let photos = AnnualReportData.photoSummary(in: yearEntries)
+            totalPhotos = photos.total
+            mostPhotosEntry = photos.most
+            monthlyPhotos = photos.monthly
             // 未到月份不算「没照片」（08 R4）。
             let currentMonth = calendar.component(.year, from: now) == year
                 ? calendar.component(.month, from: now) : 12
-            for month in 1...12 {
-                let monthEntries = yearEntries.filter { entry in
-                    guard let createdAt = entry.createdAt else { return false }
-                    let date = Date(millisecondsSince1970: createdAt)
-                    return entry.diaryCalendar.component(.month, from: date) == month
-                }.sorted { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }
-                if let first = monthEntries.first(where: { !$0.isFaceLocked && ($0.images?.count ?? 0) > 0 }) {
-                    monthly[month] = MonthPhoto(entry: first, imageKey: first.images?.first)
-                } else if month <= currentMonth {
-                    emptyMonths.append(month)
-                }
-            }
-            monthlyPhotos = monthly
-            emptyPhotoMonths = emptyMonths
+            emptyPhotoMonths = (1...12).filter { $0 <= currentMonth && photos.monthly[$0] == nil }
 
             // 引用卡只取写了字的篇：今年的第一篇（最早一篇）。
             // “今年的一篇”选当年最早一篇——这一年从它开始；无已定规则，见 PR 说明。
