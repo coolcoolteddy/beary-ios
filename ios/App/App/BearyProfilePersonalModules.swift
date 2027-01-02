@@ -59,7 +59,7 @@ enum BearyProfilePersonalLogic {
     /// 热力窗口、统计本月/连续、年度回顾与年报的年/月/日归属共用此入口；
     /// 那年今日的「今天」仍走设备时区，小时/季节/星期仍按各篇时区。
     static func reviewCalendar(entries: [Entry], fallback: Calendar? = nil) -> Calendar {
-        let latest = entries.compactMap { entry -> (Int, Entry)? in
+        let latest = entries.lazy.compactMap { entry -> (Int, Entry)? in
             guard let createdAt = entry.createdAt else { return nil }
             return (createdAt, entry)
         }.max(by: { lhs, rhs in

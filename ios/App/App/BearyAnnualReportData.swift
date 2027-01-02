@@ -119,6 +119,29 @@ struct AnnualReportData {
     let monthlyPhotos: [Int: MonthPhoto]
     let writtenFestivals: [AnnualReportFestival]
 
+    /// Both annual views pass their own eligible year. Locked entries may count
+    /// as writing days, but never as photos or thumbnails. Keep the first row on ties.
+    static func photoSummary(in entries: [Entry]) -> (total: Int, most: PhotoCount?, monthly: [Int: MonthPhoto]) {
+        var total = 0
+        var most: PhotoCount?
+        var monthly: [Int: MonthPhoto] = [:]
+        for entry in entries where !entry.isFaceLocked {
+            guard let images = entry.images, let key = images.first else { continue }
+            total += images.count
+            guard let createdAt = entry.createdAt else { continue }
+            let date = Date(millisecondsSince1970: createdAt)
+            if images.count > (most?.count ?? 0) ||
+                (images.count == most?.count && createdAt > (most?.entry.createdAt ?? 0)) {
+                most = PhotoCount(entry: entry, count: images.count, date: date)
+            }
+            let month = entry.diaryCalendar.component(.month, from: date)
+            guard (1...12).contains(month) else { continue }
+            if let first = monthly[month]?.entry.createdAt, first <= createdAt { continue }
+            monthly[month] = MonthPhoto(entry: entry, imageKey: key)
+        }
+        return (total, most, monthly)
+    }
+
     init(entries: [Entry], year: Int) {
         // 年度报告聚合量测：全量条目统计整段。
         let interval = BearyPerf.begin(BearyPerf.Name.annualReportAggregate)
@@ -435,37 +458,10 @@ struct AnnualReportData {
             return (cityFirstSeen[$0.name] ?? 0) < (cityFirstSeen[$1.name] ?? 0)
         }
 
-        // 照片：总数＋照片最多的一篇（平手取最近）＋每月首张（每月最早的有图篇）。
-        var photoTotal = 0
-        var mostPhotos: PhotoCount?
-        for entry in yearEntries {
-            let count = entry.images?.count ?? 0
-            if !entry.isFaceLocked { photoTotal += count }
-            if !entry.isFaceLocked, count > 0, let createdAt = entry.createdAt {
-                let date = Date(millisecondsSince1970: createdAt)
-                if let current = mostPhotos {
-                    if count > current.count || (count == current.count && createdAt > (current.entry.createdAt ?? 0)) {
-                        mostPhotos = PhotoCount(entry: entry, count: count, date: date)
-                    }
-                } else {
-                    mostPhotos = PhotoCount(entry: entry, count: count, date: date)
-                }
-            }
-        }
-        totalPhotos = photoTotal
-        mostPhotosEntry = mostPhotos
-        var monthly: [Int: MonthPhoto] = [:]
-        for month in 1...12 {
-            let monthEntries = yearEntries.filter { entry in
-                guard let createdAt = entry.createdAt else { return false }
-                let date = Date(millisecondsSince1970: createdAt)
-                return entry.diaryCalendar.component(.month, from: date) == month
-            }.sorted { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }
-            if let first = monthEntries.first(where: { !$0.isFaceLocked && ($0.images?.count ?? 0) > 0 }) {
-                monthly[month] = MonthPhoto(entry: first, imageKey: first.images?.first)
-            }
-        }
-        monthlyPhotos = monthly
+        let photos = Self.photoSummary(in: yearEntries)
+        totalPhotos = photos.total
+        mostPhotosEntry = photos.most
+        monthlyPhotos = photos.monthly
 
         // 写过日记的节日：当年写的日子落进哪个节日窗口，就贴哪个节日。
         writtenFestivals = Self.writtenFestivals(writtenDays: days, year: year, calendar: calendar)
