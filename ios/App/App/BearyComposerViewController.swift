@@ -409,6 +409,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var onDetailPaperSheetDidClose: (() -> Bool)?
     // Purely visual, one-shot receipt for the actual Today composer sheet exit.
     var onTodayFirstPaperSheetClosed: ((Bool) -> Void)?
+    var todayPaperMotion: BearyTodayPaperMotion?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         // 先收键盘再关页面（Li 2026-12-21 定 A）：键盘还立着时

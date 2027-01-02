@@ -1284,8 +1284,17 @@ extension BearyComposerViewController {
         dismissKeyboardThenClose { [weak self] in
             guard let self else { return }
             if let presenter = self.presentingViewController {
-                presenter.dismiss(animated: BearyMotion.animated(true)) {
-                    SceneDelegate.composerClosedForLanguageRefresh()
+                let dismiss: (Bool) -> Void = { [weak self, weak presenter] folded in
+                    guard let self, let presenter, self.presentingViewController === presenter,
+                          !self.isBeingDismissed else { return }
+                    presenter.dismiss(animated: !folded && BearyMotion.animated(true)) {
+                        SceneDelegate.composerClosedForLanguageRefresh()
+                    }
+                }
+                if let motion = self.todayPaperMotion {
+                    motion.close(published: true, completion: dismiss)
+                } else {
+                    dismiss(false)
                 }
             } else {
                 // 已走过先收键盘 helper，终局直落 performDismiss，
