@@ -862,12 +862,12 @@ final class BearyToday: UITableViewController {
         guard let valid, valid(), let source = batchSelect?.paperSourcePath(indexPath),
               rows.indices.contains(source.row) else { return UITableViewCell() }
         let entry = rows[source.row]
-        if let face = batchSelect?.paperCell(tableView, indexPath, entry: entry, owner: lastOwner) { return face }
+        if let face = batchSelect?.paperCell(tableView, indexPath, entry: entry, owner: lastOwner, usesPlainPaperFallback: true) { return face }
         guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier,
                                                       for: indexPath) as? BearyTimelineCell else { return UITableViewCell() }
         cell.isHidden = false
         cell.accessibilityElementsHidden = false
-        cell.prepareTodaySheet()
+        cell.prepareTodaySheet(usesPlainPaperFallback: true)
         cell.reservePaperCheck = batchSelect?.isActive == true && entry.canJoinPaperSelection
         if batchSelect?.isActive != true, let id = entry.id {
             cell.setTodayArrangement(arrangement(for: id, row: source.row))

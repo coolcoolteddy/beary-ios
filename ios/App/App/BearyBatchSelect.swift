@@ -1562,13 +1562,13 @@ extension BearyBatchSelectController {
     private var lip: CGFloat { max(46, ceil(BearyDynamicType.diaryBodyFont().lineHeight) + 24) }
 
     func paperCell(_ table: UITableView, _ path: IndexPath, entry: Entry,
-                   owner: BearyBookmarkProjection.Owner?) -> UITableViewCell? {
+                   owner: BearyBookmarkProjection.Owner?, usesPlainPaperFallback: Bool = false) -> UITableViewCell? {
         guard ownsGlobalSelection, !retiringPapers, let id = entry.id, selected.contains(id) else { return nil }
         guard entry.canJoinPaperSelection,
               let cell = table.dequeueReusableCell(withIdentifier: Self.paperReuse, for: path)
                 as? BearyTimelineCell else { return UITableViewCell() }
         cell.isHidden = false
-        cell.prepareTodaySheet()
+        cell.prepareTodaySheet(usesPlainPaperFallback: usesPlainPaperFallback)
         cell.configure(entry: entry, paper: true, footerSourceOwner: owner)
         cell.setFoldedPaperDepth(order.folded ? min(2, max(0, order.shown.count - 1)) : 0)
         cell.setPaperExposure(order.folded || order.focus != id ? lip : nil)
