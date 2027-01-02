@@ -29,6 +29,9 @@ extension BearySettingsViewController {
     private var visibleUID: String? {
         let manager = SessionManager.shared
         if manager.isConfirmedLocalGuest {
+            if MCPDevicePilot.local, let verified = BearyMCPDeviceConnection.shared.displayUID {
+                return verified
+            }
             return "local-" + Self.installationUID
         }
         guard let owner = BearySettingsAuxOwner.current, owner.isCurrent,
@@ -64,8 +67,9 @@ extension BearySettingsViewController {
         let user = SessionManager.shared.localPresentationUser
         profileGroupTitle?.text = NSLocalizedString(profileGroupKey, comment: "")
         let hasLiveAccount = user?.id != nil
-        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }
-        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
+        let showMCP = hasLiveAccount || MCPDevicePilot.local || MCPDevicePilot.hasDevice
+        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !showMCP) }
+        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !showMCP) }
         if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !hasLiveAccount) }
         if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !hasLiveAccount) }
         if let logoutWrapper { setSettingsWrapHidden(logoutWrapper, !hasLiveAccount) }

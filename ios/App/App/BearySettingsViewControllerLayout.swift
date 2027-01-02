@@ -521,7 +521,7 @@ extension BearySettingsViewController {
     }
 
     @objc func openMCPSettingsPage() {
-        guard SessionManager.shared.currentUser?.id != nil,
+        guard SessionManager.shared.currentUser?.id != nil || MCPDevicePilot.local || MCPDevicePilot.hasDevice,
               viewIfLoaded?.window != nil, !isPresentingSettingsPage,
               presentedViewController == nil, !BearyMotion.isPageTransitionActive(self) else { return }
         isPresentingSettingsPage = true

@@ -1,0 +1,8 @@
+// Opt in only for a dedicated TestFlight archive with the iOS 26.4+ SDK.
+// From the repo root add -xcconfig ios/App/AgeTF.xcconfig to the App scheme
+// Release archive command. Keep existing distribution signing arguments.
+// Only the App Release target consumes the two custom settings below.
+// Never override CODE_SIGN_ENTITLEMENTS globally: extensions sign separately.
+BEARY_DISTRIBUTION_CHANNEL[config=Release][sdk=iphoneos*] = appstore
+BEARY_DAR_ENTITLEMENTS[config=Release][sdk=iphoneos*] = App/App.AgeTF.entitlements
+BEARY_DAR_CONDITION[config=Release][sdk=iphoneos*] = BEARY_DAR_SIGNED

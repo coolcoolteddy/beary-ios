@@ -1,6 +1,7 @@
 import UIKit
 import AuthenticationServices
 import CoreLocation
+import CloudKit
 
 // ===== 设置页重组（2026-11-19 七组版）：新子页 =====
 // 语言／存储／数据用量／隐私／安全／通知各一页，
@@ -359,6 +360,19 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if BearyAgeServiceFactory.showsManualPreview {
+            for name in [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification,
+                         UIScene.didDisconnectNotification, BearyAppLockManager.didInstallLock,
+                         BearyAPI.authEpochDidChange, Notification.Name.CKAccountChanged,
+                         BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear] {
+                ageObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil,
+                    queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.clearAge(temporary: name == UIScene.willDeactivateNotification)
+                    }
+                })
+            }
+        }
         render()
     }
 
@@ -412,6 +426,115 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         contentStack.addArrangedSubview(makeGroupCard(
             title: NSLocalizedString("settings.privacy.collect_group", comment: ""),
             rows: collectRows))
+        if BearyAgeServiceFactory.showsManualPreview {
+            let title = NSLocalizedString("settings.age.range", comment: "")
+            let purpose = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+            purpose.text = NSLocalizedString("settings.age.purpose", comment: "")
+            let row = bearySettingsTappableRow(content: bearySettingsNavContent(title: title, detail: nil),
+                accessibilityLabel: title, target: self, action: #selector(checkAgeRange))
+            contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [purpose, row]))
+            let result = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+            result.isHidden = true
+            contentStack.addArrangedSubview(result)
+            ageResult = result
+        }
+    }
+
+    private weak var ageResult: UILabel?
+    private var ageObservers: [NSObjectProtocol] = []
+    private var ageWork: Task<Void, Never>?
+    private var awaitingSystemSheet = false
+
+    deinit {
+        for token in ageObservers { NotificationCenter.default.removeObserver(token) }
+        ageWork?.cancel()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        clearAge(temporary: !isBeingDismissed && presentedViewController != nil)
+    }
+
+    private func clearAge(temporary: Bool = false) {
+        ageResult?.text = nil
+        ageResult?.isHidden = true
+        // Apple's sheet can briefly deactivate or cover this page. Actual
+        // background, dismissal, lock and identity changes always cancel.
+        if temporary && awaitingSystemSheet { return }
+        ageWork?.cancel()
+        ageWork = nil
+        awaitingSystemSheet = false
+    }
+
+    private var currentAgeScope: BearyAgeScope {
+        BearyAgeScope(authEpoch: SessionManager.shared.currentAuthEpoch,
+                      sessionGeneration: SessionManager.shared.currentSessionGeneration)
+    }
+
+    @objc private func checkAgeRange() {
+        let scope = currentAgeScope
+        guard ageWork == nil, BearyAgeServiceFactory.showsManualPreview,
+              let window = viewIfLoaded?.window, canShowAge(in: window, scope: scope) else { return }
+        clearAge()
+        ageWork = Task { @MainActor [weak self, weak window] in
+            guard let self, !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled {
+                    self.awaitingSystemSheet = false
+                    self.ageWork = nil
+                }
+            }
+            guard let window, let message = await self.ageRangeMessage(in: window, scope: scope),
+                  !Task.isCancelled else { return }
+            self.awaitingSystemSheet = false
+            for _ in 0..<2 {
+                if self.canShowAge(in: window, scope: scope) { break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard self.canShowAge(in: window, scope: scope), let result = self.ageResult else { return }
+            result.text = message
+            result.isHidden = false
+            self.view.layoutIfNeeded()
+            if let scroll = self.contentStack.superview as? UIScrollView {
+                scroll.scrollRectToVisible(result.convert(result.bounds, to: scroll), animated: false)
+            }
+            UIAccessibility.post(notification: .layoutChanged, argument: result)
+        }
+    }
+
+    private func canShowAge(in window: UIWindow, scope: BearyAgeScope) -> Bool {
+        !Task.isCancelled && currentAgeScope == scope && viewIfLoaded?.window === window &&
+            window.isKeyWindow && window.windowScene?.activationState == .foregroundActive &&
+            UIApplication.shared.applicationState == .active &&
+            !BearySettingsViewController.isLocalDataClearRunning &&
+            !BearySettingsViewController.hasUnresolvedLocalClear &&
+            BearyAppLockManager.shared.canPresentAgeSheet(on: window) && BearyAgeUI.settled(self)
+    }
+
+    private func ageRangeMessage(in window: UIWindow, scope: BearyAgeScope) async -> String? {
+        guard #available(iOS 26.4, *) else { return NSLocalizedString("settings.age.system", comment: "") }
+        guard let service = BearyAgeServiceFactory.manualPreview() else {
+            return NSLocalizedString("settings.age.build", comment: "")
+        }
+        do {
+            guard canShowAge(in: window, scope: scope) else { return nil }
+            let eligible = try await service.eligible()
+            guard canShowAge(in: window, scope: scope) else { return nil }
+            guard eligible, try await service.required() else {
+                return NSLocalizedString("settings.age.inapplicable", comment: "")
+            }
+            guard canShowAge(in: window, scope: scope) else { return nil }
+            awaitingSystemSheet = true
+            switch try await service.request(in: self) {
+            case .under13: return NSLocalizedString("settings.age.young", comment: "")
+            case .from13To15: return NSLocalizedString("settings.age.middle", comment: "")
+            case .from16To17: return NSLocalizedString("settings.age.older", comment: "")
+            case .atLeast18: return NSLocalizedString("settings.age.highest", comment: "")
+            case .unknown: return NSLocalizedString("settings.age.unknown", comment: "")
+            }
+        } catch {
+            return NSLocalizedString("settings.age.failed", comment: "")
+        }
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
