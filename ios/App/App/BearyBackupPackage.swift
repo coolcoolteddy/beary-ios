@@ -601,12 +601,12 @@ enum BearyBackupPackage {
         } catch {
             return nil
         }
-        let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let hex = BearyCrypto.hex(hasher.finalize())
         return (hex, total)
     }
 
     static func sha256(data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        BearyCrypto.sha256Hex(data)
     }
 
     /// An export staging source must be actual, nonempty regular bytes.
@@ -736,6 +736,13 @@ enum BearyBackupPackage {
     private static let maxClassicZipBytes = Int64(UInt32.max)
     private static let maxClassicZipEntries = Int(UInt16.max) - 1
     private static let storedFlags: UInt16 = 0x0800
+
+    // Read the same volume resource for callers; keep their own unknown-space
+    // fallback, reserve and required-byte decisions at the original boundary.
+    static func importantAvailableBytes(at directory: URL) -> Int64? {
+        try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+    }
 
     // One copy for the extracted files, another for the destination. After
     // extraction the first is already charged to free space. A small reserve
@@ -1086,7 +1093,7 @@ enum BearyBackupPackage {
 
         fileprivate func expectedRecord() -> FileRecord {
             FileRecord(path: BearyBackupPackage.dataFileName, bytes: Int64(bytes),
-                       sha256: hasher.finalize().map { String(format: "%02x", $0) }.joined())
+                       sha256: BearyCrypto.hex(hasher.finalize()))
         }
     }
 

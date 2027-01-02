@@ -1,5 +1,4 @@
 import Compression
-import CryptoKit
 import Foundation
 import ImageIO
 import UIKit
@@ -3412,18 +3411,7 @@ enum BearyDiaryImport {
     /// 与已有 voiceKey 比对，同一录音不重复报未导。读不到回 nil。
     private static func mediaHash(_ media: MediaSource) -> String? {
         if let url = media.source.localFileURL {
-            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-            defer { try? handle.close() }
-            var hasher = SHA256()
-            do {
-                while let chunk = try handle.read(upToCount: 1024 * 1024),
-                      !chunk.isEmpty {
-                    hasher.update(data: chunk)
-                }
-            } catch {
-                return nil
-            }
-            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            return BearyBackupPackage.sha256(fileURL: url)?.hex
         }
         guard let data = media.source.loadData() else { return nil }
         return BearyCrypto.sha256Hex(data)

@@ -93,9 +93,7 @@ enum BearyMarkdownExport {
                 }
             }
             if estimatedBytes > 0,
-               let available = try? BearyPaths.temporary
-                   .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                   .volumeAvailableCapacityForImportantUsage,
+               let available = BearyBackupPackage.importantAvailableBytes(at: BearyPaths.temporary),
                available < estimatedBytes {
                 DispatchQueue.main.async { completion(.failure(ExportError.buildFailed)) }
                 return

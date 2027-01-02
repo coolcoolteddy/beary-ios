@@ -329,9 +329,7 @@ enum BearyBackup {
         /// 时放行（fail-open），写 zip 失败删半成品仍是主防线。
         private func hasDiskSpace(forBytes required: Int64) -> Bool {
             guard required > 0,
-                  let available = try? FileManager.default.temporaryDirectory
-                    .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                    .volumeAvailableCapacityForImportantUsage
+                  let available = BearyBackupPackage.importantAvailableBytes(at: FileManager.default.temporaryDirectory)
             else { return true }
             return available >= required
         }
@@ -1744,8 +1742,7 @@ enum BearyBackup {
     }
 
     static func availableRestoreBytes(at directory: URL) -> Int64? {
-        if let bytes = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, bytes >= 0 { return bytes }
+        if let bytes = BearyBackupPackage.importantAvailableBytes(at: directory), bytes >= 0 { return bytes }
         return (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
             .volumeAvailableCapacity).map { Int64($0) }
     }
@@ -3077,9 +3074,7 @@ final class BearyExportVideoDownloader: NSObject, URLSessionDownloadDelegate {
                  completion: @escaping (URL?) -> Void) {
         self.destDirectory = destDirectory
         self.filePrefix = filePrefix
-        let available = try? destDirectory
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage
+        let available = BearyBackupPackage.importantAvailableBytes(at: destDirectory)
         byteBudget = available.map { max($0 / 2, 0) } ?? Int64.max
         self.completion = completion
     }

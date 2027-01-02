@@ -1228,6 +1228,10 @@ enum BearyTombstoneStore {
     private static let peopleRevisionLock = NSLock()
     private static var peopleRevision = 0
 
+    private static func validRecords(_ records: [String: String]) -> Bool {
+        records.allSatisfy { !$0.key.isEmpty && kind(of: $0.value) != nil }
+    }
+
     // Legacy .delete values do not carry a revision. Give only pending DAV
     // restores a durable nonce. Re-recording the same value retires it too.
     struct DAVDelete: Codable, Equatable {
@@ -1243,7 +1247,7 @@ enum BearyTombstoneStore {
         guard !defaults.dictionaryRepresentation().keys.contains(where:{ $0.hasPrefix(k+".corrupt-") || $0.hasPrefix(b+".corrupt-") }) else { return nil }
         if defaults.object(forKey:k) == nil && defaults.object(forKey:b) == nil { return [:] }
         guard let a = defaults.object(forKey:k) as? [String:String],let copy = defaults.object(forKey:b) as? [String:String],a == copy,
-              a.allSatisfy({ !$0.key.isEmpty && kind(of:$0.value) != nil }) else { return nil }
+              validRecords(a) else { return nil }
         return a
     }
     // A verified incoming trash row may establish a missing delete, never
@@ -1291,7 +1295,7 @@ enum BearyTombstoneStore {
                   var a = defaults.object(forKey:primary) as? [String:String],
                   var b = defaults.object(forKey:backup) as? [String:String] else { return nil }
             let first = a.removeValue(forKey:lease.id),second = b.removeValue(forKey:lease.id)
-            guard a == b,a.allSatisfy({ !$0.key.isEmpty && kind(of:$0.value) != nil }),
+            guard a == b,validRecords(a),
                   first == nil || first == Kind.delete.rawValue,second == nil || second == Kind.delete.rawValue else { return nil }
             return (a,first != nil,second != nil)
         }
@@ -1547,7 +1551,7 @@ enum BearyTombstoneStore {
             return receipts(account)?.isEmpty == true ? [:] : nil
         }
         guard let primary = first as? [String: String], let copy = second as? [String: String],
-              primary == copy, primary.allSatisfy({ !$0.key.isEmpty && kind(of: $0.value) != nil })
+              primary == copy, validRecords(primary)
         else { return nil }
         return primary
     }
@@ -1680,12 +1684,9 @@ enum BearyTombstoneStore {
         let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
         let priorPrimary = defaults.object(forKey: storeKey)
         let priorBackup = defaults.object(forKey: backupKey)
-        func valid(_ table: [String: String]) -> Bool {
-            table.allSatisfy { !$0.key.isEmpty && kind(of: $0.value) != nil }
-        }
         var records: [String: String]
         if let priorPrimary {
-            guard let table = priorPrimary as? [String: String], valid(table) else { return false }
+            guard let table = priorPrimary as? [String: String], validRecords(table) else { return false }
             records = table
         } else {
             guard priorBackup == nil, !defaults.dictionaryRepresentation().keys.contains(where: {
@@ -1694,7 +1695,7 @@ enum BearyTombstoneStore {
             records = [:]
         }
         if let priorBackup {
-            guard let backup = priorBackup as? [String: String], valid(backup) else { return false }
+            guard let backup = priorBackup as? [String: String], validRecords(backup) else { return false }
         }
         if let previous = records[entryId], let purge = parsePurge(previous) {
             // Do not reinterpret an existing syncable tombstone as private.
@@ -1930,9 +1931,6 @@ enum BearyTombstoneStore {
         defer { lock.unlock() }
         let storeKey = key(accountId: accountId)
         let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
-        func valid(_ table: [String: String]) -> Bool {
-            table.allSatisfy { !$0.key.isEmpty && kind(of: $0.value) != nil }
-        }
         // A healed primary does not establish what was lost in the
         // quarantined original. Keep the projection denied until resolved.
         guard !defaults.dictionaryRepresentation().keys.contains(where: {
@@ -1942,9 +1940,9 @@ enum BearyTombstoneStore {
             guard defaults.object(forKey: backupKey) == nil else { return nil }
             return [:]
         }
-        guard let primary = raw as? [String: String], valid(primary) else { return nil }
+        guard let primary = raw as? [String: String], validRecords(primary) else { return nil }
         if let rawBackup = defaults.object(forKey: backupKey) {
-            guard let backup = rawBackup as? [String: String], valid(backup), backup == primary else { return nil }
+            guard let backup = rawBackup as? [String: String], validRecords(backup), backup == primary else { return nil }
         }
         return primary.compactMapValues { kind(of: $0) }
     }
