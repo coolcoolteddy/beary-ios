@@ -746,9 +746,27 @@ final class BearyToday: UITableViewController {
                 }
                 return
             }
+            // Reuse valid writing calendars for this read only. Invalid imported
+            // identifiers take the existing fallback without growing the cache.
+            var calendars: [String: Calendar] = [:]
             let entries = source.entries.filter { entry in
                 guard entry.isContentExposable, !entry.isDeviceOnly, entry.id?.isEmpty == false, let stamp = entry.createdAt else { return false }
-                return BearyBeijingDay.dayKey(ofMs: stamp, tzName: entry.tzName) == day
+                let zone = entry.tzName ?? "Asia/Shanghai"
+                let calendar: Calendar
+                if let cached = calendars[zone] {
+                    calendar = cached
+                } else if let validZone = TimeZone(identifier: zone) {
+                    calendar = BearyBeijingDay.calendar(timeZone: validZone)
+                    calendars[zone] = calendar
+                } else if let fallback = calendars["Asia/Shanghai"] {
+                    calendar = fallback
+                } else {
+                    // The existing nil/invalid zone fallback is identical.
+                    // Reuse it under the known canonical key, not the bad input.
+                    calendar = BearyBeijingDay.calendar(tzName: nil)
+                    calendars["Asia/Shanghai"] = calendar
+                }
+                return BearyBeijingDay.dayKey(for: Date(millisecondsSince1970: stamp), calendar: calendar) == day
             }.sorted { lhs, rhs in
                 if lhs.createdAt == rhs.createdAt { return (lhs.id ?? "") < (rhs.id ?? "") }
                 return (lhs.createdAt ?? 0) < (rhs.createdAt ?? 0)
