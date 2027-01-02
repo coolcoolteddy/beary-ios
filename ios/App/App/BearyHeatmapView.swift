@@ -697,6 +697,21 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         return ref.year == todayYear ? name : "\(ref.year % 100)·\(name)"
     }
 
+    // The rolling review year contains at most twelve distinct months.
+    // Its title supplies the interval; each visual month cell need only the
+    // localized month name. Keep historical single-month and AX labels intact.
+    private var usesCompactReviewMonthLabels: Bool {
+        usesReviewInk && scope == .year && monthsList.count > 1
+    }
+
+    private func monthGridLabel(_ ref: MonthRef) -> String {
+        guard usesCompactReviewMonthLabels,
+              let date = Self.noonDate(year: ref.year, month: ref.month, day: 1) else {
+            return monthString(ref)
+        }
+        return monthFormatter.string(from: date)
+    }
+
     private func countText(forCount count: Int) -> String {
         count == 0
             ? NSLocalizedString("profile.heatmap.no_entries", comment: "")
@@ -920,9 +935,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 第 28 项：按月份名实测宽取大（默认下限 32/46 不变），大字号不与点阵重叠。
     private var monthLabelWidth: CGFloat {
         if monthsList.count <= 1 { return 0 }
-        let base: CGFloat = monthsList.contains { $0.year != todayYear } ? 46 : 32
+        let needsYearPrefix = !usesCompactReviewMonthLabels && monthsList.contains { $0.year != todayYear }
+        let base: CGFloat = needsYearPrefix ? 46 : 32
         let font = BearyDynamicType.captionFont()
-        let measured = monthsList.map { (monthString($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let measured = monthsList.map { (monthGridLabel($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return max(base, measured.rounded(.up) + 4)
     }
 
@@ -1314,7 +1330,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         if let atlas = geo.atlas {
             for (index, ref) in monthsList.enumerated() {
                 let origin = atlas.origin(index)
-                let text = monthString(ref) as NSString
+                let text = monthGridLabel(ref) as NSString
                 let size = text.size(withAttributes: [.font: monthFont])
                 let scale = min(1, atlas.tileWidth / max(1, size.width))
                 context.saveGState()
@@ -1331,7 +1347,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         } else {
             for (index, ref) in monthsList.enumerated() {
-                let text = monthString(ref) as NSString
+                let text = monthGridLabel(ref) as NSString
                 let size = text.size(withAttributes: [.font: monthFont])
                 let blockCenterY = CGFloat(index) * geo.blockHeight + geo.blockHeight / 2
                 text.draw(at: CGPoint(x: 0, y: blockCenterY - size.height / 2),
@@ -1884,12 +1900,16 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
             if scope == .month {
                 summaryLabel.text = monthsList.first.map { paperMonthSummary($0) }
-            } else if let first = monthsList.first, let last = monthsList.last {
-                let range = monthsList.count == 1 ? monthString(first)
-                    : monthString(first) + "–" + monthString(last)
+            } else if let first = monthsList.first {
                 let total = NSString.localizedStringWithFormat(
                     NSLocalizedString("profile.stats.total_value", comment: "") as NSString, rangeTotal()) as String
-                summaryLabel.text = range + " · " + total
+                if monthsList.count == 1 {
+                    summaryLabel.text = monthString(first) + " · " + total
+                } else {
+                    summaryLabel.text = String(
+                        format: NSLocalizedString("profile.heatmap.paper_recent_months_summary", comment: ""),
+                        monthsList.count, total)
+                }
             } else {
                 summaryLabel.text = nil
             }
