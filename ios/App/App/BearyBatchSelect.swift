@@ -362,23 +362,28 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
             activate(preselecting: entryId)
             return
         }
-        // PaperFinal: pressing only offers selection. Dismissing is a no-op.
+        // The diary timeline selects directly; Today keeps its existing choice menu.
         guard host.presentedViewController == nil,
               let row = config.visibleRows().first(where: { $0.0 == entryId })?.2,
               let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         let owner = BearyBookmarkStore.currentOwner()
         let generation = selectionGeneration
-        let select = BearyPaperSelectionPopover(choose: { [weak self, weak row, weak host] in
-                guard let self, let row, let host, self.host === host,
-                      self.selectionGeneration == generation, !Self.isAnyActive, !self.isExecuting,
-                      host.viewIfLoaded?.window != nil, row.window === host.viewIfLoaded?.window,
-                      UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
-                      owner == BearyBookmarkStore.currentOwner(),
-                      BearyLocalClearDurableState.acceptsLocalMutation(ticket),
-                      self.config.visibleRows().contains(where: { $0.0 == entryId && $0.2 === row }),
-                      self.config.allIds().contains(entryId) else { return }
-                self.activate(preselecting: entryId)
-            })
+        let choose: () -> Void = { [weak self, weak row, weak host] in
+            guard let self, let row, let host, self.host === host,
+                  self.selectionGeneration == generation, !Self.isAnyActive, !self.isExecuting,
+                  host.viewIfLoaded?.window != nil, row.window === host.viewIfLoaded?.window,
+                  UIApplication.shared.applicationState == .active, !BearyAppLockManager.shared.isLocked,
+                  owner == BearyBookmarkStore.currentOwner(),
+                  BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  self.config.visibleRows().contains(where: { $0.0 == entryId && $0.2 === row }),
+                  self.config.allIds().contains(entryId) else { return }
+            self.activate(preselecting: entryId)
+        }
+        if host is BearyTimelineViewController {
+            choose()
+            return
+        }
+        let select = BearyPaperSelectionPopover(choose: choose)
         guard let popover = select.popoverPresentationController else { return }
         popover.delegate = select
         popover.sourceView = host.view
