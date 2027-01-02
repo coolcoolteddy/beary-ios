@@ -22,6 +22,39 @@ private enum BearyBookPaperPreviewMetrics {
     }
 }
 
+/// The paper pair is drawn at its original natural size and scaled as a
+/// whole into the *actual* reserved viewport. Auto Layout never positions a
+/// transformed view and image/text intrinsic size cannot lengthen that slot.
+private final class BearyBookPreviewViewport: UIView {
+    let pair = UIView()
+    private(set) var naturalSize = CGSize.zero
+
+    init() {
+        super.init(frame: .zero)
+        pair.autoresizingMask = []
+        addSubview(pair)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setNaturalSize(_ size: CGSize) {
+        guard naturalSize != size else { return }
+        naturalSize = size
+        pair.bounds = CGRect(origin: .zero, size: size)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard naturalSize.width > 0, naturalSize.height > 0,
+              bounds.width > 0, bounds.height > 0 else { return }
+        let scale = min(1, bounds.width / naturalSize.width, bounds.height / naturalSize.height)
+        pair.bounds = CGRect(origin: .zero, size: naturalSize)
+        pair.center = CGPoint(x: bounds.midX, y: bounds.minY + naturalSize.height * scale / 2)
+        pair.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
+}
+
 /// One sheet, one editor transaction. Cover controls are the former custom
 /// cover page's own controls; no intermediate draft sheet or duplicate save.
 final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheetSizing {
@@ -72,7 +105,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private let stackView = UIStackView()
     private let nameField = UITextField()
     private let previewCoverView = BearyDiaryBookCoverView()
-    private let previewPair = UIView()
+    private let previewWrap = BearyBookPreviewViewport()
+    private var previewPair: UIView { previewWrap.pair }
     private let paperSample = BearyBookPaperSampleView(miniature: true)
     private let paperPreviewButton = UIButton(type: .custom)
     private let paperThemeButton = UIButton(type: .custom)
@@ -84,7 +118,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private let fontOptions = UIStackView()
     private var fontUnderlines: [UIView] = []
     private var previewShadowSize = CGSize.zero
-    private var previewWidthConstraint: NSLayoutConstraint?
+    private var previewScrollScale: CGFloat = 1
     private var scrollCompensation: NSLayoutConstraint?
     private var updatingCoverScroll = false
     private var fontChips: [UIButton] = []
@@ -249,11 +283,9 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         stackView.alignment = .fill
         scrollView.addSubview(stackView)
 
-        let previewWrap = UIView()
         previewWrap.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(previewWrap)
-        previewPair.translatesAutoresizingMaskIntoConstraints = false
-        previewWrap.addSubview(previewPair)
+        previewWrap.setNaturalSize(CGSize(width: Self.previewWidth * 2 + 18, height: Self.previewWidth * 4 / 3))
         let bookHost = UIView()
         bookHost.translatesAutoresizingMaskIntoConstraints = false
         previewPair.addSubview(bookHost)
@@ -281,8 +313,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         previewHeightConstraint = previewHeight
         NSLayoutConstraint.activate([
             previewHeight,
-            previewPair.topAnchor.constraint(equalTo: previewWrap.topAnchor),
-            previewPair.centerXAnchor.constraint(equalTo: previewWrap.centerXAnchor),
             bookHost.leadingAnchor.constraint(equalTo: previewPair.leadingAnchor),
             pageHost.trailingAnchor.constraint(equalTo: previewPair.trailingAnchor),
             bookHost.topAnchor.constraint(equalTo: previewPair.topAnchor),
@@ -307,9 +337,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         BearyShadow.applyL1(to: pageHost, cornerRadius: BearyBookPaperPreviewMetrics.leafCorner)
         previewCoverView.layer.cornerRadius = BearyCorners.single
         BearyShadow.applyL1(to: bookHost, cornerRadius: BearyCorners.single)
-        let preferredWidth = bookHost.widthAnchor.constraint(equalToConstant: Self.previewWidth)
-        preferredWidth.priority = .defaultHigh
-        previewWidthConstraint = preferredWidth
         let editTitle = UIButton(type: .custom)
         editTitle.translatesAutoresizingMaskIntoConstraints = false
         editTitle.accessibilityLabel = NSLocalizedString("books.name_placeholder", comment: "")
@@ -326,8 +353,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         previewCoverView.addSubview(spine)
         previewCoverView.addSubview(spineLine)
         NSLayoutConstraint.activate([
-            previewPair.widthAnchor.constraint(lessThanOrEqualTo: previewWrap.widthAnchor),
-            preferredWidth,
             bookHost.heightAnchor.constraint(equalTo: bookHost.widthAnchor, multiplier: 4.0 / 3.0),
             previewCoverView.topAnchor.constraint(equalTo: bookHost.topAnchor),
             previewCoverView.bottomAnchor.constraint(equalTo: bookHost.bottomAnchor),
@@ -450,32 +475,35 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     }
 
     private func updatePreviewGeometry(layOut: Bool) {
-        guard !updatingCoverScroll, !nameField.isFirstResponder,
-              let width = previewWidthConstraint, let height = previewHeightConstraint,
+        guard !updatingCoverScroll, let height = previewHeightConstraint,
               let gap = previewGapConstraint, view.bounds.width > 0 else { return }
         let compact = (view.window?.bounds.height ?? view.bounds.height) <= 700
         let available = max(1,view.bounds.width-BearySpace.lg*2)
         let gapValue = max(14,min(21,view.bounds.width*0.046))
         let base = max(1,min((available-gapValue)/2,
             min(view.bounds.width*(compact ? 0.31 : 0.32),compact ? 110 : Self.previewWidth)))
-        let progress = min(1,max(0,(scrollView.contentOffset.y+scrollView.adjustedContentInset.top)/Self.previewTravel))
-        let scale = 1-0.26*progress
+        // A keyboard changes scroll insets, not the user's chosen shrink
+        // progress. Still recompute geometric bounds on rotation/resize.
+        if !nameField.isFirstResponder {
+            let progress = min(1,max(0,(scrollView.contentOffset.y+scrollView.adjustedContentInset.top)/Self.previewTravel))
+            previewScrollScale = 1-0.26*progress
+        }
         let fullHeight = base*4/3
-        let reclaimed = fullHeight*(1-scale)
-        let nextHeight = fullHeight-reclaimed
-        let transform = CGAffineTransform(translationX:0,y:-reclaimed/2).scaledBy(x:scale,y:scale)
-        guard abs(width.constant-base)>0.25 || abs(height.constant-nextHeight)>0.25 ||
-              abs(gap.constant-gapValue)>0.25 || previewPair.transform != transform else { return }
+        let naturalSize = CGSize(width: base*2+gapValue, height: fullHeight)
+        let nextHeight = fullHeight*previewScrollScale
+        let reclaimed = fullHeight-nextHeight
+        guard previewWrap.naturalSize != naturalSize || abs(height.constant-nextHeight)>0.25 ||
+              abs(gap.constant-gapValue)>0.25 else { return }
         updatingCoverScroll = true
-        width.constant = base
         height.constant = nextHeight
         gap.constant = gapValue
+        previewWrap.setNaturalSize(naturalSize)
         // One scroll displacement: restore the height reclaimed by the pair to
         // the scroll content, instead of moving name/options twice.
         scrollCompensation?.constant = BearySpace.sm+reclaimed
         UIView.performWithoutAnimation {
-            previewPair.transform = transform
             if layOut { view.layoutIfNeeded() }
+            previewWrap.layoutIfNeeded()
         }
         updatingCoverScroll = false
     }
