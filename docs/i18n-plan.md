@@ -1,6 +1,8 @@
 > 注（2026-12-12）：本文是 2026-11-19 的历史清点与方案记录。文中模块表列的
 > 私信／盲盒／好友／邀请等页面已随本地优先改造删除，文件数与文案数均为当时基线，
 > 不作现行清单使用；现行 key 数以 Localizable.xcstrings 为准。
+>
+> **现行指针（2027-01-02，源码复核）**：主 App 当前支持 iOS 17.0 起（Debug/Release）。`Localizable.xcstrings` 的 sourceLanguage 仍为 `zh-Hans`，现有翻译字段包括 `zh-Hans`、`en`、`zh-Hant`、`ja`、`ko`；但项目 `knownLocalizations` 与 `BearyLanguageResolver.swift` 当前实际选择简中和英文，翻译字段存在并不表示繁中/日文/韩文已对用户开放。设置可跟随系统、强制简中、强制英文。跟随系统只看首选语言：任一中文脚本选简中，否则选英文（不选系统第二语言）；英文缺 key 先查简中，随后 Base，再调用者默认文案/原 key；简中缺 key 查 Base，再默认文案/原 key。`project.pbxproj` 的 developmentRegion 和 `Info.plist` 的 CFBundleDevelopmentRegion 均为 en。新增语义 key 同批更新主 App catalog 与调用点，具体当前资源以该 catalog 和 resolver 为准。以下为历史计划与当时提案，保留记录，不作为当前语言开放、构建配置或验收结论；下方历史中英文草稿、待定项、已退役页面和示例文案均不得作为现行产品文案依据，现行以已合入的 Localizable.xcstrings 与实际调用点为准。
 
 # beary 多语言计划（i18n）
 

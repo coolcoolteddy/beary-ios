@@ -26,8 +26,9 @@ Swift + UIKit 为主，主 App 最低 iOS 17。下列路径从仓根算起。
 - 附件：BearyDiaryAttachments.swift；同步选择：BearySyncRouting.swift
 - WebDAV：BearyWebDAV.swift；备份恢复：BearyBackup.swift
 - 导出：BearyPDFEngine.swift、BearyMarkdownExport.swift
-- 身份与权益：SessionManager.swift、BearyPlusGate.swift
-- 设备与收件：BearyMCPInboxSync.swift
+- 身份与权益：SessionManager.swift、BearyPlusGate.swift、BearyRevenueCat.swift（旧会话保留；本机身份不要求 Beary 登录）
+- 年龄段：BearyAgeAssurance.swift、BearyDeclaredAgeAdapter.swift
+- MCP：BearyMCPInboxSync.swift（旧会话队列）、BearyMCPDeviceConnection.swift（TestFlight 设备登记）
 - 工程及目标归属：ios/App/App.xcodeproj/project.pbxproj（仓根路径）
 
 ## 按需阅读（仓根路径）

@@ -24,7 +24,7 @@ enum BearyNavigation {
 /// focused 为聚焦态。旧三档签名与数值（opacity／radius／offset）不动，
 /// 只把影色由纯黑改暖灰 rgb(68,64,60)——纯黑影压在暖白底上发脏。
 /// 新增 L1（卡片／悬浮件）三层档见 applyL1；旧单层档仍有调用（搜索框／聚焦／
-/// 登录卡／系统 sheet），且列表 cell 禁用三层档，故旧档保留不删。
+/// 历史登录卡／系统 sheet），且列表 cell 禁用三层档，故旧档保留不删。
 /// CALayer shadowRadius 取 CSS blur 一半（本仓既有口径，见 BearySheetChrome
 /// 注释）：统一口径三层写作 y/blur/spread/opacity，落到 radius 时除以 2。
 enum BearyShadow {
@@ -211,7 +211,7 @@ enum BearyMotion {
     }
 
     /// 常驻无限动画统一门控：减动效或低电量任一开即不播（落雪／
-    /// 同步 boil／年报 bob／Plus 呼吸光／信封摇晃共用此判据，不再
+    /// 同步 boil／历史年报 bob／Plus 呼吸光／信封摇晃共用此判据，不再
     /// 各写一份、有的漏低电量）。有限入场／进度动画不走此门，
     /// 仍只看减动效（animated）。门状态变化通知见下，正在播的
     /// 常驻动画在变化时自停／自续。
@@ -702,7 +702,7 @@ enum KeyboardInset {
 
 // MARK: - 登录成功／取消收尾共享
 
-/// 登录成功／取消收尾共享（可复用资源第十六批第 5 项）：
+/// 历史登录成功／取消收尾共享（可复用资源第十六批第 5 项，现行顶栏不再提供登录入口）：
 /// 登录页 onLoggedIn 原在四处各写一套同一组收尾——关登录页 →
 /// refreshMe 立新态 → 主线程跑各页后续动作；onCancelled 原在五处各写同一行
 /// （关登录页）。各页差异只在三处，本 helper 不动它们：
@@ -1069,8 +1069,8 @@ enum BearySheetDrag {
 // MARK: - 液态玻璃
 
 /// 玻璃适用范围 Token（视觉清单第 12 项）：系统材质（UIGlassEffect /
-/// systemMaterial 降级）只允许在栏与菜单区域使用——顶栏、底栏衬底、顶栏内
-/// 登录 pill、菜单卡（BearyGlass.effectView）、私信聊天页输入条＋输入框盒子
+/// systemMaterial 降级）只允许在栏与菜单区域使用——顶栏、底栏衬底、
+/// 菜单卡（BearyGlass.effectView）、私信聊天页输入条＋输入框盒子（旧顶栏登录 pill 已退役）
 /// （Li 2026-11-30 定：跟 Muse 输入栏一样的系统液态玻璃；条整条玻璃、
 /// 盒子另落一块玻璃，列表从条底伸上来透出来）——以及底部弹窗（Li 2026-11-25 新定：
 /// 底部弹窗要不带颜色的液态玻璃效果，覆盖本条对弹窗的限制；2026-11-27 修：
@@ -1095,7 +1095,7 @@ enum BearySheetDrag {
 /// 评论输入胶囊无 tint（2026-12-20 Li 选 A 版，中性 tint 与页面同色
 /// 会把大面胶囊压得比背景还黑），回退色走 fallbackFill。
 /// 部署目标 iOS 15.0：分支内 #available 兜底，不抬部署目标，不引新依赖。
-/// 例外（Li 2026-11-02 批准）：登录底 sheet 弹窗（BearyLoginSheet）是最早一例，
+/// 历史例外（Li 2026-11-02 批准）：旧登录底 sheet 弹窗（BearyLoginSheet）是最早一例，
 /// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
 /// 不要把底部弹窗的玻璃“统一”回实色底，其余窗口/弹窗仍走实色底。
 enum BearyGlass {
@@ -1111,7 +1111,7 @@ enum BearyGlass {
     static func effectView(tint: UIColor? = nil, interactive: Bool = false, capsule: Bool = false, fallbackFill: UIColor? = nil) -> UIVisualEffectView {
         assert(tint == nil || fallbackFill == nil, "fallbackFill only for untinted glass")
         // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
-        //（栏＝实色 bg；登录 pill＝实色 ink），无 tint 无 fallbackFill
+        //（栏＝实色 bg；历史登录 pill＝实色 ink），无 tint 无 fallbackFill
         // 时取 surface1；
         // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
         if UIAccessibility.isReduceTransparencyEnabled {
@@ -1361,11 +1361,11 @@ final class BearyProgressiveBlurView: UIView {
 /// 点亮色、描边、边框等上层样式一律不动。圆角取半高（44×44 图标钮为圆、宽钮为 pill 形，与预览一致）。
 /// 玻璃视图插在 index 0，位于 imageView/titleLabel 之下；backgroundColor 必须保持 clear，
 /// 否则实色底会盖住玻璃——转换点须同步把原实色底改 clear（边框/描边不动）。
-/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮（顶栏登录 pill、
-/// 编辑器顶栏保存玻璃胶囊，2026-12-13 Li 定；草稿/日记本 2026-12-14 已去玻璃裸图标）、返回／关闭玻璃圆
+/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮（编辑器顶栏保存玻璃胶囊，
+/// 2026-12-13 Li 定；草稿/日记本 2026-12-14 已去玻璃裸图标）、返回／关闭玻璃圆
 /// （2026-12-11 Li 定：全屏／子页左上箭头、整页任务页右上叉，走
-/// navCircle 工厂）、年度报告胶囊（2026-12-13 Li 定）与右下悬浮
-/// 写日记 +（2026-12-14 Li 定，橙 tint）；其余页内按钮一律不用本类
+/// navCircle 工厂）与右下悬浮写日记 +（2026-12-14 Li 定，橙 tint）。
+/// 历史顶栏登录 pill、年度报告胶囊（2026-12-13 Li 定）非现行入口；其余页内按钮一律不用本类
 /// （不用系统材质），不要再把它推广到全 App 按钮。
 /// UIButton(type:) 在子类上调用仍走本类实例，现有 BearyHit44Button(type:) 调用点只改类名即可。
 final class BearyGlassButton: BearyHit44Button {
@@ -1374,7 +1374,7 @@ final class BearyGlassButton: BearyHit44Button {
     /// prominentGlass()（2026-12-14 Li 真机：手插 UIGlassEffect 子视图
     /// 长按拖动不形变——effectView 关了交互防死钮，触摸根本到不了玻璃层；
     /// 就算打开交互也只有高光跟随，官方按压／拖动形变是系统按钮配置
-    /// 自带的）。非 interactive（登录 pill）与低版本保留手插毛玻璃子视图。
+    /// 自带的）。非 interactive（如历史登录 pill）与低版本保留手插毛玻璃子视图。
     private(set) var usesSystemGlass = false
     private var storedImage: UIImage?
     private var storedTitle: String?
@@ -1383,7 +1383,7 @@ final class BearyGlassButton: BearyHit44Button {
     private var appliedInsets: UIEdgeInsets?
     private var applyingSystemGlass = false
 
-    /// 玻璃 tint：默认中性 bg 52%；顶栏登录 pill 置 BearyColors.ink
+    /// 玻璃 tint：默认中性 bg 52%；历史顶栏登录 pill 置 BearyColors.ink
     /// （2026-11-04 黑白灰）；编辑器保存胶囊可保存态与右下悬浮 + 置
     /// BearyColors.orange（主操作橙，前景 onBrand）。
     var glassTint: UIColor? = BearyGlass.neutralTint {
@@ -1395,7 +1395,7 @@ final class BearyGlassButton: BearyHit44Button {
         }
     }
 
-    /// interactive 按压形变（返回／关闭玻璃圆、编辑器保存胶囊用；登录 pill 保持 false）。
+    /// interactive 按压形变（返回／关闭玻璃圆、编辑器保存胶囊用；历史登录 pill 保持 false）。
     var glassInteractive = false {
         didSet {
             guard oldValue != glassInteractive else { return }
