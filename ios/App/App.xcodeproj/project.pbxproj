@@ -1537,6 +1537,7 @@
 		743DDD59C1DDF3E1E5BC5B9F /* wind.json in Resources */ = {isa = PBXBuildFile; fileRef = D71FED10C8283242D7CCA681 /* wind.json */; };
 		E01FDB6571892FC10218BA49 /* wind_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 6B04F15CD20E4F1195CD5362 /* wind_dark.json */; };
 		79F247252364A4DF73EEBDA2 /* BearyEmotePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */; };
+		BCB202710102000000000002 /* BearyInlineMoodOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB202710102000000000001 /* BearyInlineMoodOverlay.swift */; };
 		4EAA1C4842C3484C9FBB6FDE /* fab_pop.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4504AE28999244BFB8ECE420 /* fab_pop.wav */; };
 		6E63482FF1C149EE976D2F68 /* publish_success.wav in Resources */ = {isa = PBXBuildFile; fileRef = 7E317F55140C45E3A494F8C3 /* publish_success.wav */; };
 		378F1871D16C4297B70B3C51 /* bookmark_tick.wav in Resources */ = {isa = PBXBuildFile; fileRef = 049260A5098442959FD704DE /* bookmark_tick.wav */; };
@@ -3123,6 +3124,7 @@
 		78CFA85204C30671DDD21DE6 /* BearyEntryImageViewerViewControllerGestures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerGestures.swift; sourceTree = "<group>"; };
 		E65CF9E894C824C234165CC9 /* BearyEntryImageViewerViewControllerDismiss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerDismiss.swift; sourceTree = "<group>"; };
 		073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmotePlayer.swift; sourceTree = "<group>"; };
+		BCB202710102000000000001 /* BearyInlineMoodOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyInlineMoodOverlay.swift; sourceTree = "<group>"; };
 		4504AE28999244BFB8ECE420 /* fab_pop.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/fab_pop.wav; sourceTree = "<group>"; };
 		7E317F55140C45E3A494F8C3 /* publish_success.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/publish_success.wav; sourceTree = "<group>"; };
 		049260A5098442959FD704DE /* bookmark_tick.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/bookmark_tick.wav; sourceTree = "<group>"; };
@@ -3288,6 +3290,7 @@
 			children = (
 				A12212210000000000000006 /* BearyWatchBridge.swift */,
 				073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */,
+				BCB202710102000000000001 /* BearyInlineMoodOverlay.swift */,
 				5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */,
 				9A09E5A6CFDC778D03DD895F /* BearyEntryImageViewerZoomAnimator.swift */,
 				73BE8B00DE328F256304858C /* BearyEntryImageViewerReturnAnimator.swift */,
@@ -5886,6 +5889,7 @@
 				A12212210000000000000020 /* BearyWatchBridge.swift in Sources */,
 				A12212210000000000000019 /* BearyWatchShared.swift in Sources */,
 				79F247252364A4DF73EEBDA2 /* BearyEmotePlayer.swift in Sources */,
+				BCB202710102000000000002 /* BearyInlineMoodOverlay.swift in Sources */,
 				99060793831946979576E79C /* BearyEntryImageViewerViewController.swift in Sources */,
 				47261F1FCD8BA97360E911B9 /* BearyEntryImageViewerZoomAnimator.swift in Sources */,
 				E5A76D86ABDB156BDB88B5EA /* BearyEntryImageViewerReturnAnimator.swift in Sources */,
