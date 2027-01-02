@@ -16,11 +16,21 @@ enum BearyAgeBand: Equatable {
     }
 }
 
+enum BearyAgeOutcome: Equatable {
+    case unknown, inapplicable, declined, failed, alreadyRequested
+    case shared(BearyAgeBand)
+
+    var band: BearyAgeBand {
+        if case .shared(let value) = self { return value }
+        return .unknown
+    }
+}
+
 @MainActor
 protocol BearyAgeService {
     func eligible() async throws -> Bool
     func required() async throws -> Bool
-    func request(in presenter: UIViewController) async throws -> BearyAgeBand
+    func request(in presenter: UIViewController) async throws -> BearyAgeOutcome
 }
 
 // Generations are revocation fences only. No age is assigned to a Beary identity.
@@ -72,10 +82,19 @@ enum BearyAgeUI {
 
 @MainActor
 final class BearyAgeCoordinator {
-    typealias Resolve = @MainActor () -> (BearyAgeTicket, UIViewController, settled: Bool)?
+    typealias Resolve = @MainActor () -> (BearyAgeTicket, UIViewController, BearyAgeReadiness, canWaitForSheet: Bool)?
     enum Phase { case idle, checking, requesting, finished, retired }
     private(set) var phase = Phase.idle
-    private(set) var band = BearyAgeBand.unknown
+    private(set) var outcome = BearyAgeOutcome.unknown
+    var band: BearyAgeBand { outcome.band }
+    private var didRequest = false
+
+    // TestFlight settings may show an already completed request without asking
+    // twice. Never expose an old connection/identity or retired result.
+    func completedRequest(in scope: BearyAgeScope) -> BearyAgeOutcome? {
+        guard scope == launchScope, phase == .finished, didRequest else { return nil }
+        return outcome
+    }
 
     private let service: BearyAgeService
     private let launchScope: BearyAgeScope
@@ -105,7 +124,7 @@ final class BearyAgeCoordinator {
 
     func retire() {
         phase = .retired
-        band = .unknown
+        outcome = .unknown
         work?.cancel()
         work = nil
     }
@@ -135,10 +154,14 @@ final class BearyAgeCoordinator {
                 if phase == .checking || phase == .requesting { phase = .finished }
             }
         }
-        @MainActor func presenter(requireSettled: Bool = true) -> UIViewController? {
-            guard !Task.isCancelled, phase != .retired, let (live, current, settled) = resolve(), live == ticket,
-                  (!requireSettled || settled),
+        @MainActor func matchingHost() -> (UIViewController, BearyAgeReadiness, Bool)? {
+            guard !Task.isCancelled, phase != .retired,
+                  let (live, current, readiness, canWait) = resolve(), live == ticket,
                   ObjectIdentifier(current) == ticket.presenter else { return nil }
+            return (current, readiness, canWait)
+        }
+        @MainActor func presenter() -> UIViewController? {
+            guard let (current, readiness, _) = matchingHost(), readiness.ready else { return nil }
             return current
         }
 
@@ -158,22 +181,34 @@ final class BearyAgeCoordinator {
         guard stable else { return }
         phase = .checking
         do {
-            guard try await service.eligible(), presenter() != nil else { return }
-            guard try await service.required(), let owner = presenter() else { return }
+            let eligible = try await service.eligible()
+            guard presenter() != nil else { return }
+            guard eligible else { outcome = .inapplicable; return }
+            let required = try await service.required()
+            guard let owner = presenter() else { return }
+            guard required else { outcome = .inapplicable; return }
             phase = .requesting
-            let answer = try await service.request(in: owner)
-            // UIKit can resume the request before the sheet has finished dismissing.
-            // Only UI settling may wait. A missing host or revoked ticket is terminal.
-            guard answer != .unknown else { return }
-            for _ in 0..<2 {
-                guard presenter(requireSettled: false) === owner else { return }
-                if presenter() === owner { break }
-                await pause(0)
+            didRequest = true
+            let answer: BearyAgeOutcome
+            do { answer = try await service.request(in: owner) }
+            catch { answer = .failed }
+
+            // Apple's sheet can temporarily deactivate the scene and return
+            // before it is active or its cover has finished dismissing. Keep
+            // only this suspended task's outcome, not an exposed/cached result.
+            // No new SDK call; a changed ticket, true background, lock, or
+            // identity/clear revocation immediately invalidates the outcome.
+            for step in 0..<8 {
+                guard let (current, readiness, canWait) = matchingHost(), current === owner else { return }
+                if readiness.ready { outcome = answer; return }
+                guard canWait else { return }
+                await pause(step)
             }
             guard presenter() === owner else { return }
-            band = answer
+            outcome = answer
         } catch {
-            // Unavailable, offline, cancellation and future failures stay unknown.
+            // Only a still-valid host receives a failure; revoked results remain unknown.
+            if presenter() != nil { outcome = .failed }
         }
     }
 }

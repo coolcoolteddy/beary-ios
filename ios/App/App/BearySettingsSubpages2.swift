@@ -512,28 +512,34 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     }
 
     private func ageRangeMessage(in window: UIWindow, scope: BearyAgeScope) async -> String? {
-        guard #available(iOS 26.4, *) else { return NSLocalizedString("settings.age.system", comment: "") }
+        guard #available(iOS 26.0, *) else { return NSLocalizedString("settings.age.system", comment: "") }
         guard let service = BearyAgeServiceFactory.manualPreview() else {
             return NSLocalizedString("settings.age.build", comment: "")
         }
+        guard canShowAge(in: window, scope: scope) else { return nil }
+        // Reuse a valid automatic result rather than asking the system again.
+        if let outcome = SceneDelegate.ageCoordinator?.completedRequest(in: scope) {
+            return ageMessage(outcome)
+        }
         do {
-            guard canShowAge(in: window, scope: scope) else { return nil }
-            let eligible = try await service.eligible()
-            guard canShowAge(in: window, scope: scope) else { return nil }
-            guard eligible, try await service.required() else {
-                return NSLocalizedString("settings.age.inapplicable", comment: "")
-            }
-            guard canShowAge(in: window, scope: scope) else { return nil }
             awaitingSystemSheet = true
-            switch try await service.request(in: self) {
-            case .under13: return NSLocalizedString("settings.age.young", comment: "")
-            case .from13To15: return NSLocalizedString("settings.age.middle", comment: "")
-            case .from16To17: return NSLocalizedString("settings.age.older", comment: "")
-            case .atLeast18: return NSLocalizedString("settings.age.highest", comment: "")
-            case .unknown: return NSLocalizedString("settings.age.unknown", comment: "")
-            }
+            return ageMessage(try await service.request(in: self))
         } catch {
-            return NSLocalizedString("settings.age.failed", comment: "")
+            return ageMessage(.failed)
+        }
+    }
+
+    private func ageMessage(_ outcome: BearyAgeOutcome) -> String {
+        switch outcome {
+        case .shared(.under13): return NSLocalizedString("settings.age.young", comment: "")
+        case .shared(.from13To15): return NSLocalizedString("settings.age.middle", comment: "")
+        case .shared(.from16To17): return NSLocalizedString("settings.age.older", comment: "")
+        case .shared(.atLeast18): return NSLocalizedString("settings.age.highest", comment: "")
+        case .shared(.unknown), .unknown: return NSLocalizedString("settings.age.unknown", comment: "")
+        case .inapplicable: return NSLocalizedString("settings.age.inapplicable", comment: "")
+        case .declined: return NSLocalizedString("settings.age.declined", comment: "")
+        case .failed: return NSLocalizedString("settings.age.failed", comment: "")
+        case .alreadyRequested: return NSLocalizedString("settings.age.already_requested", comment: "")
         }
     }
 
