@@ -1594,13 +1594,17 @@ extension BearyComposerViewController {
                        otherLatitude: retry.coordinates.latitude, otherLongitude: retry.coordinates.longitude) {
                     return
                 }
-                // A different cell retires the old ticket even when automatic
-                // weather is off and there will be no replacement request.
+                // The same admitted cell must also keep a retry that is
+                // offered but has not yet been tapped. A different cell still
+                // retires it, or replaces it with the existing automatic path.
+                if self.weatherRetryAvailable, self.weatherRetryScope == scope,
+                   let ticket = self.weatherRetryCoordinates, self.canRetryWeather(ticket),
+                   BearyAPI.sameWeatherRequestCell(latitude: latitude, longitude: longitude,
+                       otherLatitude: ticket.latitude, otherLongitude: ticket.longitude) {
+                    return
+                }
                 if !self.allowsAutomaticWeather,
                    self.manualWeatherRetry != nil || self.weatherRetryCoordinates != nil {
-                    if let ticket = self.weatherRetryCoordinates,
-                       BearyAPI.sameWeatherRequestCell(latitude: latitude, longitude: longitude,
-                           otherLatitude: ticket.latitude, otherLongitude: ticket.longitude) { return }
                     self.invalidateWeatherRequests()
                     self.refreshMetaRow()
                     return
