@@ -71,37 +71,8 @@ extension BearyDiaryCardCell {
         }
     }
 
-    /// 摘下动效：chip-out 缩没（网页 .chip-out .2s），只播动画、不重绘行；
-    /// 离行与否由调用方在 completion 里决定（先行摘下：动画完再离行）。
-    /// 减动效或 chip 已不在行时立即调 completion。
-    func animateEmoteChipOut(key: String, completion: @escaping () -> Void) {
-        if UIAccessibility.isReduceMotionEnabled {
-            completion()
-            return
-        }
-        guard let chip = chipView(forKey: key) else {
-            completion()
-            return
-        }
-        UIView.animate(withDuration: BearyMotion.micro, animations: {
-            chip.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
-            chip.alpha = 0
-        }, completion: { _ in completion() })
-    }
 
-    /// 贴上动效外部入口（个人页控制器先行反馈用）：与 playChipIn 同款。
-    func animateEmoteChipIn(key: String) {
-        playChipIn(forKey: key)
-    }
 
-    /// 拒绝动效：摇指定 chip（找不到时摇 + 钮；失败回滚用）。
-    func shakeEmoteChip(key: String) {
-        if let chip = chipView(forKey: key) {
-            playDenyShake(on: chip.overlayButton)
-        } else {
-            shakeEmoteAddButton()
-        }
-    }
 
     /// 拒绝动效：摇行末 + 钮（先行贴上失败回滚用）。
     func shakeEmoteAddButton() {
@@ -135,7 +106,7 @@ extension BearyDiaryCardCell {
         chipKeys = []
         if let entry = currentEntry, let key = BearyBearResponse.currentKey(entry: entry) {
             let chip = BearyEmoteChipView()
-            chip.render(key: key, count: 1, mine: true)
+            chip.render(key: key, mine: true)
             chip.overlayButton.tag = 0
             chip.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
             chip.overlayButton.bearyAddPressFeedback()

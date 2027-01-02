@@ -107,11 +107,8 @@ extension BearyDraftBoxViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.isDismissing else { return }
             self.loadDrafts { [weak self] in
-                self?.hideLoadingState()
                 self?.renderDrafts()
-                self?.draftsInitialLoaded = true
                 self?.updatePreferredContentSize()
-                self?.tryPlayEntrance()
             }
         }
     }
@@ -265,7 +262,7 @@ extension BearyDraftBoxViewController {
                 listStack.addArrangedSubview(card)
             }
             // 渲染只建卡片终态，不播入场动画——卡片随 sheet 一层升入
-            // （动效叠加修复 2026-12-21，见 tryPlayEntrance）。
+            // （动效叠加修复 2026-12-21）。
         }
     }
 

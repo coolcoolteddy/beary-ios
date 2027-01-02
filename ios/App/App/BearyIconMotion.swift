@@ -7,29 +7,7 @@ import UIKit
 /// （BearyBurstParticles，挂按钮 superview），三层互不抢 transform。
 enum BearyIconMotion {
 
-    /// fixall-cell 6-12：清填充淡入残留——移除在途淡入动画并把图标
-    /// alpha 复位为 1，防止中途换图/复用时图标停在半透明淡入态。
-    static func clearFillFade(on button: UIButton) {
-        button.imageView?.layer.removeAnimation(forKey: "bearyFillFade")
-        if let imageView = button.imageView, imageView.alpha != 1 {
-            imageView.alpha = 1
-        }
-    }
 
-    /// 收藏弹一下（视觉清单第 9 项：峰值由 1.3 收到 1.12、再收到 1.10、时长由 .28s 收到 .16s，
-    /// 曲线与回弹终态不变，作用于图标本身）。星星炸开不在此播，由调用方
-    /// 另调 BearyBurstParticles.burstStar（独立 overlay 层）。
-    static func playBookmarkPop(on button: UIButton) {
-        guard let imageView = button.imageView else { return }
-        guard BearyMotion.animated(true) else { return }
-        imageView.layer.removeAnimation(forKey: "bearyBmPop")
-        let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-        pop.values = [1, 1.10, 1]
-        pop.keyTimes = [0, 0.4, 1]
-        pop.duration = BearyMotion.fast
-        pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
-        imageView.layer.add(pop, forKey: "bearyBmPop")
-    }
 
     /// 通用按压反馈（80 包 W6 全量推广）：按下缩 0.95，松手弹簧回 1。（2026-11-19 震动精简：轻震去掉）
     /// Li 2026-11-21 点选：按下 0.1s、松开 0.14s 两段（取代 2026-11-12

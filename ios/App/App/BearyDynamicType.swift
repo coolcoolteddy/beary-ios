@@ -210,12 +210,6 @@ extension BearyDynamicType {
     }
 
 
-    /// 语义：底部 sheet 标题。定版值：18 semibold，scaled（2026-12-14 字阶整档升
-    /// 17→18 并 token 化，原内联在 BearyNativeDesign.configureTitle）。
-    /// 缩放走 .headline 文本样式曲线，与 pageTitleFont 相邻档不同字重。
-    static func sheetTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .semibold), textStyle: .headline)
-    }
 
     /// 语义：草稿箱行标题。定版值：17 semibold，scaled（2026-12-20 Li 选 B 更轻版，
     /// 行标题降一档、与 sheet 标题 18 semibold 拉开层级）。
@@ -353,11 +347,6 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 22))
     }
 
-    /// 语义：年度回顾精美版引用卡正文。定版值：18 衬线常规，scaled（v11 设计稿，
-    /// 2026-12-04 Li 定按 v11 做；衬线只走系统衬线栈，不另装字体）。
-    static func yearReviewQuoteFont() -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 18)))
-    }
 
     /// 年报纸面字号封顶（2026-12-20 竖排 bug）：年报是固定构图纸面，
     /// AX 大字号档不封顶时备注 13→31pt、金句 40→94pt，几字一行整页
@@ -401,9 +390,6 @@ extension BearyDynamicType {
         annualScaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
     }
 
-    static func annualCappedButtonCompactFont() -> UIFont {
-        annualScaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
-    }
 
     static func annualCappedButtonSmallFont() -> UIFont {
         annualScaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
@@ -665,29 +651,13 @@ extension BearyDynamicType {
 
     // MARK: - Plus 会员页（A 方向重做，2026-11-29）
 
-    /// 语义：Plus paywall 大标题（2026-12-11 截图版：“开通 👑Plus，
-    /// 日记写得更尽兴。”两行左对齐）。定版值：34 bold，scaled（2026-12-13 按 Li 截图一比一量测）
-    /// （.largeTitle 曲线；超大字号档下标题换行，不撑破）。
-    static func plusPaywallTitleFont() -> UIFont {
-        scaledFont(for: UIFont.boldSystemFont(ofSize: 34), textStyle: .largeTitle)
-    }
 
     /// 语义：套餐卡主价（¥6 / ¥25 / ¥68）。定版值：36 bold，scaled（2026-12-13 按 Li 截图一比一量测）。
     static func plusPlanPriceFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 36, weight: .bold))
     }
 
-    /// 语义：Plus 价格卡题（皇冠＋Beary Plus）。定版值：20 bold，scaled
-    /// （2026-12-13 按 Li 截图一比一量测）。
-    static func plusCardTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .bold))
-    }
 
-    /// 语义：Plus 页「把这一年，好好留下来。」保持行。定版值：17 系统字，scaled
-    /// （品牌审查 2026-12-18：正文大小不用衬线）。
-    static func plusKeepLineFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17))
-    }
 
     /// 语义：个人页词汇指纹标题。定版值：22 heavy 系统字，scaled
     /// （品牌审查 2026-12-18：日常页标题不用衬线）。
@@ -695,24 +665,9 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 22, weight: .heavy))
     }
 
-    /// 语义：Plus 页小字说明（套餐副行、卡下说明、展开卡说明）。定版值：11 regular，scaled。
-    static func plusNoteFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .regular))
-    }
 
 
-    /// 语义：Plus 票根卡次要字（省钱行／取消行／价后缀）。定版值：13 regular，
-    /// scaled（2026-12-14 字阶整档升定版例外：票根版式不动，不随 secondary 升 15；
-    /// 页尾 CTA／续费行／法律行在票根外，随整档升，不走本入口）。
-    static func plusTicketSecondaryFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13))
-    }
 
-    /// 语义：Plus 票根卡次要半粗字（气泡／自动续费行）。定版值：13 semibold，
-    /// scaled（同 plusTicketSecondaryFont，票根版式例外）。
-    static func plusTicketSecondarySemiboldFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-    }
     /// 语义：粗体标题（页内标题／模块标题／通知标题）。定版值：16 bold，scaled。
     /// 本批新立：16 bold 此前无角色，标题类 14 处迁入；头像首字母、计数、
     /// 按钮标题、capped 固定容器各留原写法（见核对 NOTES）。

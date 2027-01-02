@@ -856,20 +856,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// 首篇月 → 当前月逐月列出，超 12 个月截近 12 个月；无篇返回空。
-    private static func displayMonths(dayCounts: [String: Int], todayYear: Int, todayMonth: Int) -> [MonthRef] {
-        BearyHeatmapGridModel.displayMonths(dayCounts: dayCounts, todayYear: todayYear, todayMonth: todayMonth)
-            .map { MonthRef(year: $0.year, month: $0.month) }
-    }
 
     private func daysInMonth(_ ref: MonthRef) -> Int {
-        switch ref.month {
-        case 1, 3, 5, 7, 8, 10, 12: return 31
-        case 4, 6, 9, 11: return 30
-        default:
-            let leap = (ref.year % 4 == 0 && ref.year % 100 != 0) || ref.year % 400 == 0
-            return leap ? 29 : 28
-        }
+        BearyHeatmapGridModel.daysInMonth(BearyHeatmapMonth(year: ref.year, month: ref.month))
     }
 
     private func count(_ ref: MonthRef, day: Int) -> Int {
@@ -877,36 +866,21 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func isFuture(_ ref: MonthRef, day: Int) -> Bool {
-        (ref.year, ref.month) > (todayYear, todayMonth)
-            || (ref.year == todayYear && ref.month == todayMonth && day > todayDay)
+        BearyHeatmapGridModel.isFuture(BearyHeatmapMonth(year: ref.year, month: ref.month), day: day,
+                                      todayYear: todayYear, todayMonth: todayMonth, todayDay: todayDay)
     }
 
     private func rangeTotal() -> Int {
-        var total = 0
-        for ref in monthsList {
-            for day in 1...daysInMonth(ref) where !isFuture(ref, day: day) {
-                total += count(ref, day: day)
-            }
-        }
-        return total
+        BearyHeatmapGridModel.rangeTotal(months: monthsList.map { BearyHeatmapMonth(year: $0.year, month: $0.month) },
+                                        dayCounts: dayCounts, todayYear: todayYear, todayMonth: todayMonth, todayDay: todayDay)
     }
 
     /// 最长连写（自然日连续，跨月不断；按全量 dayCounts 算，与统计卡
     /// 全历史口径一致，不只算近 12 月显示窗，R3-05-02）。dayCounts 键
     /// 为各篇自身时区定日的 yyyy-MM-dd；未来日不计。
     private func longestStreak() -> Int {
-        let todayKey = BearyBeijingDay.dayKey(year: todayYear, month: todayMonth, day: todayDay)
-        var best = 0
-        var run = 0
-        var previous: Int?
-        for key in dayCounts.keys.sorted() where key <= todayKey && (dayCounts[key] ?? 0) > 0 {
-            guard let (y, m, d) = BearyBeijingDay.parseDayKey(key),
-                  let number = BearyBeijingDay.dayNumber(year: y, month: m, day: d) else { continue }
-            run = (previous == number - 1) ? run + 1 : 1
-            best = max(best, run)
-            previous = number
-        }
-        return best
+        BearyHeatmapGridModel.longestStreak(dayCounts: dayCounts, todayYear: todayYear,
+                                           todayMonth: todayMonth, todayDay: todayDay)
     }
 
     // MARK: - 几何（三档铺满，恒高）
@@ -1310,10 +1284,6 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
             return point
         }
-        if isPaperEmbedded && monthsList.count == 1 {
-            point.y -= geo.rowPitch / 2 - 12
-            point.y += Self.jitter(seed: seed(monthsList[index], day: day, layer: 7, vertex: 0)) * 3
-        }
         return point
     }
 
@@ -1382,13 +1352,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 }
             }
         }
-        let dated = isPaperEmbedded && monthsList.count == 1
         if usesReviewInk {
             drawReviewInkGrid(context, geometry: geo, gridDays: gridDays)
         } else {
-        let paper = dated || geo.atlas != nil
         func hasSegment(monthIndex: Int, day: Int) -> Bool {
-            if isPaperEmbedded && scope == .year { return false }
             let days = gridDays[monthIndex]
             return (day - 1) % columnsPerRow != columnsPerRow - 1
                 && !days[day].future && days[day - 1].count > 0 && days[day].count > 0
@@ -1421,8 +1388,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 }
                 path.addLine(to: end)
                 context.addPath(path)
-                context.setStrokeColor(BearyColors.alpha(ink, dated ? 0.8 : 0.38).cgColor)
-                context.setLineWidth(dated ? 1.8 : 0.9 * geo.scale)
+                context.setStrokeColor(BearyColors.alpha(ink, 0.38).cgColor)
+                context.setLineWidth(0.9 * geo.scale)
                 context.strokePath()
             }
         }
@@ -1431,31 +1398,17 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             for day in 1...daysInMonth(ref) where !gridDays[index][day - 1].future {
                 let c = inkPoint(index, day, geo: geo)
                 let n = gridDays[index][day - 1].count
-                if dated {
-                    let current = day == todayDay && ref.year == todayYear && ref.month == todayMonth
-                    let font = current ? BearyDynamicType.sectionTitleFont() : monthFont
-                    let number = String(day) as NSString
-                    let width = number.size(withAttributes: [.font: font]).width
-                    let scale = min(1, (geo.pitchX - 2) / max(1, width))
-                    context.saveGState()
-                    context.translateBy(x: c.x, y: CGFloat((day - 1) / columnsPerRow) * geo.rowPitch + 21)
-                    context.scaleBy(x: scale, y: scale)
-                    number.draw(at: CGPoint(x: -width / 2, y: 0), withAttributes: [
-                        .font: font, .foregroundColor: n == 0 && !current ? BearyColors.gray : ink,
-                    ])
-                    context.restoreGState()
-                }
                 if n == 0 {
-                    let path = handDotPath(center: c, radius: dated ? 1.75 : (geo.atlas != nil ? 1.8 : 1.0 * geo.scale), wobble: 0.15 * geo.scale,
+                    let path = handDotPath(center: c, radius: 1.0 * geo.scale, wobble: 0.15 * geo.scale,
                                            ref: ref, day: day, layer: 0)
                     context.addPath(path)
-                    context.setFillColor(BearyColors.alpha(ink, paper ? 0.26 : 0.18).cgColor)
+                    context.setFillColor(BearyColors.alpha(ink, 0.18).cgColor)
                     context.fillPath()
                     continue
                 }
                 let radius: CGFloat = [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1] * geo.scale
                 let wobble: CGFloat = [0.35, 0.45, 0.5, 0.5][min(n, 4) - 1] * geo.scale
-                let alpha: CGFloat = paper ? 0.94 : [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
+                let alpha: CGFloat = [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
                 let main = handDotPath(center: c, radius: radius, wobble: wobble,
                                        ref: ref, day: day, layer: 1)
                 context.addPath(main)
@@ -1474,7 +1427,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         }
         // 今天：橙色手绘圈（主副双层微抖，不像印刷圆）。
-        if !dated, let todayIndex = monthsList.firstIndex(of: MonthRef(year: todayYear, month: todayMonth)) {
+        if let todayIndex = monthsList.firstIndex(of: MonthRef(year: todayYear, month: todayMonth)) {
             let ref = monthsList[todayIndex]
             let c = center(monthIndex: todayIndex, day: todayDay, geo: geo)
             let n = count(ref, day: todayDay)

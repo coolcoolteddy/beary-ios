@@ -245,68 +245,6 @@ enum BearyGIF {
         return frames.nilIfEmpty
     }
 
-    /// 把 GIF 逐帧缩放到表情尺寸（最长边 emojiMaxSide），保住动画：
-    /// 每帧按逻辑屏尺寸缩放合成到位移帧与 disposal 都正确的位置，
-    /// 延时与循环次数原样保留。已够小（最长边 ≤240）时原样返回；
-    /// 结构异常或写出失败返回 nil（调用方回落原数据上传，不静默丢帧、
-    /// 不改成只传首帧静态图）。位移帧与 disposal 全按规范处理，
-    /// 不是只缩每帧原图——位移帧直接缩放会错位。
-    static func resizedEmojiGIFData(_ data: Data) -> (data: Data, w: Int, h: Int)? {
-        guard let info = info(data), info.w > 0, info.h > 0, info.frames > 0,
-              let layouts = gifFrameLayouts(data),
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let sourceCount = CGImageSourceGetCount(source)
-        guard sourceCount > 0, layouts.count == sourceCount else { return nil }
-        let longest = max(info.w, info.h)
-        guard CGFloat(longest) > emojiMaxSide else { return (data, info.w, info.h) }
-        let scale = emojiMaxSide / CGFloat(longest)
-        let targetW = max(1, Int(round(CGFloat(info.w) * scale)))
-        let targetH = max(1, Int(round(CGFloat(info.h) * scale)))
-        guard let canvas = CGContext(data: nil, width: targetW, height: targetH, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        // 翻成左上原点，与 GIF 描述符坐标一致（帧矩形直接按左上算）。
-        canvas.translateBy(x: 0, y: CGFloat(targetH))
-        canvas.scaleBy(x: 1, y: -1)
-        let fullRect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
-        // 循环次数：顶层 GIF 字典的 LoopCount，缺省为 0（无限循环，GIF 默认）。
-        var loopCount = 0
-        if let topProps = CGImageSourceCopyProperties(source, nil) as? [CFString: Any],
-           let gifProps = topProps[kCGImagePropertyGIFDictionary] as? [CFString: Any],
-           let loop = gifProps[kCGImagePropertyGIFLoopCount] as? Int {
-            loopCount = loop
-        }
-        let outData = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(outData, UTType.gif.identifier as CFString, sourceCount, nil) else { return nil }
-        CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: loopCount]] as CFDictionary)
-        var restoreSnapshot: CGImage?
-        for i in 0..<sourceCount {
-            let layout = layouts[i]
-            // 上一帧的 disposal 在本帧绘制前生效：2=清掉上一帧矩形，
-            // 3=恢复到上一帧绘制前的画面（disposal 1/0=保留画布不动）。
-            if i > 0 {
-                let prev = layouts[i - 1]
-                if prev.disposal == 2 {
-                    let prevRect = CGRect(x: CGFloat(prev.left) * scale, y: CGFloat(prev.top) * scale, width: CGFloat(prev.w) * scale, height: CGFloat(prev.h) * scale)
-                    canvas.clear(prevRect)
-                } else if prev.disposal == 3, let snap = restoreSnapshot {
-                    canvas.clear(fullRect)
-                    canvas.draw(snap, in: fullRect)
-                }
-            }
-            // disposal 3 的帧：画之前先存快照，播完后靠它恢复。
-            if layout.disposal == 3 {
-                restoreSnapshot = canvas.makeImage()
-            }
-            guard let raw = CGImageSourceCreateImageAtIndex(source, i, nil) else { return nil }
-            let rect = CGRect(x: CGFloat(layout.left) * scale, y: CGFloat(layout.top) * scale, width: CGFloat(layout.w) * scale, height: CGFloat(layout.h) * scale)
-            canvas.draw(raw, in: rect)
-            guard let snap = canvas.makeImage() else { return nil }
-            let delay = delayForFrame(source: source, index: i)
-            let frameProps = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]] as CFDictionary
-            CGImageDestinationAddImage(dest, snap, frameProps)
-        }
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return (outData as Data, targetW, targetH)
-    }
 
     /// 自定义心情图片后缀（GIF 与常规图；与服务端 imageKey 允许的扩展一致，
     /// 见 ~/workspace/beary-gif-upload-server.diff）。
@@ -320,14 +258,6 @@ enum BearyGIF {
         key.count == 64 && key.allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
-    /// key 是不是自定义心情图片 key（本地哈希，或旧服务端 key 的
-    /// 后缀；是不是“内联进正文”另见 isInlineImageKey——普通照片
-    /// 也是同款 key，只看后缀分不出来）。
-    static func isImageKey(_ key: String) -> Bool {
-        if isLocalEmojiKey(key) { return true }
-        let lower = key.lowercased()
-        return imageExtensions.contains { lower.hasSuffix(".\($0)") }
-    }
 
     /// 完整 key → rand 部分（`123/1794482000000_ab12cd34.gif` → `ab12cd34`；
     /// 常规图同款，`..._ab12cd34.jpg` → `ab12cd34`；本地哈希 key

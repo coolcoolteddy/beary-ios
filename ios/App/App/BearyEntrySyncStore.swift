@@ -1398,6 +1398,14 @@ enum BearyEntrySyncStore {
             }
             merged.append(contentsOf: entries)
         }
+        let deduped = sortedDeduplicatedEntries(merged)
+        guard deduped.count == marker.entryCount else { return nil }
+        return deduped
+    }
+
+    /// Shared value-only ordering and duplicate selection for the two archive readers.
+    private static func sortedDeduplicatedEntries(_ entries: [Entry]) -> [Entry] {
+        var merged = entries
         merged.sort { (a, b) in
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
@@ -1421,7 +1429,6 @@ enum BearyEntrySyncStore {
             seenIds.insert(id)
             return true
         }
-        guard deduped.count == marker.entryCount else { return nil }
         return deduped
     }
 
@@ -2383,30 +2390,7 @@ enum BearyEntrySyncStore {
             merged.append(contentsOf: entries)
         }
         guard anyReadable else { return nil }
-        merged.sort { (a, b) in
-            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
-            return (a.id ?? "") > (b.id ?? "")
-        }
-        // 同 id 多份（改日期后同步收尾前旧日副本可能暂留）取
-        // updatedAt 新者，不按 createdAt 序取首份——挪到更早
-        // 日期时旧副本 createdAt 更大，按序取首会把旧日期读回来。
-        var newestById: [String: Entry] = [:]
-        for entry in merged {
-            guard let id = entry.id, !id.isEmpty else { continue }
-            if let existing = newestById[id],
-               (existing.updatedAt ?? 0) >= (entry.updatedAt ?? 0) { continue }
-            newestById[id] = entry
-        }
-        var seenIds = Set<String>()
-        let deduped = merged.filter { entry in
-            guard let id = entry.id, !id.isEmpty else { return true }
-            guard !seenIds.contains(id),
-                  newestById[id]?.updatedAt == entry.updatedAt,
-                  newestById[id]?.createdAt == entry.createdAt else { return false }
-            seenIds.insert(id)
-            return true
-        }
-        return deduped
+        return sortedDeduplicatedEntries(merged)
     }
 
     /// 按 id 取回日记（部分态）：只读命中 id 所在的日文件（最新日优先、找齐即停），

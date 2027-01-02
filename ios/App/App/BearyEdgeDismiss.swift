@@ -447,7 +447,6 @@ struct BearyBookCoverFlight {
 final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningDelegate {
 
     private weak var presentedVC: UIViewController?
-    private var interaction: UIPercentDrivenInteractiveTransition?
     private var completionMode = false
 
     /// 本次手势是否在 .began 被拒（shouldAllowInteractiveDismiss 或完成模式
@@ -600,9 +599,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight, gestureDismiss: gesture, onApplyTitleProgress: onApplyTitleProgress, freezeUnderlying: freezeUnderlying || paperWasPresented, allowsPaperReturn: paperWasPresented, paperCardRoute: paperCardRoute, originalPaper: sharedHeroCandidates.compactMap { $0.paperOrigin }.first, sheetHierarchyHost: sheetHierarchyHost)
     }
 
-    func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
-        return interaction
-    }
 
     // MARK: - R14 P2-13：返回目标底层画面
 
@@ -715,7 +711,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         switch pan.state {
         case .began:
             if let shouldAllow = shouldAllowInteractiveDismiss, !shouldAllow() {
-                interaction = nil
                 completionMode = false
                 dismissRejected = true
                 return
@@ -727,12 +722,10 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 // 阈值在 .ended 判。
                 if let shouldAllowCompletion = shouldAllowCompletionSwipe, !shouldAllowCompletion() {
                     completionMode = false
-                    interaction = nil
                     dismissRejected = true
                     return
                 }
                 completionMode = true
-                interaction = nil
                 captureDragBaseline(view: view, width: width)
                 freezeTitleAtBaseline(width: width)
                 // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
@@ -741,7 +734,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 return
             }
             completionMode = false
-            interaction = nil
             captureDragBaseline(view: view, width: width)
             freezeTitleAtBaseline(width: width)
             // 1:1 跟手改版：不再启动交互式过渡（弹簧曲线会让页面比手快）；
@@ -786,7 +778,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // R14 P2-13：复位后撤提前插入的底层画面（复位曲线本身不动，
             // 本支不碰 resetCompletionFollow——那是 #1000 的范围）。
             removePreparedUnderlyingViewAfterReset()
-            interaction = nil
             completionMode = false
             dismissRejected = false
         case .ended:
@@ -801,7 +792,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                     resetCompletionFollow(view: view)
                 }
                 dismissRejected = false
-                interaction = nil
                 completionMode = false
                 return
             }
@@ -851,7 +841,6 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 // R14 P2-13：未过阈值滑回后撤提前插入的底层画面。
                 removePreparedUnderlyingViewAfterReset()
             }
-            interaction = nil
             completionMode = false
             dismissRejected = false
         default:
@@ -1499,10 +1488,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         let originalDimAlpha = dim.alpha
         dim.alpha = 0
         flight?.begin(in: toView, at: 1)
-        var pendingCompletions = 1
         let finishPresent = {
-            pendingCompletions -= 1
-            guard pendingCompletions == 0 else { return }
             self.finishCoverFlight()
             flight?.cleanup()
             toView.transform = .identity
@@ -1715,10 +1701,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         if isNew {
             dim.alpha = freezeUnderlying ? 0 : BearyParallax.dimAlpha
         }
-        var pendingCompletions = 1
         let finishDismiss = {
-            pendingCompletions -= 1
-            guard pendingCompletions == 0 else { return }
             flight?.cleanup()
             if transitionContext.transitionWasCancelled {
                 // 转场取消：详情仍在台上，详情元数据恢复终值、卡片端恢复原状。

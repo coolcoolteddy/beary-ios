@@ -116,15 +116,12 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     var lastAnnouncedCounterIndex: Int?
     let closeButton = BearyButton.closeButton()
     let dotsStack = UIStackView()
-    /// 批 C：照片页灯箱专用——非 nil 时底部出现“查看日记”钮，点按回传当前图序号
-    /// （调用方凭序号找所属日记进详情）；nil 时钮不出现，旧调用方行为一字不动。
-    var onViewEntryAtIndex: ((Int) -> Void)?
     /// 审计 8 第 1 项：按稳定标识回传当前照片（entryId, imageKey）——灯箱
     /// 列表与网格顺序可能已分叉（后台回包非纯追加时），下标会串到别篇；
-    /// 非 nil 时优先于 onViewEntryAtIndex。
+    /// 仅按稳定标识转回日记。
     var onViewEntryAtKey: ((String?, String) -> Void)?
-    /// 任一“查看日记”入口已接线时才建按钮／置灰门；下标版与标识版同口径。
-    var hasViewEntry: Bool { onViewEntryAtIndex != nil || onViewEntryAtKey != nil }
+    /// 仅实际稳定标识入口接线时才显示按钮。
+    var hasViewEntry: Bool { onViewEntryAtKey != nil }
     /// 编辑器预览专用——非 nil 时底部出现「裁剪」钮，点按回传当前图
     /// 序号（调用方关灯箱后进裁剪页）；nil 时钮不出现，旧调用方不动。
     var onCropAtIndex: ((Int) -> Void)?

@@ -60,9 +60,6 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     let draftDragDeleteThreshold: CGFloat = BearySwipeDrag.threshold
     /// 手指跟手的最大左移量（回收站 trashDragMaxOffset 同值：再往左拖也不跟，防卡片被拖出屏）。
     let draftDragMaxOffset: CGFloat = BearySwipeDrag.maxOffset
-    /// 新规矩 (b)：草稿列表入场动效只播一次（首渲），后续重渲不重播已有卡片。
-    /// 审计第 12 项起由 tryPlayEntrance 统一置位（原 renderDrafts 首轮置位已移走）。
-    var draftCardsAnimatedOnce = false
     var deleteEntries = BearyRowButtonLookup<BearyDraft>(id: \.draftId)
     var lostEntries = BearyRowButtonLookup<BearyDraft>(id: \.draftId)
     /// 发布失败重试钮（草稿持久标记 lastPublishFailure 非空的卡才有）：
@@ -130,11 +127,6 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             && cardEntries.contains(where: { $0.button === scope.card && $0.draftValue.draftId == scope.draftId })
     }
 
-    var didPlayEntrance = false
-    // 88 包 M8：入场错峰交汇门控——首轮 loadDrafts 回调完成 + 已 Appear 才播，
-    // 避免 viewDidAppear 对尚未渲染的空栈空跑、卡片随后硬切出现。
-    var draftBoxAppeared = false
-    var draftsInitialLoaded = false
     var isDismissing = false
     /// 系统 sheet 下滑／点遮罩关闭经 delegate 守门（撤销确认）：用户在确认框里
     /// 点“仍要关闭”后置位，第二次 shouldDismiss 不再拦截。
@@ -178,11 +170,6 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     let undoButton = BearyHit44Button(type: .custom)
     let listWrap = UIView()
     let listStack = UIStackView()
-    /// 弹窗审计 E1-19：数据未到时的加载占位（复用图片加载同款细圆环
-    /// BearyWebRingSpinnerView，不新增图标/文案）。renderDrafts 清空
-    /// listStack 时随之一并摘掉，数据到达后不残留。
-    let loadingWrap = UIView()
-    let loadingSpinner = BearyWebRingSpinnerView()
     let bottomSpacer = UIView()
 
     /// 第 13 项：面板高度只按内容算，320 只作封顶（不再写死 320 高）。
@@ -215,53 +202,28 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             draftsAuthEpoch = cachedAuth
             drafts = cached
             renderDrafts()
-            draftsInitialLoaded = true
             updatePreferredContentSize()
-            tryPlayEntrance()
         }
         // 纯本地直接显示（Li 2026-12-16）：无缓存也不出加载圈，
         // 读盘回来直接画表。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDraftBoxUserChanged), name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDraftBoxUserChanged), name: .bearyLocalDataDidClear, object: nil)
         loadDrafts { [weak self] in
-            self?.hideLoadingState()
             self?.renderDrafts()
-            self?.draftsInitialLoaded = true
             self?.updatePreferredContentSize()
-            self?.tryPlayEntrance()
         }
     }
 
-    /// E1-19 加载态：列表区只放细圆环（上下各 30pt，与空态文案上边距同口径），
-    /// 圆环不拦截点按（BearyWebRingSpinnerView 自带 isUserInteractionEnabled=false）。
-    private func showLoadingState() {
-        loadingWrap.translatesAutoresizingMaskIntoConstraints = false
-        loadingWrap.addSubview(loadingSpinner)
-        NSLayoutConstraint.activate([
-            loadingSpinner.centerXAnchor.constraint(equalTo: loadingWrap.centerXAnchor),
-            loadingSpinner.topAnchor.constraint(equalTo: loadingWrap.topAnchor, constant: 30),
-            loadingSpinner.bottomAnchor.constraint(equalTo: loadingWrap.bottomAnchor, constant: -30),
-        ])
-        listStack.addArrangedSubview(loadingWrap)
-        loadingSpinner.startSpinning()
-    }
 
-    func hideLoadingState() {
-        loadingSpinner.stopSpinning()
-        listStack.removeArrangedSubview(loadingWrap)
-        loadingWrap.removeFromSuperview()
-    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        draftBoxAppeared = true
         // 系统 sheet 下滑／点遮罩关闭经 delegate 守门（撤销确认）：
         // presentationController 在呈现后才存在，首次 appear 时挂上
         // （之后重复出现时重复挂也无害）；待撤销笔只在箱内删卡后才产生，
         // 此时 appear 早已跑完，守门不会迟到。
         presentationController?.delegate = self
-        // 卡片随 sheet 入场、不再自播错峰（见 tryPlayEntrance）。
-        tryPlayEntrance()
+        // 卡片随 sheet 入场、不再自播错峰。
         // 无障碍：打开首焦点只发一次，落到面板标题“草稿箱”；上层弹框关闭
         // 回来时不再重发抢焦点。未开 VoiceOver 时 post 为空操作。
         if !didPostDraftBoxOpenFocus {
@@ -273,15 +235,6 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         }
     }
 
-    /// 动效叠加修复（2026-12-21）：卡片不再自播入场错峰——sheet 上滑
-    /// 本身就是内容入场，落位后再清透明上浮 8pt 逐张错峰等于升两次。
-    /// 卡片随 sheet 一层升入、直接落终值；本函数只留已播标记，
-    /// 调用点（缓存/读盘/viewDidAppear）不变，后续重渲照常不重播。
-    func tryPlayEntrance() {
-        guard !didPlayEntrance, draftBoxAppeared, draftsInitialLoaded else { return }
-        didPlayEntrance = true
-        draftCardsAnimatedOnce = true
-    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

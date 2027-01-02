@@ -28,16 +28,6 @@ enum BearyDevPreviewState {
         return Calendar.current.date(from: comps)
     }
 
-    /// 假时刻（毫秒）：假日北京午夜 + 真实北京钟点；nil = 不旅行。
-    /// 本地通知排程与写操作一律不读这里（保持真实时间，见各调用点注释）。
-    static func fakeNowMs() -> Int? {
-        guard let fake = fakeDay,
-              let midnight = BearyBeijingDay.date(year: fake.year, month: fake.month, day: fake.day) else { return nil }
-        let nowMs = Date.nowMs
-        // 真实北京钟点（毫秒，自北京午夜起；北京无夏令时，直接取模）。
-        let beijingMsOfDay = (nowMs + 8 * 3600 * 1000) % 86400000
-        return Int(midnight.timeIntervalSince1970 * 1000) + beijingMsOfDay
-    }
 
     // MARK: - 字号
 

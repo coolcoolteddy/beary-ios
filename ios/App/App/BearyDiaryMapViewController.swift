@@ -40,7 +40,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     var onOpenEntry: ((Entry) -> Void)?
     /// 空态 CTA「写一篇带定位的日记」接线（审查 G16）：本人地图空态时开编辑器；
     /// 由个人页 openDiaryMap 接到容器 presentComposer。
-    var onCompose: (() -> Void)?
 
     let mapView = MKMapView()
     let statusLabel = UILabel()
@@ -161,7 +160,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 替代“加载中…”文字；有数据时的后台刷新不进骨架，旧列表即占位。
     /// applySharedLoad 回包即清旗（唯一终点，覆盖全部退出分支）。
     var isLoadingEntries = false
-    let skeletonRowCount = 3
     /// 地理编码代次（审计 24）：每次重算、切账号、页面退出都换代并取消在途请求，
     /// 旧编码回调凭代次一律丢弃，不得写回本页。
     var geocodeGeneration = 0
@@ -264,7 +262,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         tableView.delegate = self
         tableView.register(BearyReviewMapCell.self, forCellReuseIdentifier: "DiaryMapCell")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapGroupCell")
-        tableView.register(BearySkeletonCell.self, forCellReuseIdentifier: BearySkeletonCell.reuseIdentifier)
         // 同上：tableView 不加进本页，sheet 承载。
 
         failureStateView.translatesAutoresizingMaskIntoConstraints = false

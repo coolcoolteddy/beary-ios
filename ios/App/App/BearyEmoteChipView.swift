@@ -16,7 +16,6 @@ final class BearyEmoteChipView: UIView {
 
     private let row = UIStackView()
     private var emotePlayer: BearyEmoteView?
-    private var mineFlag = false
     /// 透明点击层：cell 侧挂 target、写 tag、控 enabled；热区由父类扩到 44。
     let overlayButton = BearyHit44Button(type: .custom)
 
@@ -51,9 +50,7 @@ final class BearyEmoteChipView: UIView {
     /// 池化渲染：样式/tag 由调用方随后写 overlayButton；key 不变且已在播时
     /// 不重播（每次渲染都 play() 会从 0 帧重画描线）、停播时恢复播放；key 变了
     /// 才换播放器；不重建容器与约束。count 只留签名兼容，不再显示、不再读屏。
-    func render(key: String, count: Int, mine: Bool) {
-        _ = count
-        mineFlag = mine
+    func render(key: String, mine: Bool) {
         // 无障碍名（v28 §八）：表情名进 label，已贴／未贴进 value，
         // 读屏连读如「抱抱，已贴」。名字走 BearyText.moodNames（32 熊脸名
         // 已进 String Catalog mood.*，跟随系统语言）；已贴／未贴走

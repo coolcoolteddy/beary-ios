@@ -109,7 +109,7 @@ final class BearyHeatmapScopeTouchTests: XCTestCase {
         XCTAssertTrue(bind.contains("clearMoodTrail()"))
         XCTAssertTrue(bind.contains("reviewRead = source?.ticketOnly"))
 
-        let apply = try section(heatmap, from: "private func applyPreparedModel", to: "private static func displayMonths")
+        let apply = try section(heatmap, from: "private func applyPreparedModel", to: "private func daysInMonth")
         let admit = try XCTUnwrap(apply.range(of: "admission.mayShow(")).lowerBound
         let preserve = try XCTUnwrap(apply.range(of: "if modelRead === pendingRead,")).lowerBound
         let invalidate = try XCTUnwrap(apply.range(of: "invalidateBitmapCache()")).lowerBound
