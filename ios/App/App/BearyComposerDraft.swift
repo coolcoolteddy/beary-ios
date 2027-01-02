@@ -1324,7 +1324,7 @@ extension BearyComposerViewController {
         if let draft {
             selectedSong = BearyDraftSongStore.song(draftId: draft.draftId)
         } else {
-            restoreLastUsedBook()
+            restoreInitialBookSelection()
         }
         let content = draft?.content ?? ""
         let title = draft?.title

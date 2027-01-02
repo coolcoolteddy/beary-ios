@@ -592,7 +592,7 @@ extension BearyComposerViewController {
         return true
     }
 
-    /// User selections only: restoration/default loading keeps using the raw
+    /// User selections only: edit/draft restoration keeps using the raw
     /// selectedBookId setter (marks identity, never starts autosave).
     private func commitUserBookSelection(_ bookId: String?, owner: BookMenuOwner) {
         guard canAcceptBookSelection(owner: owner) else { return }
@@ -609,7 +609,6 @@ extension BearyComposerViewController {
         }
         selectedBookId = bookId
         bookSelectionChanged = true
-        if !isEditMode { noteLastUsedBook(bookId) }
         // The existing path writes a new draft or an edit checkpoint and
         // does not create an empty draft for a book-only selection.
         scheduleDraftSave()

@@ -113,7 +113,7 @@ class BearyTimelineViewController: UIViewController {
     /// 在未就绪时宣称无命中。读写只在主线程，后台只算命中集。
     struct TagFilterSnapshot {
         let tag: String
-        let bookId: String?
+        let bookScope: BearyDiaryBookScope
         let accountId: Int
         let marker: BearyEntrySyncStore.TagMarkerIdentity
         let revision: Int
@@ -320,13 +320,12 @@ class BearyTimelineViewController: UIViewController {
             }
         }
     }
-    /// 当前日记本 id（标签附属当前本，2026-12-13 Li 定）：标签筛选只在
-    /// 本内取篇，同名标签在不同本互不影响；nil 为全部范围（含未归本）。
-    /// 切换时已选标签重置回「全部」（setBookScope）。
-    var selectedBookId: String? {
+    /// Drawer tag scope. The uncategorized virtual shelf is distinct from
+    /// the ordinary all-diary view, whose unfiltered rows remain unchanged.
+    var selectedBookScope: BearyDiaryBookScope = .uncategorized {
         didSet {
             cachedSections = nil
-            if oldValue != selectedBookId {
+            if oldValue != selectedBookScope {
                 lockMenu.leave()
                 responsePicker.leave()
             }
@@ -503,7 +502,7 @@ class BearyTimelineViewController: UIViewController {
         tagFilterUnavailableMarker = nil
         tagFilterUnavailableKey = nil
         tagReturn = nil
-        selectedBookId = nil
+        selectedBookScope = .uncategorized
         if selectedTagFilter != nil {
             selectedTagFilter = nil
             onTagFilterChanged?(nil)
@@ -511,13 +510,12 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
-    /// 切换当前日记本（抽屉点本／点全部）：标签范围随之重算，
-    /// 已选标签重置回「全部」，筛选条收起、时间线回全量展示。
-    /// 内容过渡走 transitionFilterContent（同级切换，新内容自下方入）。
-    func setBookScope(_ bookId: String?) {
-        guard selectedBookId != bookId else { return }
+    /// Switch only the drawer tag's scope. Clearing the tag still restores
+    /// the ordinary unfiltered diary timeline; opening a shelf is a separate page.
+    func setBookScope(_ scope: BearyDiaryBookScope) {
+        guard selectedBookScope != scope else { return }
         tagReturn = nil
-        selectedBookId = bookId
+        selectedBookScope = scope
         clearStaggerEntries()
         if selectedTagFilter != nil {
             setTagFilter(nil, entryDirection: 1)

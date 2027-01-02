@@ -24,7 +24,7 @@ class BookAutosave(unittest.TestCase):
         self.assertLess(helper.index("selectedBookId = bookId"), helper.index("scheduleDraftSave()"))
         self.assertLess(helper.index("bookSelectionChanged = true"), helper.index("scheduleDraftSave()"))
         self.assertEqual(helper.count("scheduleDraftSave()"), 1)
-        self.assertIn("if !isEditMode { noteLastUsedBook(bookId) }", helper)
+        self.assertNotIn("noteLastUsedBook", helper)  # no implicit assignment for the next diary
 
     def test_existing_autosave_paths_preserve_both_snapshot_fields(self):
         schedule = D.split("func scheduleDraftSave()", 1)[1].split("func showDraftSavingUI()", 1)[0]

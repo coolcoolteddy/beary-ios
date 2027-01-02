@@ -232,8 +232,9 @@ extension BearyComposerViewController {
     }
 
     func buildTopBar() {
-        // 新建默认进上次用的本：须在菜单建成（bookButton.menu）前恢复，打勾才对得上。
-        restoreLastUsedBook()
+        // Resolve an edit's actual assignment before building the menu.
+        // A new diary without an explicit choice remains uncategorized.
+        restoreInitialBookSelection()
         // 玻璃批：顶栏实色 surface 底会盖住 view 的玻璃背板，改 clear 让玻璃透出来；分隔线不动。
         topBar.backgroundColor = UIColor.clear
         // 分隔线纯装饰、不吞点：顶栏钮均为 44 高居中于 60 高顶栏，

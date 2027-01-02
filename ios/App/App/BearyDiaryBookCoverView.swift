@@ -151,6 +151,31 @@ enum BearyDiaryBookFilter {
     case book(BearyDiaryBook)
 }
 
+/// Drawer/tag scope, not an assigned notebook identity: the virtual
+/// uncategorized bucket never creates a book or rewrites the assignment map.
+enum BearyDiaryBookScope: Equatable {
+    case all
+    case uncategorized
+    case book(String)
+
+    var cacheKey: String {
+        switch self {
+        case .all: return "all"
+        case .uncategorized: return "uncategorized"
+        case .book(let id): return "book:" + id
+        }
+    }
+
+    func contains(entryId: String?, assignments: [String: String]) -> Bool {
+        let assigned = entryId.flatMap { assignments[$0] }
+        switch self {
+        case .all: return true
+        case .uncategorized: return assigned == nil
+        case .book(let id): return assigned == id
+        }
+    }
+}
+
 // The approved Book-Paper palette is shared by the actual cover and its
 // editor. Legacy depth artwork is projected to a stable colour without
 // rewriting the catalogue or its sync history.

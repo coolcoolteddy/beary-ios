@@ -116,17 +116,16 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     /// 标签单选（保持抽屉，宿主同步时间线筛选；nil 为取消筛选）。
     var onSelectTagFilter: ((String?) -> Void)?
 
-    /// 切换当前日记本（宿主接线：同步时间线标签范围并重置已选标签；
-    /// nil 为全部范围。标签附属当前本，2026-12-13 Li 定）。
-    var onSwitchBook: ((String?) -> Void)?
+    /// Switching the shelf scope also switches its tags; the virtual
+    /// uncategorized shelf is not the ordinary all-diary timeline.
+    var onSwitchBook: ((BearyDiaryBookScope) -> Void)?
 
     /// 当前选中的筛选标签（宿主打开抽屉前同步进来，点选时本文件更新）。
     var selectedTagFilter: String?
 
-    /// 当前日记本 id（标签列表／篇数／筛选只算本内日记；nil 为全部范围，
-    /// 含未归本日记——未归本不自动进默认本，与现行未分类口径一致）。
-    /// 宿主打开抽屉前同步进来，点本时本文件更新。
-    var currentBookId: String?
+    /// Current virtual or named shelf. Only the drawer's tag scope follows
+    /// it; the independent unfiltered timeline is unchanged.
+    var currentBookScope: BearyDiaryBookScope = .uncategorized
 
     /// 已归档行点按（宿主接线：打开已归档列表；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
@@ -213,7 +212,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     private var accountId = -1
     private var books: [BearyDiaryBook] = []
     private var bookSelectionOwner: BearyBookmarkProjection.Owner?
-    private var bookSelectionRows: [(id: String?, button: BearyHit44Button, wavy: BearyDrawerWavyUnderlineView)] = []
+    private var bookSelectionRows: [(scope: BearyDiaryBookScope, button: BearyHit44Button, wavy: BearyDrawerWavyUnderlineView)] = []
     /// 日记本封面按本 id 复用：reloadContent 全量重建格子时封面视图
     /// 本体不重建，景深预览/neutral/海报淡入不重来（打开抽屉异动根因）。
     private var coverViewCache: [String: BearyDiaryBookCoverView] = [:]
@@ -467,27 +466,33 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             expandedTagParents.removeAll()
             selectedTagFilter = nil
             // The previous book selection must not carry into a new owner.
-            if currentBookId != nil {
-                currentBookId = nil
-                onSwitchBook?(nil)
+            if currentBookScope != .uncategorized {
+                currentBookScope = .uncategorized
+                onSwitchBook?(.uncategorized)
             }
         }
         bookSelectionOwner = nextOwner
         accountId = nextAccount
-        BearyDiaryBookStore.ensureDefaultBooksSeeded(
-            accountId: accountId,
-            lifeName: NSLocalizedString("books.default.life", comment: ""),
-            workName: NSLocalizedString("books.default.work", comment: ""))
-        let state = BearyDiaryBookStore.loadState(accountId: accountId)
+        // The existing default-book seeder can write. Do not enter it when
+        // the catalogue is unavailable or recovery evidence says it is not empty.
+        if BearyDiaryBookStore.completeExportState(accountId: accountId) != nil {
+            BearyDiaryBookStore.ensureDefaultBooksSeeded(
+                accountId: accountId,
+                lifeName: NSLocalizedString("books.default.life", comment: ""),
+                workName: NSLocalizedString("books.default.work", comment: ""))
+        }
+        let readableState = BearyDiaryBookStore.completeExportState(accountId: accountId)
+        let state = readableState ?? BearyDiaryBookStore.State()
         books = state.books
         let liveBookIds = Set(books.map { $0.id })
         coverViewCache = coverViewCache.filter { liveBookIds.contains($0.key) }
-        // 当前本已被删（本机删或同步删）：范围重置回全部、已选标签一并重置，
-        // 不留指向不存在本的标签范围。
-        if let currentBookId = currentBookId, !books.contains(where: { $0.id == currentBookId }) {
-            self.currentBookId = nil
+        // Deleted shelves return to the real unassigned bucket, never an
+        // invalid named scope or an implicit global tag projection.
+        if readableState != nil, case .book(let currentBookId) = currentBookScope,
+           !books.contains(where: { $0.id == currentBookId }) {
+            currentBookScope = .uncategorized
             selectedTagFilter = nil
-            onSwitchBook?(nil)
+            onSwitchBook?(.uncategorized)
         }
         let entries = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
         var countsByBookId: [String: Int] = [:]
@@ -495,12 +500,16 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             guard let entryId = entry.id, let bookId = state.assignments[entryId] else { continue }
             countsByBookId[bookId, default: 0] += 1
         }
-        // 标签附属当前本：全部行篇数只算当前本内（全部范围为全量）。
+        // Same visible source and assignment predicate as the shelf's list.
+        // Legacy visible entries without an ID are unassigned, not lost.
+        let uncategorizedCount = readableState.map { state in
+            entries.filter { BearyDiaryBookScope.uncategorized.contains(entryId: $0.id, assignments: state.assignments) }.count
+        }
         let scopedCount: Int
-        if let currentBookId = currentBookId {
-            scopedCount = countsByBookId[currentBookId] ?? 0
-        } else {
-            scopedCount = entries.count
+        switch currentBookScope {
+        case .all: scopedCount = entries.count
+        case .uncategorized: scopedCount = uncategorizedCount ?? 0
+        case .book(let id): scopedCount = countsByBookId[id] ?? 0
         }
         tagRowWavies.removeAll()
         bookSelectionRows.removeAll()
@@ -508,7 +517,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             contentStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        contentStack.addArrangedSubview(makeBooksSection(countsByBookId: countsByBookId, totalCount: entries.count))
+        contentStack.addArrangedSubview(makeBooksSection(countsByBookId: countsByBookId, uncategorizedCount: uncategorizedCount))
         let pendingTagSection = makeTagsSection(totalCount: scopedCount, groups: [], ready: false)
         contentStack.addArrangedSubview(pendingTagSection)
         refreshTagGroups(into: pendingTagSection, totalCount: scopedCount)
@@ -539,7 +548,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     // MARK: - 日记本横排
 
-    private func makeBooksSection(countsByBookId: [String: Int], totalCount: Int) -> UIView {
+    private func makeBooksSection(countsByBookId: [String: Int], uncategorizedCount: Int?) -> UIView {
         let section = UIStackView()
         section.axis = .vertical
         section.spacing = BearySpace.md
@@ -561,7 +570,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             row.trailingAnchor.constraint(equalTo: booksScroll.contentLayoutGuide.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
             booksScroll.heightAnchor.constraint(equalTo: row.heightAnchor),
         ])
-        row.addArrangedSubview(makeAllBooksCell(count: totalCount))
+        row.addArrangedSubview(makeUncategorizedCell(count: uncategorizedCount))
         for book in books {
             row.addArrangedSubview(makeBookCell(book: book, count: countsByBookId[book.id] ?? 0))
         }
@@ -646,12 +655,12 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             spineLine.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookSpineLineWidth),
             ])
         }
-        let isCurrent = currentBookId == book.id
+        let isCurrent = currentBookScope == .book(book.id)
         if isCurrent { button.accessibilityTraits.insert(.selected) }
         let nameLabel = makeCellLabel(text: book.bearyCoverDisplayName.nonBlank ?? NSLocalizedString("books.title", comment: ""), font: BearyDynamicType.secondaryFont(),
                                       color: BearyColors.ink)
         let wavy = makeWavyUnderline(seedText: book.bearyCoverDisplayName, isSelected: isCurrent)
-        bookSelectionRows.append((id: book.id, button: button, wavy: wavy))
+        bookSelectionRows.append((scope: .book(book.id), button: button, wavy: wavy))
         let countLabel = makeCellLabel(
             text: NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String,
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
@@ -682,15 +691,17 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         return button
     }
 
-    /// 「全部」格：标签范围回全部（全量含未归本）；点按同点本——切范围、
-    /// 重置已选标签，再进全部日记页。
-    private func makeAllBooksCell(count: Int) -> BearyHit44Button {
+    /// A virtual shelf for entries with no assignment. It is not a stored
+    /// notebook, cannot be edited/deleted, and reuses the same two-tap route.
+    private func makeUncategorizedCell(count: Int?) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
-        let title = NSLocalizedString("books.all", comment: "")
-        button.accessibilityLabel = title + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
+        let title = NSLocalizedString("books.uncategorized", comment: "")
+        let countText = count.map { NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, $0) as String } ?? "—"
+        button.accessibilityLabel = title + "，" + (count == nil ? NSLocalizedString("common.load_failed", comment: "") : countText)
+        button.isEnabled = count != nil
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
-        let isCurrent = currentBookId == nil
+        let isCurrent = currentBookScope == .uncategorized
         if isCurrent { button.accessibilityTraits.insert(.selected) }
         let cover = UIView()
         cover.backgroundColor = BearyColors.surface1
@@ -705,9 +716,9 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         let nameLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(),
                                       color: BearyColors.ink)
         let wavy = makeWavyUnderline(seedText: title, isSelected: isCurrent)
-        bookSelectionRows.append((id: nil, button: button, wavy: wavy))
+        bookSelectionRows.append((scope: .uncategorized, button: button, wavy: wavy))
         let countLabel = makeCellLabel(
-            text: NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String,
+            text: countText,
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         button.addSubview(cover)
         button.addSubview(nameLabel)
@@ -735,29 +746,31 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
         ])
-        button.addTarget(self, action: #selector(allBooksCellTapped), for: .touchUpInside)
+        button.addTarget(self, action: #selector(uncategorizedCellTapped), for: .touchUpInside)
         return button
     }
 
-    @objc private func allBooksCellTapped() {
+    @objc private func uncategorizedCellTapped() {
         guard bookSelectionOwner == BearyBookmarkStore.currentOwner() else { reloadContent(); return }
-        if currentBookId == nil {
-            onOpenBook?(.all, nil)
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        guard BearyDiaryBookStore.completeExportState(accountId: accountId) != nil else { reloadContent(); return }
+        if currentBookScope == .uncategorized {
+            onOpenBook?(.uncategorized, nil)
         } else {
-            switchCurrentBook(to: nil)
+            switchCurrentBook(to: .uncategorized)
         }
     }
 
     /// 切换当前日记本：标签范围随之重算，已选标签重置回「全部」
     /// （同名标签在不同本互不影响，旧本的选中不得带进新本）。
-    private func switchCurrentBook(to bookId: String?) {
-        guard currentBookId != bookId else { return }
-        currentBookId = bookId
+    private func switchCurrentBook(to scope: BearyDiaryBookScope) {
+        guard currentBookScope != scope else { return }
+        currentBookScope = scope
         expandedTagParents.removeAll()
         selectedTagFilter = nil
         // Same horizontal row/scroll position, only the selection mark changes.
         for row in bookSelectionRows {
-            let selected = row.id == bookId
+            let selected = row.scope == scope
             row.wavy.isHidden = !selected
             if selected {
                 row.button.accessibilityTraits.insert(.selected)
@@ -769,7 +782,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         // Remove old scope before telling the host. Late replies are fenced by
         // generation/owner/bookStamp and cannot refill this placeholder.
         replaceTagGroupSource(animateScopeChange: true)
-        onSwitchBook?(bookId)
+        onSwitchBook?(scope)
     }
 
     private func makeCreateBookCell() -> BearyHit44Button {
@@ -809,11 +822,11 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         guard bookSelectionOwner == BearyBookmarkStore.currentOwner() else { reloadContent(); return }
         guard sender.tag < books.count else { return }
         let book = books[sender.tag]
-        if currentBookId == book.id {
+        if currentBookScope == .book(book.id) {
             let flight = captureCoverFlight(from: sender)
             onOpenBook?(.book(book), flight)
         } else {
-            switchCurrentBook(to: book.id)
+            switchCurrentBook(to: .book(book.id))
         }
     }
 
@@ -934,32 +947,34 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
               let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
         tagGroupLoadGeneration += 1
         let generation = tagGroupLoadGeneration
-        let book = currentBookId
+        let scope = currentBookScope
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak placeholder] in
-            let bookStamp = BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, bookId: book)
-            let state = BearyDiaryBookStore.loadState(accountId: owner.accountId)
-            let projection = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof)
+            let bookStamp = BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, scope: scope)
+            let assignments: [String: String]? = scope == .all ? [:]
+                : BearyDiaryBookStore.completeExportState(accountId: owner.accountId)?.assignments
+            let projection = assignments.flatMap { _ in BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof) }
             let tagEntries: [(id: String, tags: [String])] = (projection?.entries ?? []).compactMap { entry in
-                guard let id = entry.id, book == nil || state.assignments[id] == book else { return nil }
+                guard let id = entry.id, let assignments,
+                      scope.contains(entryId: id, assignments: assignments) else { return nil }
                 return (id, entry.tags ?? [])
             }
             let groups = projection?.complete == true ? BearyTagPath.groups(tagEntries) : []
             DispatchQueue.main.async {
                 guard let self, let placeholder, self.tagGroupLoadGeneration == generation,
-                      self.currentBookId == book, self.bookSelectionOwner == owner,
+                      self.currentBookScope == scope, self.bookSelectionOwner == owner,
                       BearyBookmarkStore.currentOwner() == owner,
                       BearyLocalClearDurableState.acceptsLocalMutation(clear), proof.current(),
-                      bookStamp == BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, bookId: book),
+                      bookStamp == BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, scope: scope),
                       let index = self.contentStack.arrangedSubviews.firstIndex(of: placeholder) else { return }
                 self.tagRowWavies.removeAll()
                 self.contentStack.removeArrangedSubview(placeholder)
                 placeholder.removeFromSuperview()
                 let admit: () -> Bool = { [weak self] in
                     guard let self, self.tagGroupLoadGeneration == generation else { return false }
-                    guard self.currentBookId == book, self.bookSelectionOwner == owner,
+                    guard self.currentBookScope == scope, self.bookSelectionOwner == owner,
                           BearyBookmarkStore.currentOwner() == owner,
                           BearyLocalClearDurableState.acceptsLocalMutation(clear), proof.current(),
-                          bookStamp == BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, bookId: book)
+                          bookStamp == BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, scope: scope)
                     else { self.retireTagGroupSource(); return false }
                     return true
                 }
@@ -1013,8 +1028,13 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         // 标题下保留 8pt 间隔，见下方 setCustomSpacing。
         section.spacing = 0
         let headerText: String
-        if let currentBookId = currentBookId,
-           let bookName = books.first(where: { $0.id == currentBookId })?.bearyCoverDisplayName {
+        let bookName: String?
+        switch currentBookScope {
+        case .all: bookName = nil
+        case .uncategorized: bookName = NSLocalizedString("books.uncategorized", comment: "")
+        case .book(let id): bookName = books.first(where: { $0.id == id })?.bearyCoverDisplayName
+        }
+        if let bookName {
             headerText = String(format: NSLocalizedString("timeline.drawer.tags.book", tableName: "BookDrawer", comment: ""), bookName)
         } else {
             headerText = NSLocalizedString("timeline.drawer.tags.all", tableName: "BookDrawer", comment: "")
@@ -1028,10 +1048,10 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         hitWidth.isActive = true
         clear.isHidden = true
         let owner = bookSelectionOwner
-        let scope = currentBookId
+        let scope = currentBookScope
         clear.addAction(UIAction { [weak self, weak clear] _ in
             guard let self, let clear, self.fallbackTagClear === clear,
-                  owner == BearyBookmarkStore.currentOwner(), self.currentBookId == scope,
+                  owner == BearyBookmarkStore.currentOwner(), self.currentBookScope == scope,
                   self.selectedTagFilter != nil else { return }
             self.selectedTagFilter = nil
             self.animateTagSelection(nil)

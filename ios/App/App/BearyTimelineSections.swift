@@ -195,8 +195,8 @@ extension BearyTimelineViewController {
     /// 日记本状态文件戳（修改时间＋字节数）：指派变化必改文件，
     /// 一次 stat 判失效，不在主线程读解整个状态文件。全部范围
     /// 不看指派，恒为空戳。文件不存在记空戳，建文件后戳即不同。
-    static func tagFilterBookStamp(accountId: Int, bookId: String?) -> String {
-        guard bookId != nil,
+    static func tagFilterBookStamp(accountId: Int, scope: BearyDiaryBookScope) -> String {
+        guard scope != .all,
               let url = BearyDiaryBookStore.fileURL(accountId: accountId),
               let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let modified = attributes[.modificationDate] as? Date else { return "" }
@@ -210,17 +210,17 @@ extension BearyTimelineViewController {
     /// 置 pending，空态据此不宣称无命中。整桶扫描永不进数据源。
     func validTagFilterSnapshot(tag: String) -> TagFilterSnapshot? {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
-        let bookId = selectedBookId
+        let scope = selectedBookScope
         let owner = BearyBookmarkStore.currentOwner()
         guard UIApplication.shared.isProtectedDataAvailable,
               let snapshot = tagFilterSnapshot,
-              snapshot.tag == tag, snapshot.bookId == bookId,
+              snapshot.tag == tag, snapshot.bookScope == scope,
               snapshot.accountId == accountId, snapshot.owner == owner,
               BearyLocalClearDurableState.acceptsLocalMutation(snapshot.clear),
               snapshot.source.current(),
               let url = BearyEntrySyncStore.revisionMarkerURL(accountId: accountId),
               BearyEntrySyncStore.TagMarkerIdentity.capture(url) == snapshot.marker,
-              snapshot.bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
+              snapshot.bookStamp == Self.tagFilterBookStamp(accountId: accountId, scope: scope)
         else { return nil }
         return snapshot
     }
@@ -232,7 +232,7 @@ extension BearyTimelineViewController {
         }
         tagFilterSnapshotPending = true
         refreshTagFilterSnapshot(tag: tag, accountId: SessionManager.shared.currentUser?.id ?? -1,
-                                 bookId: selectedBookId)
+                                 scope: selectedBookScope)
         return []
     }
 
@@ -265,19 +265,19 @@ extension BearyTimelineViewController {
             self.tagFilterRetryScheduled = false
             guard let tag = self.selectedTagFilter else { return }
             self.refreshTagFilterSnapshot(tag: tag, accountId: SessionManager.shared.currentUser?.id ?? -1,
-                                          bookId: self.selectedBookId)
+                                          scope: self.selectedBookScope)
         }
     }
 
-    func refreshTagFilterSnapshot(tag: String, accountId: Int, bookId: String?) {
+    func refreshTagFilterSnapshot(tag: String, accountId: Int, scope: BearyDiaryBookScope) {
         let owner = BearyBookmarkStore.currentOwner()
         guard UIApplication.shared.isProtectedDataAvailable,
               let url = BearyEntrySyncStore.revisionMarkerURL(accountId: accountId),
               let marker = BearyEntrySyncStore.TagMarkerIdentity.capture(url),
               let ticket = BearyLocalClearDurableState.captureLocalMutation(),
               let admitted = BearyEntrySyncStore.RowSnapshot.capture() else { return }
-        let requestedBookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
-        let key = "\(accountId)|\(owner.sessionGeneration)|\(owner.authEpoch)|\(bookId ?? "")|\(requestedBookStamp)|\(tag)|\(admitted.publication)|\(admitted.trash)|\(admitted.tombstones)"
+        let requestedBookStamp = Self.tagFilterBookStamp(accountId: accountId, scope: scope)
+        let key = "\(accountId)|\(owner.sessionGeneration)|\(owner.authEpoch)|\(scope.cacheKey)|\(requestedBookStamp)|\(tag)|\(admitted.publication)|\(admitted.trash)|\(admitted.tombstones)"
         guard tagFilterLoadKey != key,
               tagFilterUnavailableKey != key || tagFilterUnavailableMarker != marker else { return }
         tagFilterLoadKey = key
@@ -285,28 +285,29 @@ extension BearyTimelineViewController {
         let seq = tagFilterLoadSeq
         dayDiskReadQueue.async { [weak self] in
             let revision = marker.verifiedRevision(url)
-            let bookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
-            let assignments = bookId == nil
-                ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
-            let local = revision.flatMap { _ in BearyTagStats.strictProjection(accountId: accountId, proof: admitted) }
+            let bookStamp = Self.tagFilterBookStamp(accountId: accountId, scope: scope)
+            let assignments: [String: String]? = scope == .all ? [:]
+                : BearyDiaryBookStore.completeExportState(accountId: accountId)?.assignments
+            let local = assignments.flatMap { _ in
+                revision.flatMap { _ in BearyTagStats.strictProjection(accountId: accountId, proof: admitted) }
+            }
             let matched = (local?.entries ?? []).filter { entry in
-                guard let id = entry.id,
+                guard let id = entry.id, let assignments,
                       (entry.tags ?? []).contains(where: { BearyTagPath.matchesBranch($0, query: tag) })
                 else { return false }
-                guard let bookId else { return true }
-                return assignments[id] == bookId
+                return scope.contains(entryId: id, assignments: assignments)
             }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             let verified = revision != nil && marker.verifiedRevision(url) == revision
             DispatchQueue.main.async {
                 guard let self, seq == self.tagFilterLoadSeq else { return }
                 self.tagFilterLoadKey = nil
                 guard UIApplication.shared.isProtectedDataAvailable,
-                      self.selectedTagFilter == tag, self.selectedBookId == bookId,
+                      self.selectedTagFilter == tag, self.selectedBookScope == scope,
                       BearyBookmarkStore.currentOwner() == owner,
                       BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
                 guard admitted.current(),
                       BearyEntrySyncStore.TagMarkerIdentity.capture(url) == marker,
-                      bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId) else {
+                      bookStamp == Self.tagFilterBookStamp(accountId: accountId, scope: scope) else {
                     self.scheduleTagFilterRetry()
                     return
                 }
@@ -319,7 +320,7 @@ extension BearyTimelineViewController {
                 }
                 let oldSections = self.cachedSections ?? []
                 self.tagFilterSnapshot = TagFilterSnapshot(
-                    tag: tag, bookId: bookId, accountId: accountId,
+                    tag: tag, bookScope: scope, accountId: accountId,
                     marker: marker, revision: revision, bookStamp: bookStamp, owner: owner, clear: ticket,
                     source: admitted, complete: local.complete, entries: matched)
                 self.cachedSections = nil

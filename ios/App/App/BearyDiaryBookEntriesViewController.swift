@@ -74,6 +74,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     private let emptyContainer = UIView()
     /// 空态走统一 BearyStateView（规范 §9：图标圆＋一行标题、无副文无按钮）。
     private let emptyStateView = BearyStateView()
+    private var assignmentUnavailable = false
     private var batchSelect: BearyBatchSelectController?
 
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；标签页同款）。
@@ -297,24 +298,26 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         lockMenu = lockMenu.bound(to: BearyBookmarkStore.currentOwner())
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         let all = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
+        assignmentUnavailable = false
         switch filter {
         case .all:
             entries = all
-        case .uncategorized:
-            let assignments = BearyDiaryBookStore.loadState(accountId: accountId).assignments
-            entries = all.filter({ entry in
-                guard let id = entry.id else { return true }
-                return assignments[id] == nil
-            })
-        case .book(let book):
-            let assignments = BearyDiaryBookStore.loadState(accountId: accountId).assignments
-            entries = all.filter({ entry in
-                guard let id = entry.id else { return false }
-                return assignments[id] == book.id
-            })
+        case .uncategorized, .book:
+            let scope: BearyDiaryBookScope
+            if case .book(let book) = filter { scope = .book(book.id) }
+            else { scope = .uncategorized }
+            // An unreadable catalogue is not proof of either an empty shelf
+            // or that every diary is unassigned.
+            if let assignments = BearyDiaryBookStore.completeExportState(accountId: accountId)?.assignments {
+                entries = all.filter { scope.contains(entryId: $0.id, assignments: assignments) }
+            } else {
+                entries = []
+                assignmentUnavailable = true
+            }
         }
         entries = pinnedFirstOrder(entries)
-        headerCountLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, entries.count) as String
+        headerCountLabel.text = assignmentUnavailable ? "—"
+            : NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, entries.count) as String
         refreshEmptyState()
         tableView.reloadData()
     }
@@ -328,7 +331,13 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             case .uncategorized, .book:
                 emptyTitle = NSLocalizedString("books.empty_entries", comment: "")
             }
-            emptyStateView.configure(kind: .empty, title: emptyTitle, subtitle: nil, iconName: "icon_diary", actionTitle: nil)
+            if assignmentUnavailable {
+                emptyStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""),
+                                         subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""),
+                                         onAction: { [weak self] in self?.reload() })
+            } else {
+                emptyStateView.configure(kind: .empty, title: emptyTitle, subtitle: nil, iconName: "icon_diary", actionTitle: nil)
+            }
             emptyStateView.isHidden = false
             if tableView.tableFooterView !== emptyContainer {
                 tableView.tableFooterView = emptyContainer

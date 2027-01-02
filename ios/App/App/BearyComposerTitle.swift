@@ -73,34 +73,13 @@ extension BearyComposerViewController {
     var headlineForCreate: String? {
         headlineText.nilIfEmpty
     }
-    /// 上次用的本：新建默认进上次用的本（Li 2026-12-08 定）；键按账号分，
-    /// 本被删后恢复时校验不到即回未分类；编辑模式初值取原篇当前归属。
-    func lastUsedBookIdKey(accountId: Int) -> String {
-        return "beary.lastUsedBookId.\(accountId)"
-    }
-
-    func restoreLastUsedBook() {
+    /// Editing retains the diary's own assignment. For a new composition,
+    /// retain any explicitly supplied book, otherwise the existing nil means
+    /// uncategorized. A previous session's selection is not a new choice.
+    func restoreInitialBookSelection() {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
-        // 编辑模式：初值是原篇当前归属（菜单打勾对得上），不读上次用的本。
-        if isEditMode {
-            if let entryId = editingEntry?.id, !entryId.isEmpty {
-                selectedBookId = BearyDiaryBookStore.bookId(forEntryId: entryId, accountId: accountId)
-            }
-            return
-        }
-        guard let stored = UserDefaults.standard.string(forKey: lastUsedBookIdKey(accountId: accountId)),
-              BearyDiaryBookStore.loadBooks(accountId: accountId).contains(where: { $0.id == stored }) else { return }
-        selectedBookId = stored
-    }
-
-    /// 选本即记一笔：选未分类清掉（下次默认回未分类），新建本建好即记。
-    func noteLastUsedBook(_ bookId: String?) {
-        let accountId = SessionManager.shared.currentUser?.id ?? -1
-        let key = lastUsedBookIdKey(accountId: accountId)
-        if let bookId = bookId {
-            UserDefaults.standard.set(bookId, forKey: key)
-        } else {
-            UserDefaults.standard.removeObject(forKey: key)
+        if isEditMode, let entryId = editingEntry?.id, !entryId.isEmpty {
+            selectedBookId = BearyDiaryBookStore.bookId(forEntryId: entryId, accountId: accountId)
         }
     }
 }
