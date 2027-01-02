@@ -142,7 +142,6 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
         colCap.isActive = BearyDesktop.isWide(view.bounds.width)
-        reload()
         installBatchSelect()
     }
 
@@ -185,7 +184,8 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 从详情回来时篇目可能变了（删篇／新写），重读本地。
+        // 首次展示及从详情返回均在这里重读本地；不要在 viewDidLoad
+        // 再读一次全量存档，也不能依赖预加载时可能已经过时的数据。
         reload()
     }
 
