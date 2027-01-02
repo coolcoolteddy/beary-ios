@@ -81,6 +81,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private var configuredTimeZone = TimeZone.current
     /// V2 书页内的小热力图独立于全屏几何。
     private var isPaperEmbedded = false
+    // A Review expansion uses the same E artwork, not the geometry of that smaller source.
+    private var isReviewInkExpansion = false
+    private var usesReviewInk: Bool { isPaperEmbedded || isReviewInkExpansion }
+    private var reviewInkLegendMarks: [BearyHeatmapCanvasView] = []
     // The durable opening ticket cannot see optimistic in-memory edits yet.
     // Every actual opening also owns this source-local, monotonic authority.
     fileprivate private(set) var moodPresentationRevision: UInt64 = 0
@@ -158,6 +162,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         summaryLabel.isHidden = true
         titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
         legendStack.isHidden = true
+        setPaperLegendVisible(false)
         accessibilityElementsHidden = true
         isUserInteractionEnabled = false
     }
@@ -187,8 +192,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             return CGFloat(rows) * paperAtlasTileHeight + CGFloat(rows - 1) * 15
         }
         if isFullscreen {
+            let monthPitch = usesReviewInk ? max(64, axisHeight + 32) : 64
             return scope == .month
-                ? singleLabelHeight + CGFloat(singleMonthRows) * 64
+                ? singleLabelHeight + CGFloat(singleMonthRows) * monthPitch
                 : CGFloat(max(monthCount, 1)) * 52 + axisHeight
         }
         switch monthCount {
@@ -227,7 +233,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     var isFullscreen = false
 
     private let calendarMark = BearyReviewPaper.glyph("icon_calendar")
-    private var paperExpandButton: UIButton?
+    private var paperLegendFooter: UIStackView?
     private let titleLabel: UILabel = {
         #if DEBUG
         let label: UILabel = BearyScreenshotSeed.isHeatmapTraceProbe ? BearyHeatmapProbeTitleLabel() : UILabel()
@@ -436,7 +442,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             pendingEntranceAfterModel = true
             return
         }
-        guard BearyMotion.animated(true), !monthsList.isEmpty else {
+        // E uses stationery rules rather than an animated streak graph; cache the completed ink once.
+        guard !usesReviewInk, BearyMotion.animated(true), !monthsList.isEmpty else {
             lineProgress = 1
             canvas.setNeedsDisplay()
             return
@@ -572,31 +579,20 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         #if DEBUG
         installHeatmapTraceProbe()
         #endif
-        calendarMark.image = BearyIconImages.image(named: "icon_expand", pointSize: 17)
-            ?? UIImage(systemName: "arrow.up.right.and.arrow.down.left",
-                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
-        calendarMark.contentMode = .center
-        // Draw the preview's small expand mark without making its touch target
-        // small. Opening uses the same guarded full-screen route as the grid.
-        if paperExpandButton == nil {
-            let button = BearyHit44Button(type: .system)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
-            button.accessibilityIdentifier = "review.heatmap.expand"
-            button.addTarget(self, action: #selector(openPaperHeatmap), for: .touchUpInside)
-            addSubview(button)
-            NSLayoutConstraint.activate([
-                button.leadingAnchor.constraint(equalTo: calendarMark.leadingAnchor),
-                button.centerYAnchor.constraint(equalTo: calendarMark.centerYAnchor),
-                button.widthAnchor.constraint(equalToConstant: 44),
-                button.heightAnchor.constraint(equalToConstant: 44),
-            ])
-            paperExpandButton = button
-        }
+        calendarMark.image = BearyReviewPaper.TitleGlyph.heat.image
+        calendarMark.contentMode = .scaleAspectFit
         for name in BearyProfilePhotoSource.invalidations {
             NotificationCenter.default.addObserver(self, selector: #selector(hideExpiredRead), name: name, object: nil)
         }
-        titleLabel.font = BearyDynamicType.diaryBodyFont()
+        titleLabel.font = BearyDynamicType.titleBoldFont()
+        titleLabel.accessibilityTraits = .header
+        summaryLabel.font = BearyDynamicType.cardTitleFont()
+        // E 行间：范围摘要单独用暖棕，其余页面仍沿用原有颜色。
+        summaryLabel.textColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 255 / 255, green: 185 / 255, blue: 133 / 255, alpha: 1)
+                : UIColor(red: 166 / 255, green: 70 / 255, blue: 37 / 255, alpha: 1)
+        }
         backgroundColor = .clear
         layer.cornerRadius = 0
         clipsToBounds = false
@@ -608,15 +604,46 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         _ = presentFullscreen()
     }
 
-    /// Only the inline Review places its legend alongside the two lifetime counts.
-    /// The fullscreen view keeps its own original legend and layout.
+    /// Only the inline Review places its legend and expand action alongside
+    /// the lifetime counts. The footer retains the current guarded opening route.
     func takePaperLegend() -> UIStackView {
+        if let paperLegendFooter { return paperLegendFooter }
         legendStack.removeFromSuperview()
         legendStack.setContentHuggingPriority(.required, for: .horizontal)
         legendStack.spacing = BearySpace.xs
         legendStack.isHidden = monthsList.isEmpty
         canvas.bottomAnchor.constraint(equalTo: bottomAnchor).isActive = true
-        return legendStack
+
+        let button = BearyHit44Button(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        let expandImage = BearyIconImages.image(named: "icon_expand", pointSize: 17)
+            ?? UIImage(systemName: "arrow.up.right.and.arrow.down.left",
+                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        button.setImage(expandImage?.withRenderingMode(.alwaysTemplate), for: .normal)
+        button.tintColor = BearyColors.gray
+        button.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
+        button.accessibilityIdentifier = "review.heatmap.expand"
+        button.addTarget(self, action: #selector(openPaperHeatmap), for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 44),
+            button.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let footer = UIStackView(arrangedSubviews: [spacer, legendStack, button])
+        footer.axis = .horizontal
+        footer.alignment = .center
+        paperLegendFooter = footer
+        setPaperLegendVisible(!monthsList.isEmpty)
+        return footer
+    }
+
+    private func setPaperLegendVisible(_ visible: Bool) {
+        // The footer belongs to the parent stats stack. Do not collapse its
+        // fixed-size 44pt button with a second hidden-arranged-view constraint.
+        paperLegendFooter?.alpha = visible ? 1 : 0
+        paperLegendFooter?.isUserInteractionEnabled = visible
+        paperLegendFooter?.accessibilityElementsHidden = !visible
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -624,6 +651,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             invalidateBitmapCache()
             canvas.setNeedsDisplay()
+            reviewInkLegendMarks.forEach { $0.setNeedsDisplay() }
         }
         // 第 28 项：字号档变了重算画布高（轴/月份名随字长）并重绘。
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
@@ -1064,8 +1092,208 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         drawGrid(context: context, rect: rect)
     }
 
+    // MARK: - Review E (行间)
+
+    private func reviewInkColor(_ level: Int) -> UIColor {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let rgb: (CGFloat, CGFloat, CGFloat)
+        switch min(max(level, 1), 4) {
+        case 1: rgb = dark ? (0.84, 0.59, 0.28) : (0.91, 0.65, 0.30)
+        case 2: rgb = dark ? (0.94, 0.55, 0.38) : (0.85, 0.45, 0.32)
+        case 3: rgb = dark ? (0.97, 0.74, 0.56) : (0.65, 0.30, 0.18)
+        default: return BearyColors.ink.resolvedColor(with: traitCollection)
+        }
+        return UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+    }
+
+    private func reviewInkBaseline(_ index: Int, _ day: Int, geo: Geometry) -> CGFloat {
+        let mid = center(monthIndex: index, day: day, geo: geo).y
+        return min(mid + geo.rowPitch * 0.06, mid + geo.rowPitch / 2 - BearyDynamicType.captionFont().lineHeight - 5)
+    }
+
+    private func reviewInkBrushHeight(_ count: Int, geo: Geometry) -> CGFloat {
+        let levels: [CGFloat] = [0, 10, 17, 24, 30]
+        let base = min(geo.rowPitch * 0.56, geo.rowPitch - BearyDynamicType.captionFont().lineHeight - 5)
+        return min(levels[min(max(count, 0), 4)] * min(1.15, geo.pitchX / 38),
+                   max(0, base - 3))
+    }
+
+    /// One irregular silhouette, with three clipped strokes; stable date seeds.
+    private func drawReviewInkMark(_ context: CGContext, at point: CGPoint, width: CGFloat,
+                                   height: CGFloat, level: Int, slanted: Bool, seed: UInt64) {
+        guard width > 0, height > 0 else { return }
+        let color = reviewInkColor(level), rx = width / 2, ry = height / 2
+        context.saveGState()
+        context.translateBy(x: point.x, y: point.y)
+        if slanted { context.concatenate(CGAffineTransform(a: 1, b: 0, c: -0.22, d: 1, tx: 0, ty: 0)) }
+        let outline: CGPath
+        if slanted {
+            let path = CGMutablePath()
+            let edge = Self.jitter(seed: seed) * rx * 0.12
+            path.move(to: CGPoint(x: -rx + edge, y: ry))
+            path.addLine(to: CGPoint(x: -rx, y: -ry * 0.55))
+            path.addQuadCurve(to: CGPoint(x: -rx * 0.1, y: -ry), control: CGPoint(x: -rx, y: -ry))
+            path.addQuadCurve(to: CGPoint(x: rx, y: -ry * 0.43), control: CGPoint(x: rx, y: -ry))
+            path.addLine(to: CGPoint(x: rx * 0.88, y: ry + edge * 0.2))
+            path.addLine(to: CGPoint(x: -rx * 0.25, y: ry - abs(edge) * 0.5))
+            path.closeSubpath()
+            outline = path
+        } else {
+            outline = handEllipsePath(center: .zero, radiusX: rx, radiusY: ry,
+                                      wobble: min(rx, ry) * 0.12, seedBase: seed)
+        }
+        context.addPath(outline)
+        context.setFillColor(color.withAlphaComponent(0.86).cgColor)
+        context.fillPath()
+        context.addPath(outline)
+        context.clip()
+        context.setLineCap(.round)
+        let ink = BearyColors.ink.resolvedColor(with: traitCollection)
+        for i in 0..<3 {
+            let x = -rx + width * CGFloat(i + 1) / 4
+                + Self.jitter(seed: seed &+ UInt64(i + 20)) * rx * 0.12
+            context.move(to: CGPoint(x: x, y: -ry))
+            context.addLine(to: CGPoint(x: x + rx * 0.08, y: ry))
+            context.setLineWidth(max(0.3, width * 0.08))
+            context.setStrokeColor((i == 1 ? ink : color).withAlphaComponent(i == 1 ? 0.17 : 0.48).cgColor)
+            context.strokePath()
+        }
+        context.restoreGState()
+    }
+
+    private func drawReviewInkGrid(_ context: CGContext, geometry geo: Geometry,
+                                   gridDays: [[(count: Int, future: Bool)]]) {
+        let month = scope == .month
+        let ink = BearyColors.ink.resolvedColor(with: traitCollection)
+        let font = BearyDynamicType.captionFont()
+        context.setLineCap(.round)
+        for (index, ref) in monthsList.enumerated() {
+            if month {
+                // Rule ends at the last elapsed date; never draw future cells.
+                for start in stride(from: 1, through: daysInMonth(ref), by: columnsPerRow) {
+                    guard !gridDays[index][start - 1].future else { break }
+                    let end = min(start + columnsPerRow - 1, daysInMonth(ref))
+                    guard let last = (start...end).last(where: { !gridDays[index][$0 - 1].future }) else { continue }
+                    let a = center(monthIndex: index, day: start, geo: geo)
+                    let b = center(monthIndex: index, day: last, geo: geo)
+                    let y = reviewInkBaseline(index, start, geo: geo)
+                    context.move(to: CGPoint(x: a.x - geo.pitchX / 2, y: y))
+                    context.addLine(to: CGPoint(x: b.x + geo.pitchX / 2, y: y))
+                    context.setStrokeColor(ink.withAlphaComponent(0.14).cgColor)
+                    context.setLineWidth(0.8)
+                    context.strokePath()
+                }
+            }
+            for day in 1...daysInMonth(ref) where !gridDays[index][day - 1].future {
+                let n = gridDays[index][day - 1].count
+                let point = inkPoint(index, day, geo: geo)
+                let current = ref.year == todayYear && ref.month == todayMonth && day == todayDay
+                if month {
+                    let base = reviewInkBaseline(index, day, geo: geo)
+                    if n == 0 {
+                        context.move(to: CGPoint(x: point.x - 2, y: base - 0.7))
+                        context.addLine(to: CGPoint(x: point.x + 2, y: base - 0.7))
+                        context.setLineWidth(1.4)
+                        context.setStrokeColor(ink.withAlphaComponent(0.36).cgColor)
+                        context.strokePath()
+                    } else {
+                        drawReviewInkMark(context, at: point, width: min(geo.pitchX * 0.38, 15),
+                                          height: reviewInkBrushHeight(n, geo: geo), level: n, slanted: true,
+                                          seed: seed(ref, day: day, layer: 1, vertex: 0))
+                    }
+                    let number = String(day) as NSString
+                    let size = number.size(withAttributes: [.font: font])
+                    let scale = min(1, max(1, geo.pitchX - 6) / max(1, size.width))
+                    let textCenter = CGPoint(x: point.x, y: base + 4 + size.height / 2)
+                    context.saveGState()
+                    context.translateBy(x: textCenter.x, y: textCenter.y)
+                    context.scaleBy(x: scale, y: 1)
+                    number.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2),
+                                withAttributes: [.font: font, .foregroundColor: n == 0 && !current ? BearyColors.gray : ink])
+                    context.restoreGState()
+                    if current {
+                        let circle = handEllipsePath(center: textCenter,
+                                                     radiusX: max(1, min(geo.pitchX / 2 - 1, size.width * scale / 2 + 4)),
+                                                     radiusY: size.height / 2 + 2,
+                                                     wobble: 0.5, seedBase: seed(ref, day: day, layer: 3, vertex: 0))
+                        context.addPath(circle)
+                        context.setStrokeColor(BearyColors.orange.cgColor)
+                        context.setLineWidth(1.5)
+                        context.strokePath()
+                    }
+                } else {
+                    let levels: [CGFloat] = [0, 6, 7, 8, 9]
+                    let width = min(geo.pitchX * 0.58, (n == 0 ? 2.5 : levels[min(n, 4)]) * geo.scale)
+                    if n == 0 {
+                        context.addPath(handDotPath(center: point, radius: width / 2, wobble: 0.1,
+                                                    ref: ref, day: day, layer: 0))
+                        context.setFillColor(ink.withAlphaComponent(0.30).cgColor)
+                        context.fillPath()
+                    } else {
+                        drawReviewInkMark(context, at: point, width: width, height: width * 0.75,
+                                          level: n, slanted: false,
+                                          seed: seed(ref, day: day, layer: 1, vertex: 0))
+                    }
+                    if current {
+                        let ring = handEllipsePath(center: point,
+                                                   radiusX: min(geo.pitchX * 0.48, width / 2 + 2),
+                                                   radiusY: min(geo.rowPitch * 0.47, width / 2 + 1.5),
+                                                   wobble: 0.25, seedBase: seed(ref, day: day, layer: 3, vertex: 0))
+                        context.addPath(ring)
+                        context.setStrokeColor(BearyColors.orange.cgColor)
+                        context.setLineWidth(1)
+                        context.strokePath()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Only the four marks change; keep the actual shared legend stack and labels.
+    private func updateReviewInkLegend() {
+        guard usesReviewInk else { return }
+        if reviewInkLegendMarks.isEmpty {
+            let oldMarks = Array(legendStack.arrangedSubviews.dropFirst().dropLast())
+            for mark in oldMarks {
+                legendStack.removeArrangedSubview(mark)
+                mark.removeFromSuperview()
+            }
+            for level in 1...4 {
+                let mark = BearyHeatmapCanvasView()
+                mark.translatesAutoresizingMaskIntoConstraints = false
+                mark.backgroundColor = .clear
+                mark.isOpaque = false
+                mark.isAccessibilityElement = false
+                mark.isUserInteractionEnabled = false
+                mark.onDraw = { [weak self] context, rect in
+                    guard let self else { return }
+                    let month = self.scope == .month
+                    let height: CGFloat = month ? [5, 9, 13, 17][level - 1] : [5, 6, 7, 8][level - 1]
+                    let width: CGFloat = month ? 7 : height + 1
+                    self.drawReviewInkMark(context, at: CGPoint(x: rect.midX, y: rect.maxY - height / 2 - 1),
+                                           width: width, height: height, level: level,
+                                           slanted: true, seed: UInt64(level * 67))
+                }
+                legendStack.insertArrangedSubview(mark, at: level)
+                NSLayoutConstraint.activate([
+                    mark.widthAnchor.constraint(equalToConstant: 11),
+                    mark.heightAnchor.constraint(equalToConstant: 19),
+                ])
+                reviewInkLegendMarks.append(mark)
+            }
+        }
+        reviewInkLegendMarks.forEach { $0.setNeedsDisplay() }
+    }
+
     private func inkPoint(_ index: Int, _ day: Int, geo: Geometry) -> CGPoint {
         var point = center(monthIndex: index, day: day, geo: geo)
+        if usesReviewInk {
+            if scope == .month {
+                let base = reviewInkBaseline(index, day, geo: geo)
+                point.y = base - reviewInkBrushHeight(count(monthsList[index], day: day), geo: geo) / 2
+            }
+            return point
+        }
         if isPaperEmbedded && monthsList.count == 1 {
             point.y -= geo.rowPitch / 2 - 12
             point.y += Self.jitter(seed: seed(monthsList[index], day: day, layer: 7, vertex: 0)) * 3
@@ -1139,6 +1367,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         }
         let dated = isPaperEmbedded && monthsList.count == 1
+        if usesReviewInk {
+            drawReviewInkGrid(context, geometry: geo, gridDays: gridDays)
+        } else {
         let paper = dated || geo.atlas != nil
         func hasSegment(monthIndex: Int, day: Int) -> Bool {
             if isPaperEmbedded && scope == .year { return false }
@@ -1246,6 +1477,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             context.setStrokeColor(BearyColors.alpha(BearyColors.orange, 0.3).cgColor)
             context.setLineWidth(0.6 * geo.scale)
             context.strokePath()
+        }
         }
         // 底部日期轴：6 月起 31 列档标 1／10／20／31；单月档只标 1／31。
         let axisFont = BearyDynamicType.captionFont()
@@ -1586,6 +1818,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     func makeFullscreenCopy(onSelect: @escaping (String) -> Void) -> BearyHeatmapView {
         let copy = BearyHeatmapView()
         copy.isFullscreen = true
+        copy.isReviewInkExpansion = usesReviewInk
         #if DEBUG
         copy.installHeatmapTraceProbe()
         copy.onHeatmapTraceProbeAction = onHeatmapTraceProbeAction
@@ -1637,6 +1870,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         } else {
             singleMonthRows = 4
         }
+        updateReviewInkLegend()
         legendStack.isHidden = monthsList.isEmpty
         legendHeightConstraint?.constant = monthsList.isEmpty ? 0 : 20
         let summary: String? = monthsList.isEmpty ? nil : (scope == .month
@@ -1647,18 +1881,19 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                      NSString.localizedStringWithFormat(
                         NSLocalizedString("profile.stats.longest_streak_value", comment: "") as NSString, longestStreak()) as String))
         if isPaperEmbedded {
+            titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
             if scope == .month {
-                titleLabel.text = monthsList.first.map { paperMonthSummary($0) } ?? NSLocalizedString("profile.heatmap.title", comment: "")
+                summaryLabel.text = monthsList.first.map { paperMonthSummary($0) }
             } else if let first = monthsList.first, let last = monthsList.last {
                 let range = monthsList.count == 1 ? monthString(first)
                     : monthString(first) + "–" + monthString(last)
                 let total = NSString.localizedStringWithFormat(
                     NSLocalizedString("profile.stats.total_value", comment: "") as NSString, rangeTotal()) as String
-                titleLabel.text = range + " · " + total
+                summaryLabel.text = range + " · " + total
             } else {
-                titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
+                summaryLabel.text = nil
             }
-            summaryLabel.text = nil
+            setPaperLegendVisible(!monthsList.isEmpty)
         } else {
             titleLabel.text = NSLocalizedString("profile.heatmap.title", comment: "")
             summaryLabel.text = summary
