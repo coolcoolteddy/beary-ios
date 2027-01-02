@@ -1011,6 +1011,18 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         // 系统已有缓存位置：快路新鲜够准直接用；精确模式只认 10 秒内
         // 且误差 ≤15 米的缓存（30 秒前的缓存可能已不在原地、隔壁楼
         // 也算「够准」），其余新鲜缓存只作初始最好 fix，等新 fix 收敛。
+        // The weather/fast path already accepts a fresh reduced-accuracy
+        // fix from the delegate. Accept the same legitimate cached fix without
+        // requesting another one; never apply this to the precise place path.
+        if mode == .fast, manager.accuracyAuthorization == .reducedAccuracy,
+           let cached = manager.location, CLLocationCoordinate2DIsValid(cached.coordinate),
+           abs(cached.timestamp.timeIntervalSinceNow) <= Self.maxAge,
+           Self.isUsable(cached, accuracyLimit: .greatestFiniteMagnitude) {
+            DispatchQueue.main.async { Self.onReducedAccuracy?() }
+            finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude,
+                                     accuracy: cached.horizontalAccuracy), path: "reduced-cache")
+            return
+        }
         if let cached = manager.location, Self.isUsable(cached, accuracyLimit: goodAccuracy) {
             if mode == .fast || (-cached.timestamp.timeIntervalSinceNow <= 10 && cached.horizontalAccuracy <= 15) {
                 finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude, accuracy: cached.horizontalAccuracy), path: "cache")
