@@ -894,15 +894,33 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// C4 详情往返只传变化：编辑/可见性变化按 id 原地更新，不重走首屏 +
-    /// 月份 + 当日三路重拉（旧 refreshAfterDetailChange）。timelineEntries /
-    /// dayEntries / 日缓存三处模型同改；可见行足数重渲，滚动位置不动。
-    /// 可见性翻转不改日归属（createdAt 不动），公私计数按新旧 isPublic 调
-    /// 整；日历月计数是月度聚合、篇数未变，不动。落盘由容器统一 upsert，
-    /// 本方法另把首屏快照同步写回（与 removeDeletedEntry 同口径），免得
-    /// 冷启动快照先复活旧字段。模型里没有本篇时只改命中处（日缓存）、不重拉。
-    func applyEditedEntry(_ entry: Entry) {
+    /// 只有改了日期或时间才需要重新决定分区、分页边界和选中日。
+    /// 普通编辑仍只改命中行，不重拉列表。
+    func applyEditedEntry(_ entry: Entry, movedFrom original: Entry?) {
         guard let entryId = entry.id else { return }
+        if let original {
+            let days = Set([original, entry].compactMap { row in
+                row.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: row.tzName) }
+            })
+            // 退掉保存前的旧日预读；不能把已挪走的日记写回原日文件。
+            for key in days {
+                dayCacheVersions[key, default: 0] += 1
+                dayEntriesCache.removeValue(forKey: key)
+            }
+            if let key = dayKeyForLoad, days.contains(key) {
+                dayLoadSeq += 1
+                dayKeyForLoad = nil
+            }
+            if days.count > 1 {
+                pendingEditedDays.formUnion(days)
+                for key in days { calendarEditVersion[String(key.dropLast(3)), default: 0] &+= 1 }
+            }
+            // commitEditSave 已落盘，复用本地读取的归属、版本和视口守卫。
+            timelineCacheLoad &+= 1
+            timelineSyncRefresh.noteSyncCompletion()
+            refreshTimelineFromLocalAfterSync(accountId: BearyBookmarkStore.currentOwner().accountId)
+            return
+        }
         func patched(_ old: Entry) -> Entry {
             var copy = old
             copy.title = entry.title
@@ -1263,18 +1281,30 @@ extension BearyTimelineViewController {
         let window = max(timelineEntries.count, firstPageLimit)
         let version = timelineEntriesVersion
         let proof = BearyEntrySyncStore.RowSnapshot.capture()
-        let extra: Set<String> = ascending ? paperSupplementKeys() : []
+        let selected = selectedDayKey
+        let editedDays = pendingEditedDays
+        let extra: Set<String> = ascending ? paperSupplementKeys().union(editedDays) : []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let revisionBeforeRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
             let paper = ascending ? proof.flatMap {
                 BearyEntrySyncStore.oldestPaperPage(accountId: accountId, proof: $0,
                     after: nil, seenIds: [], limit: window, supplemental: extra)
             } : nil
-            let local = ascending ? nil : (BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
-                ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId))
-            let sorted = paper?.entries ?? local?.sorted {
-                if $0.createdAt == $1.createdAt { return ($0.id ?? "") > ($1.id ?? "") }
-                return ($0.createdAt ?? 0) > ($1.createdAt ?? 0)
+            // 改日要把原日精确重计，不能把部分可读档案里缺失的一天当作零篇。
+            // 正常档案只读一遍；部分档案仍可展示，圆点等完整读取后再纠正。
+            let needsCounts = !ascending && !editedDays.isEmpty
+            let complete = needsCounts ? BearyEntrySyncStore.loadAllEntries(accountId: accountId) : nil
+            let local = ascending ? nil : (complete ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                ?? (needsCounts ? nil : BearyEntrySyncStore.loadAllEntries(accountId: accountId)))
+            // 两个本地读取器都已按时间、ID 降序去重。选中日与改日圆点
+            // 同一轮在后台分组，不在主线程逐篇跑日历换算。
+            let sorted = paper?.entries ?? local?.filter { !$0.isArchived }
+            let keys = editedDays.union([selected].compactMap { $0 })
+            let byDay: [String: [Entry]] = paper?.days ?? (sorted ?? []).reduce(into: [:]) { days, row in
+                guard !keys.isEmpty, let ms = row.createdAt,
+                      let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: row.tzName),
+                      keys.contains(key) else { return }
+                days[key, default: []].append(row)
             }
             let revisionAfterRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
             DispatchQueue.main.async {
@@ -1296,14 +1326,22 @@ extension BearyTimelineViewController {
                     return
                 }
                 guard ascending == self.oldestPaperFirst else { return }
+                guard selected == self.selectedDayKey else {
+                    self.timelineSyncRefresh.deferRefresh()
+                    return
+                }
                 if ascending {
                     guard proof?.current() == true, version == self.timelineEntriesVersion,
-                          extra == self.paperSupplementKeys() else {
+                          extra == self.paperSupplementKeys().union(editedDays) else {
                         self.timelineSyncRefresh.deferUnstableReadOnce()
                         return
                     }
                 }
-                self.applySyncedLocalTimeline(sorted, paper: paper, photoRetryAccount: accountId,
+                if paper != nil || complete != nil {
+                    self.updateEditedCalendarDays(editedDays, rows: byDay)
+                }
+                self.applySyncedLocalTimeline(sorted, selectedRows: selected.flatMap { byDay[$0] } ?? [],
+                    paper: paper, photoRetryAccount: accountId,
                     photoRetryRevision: revisionAfterRead, footerSourceOwner: sourceOwner)
             }
         }
@@ -1354,35 +1392,34 @@ extension BearyTimelineViewController {
     }
 
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
-    func applySyncedLocalTimeline(_ sorted: [Entry], paper: BearyEntrySyncStore.PaperPage? = nil, photoRetryAccount: Int, photoRetryRevision: Int?,
+    func applySyncedLocalTimeline(_ sorted: [Entry], selectedRows: [Entry],
+                                  paper: BearyEntrySyncStore.PaperPage? = nil, photoRetryAccount: Int, photoRetryRevision: Int?,
                                   footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         defer { refreshPaperPins() }
         let shownCount = max(timelineEntries.count, firstPageLimit)
         let shown = Array(sorted.prefix(shownCount))
         if let owner = footerSourceOwner {
-            let selectedRows = paper?.days[selectedDayKey ?? ""] ?? sorted.filter { entry in
-                guard let key = selectedDayKey, let createdAt = entry.createdAt else { return false }
-                return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) == key
-            }
             registerFooterCorpus(entries: shown + selectedRows, owner: owner, replacing: true)
         }
-        // 同步完成不等于数据变了（2026-12-23 性能）：无新篇的轮次
-        // 此前照样整表 reloadData＋layoutIfNeeded，同步密时首页反复
-        // 重排重绘、点按被落表抢主线程。显示行 id＋updatedAt 序列
-        // 与现表全等且已是 loaded 态时只更新 hasMore，不碰表。
+        // 改日可能只影响分页之外的选中日，或保留原 updatedAt。
+        func matches(_ lhs: Entry, _ rhs: Entry) -> Bool {
+            lhs.id == rhs.id && lhs.updatedAt == rhs.updatedAt &&
+            lhs.createdAt == rhs.createdAt && lhs.tzName == rhs.tzName &&
+            lhs.pinned == rhs.pinned && lhs.pinnedAt == rhs.pinnedAt &&
+            lhs.isFaceLocked == rhs.isFaceLocked && lhs.isArchived == rhs.isArchived
+        }
         // Every accepted sync invalidates earlier local cache handoffs,
         // even when the visible rows themselves need no new layout.
         timelineCacheLoad &+= 1
-        let unchanged = (paper?.days.allSatisfy { key, rows in
-            let current = key == selectedDayKey ? dayEntries : (dayEntriesCache[key] ?? [])
-            return rows.map { entrySignature($0) } == current.map { entrySignature($0) }
-        } ?? true) && timelineState == .loaded
-            && shown.count == timelineEntries.count
-            && zip(shown, timelineEntries).allSatisfy {
-                $0.id == $1.id && $0.updatedAt == $1.updatedAt &&
-                $0.pinned == $1.pinned && $0.pinnedAt == $1.pinnedAt &&
-                $0.isFaceLocked == $1.isFaceLocked && $0.isArchived == $1.isArchived
-            }
+        let unchanged = timelineState == .loaded
+            && shown.elementsEqual(timelineEntries, by: matches)
+            && (selectedDayKey == nil || (dayState == .loaded && dayEntriesKey == selectedDayKey
+                && selectedRows.elementsEqual(dayEntries, by: matches)))
+            && (paper?.days.allSatisfy { key, rows in
+                let current = key == selectedDayKey ? dayEntries : (dayEntriesCache[key] ?? [])
+                return rows.elementsEqual(current, by: matches)
+                    && rows.map { entrySignature($0) } == current.map { entrySignature($0) }
+            } ?? true)
         if unchanged {
             timelineHasMore = paper.map { !$0.exhaustedArchive } ?? (sorted.count > timelineEntries.count)
             // Bytes can arrive without any Entry timestamp change. Only the
@@ -1423,12 +1460,9 @@ extension BearyTimelineViewController {
         dayEntriesCache.removeAll()
         if let paper { installPaperDays(paper.days) }
         else if let key = selectedDayKey {
-            dayEntries = sorted.filter { entry in
-                guard let created = entry.createdAt else { return false }
-                return BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) == key
-            }
+            dayEntries = selectedRows
             dayEntriesKey = key
-            dayEntriesCache[key] = dayEntries
+            cacheProjectedDay(key: key, entries: selectedRows)
             dayState = .loaded
         }
         tableView.reloadData()

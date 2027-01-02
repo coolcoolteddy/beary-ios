@@ -506,8 +506,8 @@ extension BearyChromeViewController {
 
     // MARK: - P1-7 右栏保活（变窄／切页不销毁）
 
-    /// 切离时间线页：右栏详情／编辑器只藏不摘（child 与状态原样
-    /// 保活），回时间线由 restoreSplitPaneOnTimelineReturn 恢复；
+    /// 切离来源页：右栏详情／编辑器只藏不摘（child 与状态原样
+    /// 保活），回来源页由 restoreSplitPaneOnTimelineReturn 恢复；
     /// 不再切过去就销毁。编辑器正常切页被 showPage 拦截（带反馈），
     /// 这里藏编辑器只是其他路径改页时的兜底。
     func parkSplitPane() {
@@ -517,7 +517,7 @@ extension BearyChromeViewController {
         splitComposerVC?.setHandoffPaneParked(true)
     }
 
-    /// 回到时间线页：仍是分栏态直接亮回右栏；已变窄成单栏则把
+    /// 回到来源页：仍是分栏态直接亮回右栏；已变窄成单栏则把
     /// 保活的详情／编辑器升为全屏 modal（内容不丢），而不是静默
     /// 销毁或留一块隐藏的 child 压在单栏下面。showPage 切页后调。
     func restoreSplitPaneOnTimelineReturn() {
@@ -534,8 +534,8 @@ extension BearyChromeViewController {
     /// 布局变化后右栏去向的唯一裁决（SceneDelegate 的
     /// updateDesktopLayout 在 splitActive 定版后无条件调本函数，
     /// 替代旧的「!wantSplit 就 closeSplitDetail」）：
-    /// 分栏且在时间线 → 亮回；不在时间线 → 藏起保活；
-    /// 在时间线但已变窄 → 升 modal。编辑器不再靠
+    /// 分栏且在来源页 → 亮回；不在来源页 → 藏起保活；
+    /// 在来源页但已变窄 → 升 modal。编辑器不再靠
     /// wantSplit 恒真硬撑无下限，变窄同样升 modal 全宽。
     /// 幂等：无右栏、或已在目标态时重复调无副作用。
     func reconcileSplitPaneAfterLayoutChange() {
@@ -585,10 +585,9 @@ extension BearyChromeViewController {
     ) {
         DispatchQueue.main.async { [weak self, weak vc] in
             guard let self = self, let vc = vc, isCurrent() else { return }
-            if self.currentPage != .timeline {
-                BearyShareImageOptionsViewController.retireHost(vc)
-                vc.view.isHidden = true
-                (vc as? BearyComposerViewController)?.setHandoffPaneParked(true)
+            // 搜索和回顾也能打开右栏；延后一拍仍只认这个实例的来源页。
+            guard let origin = self.splitPaneOriginPage, self.currentPage == origin else {
+                self.parkSplitPane()
                 return
             }
             if self.splitActive && self.presentedViewController == nil {
@@ -597,6 +596,7 @@ extension BearyChromeViewController {
                 return
             }
             detach()
+            self.splitPaneOriginPage = nil
             self.removeFromSplitPane(vc)
             vc.view.isHidden = false
             vc.view.alpha = 1
@@ -1307,7 +1307,14 @@ extension BearyChromeViewController {
                           SessionManager.shared.currentAuthEpoch == auth else { return }
                     // commitEditSave already persisted the complete entry. This
                     // callback only projects the accepted result into the UI.
-                    self.timelineVC?.applyEditedEntry(updated)
+                    let moved = entry.id != nil && entry.id == updated.id
+                        && (entry.createdAt != updated.createdAt || entry.tzName != updated.tzName)
+                    // 回顾或今日改日时列表可能尚未创建。只失效当前桶的可重建首屏，
+                    // 不让免登录冷启先展示迁移前的旧日期，也不拿显示行写回日记。
+                    if moved, let bucket = BearyLocalBucket.confirmedBucket() {
+                        BearyTimelineCache.purge(bucket: bucket)
+                    }
+                    self.timelineVC?.applyEditedEntry(updated, movedFrom: moved ? entry : nil)
                     self.profileVC?.applyEditedEntry(updated)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }

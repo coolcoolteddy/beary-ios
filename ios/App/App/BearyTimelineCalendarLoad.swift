@@ -40,6 +40,42 @@ extension BearyTimelineViewController {
         }
     }
 
+    /// 从列表同轮已核实的本地日记重计变化的两天，避免跨月再读两遍整档。
+    func updateEditedCalendarDays(_ keys: Set<String>, rows: [String: [Entry]]) {
+        guard !keys.isEmpty else { return }
+        var changed = Set<String>()
+        for key in keys {
+            guard let date = BearyBeijingDay.parseDayKey(key) else { continue }
+            let month = BearyBeijingDay.monthKey(year: date.year, month: date.month)
+            guard var response = calendarCache[month] else { continue }
+            let day = String(date.day)
+            let entries = rows[key] ?? []
+            let pub = entries.filter { $0.visibility == "public" || $0.isPublic == true }.count
+            var days = response.days ?? [:]
+            let prior = (days[day]?.pub ?? 0) + (days[day]?.priv ?? 0)
+            days[day] = entries.isEmpty ? nil : BearyCalendarDayCount(pub: pub, priv: entries.count - pub)
+            response.days = days
+            response.monthTotal = max(0, (response.monthTotal ?? 0) - prior + entries.count)
+            calendarCache[month] = response
+            changed.insert(month)
+        }
+        pendingEditedDays.subtract(keys)
+        if !changed.isEmpty {
+            updateStatsLine()
+            if monthKeysForCurrentView().contains(where: changed.contains) {
+                renderCalendar()
+                refreshHeaderHeight()
+            }
+        }
+    }
+
+    /// 已有月份由改日投影纠正。首次读月途中遇到改日，重读一次补齐其余天。
+    private func acceptsCalendarRead(key: String, version: UInt64?) -> Bool {
+        guard version != calendarEditVersion[key] else { return true }
+        if calendarCache[key] == nil { fetchLocalCalendarMonth(key: key) }
+        return false
+    }
+
     /// r17-C1 月历落盘恢复：对未命中内存且未尝试过的月份读落盘（见
     /// BearyCalendarSnapshotStore）。恢复只填内存空缺——网络已先到时不覆盖；
     /// 恢复当月（savedDayKey == 今天）原样用服务端响应；跨日恢复只用日计数
@@ -54,12 +90,13 @@ extension BearyTimelineViewController {
         for key in keys {
             guard calendarCache[key] == nil, !calendarSnapshotRestoreTried.contains(key) else { continue }
             calendarSnapshotRestoreTried.insert(key)
+            let version = calendarEditVersion[key]
             BearyCalendarSnapshotStore.load(accountId: uid, monthKey: key, sessionGeneration: generation) { [weak self] snapshot in
                 guard let self = self else { return }
                 guard let snapshot = snapshot else { return }
                 guard SessionManager.shared.currentUser?.id == uid,
                       SessionManager.shared.currentSessionGeneration == generation else { return }
-                guard self.calendarCache[key] == nil else { return }
+                guard self.calendarCache[key] == nil, version == self.calendarEditVersion[key] else { return }
                 self.calendarCache[key] = snapshot.response
                 self.renderCalendar()
                 self.updateStatsLine()
@@ -130,6 +167,7 @@ extension BearyTimelineViewController {
     }
 
     private func fetchCalendarMonthFromServer(key: String) {
+        let version = calendarEditVersion[key]
         let requestUid = SessionManager.shared.currentUser?.id
         BearyAPI.shared.fetchCalendar(month: key) { [weak self] result in
             DispatchQueue.main.async {
@@ -138,6 +176,7 @@ extension BearyTimelineViewController {
                 // r17-C1：回包时账号已变（切号/登出）即丢弃——旧号月历不得写进
                 // 新号内存缓存，更不得落进新号的盘（落盘按 uid 分桶，见成功分支）。
                 guard SessionManager.shared.currentUser?.id == requestUid else { return }
+                guard strongSelf.acceptsCalendarRead(key: key, version: version) else { return }
                 switch result {
                 case .success(let data):
                     // 服务器合并：以服务器计数替换，但保留本地独有日
@@ -187,6 +226,7 @@ extension BearyTimelineViewController {
     /// 并独有日）。不动 calendarFetching/失败态（归服务器回包）；
     /// 账号已变丢弃。
     func fetchLocalCalendarMonth(key: String) {
+        let version = calendarEditVersion[key]
         // 同月本地现算在途只跑一份（缓存命中反复触发不叠读盘）。
         guard !calendarLocalMerging.contains(key) else { return }
         calendarLocalMerging.insert(key)
@@ -246,6 +286,7 @@ extension BearyTimelineViewController {
                 guard let strongSelf = self else { return }
                 strongSelf.calendarLocalMerging.remove(key)
                 guard SessionManager.shared.currentUser?.id == requestUid else { return }
+                guard strongSelf.acceptsCalendarRead(key: key, version: version) else { return }
                 if let baselineSignature = baselineSignature {
                     let currentSignature: String? = strongSelf.calendarCache[key].map { existing in
                         let daysPart = (existing.days ?? [:])
@@ -297,6 +338,7 @@ extension BearyTimelineViewController {
     }
 
     func fetchGuestCalendarMonth(key: String) {
+        let version = calendarEditVersion[key]
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
@@ -324,6 +366,7 @@ extension BearyTimelineViewController {
                 strongSelf.calendarFetching.remove(key)
                 guard SessionManager.shared.currentUser?.id == accountId
                         || (SessionManager.shared.currentUser == nil && accountId == SessionManager.localAccountId) else { return }
+                guard strongSelf.acceptsCalendarRead(key: key, version: version) else { return }
                 strongSelf.calendarCache[key] = response
                 strongSelf.calendarFailed.remove(key)
                 strongSelf.calendarMonthArrived(key: key)
