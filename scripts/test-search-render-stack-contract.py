@@ -39,6 +39,15 @@ assert "discardInvalidMineSearchSource()" in method("PageLife", "pageDidReturn")
 assert "showLoadingState()" in method("Search", "discardInvalidMineSearchSource")
 
 
+assert render.count("updateResultStatusBanner()") == 1
+assert render.index("updateResultStatusBanner()") < render.index("updateSnapshotStaleBanner()") < render.index("restoreResultAnchor(reuseAnchor)")
+assert method("States", "showFailedStateKeepingResults").count("updateResultStatusBanner()") == 1
+# Keep the original stale/current/local/partial precedence and one status row.
+status = method("States", "resultStatusText")
+assert status.index("rendered != lastQuery") < status.index("if searchMineLocalOnly") < status.index("if partialArchiveNotice")
+assert "insertArrangedSubview(wrap, at: 0)" in method("States", "updateResultStatusBanner")
+assert "adjustContentOffsetForBannerHeightDelta" in method("States", "updateResultStatusBanner")
+
 # Independent operation model. Counts are arranged removes, inserts and superview detaches.
 def check(old, target, expected):
     changes = SequenceMatcher(None, old, target, autojunk=False).get_opcodes()
@@ -95,13 +104,18 @@ enum BearyBatchOperations { static func invalidateRowPresentation(_ row: UIButto
 enum BearyIconMotion { static func stopSpin(on: UIView, key: String) {} }
 class Overlay { var cleared = false; func clear() { cleared = true } }
 struct Holder { let row: UIButton?; let body = Overlay(), title = Overlay() }
+final class BatchSelection {
+    func installAccessibilityEntry(on row: UIButton, entryID: String) { precondition(!entryID.isEmpty) }
+}
 final class Search {
+    let batchSelect: BatchSelection? = BatchSelection()
+    var statusUpdates = 0
     var lastRenderedData: SearchResult?, lastRenderedQuery: String?, lastResultQuery: String?
     var showingResults = false
     let stateWrap = UIView(), errorStateWrap = UIView(), recentWrap = UIView(), stateRingView = UIView()
     let resultsStack = Stack(), ftsMineEntryIds = Set<String>()
     var mineSectionHeader: UIView?, resultStatusBanner: UIView?, lastGIFVisibleRefreshOffsetY: Double?
-    var entryButtons: [UIButton] = [], rowEntryIds: [String] = [], searchSkeletonRows: [UIView] = []
+    var entryButtons: [UIButton] = [], rowEntryIds: [String] = []
     var entryRowById: [String: UIButton] = [:], entryRowContentSignatures: [String: String] = [:]
     var entryGIFRows: [Holder] = []
     func makeEntryRow(entry: Entry, query: String) -> UIButton? {
@@ -125,9 +139,7 @@ final class Search {
     func setNoneStateCentered(_ flag: Bool) {}
     func stopEmptyDecorAnimation() {}
     func bindSearchThumbnails(_ entries: [Entry]) {}
-    func updateStaleResultsBanner() {}
-    func updatePartialArchiveBanner() {}
-    func updateLocalOnlyBanner() {}
+    func updateResultStatusBanner() { statusUpdates += 1 }
     func updateSnapshotStaleBanner() {}
     func refreshVisibleEntryGIFs() {}
     func updateSearchFooter() {}
@@ -138,10 +150,12 @@ let vc = Search()
 let stack = vc.resultsStack
 func show(_ entries: [Entry], edits: Int, query: String = "a") {
     stack.edits = 0
+    vc.statusUpdates = 0
     vc.renderResults(data: SearchResult(mine: entries), query: query)
     precondition(stack.edits == edits)
     var seen = Set<String>()
     let ids = entries.compactMap { $0.id }.filter { seen.insert($0).inserted }
+    precondition(vc.statusUpdates == (entries.isEmpty ? 0 : 1))
     precondition(ids == vc.rowEntryIds && ids.count == vc.entryRowById.count)
     precondition(ids.count == vc.entryButtons.count && ids.count == vc.entryGIFRows.count)
     precondition(stack.arrangedSubviews.count == (ids.isEmpty ? 0 : ids.count + 1))

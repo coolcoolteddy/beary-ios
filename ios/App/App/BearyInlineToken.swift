@@ -11,7 +11,7 @@ import Foundation
 enum BearyInlineToken {
 
     /// 完整记号。
-    static let pattern = #"\[mood:[a-z]+\]|\[gif:[a-z0-9]+\]"#
+    static let tokenRegex = try? NSRegularExpression(pattern: #"\[mood:([a-z]+)\]|\[gif:([a-z0-9]+)\]"#)
 
     /// 尾部半截记号（截断口可能正好切在记号中间）。
     /// 比 BearyText.stripTrailingPartialInlineToken 多一档：后者只认冒号之后
@@ -19,13 +19,11 @@ enum BearyInlineToken {
     /// 时仍会漏；此处把 "[mood:" / "[gif:" 的任一真前缀都认作半截。
     /// 完整记号以 ] 结尾，不会被误伤；"[go"、"[moodx" 这类非记号前缀也不动。
     private static let trailingPartialPattern = #"\[(m(o(o(d)?)?)?|g(i(f)?)?)?(:[a-z0-9]*)?$"#
-    private static func regex(for pattern: String) -> NSRegularExpression? {
-        try? NSRegularExpression(pattern: pattern, options: [])
-    }
+    private static let trailingRegex = try? NSRegularExpression(pattern: trailingPartialPattern)
 
     /// 全部完整记号的范围（按出现顺序，不重叠）。
     static func ranges(in text: String) -> [Range<String.Index>] {
-        guard let regex = regex(for: pattern) else { return [] }
+        guard let regex = tokenRegex else { return [] }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return regex.matches(in: text, options: [], range: range).compactMap { Range($0.range, in: text) }
     }
@@ -33,7 +31,7 @@ enum BearyInlineToken {
 
     /// 记号形态文本里全部完整记号的 UTF-16 范围（按出现顺序，不重叠）。
     static func utf16Ranges(in text: String) -> [NSRange] {
-        guard let regex = regex(for: pattern) else { return [] }
+        guard let regex = tokenRegex else { return [] }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return regex.matches(in: text, options: [], range: range).map(\.range)
     }
@@ -93,8 +91,7 @@ enum BearyInlineToken {
     /// 直接去掉、不读英文 key），GIF 记号无现成读法文案、直接去掉；
     /// 尾部半截记号一并去掉，截断摘要不读半个记号。
     static func accessibilityText(_ text: String, moodName: (String) -> String?) -> String {
-        let pattern = #"\[mood:([a-z]+)\]|\[gif:([a-z0-9]+)\]"#
-        guard let regex = regex(for: pattern) else { return stripTrailingPartial(text) }
+        guard let regex = tokenRegex else { return stripTrailingPartial(text) }
         let ns = text as NSString
         var result = ""
         var cursor = 0
@@ -112,7 +109,7 @@ enum BearyInlineToken {
     /// 去掉尾部半截记号（截断用：切点落在记号中间时不留半截原文）。
     /// 完整记号以 ] 结尾，不会被误伤。
     static func stripTrailingPartial(_ text: String) -> String {
-        guard let regex = regex(for: trailingPartialPattern) else { return text }
+        guard let regex = trailingRegex else { return text }
         let range = NSRange(location: 0, length: (text as NSString).length)
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
     }

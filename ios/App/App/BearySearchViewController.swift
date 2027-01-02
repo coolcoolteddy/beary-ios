@@ -79,11 +79,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // pagination; independent of both pending search and bookmark proof.
     var retainedSearchDisplayOwner: BearySearchPresentationIntent.Owner?
 
-    /// A debounce ticket has no actual index lease. Only the current
-    /// first-page request or accepted pagination generation may be revoked.
+    /// A debounce ticket has no actual index lease. Revoke only this page's
+    /// first-page, pagination, or still-awaited catch-up generation.
     func cancelOwnedSearchIndexLease() {
         guard let generation = searchPresentationIntent.pending?.indexGeneration
-                ?? searchPaginationIntent.indexLease else { return }
+                ?? searchPaginationIntent.indexLease ?? awaitingMineIndexGeneration else { return }
         BearyMineSearchIndex.shared.compareAndCancel(expectedGeneration: generation)
     }
 
@@ -121,7 +121,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 本地命中累计（searchLocalMineEntries，含翻页追加）、已消费条数
     /// （searchMineLocalOffset）与是否还有本地下一批
     /// （searchMineLocalHasMore）；searchMineLocalOnly 为真时当前“我的”组
-    /// 只来自本设备（服务端还没到或已失败），横幅见 updateLocalOnlyBanner。
+    /// 只来自本设备（服务端还没到或已失败），横幅见 updateResultStatusBanner。
     /// ftsMineEntryIds 是本轮本地命中的 id 集：本地命中的本人日记（含已
     /// 公开篇）进“我的”组不走 isPublic 过滤，见 isMineSearchEntry。
     var searchLocalMineEntries: [Entry] = []
@@ -222,12 +222,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // 同关键词重渲按 key 复用行节点（见 syncResultRowsReuse），
     // 不再每次重渲都拆掉全部行重建；翻页改增量追加（见 appendResultRows）。
     let resultsStack = UIStackView()
-
-    /// 首次搜索骨架行：showLoadingState 建 3 行放进 resultsStack；结果／空态／
-    /// 失败态／离页收尾都经 clearResultRows 或 removeSearchSkeletonRows 摘掉，
-    /// 不进 entryRowById 等结果表、不参与同关键词复用（syncResultRowsReuse
-    /// 按 keep 集拆栈时一并摘除）。
-    var searchSkeletonRows: [UIView] = []
 
     // 状态区：网页 .addr-state——容器 padding 28/20/20；圆 54、图标 25、标题 15、副文案 12。
     let stateWrap = UIView()

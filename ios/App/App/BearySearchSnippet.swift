@@ -88,10 +88,15 @@ enum BearySearchSnippet {
     /// 先整词找，找不到再按空白拆词、取最早命中的分词。
     private static func firstHitRange(in text: String, query: String) -> Range<String.Index>? {
         if let range = text.range(of: query, options: [.caseInsensitive]) {
-            return range
+            return characterBoundedHit(range, in: text)
         }
+        // With no separator scalar, splitting would search this exact term again.
+        // Use the same CharacterSet as components, including CRLF, NBSP and
+        // whitespace scalars inside an extended grapheme cluster.
+        let separators = CharacterSet.whitespacesAndNewlines
+        guard query.unicodeScalars.contains(where: { separators.contains($0) }) else { return nil }
         var earliest: Range<String.Index>?
-        for token in query.components(separatedBy: CharacterSet.whitespacesAndNewlines).filter({ !$0.isEmpty }) {
+        for token in query.components(separatedBy: separators).filter({ !$0.isEmpty }) {
             guard let range = text.range(of: token, options: [.caseInsensitive]) else { continue }
             if let current = earliest {
                 if range.lowerBound < current.lowerBound {
@@ -101,7 +106,25 @@ enum BearySearchSnippet {
                 earliest = range
             }
         }
-        return earliest
+        return earliest.flatMap { characterBoundedHit($0, in: text) }
+    }
+
+    /// Foundation matching may return a scalar inside an extended grapheme
+    /// (e.g. a pasted combining mark or one person in a family emoji). The
+    /// window/sentence helpers advance by Character and need real boundaries.
+    /// Expand only such hits; keep ordinary matching and term priority intact.
+    private static func characterBoundedHit(_ hit: Range<String.Index>, in text: String) -> Range<String.Index>? {
+        if let start = hit.lowerBound.samePosition(in: text),
+           let end = hit.upperBound.samePosition(in: text) {
+            return start..<end
+        }
+        let composed = (text as NSString).rangeOfComposedCharacterSequences(for: NSRange(hit, in: text))
+        // If Foundation and Swift disagree about a composed-character
+        // boundary, use the existing safe no-hit fallback instead.
+        guard let expanded = Range(composed, in: text),
+              let start = expanded.lowerBound.samePosition(in: text),
+              let end = expanded.upperBound.samePosition(in: text) else { return nil }
+        return start..<end
     }
 
     /// 前缀摘要只切头部窗口（maxLength 可见字的放大预算）折叠/切片，

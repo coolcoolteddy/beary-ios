@@ -1907,6 +1907,69 @@ final class BearySearchSnippetTests: XCTestCase {
         XCTAssertEqual(snippet, "…第二句提到关键词结束")
     }
 
+    func testFallbackUsesWhitespaceAndPreservesInlineTokens() {
+        let text = "First\u{3002}Next [mood:happy]🌱"
+        XCTAssertEqual(BearySearchSnippet.snippet(for: text, query: "absent\tNEXT"), "…Next [mood:happy]🌱")
+        XCTAssertEqual(BearySearchSnippet.snippet(for: text, query: "absent"), text)
+        XCTAssertEqual(BearyInlineToken.accessibilityText("[mood:happy][gif:a2][moo") {
+            $0 == "happy" ? "joy" : nil
+        }, "joy")
+    }
+
+    func testFallbackPreservesUnicodeWhitespaceAndEarliestTerm() {
+        let text = "先写另一句。Next [mood:happy]🌱 Finally。最后一句"
+        let next = BearySearchSnippet.snippet(for: text, query: "NEXT")
+        XCTAssertTrue(next.contains("Next"))
+        for separator in ["\t", "\r\n", "\u{0085}", "\u{00A0}", "\u{2003}", "\u{2028}", "\u{202F}", "\u{3000}"] {
+            XCTAssertEqual(BearySearchSnippet.snippet(for: text, query: "absent" + separator + "NEXT"), next)
+        }
+        // Earlier term wins even if query order is reversed.
+        XCTAssertEqual(BearySearchSnippet.snippet(for: text, query: "最后一句\u{3000}NEXT"), next)
+        // A combining mark immediately after a separator remains in the
+        // token; it must not be discarded or recased by the fast path.
+        let combined = "First。e\u{0301}上海🌱"
+        XCTAssertEqual(BearySearchSnippet.snippet(for: combined, query: "未命中\u{00A0}e\u{0301}"),
+                       BearySearchSnippet.snippet(for: combined, query: "e\u{0301}"))
+    }
+
+    func testMatchingInsideComposedCharacterKeepsWholeGrapheme() {
+        // Imported/decomposed text plus a pasted combining mark can match
+        // inside the first Character. Swift Character iteration must not crash.
+        let text = "e\u{0301}文。"
+        XCTAssertEqual(BearySearchSnippet.snippet(for: text, query: "NEXT \u{0301}文"), text)
+        XCTAssertEqual(BearySearchSnippet.snippet(for: text, query: "\u{0301}文", limit: 90, context: 42), text)
+        // A hit after a long prefix or inside a ZWJ emoji remains a whole glyph,
+        // not a broken continuation/slice; check both normal and quote search.
+        let prefixed = String(repeating: "前", count: 3000) + "。e\u{0301}文。尾"
+        let result = BearySearchSnippet.snippet(for: prefixed, query: "NEXT \u{0301}文")
+        if prefixed.range(of: "\u{0301}文", options: [.caseInsensitive]) != nil {
+            XCTAssertTrue(result.contains("e\u{0301}文"))
+        } else {
+            XCTAssertEqual(result, BearySearchSnippet.snippet(for: prefixed, query: "不存在"))
+        }
+        let emoji = "第一句。👩‍👧‍👦一家人。"
+        XCTAssertTrue(BearySearchSnippet.snippet(for: emoji, query: "👧", limit: 90, context: 42).contains("👩‍👧‍👦"))
+    }
+
+    func testCachedTokenRegexPreservesUTF16RangesCapturesAndCuts() throws {
+        let text = "🌱e\u{0301}[mood:happy]中[gif:a2][mood:UP][gif:a-2][moo"
+        let ns = text as NSString
+        let ranges = BearyInlineToken.utf16Ranges(in: text)
+        XCTAssertEqual(ranges, [ns.range(of: "[mood:happy]"), ns.range(of: "[gif:a2]")])
+        let matches = try XCTUnwrap(BearyInlineToken.tokenRegex).matches(
+            in: text, options: [], range: NSRange(location: 0, length: ns.length))
+        XCTAssertEqual(matches.map(\.range), ranges)
+        XCTAssertEqual(matches.count, 2)
+        guard matches.count == 2 else { return }
+        XCTAssertEqual(ns.substring(with: matches[0].range(at: 1)), "happy")
+        XCTAssertEqual(matches[0].range(at: 2).location, NSNotFound)
+        XCTAssertEqual(matches[1].range(at: 1).location, NSNotFound)
+        XCTAssertEqual(ns.substring(with: matches[1].range(at: 2)), "a2")
+        XCTAssertEqual(BearyInlineToken.accessibilityText(text) { $0 == "happy" ? "喜" : nil },
+                       "🌱e\u{0301}喜中[mood:UP][gif:a-2]")
+        XCTAssertEqual(BearyInlineToken.stripTrailingPartial("🌱e\u{0301}[moo"), "🌱e\u{0301}")
+    }
+
     func testNoHitFallsBackToPrefix() {
         let text = String(repeating: "啊", count: 150)
         let snippet = BearySearchSnippet.snippet(for: text, query: "不存在")

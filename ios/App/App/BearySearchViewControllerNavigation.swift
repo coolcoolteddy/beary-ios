@@ -92,7 +92,6 @@ extension BearySearchViewController {
         resetBoxSearchIcon()
         stateRingView.isHidden = true
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
-        removeSearchSkeletonRows()
     }
 
     /// The current visible ticket lost its owner. Drop its presentation, not

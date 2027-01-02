@@ -6,13 +6,23 @@ extension BearySearchViewController {
 
     func runSearch(query: String, allowIndexCatchUp: Bool = true) {
         clearRetainedSearchDisplayIfOwnerChanged()
+        let trimmed = query.trimmed
+        // Defensive fallback for retry/other callers; empty text is not a
+        // request and must not advance another scene's shared FTS generation.
+        guard !trimmed.isEmpty else {
+            searchDebouncer.cancel()
+            searchSeq += 1
+            cancelOwnedSearchIndexLease()
+            searchPresentationIntent.reset()
+            resetDiscardedSearchDisplay()
+            return
+        }
         _ = discardInvalidMineSearchSource()
         needsMineSourceRefresh = false
         mineSourceRefreshLease = nil
         awaitingMineIndexSequence = nil
         awaitingMineIndexGeneration = nil
         mineIndexCatchUpCompletion = nil
-        let trimmed = query.trimmed
         lastQuery = trimmed
         // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
         searchSeq += 1
@@ -25,12 +35,6 @@ extension BearySearchViewController {
         // Keep local search loading-free without inferring pending work from UI.
         resetSearchPagination()
         resetBoxSearchIcon()
-        if trimmed.isEmpty {
-            searchBookmarkDataOwner = nil
-            searchPresentationIntent.reset()
-            showInitialState()
-            return
-        }
         let ticket = searchPresentationIntent.begin(
             owner: currentSearchPresentationOwner(), query: trimmed, sequence: seq, indexGeneration: generation)
         if showingResults {
