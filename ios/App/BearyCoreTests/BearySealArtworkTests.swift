@@ -142,7 +142,6 @@ final class BearySealArtworkTests: XCTestCase {
         XCTAssertTrue(fixture.superview === root.view)
         XCTAssertNil(slot.transient)
         XCTAssertNil(fixture.layer.animation(forKey: BearySealArtwork.fadeKey))
-        XCTAssertNil(slot.transient)
         XCTAssertTrue(slot.accessibilityElementsHidden)
         XCTAssertFalse(slot.artwork.isHidden)
     }

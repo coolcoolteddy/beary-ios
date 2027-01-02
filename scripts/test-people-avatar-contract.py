@@ -163,10 +163,6 @@ class Portraits(unittest.TestCase):
         for token in ("BearyPeopleStore.loadPortrait", "matches.count == 1", "self.mentionEdit?.active",
                       "mentionPortrait(name: name, image: nil)", "self.mentionStackView.arrangedSubviews.contains"):
             self.assertIn(token, toolbar)
-        conditions = ("same owner", "named", "current", "whole group", "unique face", "no explicit choice")
-        for rejected in (None, *conditions):
-            approved = {check: check != rejected for check in conditions}
-            self.assertEqual(all(approved.values()), rejected is None)
 
     def test_all_paths_use_strict_snapshot_before_narrowing(self):
         listing = PEOPLE.split("final class BearyPeopleListViewController", 1)[1].split("// MARK: - 人物档案", 1)[0]

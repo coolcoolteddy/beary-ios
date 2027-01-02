@@ -43,9 +43,6 @@ for width in (320,393,600,834):
 print("Source contracts + 40 synthetic gesture boundary cases passed")
 
 # Synthetic acceptance examples for native replay. No device or user data.
-from itertools import permutations
-for order in permutations([(14,"c"),(8,"b"),(8,"a")]):
-    assert sorted(order)==[(8,"a"),(8,"b"),(14,"c")]
 for key in ["lhs.createdAt == rhs.createdAt", "lhs.id", "!entry.isDeviceOnly", "didEndDisplaying","isVoiceOverRunning","isReduceMotionEnabled"]:
     assert key in t,key
 arrival=source("BearyPaperArrival")

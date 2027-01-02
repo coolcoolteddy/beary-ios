@@ -110,11 +110,10 @@ class Contract(unittest.TestCase):
         def valid(t, current, source, live, session_ok=True):
             return t == current and source is live and session_ok
         old_card, new_card = object(), object()
-        for _ in ("dismiss", "retry", "lost"):
-            self.assertFalse(valid(1, 2, old_card, old_card))
-            self.assertFalse(valid(2, 2, old_card, new_card))
-            self.assertFalse(valid(2, 2, old_card, old_card, False))
-            self.assertTrue(valid(2, 2, new_card, new_card))
+        self.assertFalse(valid(1, 2, old_card, old_card))
+        self.assertFalse(valid(2, 2, old_card, new_card))
+        self.assertFalse(valid(2, 2, old_card, old_card, False))
+        self.assertTrue(valid(2, 2, new_card, new_card))
 
     def test_synthetic_clear_and_reused_id(self):
         epoch = 1

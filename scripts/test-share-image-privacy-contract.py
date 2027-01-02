@@ -180,20 +180,6 @@ class Contract(unittest.TestCase):
         # own adapted options/activity are not genuine navigation.
         self.assertNotIn("willResignActiveNotification", lease)
 
-        # Fictional host lifecycle sequences independent of UIKit. The same
-        # physical view/controller returning is not an identity reissue.
-        from itertools import product
-        for phase, departure_kind in product(("initial-proof", "faceid", "queued-render", "activity"),
-                ("tab", "park", "pop", "dismiss", "replace", "new-route")):
-            alive = True
-            alive = False  # real route departure (persisted lease retirement)
-            present_again = True
-            self.assertFalse(alive and present_again, (phase, departure_kind))
-        for own_modal in ("options-fullscreen", "activity-fullscreen", "native-faceid"):
-            alive = True
-            self.assertTrue(alive, own_modal)
-        old, current = object(), object()
-        self.assertIsNot(old, current)  # old departure callback cannot retire new lease
 
     def test_existing_reveal_scoped(self):
         s = (ROOT / "BearyDiaryLock.swift").read_text()

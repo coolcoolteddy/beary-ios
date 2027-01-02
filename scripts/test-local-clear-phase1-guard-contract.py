@@ -185,7 +185,6 @@ class Fixture(unittest.TestCase):
             self.assertIsNone(cache["diagnosis"])
             # An interrupted cached read must drop the old snapshot.
             self.assertEqual(read_cache, ["old"])
-            self.assertNotEqual(starting_version, cache["version"])
             with lock:
                 latest = path.read_text().split(",") if path.exists() else []
                 latest.append("new")

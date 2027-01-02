@@ -43,21 +43,13 @@ class Safety(unittest.TestCase):
         # The deliberate pull remains a separate event that can start manual sync.
         failure = part(source, 'case .failed:\n            cancelSyncSeamDelay()', 'case .usingLocal:')
         interactivity = part(source, 'func updateSyncSeamInteractivity()', '/// 同步态广播')
-        for scenario in (
-            'iCloud failed, different unconfirmed LAN peer connected',
-            'LAN failed, original peer disconnected',
-            'LAN failed, different peer connected and confirmed',
-            'LAN and iCloud mixed failures, latest road differs',
-            'iCloud failed, same current route but no original epoch proof',
-        ):
-            with self.subTest(scenario=scenario):
-                self.assertIn('settings.data_status.sync_failed', failure)
-                self.assertIn('settings.sync_seam.pull', failure)
-                self.assertIn('kind: .failed', failure)
-                self.assertNotIn('syncNow(', failure)
-                self.assertIn('seam.isUserInteractionEnabled = false', interactivity)
-                self.assertNotIn('.button', interactivity)
-                self.assertNotIn('accessibilityActivate()', source)
+        self.assertIn('settings.data_status.sync_failed', failure)
+        self.assertIn('settings.sync_seam.pull', failure)
+        self.assertIn('kind: .failed', failure)
+        self.assertNotIn('syncNow(', failure)
+        self.assertIn('seam.isUserInteractionEnabled = false', interactivity)
+        self.assertNotIn('.button', interactivity)
+        self.assertNotIn('accessibilityActivate()', source)
         manual = part(timeline, 'func beginCustomPullRefresh()', 'func endCustomPullRefresh()')
         self.assertIn('beginPullSyncSeam(willSync: willSync)', manual)
         self.assertIn('if willSync { BearyEntrySync.shared.syncNow() }', manual)

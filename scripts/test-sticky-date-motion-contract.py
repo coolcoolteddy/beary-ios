@@ -31,9 +31,6 @@ class StickyMotion(unittest.TestCase):
             self.assertGreaterEqual(max(old,new),math.sqrt(.5)-1e-12)
             self.assertLessEqual(abs(old_y),19)
             self.assertLessEqual(abs(new_y),19)
-            self.assertEqual(pair(top,meta),pair(top,meta))
-        points=list(range(meta-47,meta+8))
-        self.assertEqual([pair(x,meta) for x in points],[pair(x,meta) for x in reversed(points)][::-1])
     def test_first_source_to_overlay_and_terminal_retreat(self):
         meta=120
         self.assertEqual(first(meta-10,meta),0)

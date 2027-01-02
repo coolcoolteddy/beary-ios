@@ -64,7 +64,6 @@ class Admission(unittest.TestCase):
         # real 8s retry response and starting a fresh 5s budget instead.
         for point in ((10.011,20.011),(10.028,20.039)):
             self.assertEqual(geocode("doc-A",2,point),2)
-            self.assertLess(8,10)
         # Different cell, user-chosen same cell, new scope and stale generation
         # do not acquire the old retry's ownership.
         self.assertEqual(geocode("doc-A",2,(10.06,20.011)),3)

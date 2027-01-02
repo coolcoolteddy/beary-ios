@@ -87,6 +87,3 @@ print(f"timeline left metadata: {cases} synthetic geometry cases; exact source/A
 assert 'dateRow.dayInMargin = paperMargin > 0 && day != nil && entry.createdAt != nil' in cell
 assert 'traits.preferredContentSizeCategory < .extraExtraLarge' in cell
 assert 'dateRow.dayInMargin = false' in cell
-for paper, large, present in product((False, True), repeat=3):
-    margin = paper and not large and present
-    assert (margin or not present) == (not present or (paper and not large))

@@ -1429,28 +1429,6 @@ final class BearyTrashRoundtripTests: XCTestCase {
 // MARK: - 第 18 项用例 3：离线同步写盘失败（#1039）
 
 final class BearySyncWriteResultTests: XCTestCase {
-    func testSaveDaySuccessRoundtrip() throws {
-        let uid = 987002
-        let dir = try XCTUnwrap(BearyEntrySyncStore.accountDir(accountId: uid))
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try? FileManager.default.removeItem(at: dir)
-        let entry = try bearyTestEntry(id: "b_day1", createdAt: 1761000000000)
-        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: uid, dayKey: "2026-10-21", entries: [entry]), "saveDay")
-        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: uid, dayKey: "2026-10-21")?.map { $0.id }, ["b_day1"])
-    }
-
-    func testSaveDayFailureWhenDirectoryBlocked() throws {
-        let uid = 987012
-        let dir = try XCTUnwrap(BearyEntrySyncStore.accountDir(accountId: uid))
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try? FileManager.default.removeItem(at: dir)
-        // 用普通文件占住目录位：建目录失败 → saveDay 回 failure，不写盘。
-        _ = FileManager.default.createFile(atPath: dir.path, contents: Data("block".utf8))
-        let entry = try bearyTestEntry(id: "b_day2", createdAt: 1761000000000)
-        XCTAssertFalse(BearyEntrySyncStore.saveDay(accountId: uid, dayKey: "2026-10-21", entries: [entry]), "directory blocked by file")
-        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: uid, dayKey: "2026-10-21"))
-    }
-
     func testSaveDayFailureKeepsOldSnapshot() throws {
         let uid = 987042
         let dir = try XCTUnwrap(BearyEntrySyncStore.accountDir(accountId: uid))

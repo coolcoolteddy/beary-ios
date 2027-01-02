@@ -3,7 +3,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
-import os
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1] / "ios/App/App"

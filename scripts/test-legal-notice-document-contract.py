@@ -214,5 +214,4 @@ record(new_en); record(new_zh)
 receipt([new_en], True, True, True, True, False)
 assert pending[("privacy", "zh")] == new_zh
 assert choose_alternate(first_en, first_zh, set(), False) is None
-assert len(set(["v2", "v2"])) != 2  # duplicate decoded version IDs: unknown ledger
 print("legal notice changed bilingual events and uncertain ledger source/model contract passed")

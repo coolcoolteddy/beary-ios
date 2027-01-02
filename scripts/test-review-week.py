@@ -51,8 +51,6 @@ class Week(unittest.TestCase):
         for shown in [[], all_ids[:3], all_ids[3:5], all_ids[5:]]:
             wall = [i for i in all_ids if i not in shown][:6]
             self.assertCountEqual(wall + shown, all_ids)
-            for ident in wall + shown:
-                self.assertEqual(all_ids[all_ids.index(ident)], ident)
         self.assertEqual(all_ids[3], ('old','p',0))
         self.assertEqual(all_ids[1], ('new','p',1))
 

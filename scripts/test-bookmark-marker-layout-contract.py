@@ -81,12 +81,11 @@ for width in (320,390,600):
     more_left=more_right-44
     bookmark_left=more_left-44
     assert bookmark_left>=width//2
-    for bookmarked in (False,True):
-        assert more_left==width-60
-        assert bookmark_left==width-104
-        marker_slot_width=13
-        content_width=bookmark_left-marker_slot_width
-        assert content_width==width-117
+    assert more_left==width-60
+    assert bookmark_left==width-104
+    marker_slot_width=13
+    content_width=bookmark_left-marker_slot_width
+    assert content_width==width-117
 owner_a=(1,1,1);owner_b=(2,2,2)
 marked=lambda bound,live,key,keys: bound==live and key in keys
 assert marked(owner_a,owner_a,"diary",{"diary"})

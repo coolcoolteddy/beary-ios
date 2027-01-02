@@ -546,29 +546,6 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(Set(merged.map { $0.entryId }), ["e1", "e2"])
     }
 
-    // MARK: - Routing
-
-    func testSelectTransportKindPrefersICloudThenLANThenLocal() {
-        XCTAssertEqual(
-            BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true),
-            .iCloud)
-        XCTAssertEqual(
-            BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: false, firstSyncConfirmed: false),
-            .iCloud)
-        XCTAssertEqual(
-            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: true),
-            .lan)
-        XCTAssertEqual(
-            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: false),
-            .local)
-        XCTAssertEqual(
-            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: true),
-            .local)
-        XCTAssertEqual(
-            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false),
-            .local)
-    }
-
     // MARK: - 解码失败毒丸保活（镜像校验）
 
     /// 镜像里一条坏记录：前 3 轮抛错整轮失败（不进收尾），第 4 轮

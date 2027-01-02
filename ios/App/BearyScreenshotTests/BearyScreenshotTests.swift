@@ -405,17 +405,7 @@ final class BearyScreenshotTests: XCTestCase {
     private func capture(_ app: XCUIApplication, name: String) {
         // 多等一拍：入场动画／骨架切内容需要一点时间，截到半成品没意义。
         sleep(2)
-        let shot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        if let dir = ProcessInfo.processInfo.environment["SCREENSHOT_OUTPUT_DIR"] {
-            let png = shot.pngRepresentation
-            let dirURL = URL(fileURLWithPath: dir)
-            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-            try? png.write(to: dirURL.appendingPathComponent(name + ".png"))
-        }
+        captureImmediate(app, name: name)
     }
 
     // MARK: - 各页单张（01–46 号段，删页不补号；新页一律等标题／内容

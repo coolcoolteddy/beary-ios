@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Weather budget contract: source wiring and synthetic timing, not URLSession/iOS."""
 from pathlib import Path
-import re
 import unittest
 
 APP = Path(__file__).resolve().parents[1] / "ios/App/App"

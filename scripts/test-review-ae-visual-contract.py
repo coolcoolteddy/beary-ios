@@ -58,9 +58,7 @@ class ReviewAE(unittest.TestCase):
             visible = authorized
             print_count = int(visible and images > 0)
             self.assertLessEqual(print_count, 1)
-            if visible:
-                self.assertTrue(visible) # date row is always present for a visible diary
-            else:
+            if not visible:
                 self.assertEqual(print_count, 0)
 
     def test_real_year_tabs_adapt_and_annual_entry_does_not_move_authority(self):

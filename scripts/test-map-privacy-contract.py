@@ -335,12 +335,6 @@ class MapPrivacy(unittest.TestCase):
             self.assertNotIn(12, rebound[-1])
             self.assertIn(11, rebound[-1])
 
-    def test_synthetic_submission_race(self):
-        for bound, ticket, tombstones, publication in itertools.product((False, True), repeat=4):
-            submissions = []
-            if bound and ticket and tombstones and publication:
-                submissions.append("synthetic")
-            self.assertEqual(len(submissions), int(all((bound, ticket, tombstones, publication))))
 
     def test_synthetic_reference_matrix(self):
         # Independent policy examples, not a Swift runtime test.

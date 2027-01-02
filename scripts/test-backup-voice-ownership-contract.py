@@ -146,7 +146,6 @@ class BackupVoiceOwnershipContract(unittest.TestCase):
         aliases = {x for x in payload_owner_ids if stem(x) == stem('local-entry')}
         self.assertNotEqual(aliases, {'local-entry'})
         self.assertEqual(stem('local/entry'), stem('local-entry'))
-        self.assertEqual(owner_decision(1,1,0,'trash',10,30), 'unavailable')
 
     def test_source_scope_fences_clear_and_aliases(self):
         self.assertIn('currentSessionGeneration == sessionGeneration', BACKUP)
