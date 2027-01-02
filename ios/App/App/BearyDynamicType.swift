@@ -331,11 +331,6 @@ extension BearyDynamicType {
         scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 24, weight: .heavy)))
     }
 
-    /// 语义：年度回顾精美版统计大数字。定版值：28 semibold，scaled（v11 设计稿，
-    /// 2026-12-04 Li 定按 v11 做）。不复用 welcomeDisplayFont（28 bold、登录改版专用）。
-    static func yearReviewStatFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .semibold))
-    }
 
     /// 语义：记忆页大数字。定版值：64 bold，scaled（记忆页设计稿，2026-12-09）。
     static func memoryBigNumberFont() -> UIFont {

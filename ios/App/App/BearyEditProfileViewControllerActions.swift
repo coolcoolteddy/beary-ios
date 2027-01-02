@@ -101,9 +101,6 @@ extension BearyEditProfileViewController {
     }
 
     // Compatibility entry from earlier callers, no photo-library access.
-    func presentImagePicker() {
-        presentWinkfoldAvatarPicker()
-    }
 }
 
 extension BearyEditProfileViewController {

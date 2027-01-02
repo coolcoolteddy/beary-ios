@@ -182,24 +182,6 @@ class BearyEditProfileViewController: UIViewController {
     /// 故标题恒为“保存”，不再改“保存中…”而被裁字）。
     let savingSpinner = BearyRefreshIconView()
 
-    /// F9：头像上传行内进度——保存 PUT 的上传字节进度（接线见 saveProfile
-    /// 的 uploadProgress，传输层 BearyAPI.request 已有该回调）。只在本次保存
-    /// 改了头像时亮对应行；纯文字保存不亮，仍只走保存钮旁转圈兜底。
-    /// 进度封顶 0.95（字节发完、等回包期间不先满格），成功／失败回包即撤。
-    let avatarUploadProgressView: UIProgressView = {
-        let progressViewValue = UIProgressView(progressViewStyle: .default)
-        progressViewValue.translatesAutoresizingMaskIntoConstraints = false
-        progressViewValue.progressTintColor = BearyColors.orange
-        progressViewValue.trackTintColor = UIColor(white: 1, alpha: 0.4)
-        progressViewValue.progress = 0
-        progressViewValue.isHidden = true
-        progressViewValue.accessibilityLabel = NSLocalizedString("editprofile.uploading_avatar", comment: "")
-        return progressViewValue
-    }()
-
-
-    /// 上传字节进度已展示到的最大值（单调递增，防回包抖动回退）。
-    var uploadProgressValue: Float = 0
 
     let titleLabel: UILabel = {
         let labelValue = UILabel()
