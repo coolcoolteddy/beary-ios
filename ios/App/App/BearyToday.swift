@@ -71,6 +71,8 @@ final class BearyToday: UITableViewController {
         let sheetActive: () -> Bool
         var sheetClosed = false
         var entryID: String?
+        var projectedEntryID: String?
+        var projectionCurrent: (() -> Bool)?
     }
     private var emptyCompose: EmptyComposeReturn?
 
@@ -93,6 +95,27 @@ final class BearyToday: UITableViewController {
               let clear = BearyLocalClearDurableState.captureLocalMutation(),
               let origin = captureEmptyOrigin() else { return }
         emptyCompose = EmptyComposeReturn(token: token, owner: owner, day: day, clear: clear, origin: origin, sheetActive: sheetActive)
+    }
+
+    func composePaperFrame(token: UUID, window: UIWindow, published: Bool) -> CGRect? {
+        guard let intent = currentEmptyCompose, intent.token == token, !intent.sheetClosed,
+              rows.isEmpty, batchSelect?.isActive != true,
+              tableView.window === window, ObjectIdentifier(window) == intent.origin.window,
+              window.windowScene?.activationState == .foregroundActive,
+              !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
+              !tableView.isDragging, !tableView.isDecelerating,
+              tableView.bounds.size == intent.origin.viewport,
+              abs(tableView.contentOffset.y - intent.origin.offset) <= 1,
+              !paper.write.isHidden, paper.write.window === window else { return nil }
+        if published {
+            guard let id = intent.entryID, id == intent.projectedEntryID,
+                  intent.projectionCurrent?() == true, paper.isHoldingEmptyAppearance,
+                  let held = currentEmptyOrigin(), held.frame == intent.origin.frame else { return nil }
+        } else {
+            guard intent.entryID == nil, valid?() == true, paper.isConfirmedEmpty,
+                  let live = captureEmptyOrigin(), live.frame == intent.origin.frame else { return nil }
+        }
+        return intent.origin.frame
     }
 
     func firstComposePublished(token: UUID, entryID: String) {
@@ -648,6 +671,8 @@ final class BearyToday: UITableViewController {
                 // paper or animate behind its sheet. The real sheet-close
                 // callback requests another guarded projection; retain no rows.
                 if let intent, !intent.sheetClosed, self.rows.isEmpty {
+                    self.emptyCompose?.projectedEntryID = source.complete && entries.count == 1 ? entries.first?.id : nil
+                    self.emptyCompose?.projectionCurrent = current
                     self.valid = nil
                     self.firstPaperPending = true
                     self.firstPaperOrigin = intent.origin

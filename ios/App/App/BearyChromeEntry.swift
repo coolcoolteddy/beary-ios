@@ -1,5 +1,130 @@
 import UIKit
 
+@MainActor
+final class BearyTodayPaperMotion: NSObject {
+    typealias Source = @MainActor (UIWindow, Bool) -> CGRect?
+    private weak var composer: BearyComposerViewController?
+    private let source: Source
+    private weak var sheet: UIView?
+    private weak var flightWindow: UIWindow?
+    private var cover: UIView?
+    private var link: CADisplayLink?
+    private var started: CFTimeInterval = 0
+    private var originalBounds = CGRect.zero
+    private var originalCenter = CGPoint.zero
+    private var originalWindowBounds = CGRect.zero
+    private var origin = CGRect.zero
+    private var folded = CGAffineTransform.identity
+    private var closing = false
+    private var published = false
+    private var completion: ((Bool) -> Void)?
+
+    init(composer: BearyComposerViewController, source: @escaping Source) {
+        self.composer = composer
+        self.source = source
+        super.init()
+    }
+
+    func open() {
+        begin(closing: false, published: false, completion: nil)
+    }
+
+    func close(published: Bool, completion: @escaping (Bool) -> Void) {
+        if link != nil {
+            if closing { return }
+            finish(false)
+        }
+        begin(closing: true, published: published, completion: completion)
+    }
+
+    private func begin(closing: Bool, published: Bool, completion: ((Bool) -> Void)?) {
+        guard let composer, composer.presentingViewController != nil,
+              !composer.isBeingDismissed, !composer.isBeingPresented,
+              composer.presentedViewController == nil,
+              composer.modalPresentationStyle == .pageSheet,
+              let view = composer.presentationController?.presentedView,
+              let parent = view.superview, let window = view.window,
+              view.transform.isIdentity, !view.isHidden, view.alpha == 1,
+              view.bounds.width > 0, view.bounds.height > 0,
+              let frame = source(window, published) else { completion?(false); return }
+        let rect = parent.convert(frame, from: nil)
+        let angle = -CGFloat.pi * 1.2 / 180
+        let cosine = cos(angle), sine = abs(sin(angle))
+        let determinant = cosine * cosine - sine * sine
+        let width = (rect.width * cosine - rect.height * sine) / determinant
+        let height = (rect.height * cosine - rect.width * sine) / determinant
+        guard width > 0, height > 0, width <= view.bounds.width,
+              height < view.bounds.height, window.bounds.contains(frame) else { completion?(false); return }
+        self.sheet = view
+        self.flightWindow = window
+        self.originalBounds = view.bounds
+        self.originalCenter = view.center
+        self.originalWindowBounds = window.bounds
+        self.origin = frame
+        self.closing = closing
+        self.published = published
+        self.completion = completion
+        folded = CGAffineTransform(translationX: rect.midX - view.center.x, y: rect.midY - view.center.y)
+            .rotated(by: angle).scaledBy(x: width / view.bounds.width, y: height / view.bounds.height)
+        let surface = UIView(frame: view.bounds)
+        surface.backgroundColor = composer.view.backgroundColor ?? BearyColors.bg
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        surface.accessibilityElementsHidden = true
+        view.addSubview(surface)
+        cover = surface
+        started = CACurrentMediaTime()
+        apply(0)
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupt), name: UIApplication.willResignActiveNotification, object: nil)
+        let ticker = CADisplayLink(target: self, selector: #selector(tick))
+        link = ticker
+        ticker.add(to: .main, forMode: .common)
+    }
+
+    @objc private func interrupt() { finish(false) }
+
+    @objc private func tick() {
+        guard let composer, let sheet, let window = flightWindow,
+              sheet.window === window, sheet.bounds == originalBounds,
+              sheet.center == originalCenter, window.bounds == originalWindowBounds,
+              composer.presentingViewController != nil, composer.presentedViewController == nil,
+              !composer.isBeingDismissed, source(window, published) == origin else { finish(false); return }
+        let progress = min(1, max(0, (CACurrentMediaTime() - started) / (closing ? 0.590 : 0.465)))
+        apply(CGFloat(progress))
+        if progress >= 1 { finish(true) }
+    }
+
+    private func apply(_ progress: CGFloat) {
+        let eased = progress * progress * (3 - 2 * progress)
+        let amount = closing ? eased : 1 - eased
+        let t = folded
+        UIView.performWithoutAnimation {
+            sheet?.transform = CGAffineTransform(a: 1 + (t.a - 1) * amount, b: t.b * amount,
+                c: t.c * amount, d: 1 + (t.d - 1) * amount, tx: t.tx * amount, ty: t.ty * amount)
+            cover?.alpha = closing ? 1 : min(1, amount * 4)
+        }
+    }
+
+    private func finish(_ completed: Bool) {
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        let callback = completion
+        completion = nil
+        let didFold = completed && closing
+        if didFold { callback?(true) }
+        UIView.performWithoutAnimation {
+            sheet?.transform = .identity
+            cover?.removeFromSuperview()
+        }
+        cover = nil
+        sheet = nil
+        flightWindow = nil
+        closing = false
+        if !didFold { callback?(false) }
+    }
+}
+
 // O-2 拆分：6A gotoEntry（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {
@@ -923,7 +1048,20 @@ extension BearyChromeViewController {
                 BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: self)
             }
         }
-        c.onCancelled = { [weak c] in c?.dismiss(animated: BearyMotion.animated(true)) }
+        c.onCancelled = { [weak c] in
+            guard let c else { return }
+            guard let motion = c.todayPaperMotion else {
+                c.dismiss(animated: BearyMotion.animated(true))
+                return
+            }
+            c.dismissKeyboardThenClose { [weak c] in
+                guard let c, !c.isBeingDismissed else { return }
+                motion.close(published: false) { [weak c] folded in
+                    guard let c, !c.isBeingDismissed, c.presentingViewController != nil else { return }
+                    c.performDismiss(animated: !folded && BearyMotion.animated(true))
+                }
+            }
+        }
         c.onRequireLogin = { [weak self] in
             self?.presentLoginGate()
         }
@@ -934,6 +1072,19 @@ extension BearyChromeViewController {
         }
         if todayOrigin {
             configureWritingSheet(c)
+            if UIDevice.current.userInterfaceIdiom == .phone, currentPage == .today,
+               openingDraft == nil, captureAction == nil, presetQuoteEntry == nil,
+               reminderIntent == nil, handoffTarget == nil,
+               topmostViewController() === self, BearyMotion.animated(true),
+               let window = viewIfLoaded?.window, let page = todayVC,
+               page.composePaperFrame(token: publishToken, window: window, published: false) != nil {
+                c.todayPaperMotion = BearyTodayPaperMotion(composer: c) { [weak self, weak page] window, published in
+                    guard let self, let page, self.todayVC === page,
+                          self.latestPublishToken == publishToken, self.currentPage == .today,
+                          self.viewIfLoaded?.window === window, BearyMotion.animated(true) else { return nil }
+                    return page.composePaperFrame(token: publishToken, window: window, published: published)
+                }
+            }
         } else {
             configureComposerPresentation(c, forEdit: false)
         }
@@ -968,7 +1119,8 @@ extension BearyChromeViewController {
             DiagFile.mark("present-returned")
             return
         }
-        topmostViewController().present(c, animated: BearyMotion.animated(true)) { [weak c] in
+        topmostViewController().present(c, animated: c.todayPaperMotion == nil && BearyMotion.animated(true)) { [weak c] in
+            c?.todayPaperMotion?.open()
             // 第 25 轮 18 项：容器侧草稿箱选篇后载入该篇。
             if handoffTarget == nil, let draft = openingDraft {
                 c?.openDraftFromBox(draft)
