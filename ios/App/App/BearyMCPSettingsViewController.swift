@@ -1179,7 +1179,7 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
     private let scrollContentView = UIView()
     private let titleLabel = UILabel()
     private let nameField = UITextField()
-    private let scopeCard = BearyGroupedSheetCardView()
+    private let scopeCard = BearySheetCardView()
     /// 卡下方弹性余高出口（同 BearyConfirmSheet bottomSpacer）：
     /// 键盘升档／detent 偏高时余高落这里，不撑 scope 卡。
     private let bottomSpacer = UIView()

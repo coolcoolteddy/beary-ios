@@ -1148,12 +1148,7 @@ final class BearySheetKeyboardAvoidance {
     }
 }
 
-/// 底部弹窗里的分组卡片（Threads 式分组，2026-11-30 Li 定）：
-/// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、圆角 groupedCard（16，弹窗分组卡档）。
-/// 放本文件里：底部 sheet 的共用基础设施已在此，不另开文件（新文件须在工程里逐 target 注册）。
-/// 卡片无描边（2026-12-06 Li 定：分层只用颜色微明度区分，不加描边框）：
-/// 浅色卡 surface1 #F2F2F7 对弹窗底纯白、深色卡 surface2 #1F1F24 对弹窗底 surface1 #17171B，
-/// 边界靠这点底色差＋圆角剪影＋16pt 边距认出。
+/// 确认、输入和 MCP 权限弹窗共用的分组卡。用 sheetCard 底色和圆角区分层次，不加描边。
 final class BearySheetCardView: UIView {
 
     private let stackView = UIStackView()
@@ -1194,7 +1189,7 @@ final class BearySheetCardView: UIView {
 
     /// 往卡里加一行。首行不加分隔线，其后每行先在行顶挂一条分隔线
     ///（divider 色、左缩 49、右缘贴卡边）；分隔线是行视图的子视图——直接
-    /// 放进 stack 会与 stack 的 cross-axis 约束冲突。左缩 49 与新分组卡统一。
+    /// 放进 stack 会与 stack 的 cross-axis 约束冲突。
     /// height 传 nil 时行高走内容自高（如开关行靠上下内边距撑开）。
     func addRow(_ row: UIView, height: CGFloat? = nil) {
         row.translatesAutoresizingMaskIntoConstraints = false

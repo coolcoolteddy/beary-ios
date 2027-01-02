@@ -238,8 +238,6 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     override func viewDidLoad() {
         super.viewDidLoad()
         BearySheetChrome.applyTopCorners(to: view)
-        // 微明度分组底在 viewWillAppear 设（present 访问 view 触发
-        // viewDidLoad 后又写 surface3，viewDidLoad 里设会被覆盖）。
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.delaysContentTouches = false
@@ -390,13 +388,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.single).isActive = true
             buttonStack.addArrangedSubview(button)
         } else {
-            // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
-            // buttonStack.spacing（12pt）；卡圆角 16、
-            // 卡底 surface3，分隔线左缩 49 与文字对齐（16 边距＋
-            // 21 图标＋12 间距）。tag 仍是摊平后的下标，回调路子不变。
+            // 每组一张卡，行标记按所有组的顺序连续编号，供回调定位。
             var flatIndex = 0
             for group in sheetGroups {
-                let card = BearyGroupedSheetCardView()
+                let card = BearySheetCardView()
                 // 卡高由行数定，不吃栈的多余高度（去拉伸，见上）。
                 card.setContentHuggingPriority(.required, for: .vertical)
                 // Size each action from its own text; a sibling subtitle or long title
@@ -716,69 +711,6 @@ extension UIViewController {
         BearyConfirmSheet.show(from: self, title: "", message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .default),
         ])
-    }
-}
-
-/// 微明度分组卡（2026-12-14 Li 定）：与 BearySheetCardView 同构，
-/// 差三处——卡底 surface3（浅白／深 surface3）、圆角 16、
-/// 分隔线左缩 49 与行文字对齐。单独成类不改 BearySheetCardView，
-/// 免得输入/网格等第二期页面被连带翻色。行高最小高口径同原卡。
-final class BearyGroupedSheetCardView: UIView {
-
-    private let stackView = UIStackView()
-    private let spacerView = UIView()
-    private var rowCount = 0
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BearyColors.sheetCard
-        layer.cornerRadius = BearyCorners.groupedCard
-        clipsToBounds = true
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.axis = .vertical
-        stackView.spacing = 0
-        // 行高各自钉常态：余高由底部弹性 spacer 吃掉，不均分拉高各行，
-        // 一行长高（副标题／大字号）也不拖高同组行。
-        stackView.distribution = .fill
-        setContentHuggingPriority(.required, for: .vertical)
-        addSubview(stackView)
-        spacerView.translatesAutoresizingMaskIntoConstraints = false
-        spacerView.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
-        spacerView.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
-        spacerView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
-        BearySheetSizing.pinSpacerHeightToZeroForFitting(spacerView)
-        stackView.addArrangedSubview(spacerView)
-        NSLayoutConstraint.activate([
-            stackView.topAnchor.constraint(equalTo: topAnchor),
-            stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func addRow(_ row: UIView, height: CGFloat? = nil) {
-        row.translatesAutoresizingMaskIntoConstraints = false
-        if rowCount > 0 {
-            let separator = BearyDividerView.make()
-            row.addSubview(separator)
-            NSLayoutConstraint.activate([
-                separator.topAnchor.constraint(equalTo: row.topAnchor),
-                separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 49),
-                separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            ])
-        }
-        row.setContentHuggingPriority(.required, for: .vertical)
-        row.setContentCompressionResistancePriority(.required, for: .vertical)
-        stackView.insertArrangedSubview(row, at: rowCount)
-        if let height {
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
-        }
-        rowCount += 1
     }
 }
 
