@@ -20,6 +20,20 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     private var ownedSubscriptionPlan: BearyPlusProduct?
     /// 快照切到永久后已无原订阅档。仅原升级操作可以保留旧订阅管理提醒。
     private var confirmedUpgrade: BearyUpgradeReminder?
+    private var usesLocalRestore: Bool {
+        !isCatalogScreenshot && BearyRevenueCat.canRestoreLocalMembership
+            && SessionManager.shared.isConfirmedLocalGuest && pageOwner.isCurrent
+    }
+
+    private var verifiedLocalPlan: BearyPlusProduct? {
+        guard usesLocalRestore, BearyRevenueCat.shared.hasVerifiedLocalMembership else { return nil }
+        return BearyRevenueCat.shared.localPlan
+    }
+
+    private var localBuyoutWithoutSubscription: Bool {
+        verifiedLocalPlan == .lifetime && !BearyRevenueCat.shared.localLifetimeHasSubscription
+    }
+
     private var keepCancelHintAfterLifetime: Bool {
         guard let reminder = confirmingPurchase?.upgrade ?? confirmedUpgrade,
               reminder.origin.owner == pageOwner, pageOwner == .current else { return false }
@@ -127,7 +141,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         opening.allowsIdle = BearyMotion.allowsPersistentAnimation
         // Show already verified permanent access on the first frame, even offline.
         // Do not turn an unresolved subscriber into a purchase offer.
-        if pageOwner == .current, hasLifetimeAccess(plan: BearyRevenueCat.shared.entitlementSnapshot?.plan) {
+        if pageOwner == .current, usesLocalRestore || hasLifetimeAccess(plan: BearyRevenueCat.shared.entitlementSnapshot?.plan) {
             updateMembership()
         }
         let child = BearyTwilightHost(rootView: makeWall())
@@ -285,9 +299,9 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
             // 会员渲染，恢复购买入口与价格未到提示才显；渲染层不动。
             member: membershipState == .storeSubscription || membershipState == .lifetime,
             lifetimeActive: membershipState == .lifetime,
-            lifetimeEntry: showsLifetimeEntry && !isConfirmingEntitlement && hasPurchasableDisclosure
+            lifetimeEntry: showsLifetimeEntry && !usesLocalRestore && !isConfirmingEntitlement && hasPurchasableDisclosure
                 && !loadingProducts && (upgrade != nil || membershipState == .serverGrant) ? lifetimeTitle() : nil,
-            title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue
+            title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue && !localBuyoutWithoutSubscription
                 && (membershipState == .storeSubscription || (!loadingProducts && hasPurchasableDisclosure)),
             disclosure: renewalDisclosure())
         return BearyTwilightPaywall(s: state, opening: opening, fillsPresentedSheetTop: usesPhoneSheet) { [weak self] action in
@@ -378,6 +392,10 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
            membershipState != .lifetime {
             return NSLocalizedString("plus.purchase.unconfirmed", comment: "")
         }
+        if verifiedLocalPlan == .lifetime {
+            return NSLocalizedString(BearyRevenueCat.shared.localLifetimeHasSubscription
+                ? "plus.manage_subscription" : "plus.source.purchase", comment: "")
+        }
         if isLifetimeValue { return NSLocalizedString("plus.cta.subscribed_lifetime", comment: "") }
         // 只有商店订阅才报管理订阅；服务端授予态落到下方购买 CTA
         // （复用 plus.paywall.cta 价格文案），披露行说明重叠口径。
@@ -410,6 +428,16 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
     }
 
     private func renewalDisclosure() -> (text: String, definite: Bool, note: String?) {
+        if usesLocalRestore, isPlusValue {
+            guard let plan = verifiedLocalPlan else { return ("", false, nil) }
+            if plan == .lifetime {
+                guard BearyRevenueCat.shared.localLifetimeHasSubscription else { return ("", false, nil) }
+                let active = NSLocalizedString("plus.source.purchase", comment: "")
+                let cancel = NSLocalizedString("plus.cancel_note", comment: "")
+                return ([active, cancel].joined(separator: "\n"), true, nil)
+            }
+            return (NSLocalizedString("plus.cancel_note", comment: ""), false, nil)
+        }
         if membershipState == .lifetime {
             // A lifetime purchase does not cancel an existing App Store subscription.
             let snapshot = BearyRevenueCat.shared.entitlementSnapshot
@@ -513,7 +541,8 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         reconcileOwner()
         // 每次露面刷一次快照：从系统订阅设置取消续费回来时
         // 页面不重建，到期行靠这里跟上 willRenew 变化。
-        if !isCatalogScreenshot { refreshEntitlementSnapshot() }
+        if usesLocalRestore { updateMembership() }
+        else if !isCatalogScreenshot { refreshEntitlementSnapshot() }
     }
 
     // No old completion may reset a newer operation's busy state.
@@ -542,16 +571,17 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
 
     private func updateMembership() {
         let session = SessionManager.shared
-        let plan = BearyRevenueCat.shared.entitlementSnapshot?.plan
-        isLifetimeValue = hasLifetimeAccess(plan: plan)
-        isPlusValue = supplementalGrant || session.isPlus || isLifetimeValue
+        let local = usesLocalRestore
+        let plan = local ? verifiedLocalPlan : BearyRevenueCat.shared.entitlementSnapshot?.plan
+        isLifetimeValue = !local && hasLifetimeAccess(plan: plan)
+        isPlusValue = local ? plan != nil : supplementalGrant || session.isPlus || isLifetimeValue
         ownedSubscriptionPlan = isPlusValue && !isLifetimeValue
             && (plan == .monthly || plan == .yearly) ? plan : nil
         if isLifetimeValue {
             membershipState = .lifetime
         } else if !isPlusValue {
             membershipState = .none
-        } else if ownedSubscriptionPlan != nil {
+        } else if ownedSubscriptionPlan != nil || (local && plan == .lifetime) {
             membershipState = .storeSubscription
         } else {
             membershipState = .serverGrant
@@ -763,7 +793,7 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         guard !isPurchasing, !isRestoring,
               !isConfirmingEntitlement || membershipState == .storeSubscription else { return }
         // 永久档 CTA 不可点；万一被触发也不进购买／管理订阅。
-        if isLifetimeValue { return }
+        if isLifetimeValue || localBuyoutWithoutSubscription { return }
         // 商店订阅 CTA 是“已开通 · 管理订阅”：走现有管理订阅入口，
         // 不触发购买。服务端授予态无商店订阅可管，CTA 即购买。
         if membershipState == .storeSubscription {
@@ -962,13 +992,51 @@ final class BearyPlusPageViewController: UIViewController, UISheetPresentationCo
         }
     }
 
+    private func restoreLocalGuest() {
+        let owner = pageOwner
+        guard usesLocalRestore, catalogHasAppeared, canDispatch,
+              !isRestoring, !isPurchasing, !isConfirmingEntitlement,
+              viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return }
+        restoreNoneDate = nil
+        isRestoring = true
+        applyMainButtonState()
+        BearyRevenueCat.shared.localCommerce(owner: owner, purchase: nil, visible: { [weak self] in
+            guard let self else { return false }
+            return self.isRestoring && self.catalogHasAppeared && self.canDispatch
+                && self.pageOwner == owner && self.usesLocalRestore
+        }) { [weak self] result in
+            guard let self else { return }
+            self.reconcileOwner()
+            guard self.pageOwner == owner, owner == .current, self.isRestoring else { return }
+            self.isRestoring = false
+            self.updateMembership()
+            guard self.catalogHasAppeared, self.canDispatch, self.usesLocalRestore else { return }
+            switch result {
+            case .success:
+                guard self.verifiedLocalPlan != nil, self.isPlusValue else {
+                    self.showPurchaseToast(key: "plus.restore.unconfirmed")
+                    return
+                }
+                self.playUnlockAnimation()
+            case .cancelled:
+                break
+            case .pending, .unconfirmed:
+                self.showPurchaseToast(key: "plus.restore.unconfirmed")
+            case .failed:
+                self.showPurchaseToast(key: "plus.restore.failed")
+            }
+        }
+    }
+
     @objc private func restoreButtonTapped() {
         // 商店订阅／永久档不恢复（已有商店权益）；服务端授予态放行，
         // 让曾买过的人把商店权益绑回账号，不必等授予到期断档。
         guard !isRestoring, !isPurchasing,
               membershipState == .none || membershipState == .serverGrant else { return }
-        // Missing a verified local binding is not evidence of an empty Apple
-        // purchase history. Keep the old account path and report unconfirmed.
+        if usesLocalRestore {
+            restoreLocalGuest()
+            return
+        }
         guard SessionManager.shared.isLoggedIn else {
             showPurchaseToast(key: "plus.restore.unconfirmed")
             return

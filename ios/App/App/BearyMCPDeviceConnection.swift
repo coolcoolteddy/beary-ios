@@ -173,6 +173,17 @@ private final class MCPMembershipTransport: NSObject, URLSessionTaskDelegate, @u
     }
 }
 
+// The same signed-purchase verification is used for a user-initiated
+// local Plus restore. The base selection is a build/receipt check only;
+// no device token, pairing, registration intent or MCP authorization is used.
+enum BearyVerifiedPurchaseResolver {
+    @MainActor static func resolve(_ signedPurchase: String) async throws -> (uid: String, expiresAt: Int64) {
+        guard BearyRevenueCat.canRestoreLocalMembership else { throw Failure.unavailable }
+        let reply = try await MCPMembershipTransport().resolve(signedPurchase, store: true)
+        return (uid: reply.uid, expiresAt: reply.expiresAt)
+    }
+}
+
 // Preserve the original management item for revoke. A second local-only
 // item exists solely until an interrupted pairing can show its client key.
 private enum MCPDeviceVault {
