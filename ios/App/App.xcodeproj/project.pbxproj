@@ -252,6 +252,8 @@
 		1728B5587282ABC27075AD29 /* BearySettingsSyncMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F7852AC3E997A82A407CBA /* BearySettingsSyncMerge.swift */; };
 		2C67B7195A21C6F20152CA77 /* BearySettingsSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1072EFC22F683226AE8907EB /* BearySettingsSync.swift */; };
 		AD2BB732247042B6A2445B1E /* BearyMCPInboxSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */; };
+		F4D033B49D5CA21F357AB111 /* BearyMCPDeviceCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32CB7B8B81753F80150A2EA1 /* BearyMCPDeviceCommands.swift */; };
+		F4D033B49D5CA21F357AB110 /* BearyMCPDeviceConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32CB7B8B81753F80150A2EA0 /* BearyMCPDeviceConnection.swift */; };
 		EAB404000200000000000001 /* BearyBatchRowBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAB404000200000000000003 /* BearyBatchRowBinding.swift */; };
 		C40CD9008A7AE33094E95FD4 /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
 		AAAF244BC0ADADEFB434B6DD /* BearyEntrySyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */; };
@@ -420,6 +422,8 @@
 		53FA15F6301B7A5AE47882A2 /* BearyDeveloperMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B7CB6E375BC1F0688281F3 /* BearyDeveloperMode.swift */; };
 		C9C644B1D5AAA8EFAABBBE65 /* BearyPlusGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEFDF2053AAC93F9F88DCE4E /* BearyPlusGate.swift */; };
 		D06A11CE5B7A4C2E9F013A01 /* BearyPlusDowngradeNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = D06A11CE5B7A4C2E9F013A02 /* BearyPlusDowngradeNotice.swift */; };
+		B27DACA60000000000000004 /* BearyAgeAssurance.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000001 /* BearyAgeAssurance.swift */; };
+		B27DACA60000000000000005 /* BearyDeclaredAgeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */; };
 		84D786F265A73D6217043F36 /* BearyDeveloperModeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE05F2F25207A427D2DA0575 /* BearyDeveloperModeViewController.swift */; };
 		07DA09CFD9D0EDC00E5B975B /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
 		7AC34C9926F11C218DC6EA63 /* BearyCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E9C5FF5704E39E3D5CE554 /* BearyCrypto.swift */; };
@@ -1873,6 +1877,8 @@
 		D3F7852AC3E997A82A407CBA /* BearySettingsSyncMerge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSyncMerge.swift; sourceTree = "<group>"; };
 		1072EFC22F683226AE8907EB /* BearySettingsSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSync.swift; sourceTree = "<group>"; };
 		A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMCPInboxSync.swift; sourceTree = "<group>"; };
+		32CB7B8B81753F80150A2EA1 /* BearyMCPDeviceCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMCPDeviceCommands.swift; sourceTree = "<group>"; };
+		32CB7B8B81753F80150A2EA0 /* BearyMCPDeviceConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMCPDeviceConnection.swift; sourceTree = "<group>"; };
 		A6E20A51980730923E35F26C /* BearyMineSearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMineSearchIndex.swift; sourceTree = "<group>"; };
 		0BED0B6884DE5565F62073BE /* BearySpotlightIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySpotlightIndex.swift; sourceTree = "<group>"; };
 		E12300000000000000000001 /* BearyDailyReminderProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDailyReminderProjection.swift; sourceTree = "<group>"; };
@@ -2060,6 +2066,8 @@
 		81B7CB6E375BC1F0688281F3 /* BearyDeveloperMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeveloperMode.swift; sourceTree = "<group>"; };
 		BEFDF2053AAC93F9F88DCE4E /* BearyPlusGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGate.swift; sourceTree = "<group>"; };
 		D06A11CE5B7A4C2E9F013A02 /* BearyPlusDowngradeNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusDowngradeNotice.swift; sourceTree = "<group>"; };
+		B27DACA60000000000000001 /* BearyAgeAssurance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAgeAssurance.swift; sourceTree = "<group>"; };
+		B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeclaredAgeAdapter.swift; sourceTree = "<group>"; };
 		AE05F2F25207A427D2DA0575 /* BearyDeveloperModeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDeveloperModeViewController.swift; sourceTree = "<group>"; };
 		F16DC0C4C6653B57C7C1D435 /* BearyLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLocation.swift; sourceTree = "<group>"; };
 		C15000010000000000000001 /* BearyGeocodeGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyGeocodeGate.swift; sourceTree = "<group>"; };
@@ -3397,6 +3405,8 @@
 				D3F7852AC3E997A82A407CBA /* BearySettingsSyncMerge.swift */,
 				1072EFC22F683226AE8907EB /* BearySettingsSync.swift */,
 				A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */,
+				32CB7B8B81753F80150A2EA1 /* BearyMCPDeviceCommands.swift */,
+				32CB7B8B81753F80150A2EA0 /* BearyMCPDeviceConnection.swift */,
 				E12300000000000000000001 /* BearyDailyReminderProjection.swift */,
 				EAB404000200000000000003 /* BearyBatchRowBinding.swift */,
 				1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */,
@@ -3566,6 +3576,8 @@
 				81B7CB6E375BC1F0688281F3 /* BearyDeveloperMode.swift */,
 				BEFDF2053AAC93F9F88DCE4E /* BearyPlusGate.swift */,
 				D06A11CE5B7A4C2E9F013A02 /* BearyPlusDowngradeNotice.swift */,
+				B27DACA60000000000000001 /* BearyAgeAssurance.swift */,
+				B27DACA60000000000000002 /* BearyDeclaredAgeAdapter.swift */,
 				AE05F2F25207A427D2DA0575 /* BearyDeveloperModeViewController.swift */,
 				F16DC0C4C6653B57C7C1D435 /* BearyLocation.swift */,
 				C15000010000000000000001 /* BearyGeocodeGate.swift */,
@@ -5990,6 +6002,8 @@
 				1728B5587282ABC27075AD29 /* BearySettingsSyncMerge.swift in Sources */,
 				2C67B7195A21C6F20152CA77 /* BearySettingsSync.swift in Sources */,
 				AD2BB732247042B6A2445B1E /* BearyMCPInboxSync.swift in Sources */,
+				F4D033B49D5CA21F357AB111 /* BearyMCPDeviceCommands.swift in Sources */,
+				F4D033B49D5CA21F357AB110 /* BearyMCPDeviceConnection.swift in Sources */,
 				E12300000000000000000002 /* BearyDailyReminderProjection.swift in Sources */,
 				EAB404000200000000000001 /* BearyBatchRowBinding.swift in Sources */,
 				C40CD9008A7AE33094E95FD4 /* BearyBeijingDay.swift in Sources */,
@@ -6154,6 +6168,8 @@
 				53FA15F6301B7A5AE47882A2 /* BearyDeveloperMode.swift in Sources */,
 				C9C644B1D5AAA8EFAABBBE65 /* BearyPlusGate.swift in Sources */,
 				D06A11CE5B7A4C2E9F013A01 /* BearyPlusDowngradeNotice.swift in Sources */,
+				B27DACA60000000000000004 /* BearyAgeAssurance.swift in Sources */,
+				B27DACA60000000000000005 /* BearyDeclaredAgeAdapter.swift in Sources */,
 				84D786F265A73D6217043F36 /* BearyDeveloperModeViewController.swift in Sources */,
 				F69CC632FC3065F79C9B7E2A /* BearyLocation.swift in Sources */,
 				C15000010000000000000002 /* BearyGeocodeGate.swift in Sources */,
@@ -6885,7 +6901,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconCrayon AppIconBlueprint AppIconPixel AppIconDoodle AppIconKids AppIconSticker AppIconChristmas";
 				BEARY_DISTRIBUTION_CHANNEL = beta;
-				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
+				BEARY_DAR_ENTITLEMENTS = App/App.entitlements;
+				BEARY_DAR_CONDITION = "";
+				CODE_SIGN_ENTITLEMENTS = "$(BEARY_DAR_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 161;
 				INFOPLIST_FILE = App/Info.plist;
@@ -6897,7 +6915,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(BEARY_DAR_CONDITION)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
