@@ -179,6 +179,8 @@ enum BearyDiaryImport {
         /// 临时目录建不出来）：认出的只是部分，须明说有内容没解开，
         /// 不静默当整包成功（专家 r3 第 19 位主要）。
         var extractionIncomplete: Bool = false
+        /// 已识别的榴莲库读取中断；不回退到同包的其他文件或手动映射。
+        var durianReadFailed: Bool = false
         /// 真备份包（kind == .backup 时有值）：已逐文件校验。
         var backup: BearyBackup.RestorePackage? = nil
         /// 是备份包但校验没过（损坏／被改／版本太新／已加密）：
@@ -721,6 +723,7 @@ enum BearyDiaryImport {
             }
             if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
                !nested.entries.isEmpty || nested.backup != nil || nested.protectionRejectedEntries > 0 || nested.backupInvalid ||
+                   nested.durianReadFailed ||
                    nested.restoreSpaceIssue != nil || nested.collectionLimitIssue != nil {
                 nested.extraTempDirectories.append(extraction.tempDirectory)
                 return nested
@@ -1293,6 +1296,11 @@ enum BearyDiaryImport {
             ("\\[([^\\]]*)\\]\\(([^)]+)\\)", nil, [2], 1),
         ]
         for line in lines {
+            // 保留原文段落；只有剥掉媒体引用后才变空的行不占位。
+            if line.trimmedWhitespace.isEmpty {
+                bodyLines.append(line)
+                continue
+            }
             var refs: [Ref] = []
             for spec in patterns {
                 guard let regex = BearyRegexCache.regex(
@@ -1877,15 +1885,13 @@ enum BearyDiaryImport {
                 row.append(field)
                 field = ""
                 index = text.index(after: index)
-            } else if ch == "\n" || ch == "\r" {
+            } else if ch == "\n" || ch == "\r" || ch == "\r\n" {
+                // Swift 把 CRLF 当成一个 Character；引号内的换行仍原样保留。
                 row.append(field)
                 field = ""
                 rows.append(row)
                 row = []
                 index = text.index(after: index)
-                if ch == "\r", index < text.endIndex, text[index] == "\n" {
-                    index = text.index(after: index)
-                }
             } else {
                 field.append(ch)
                 index = text.index(after: index)

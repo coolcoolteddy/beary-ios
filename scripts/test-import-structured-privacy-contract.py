@@ -28,7 +28,7 @@ class ImportStructuredPrivacy(unittest.TestCase):
         self.assertIn('!result.values.contains(field)', redact)
         self.assertIn('result["dateField"] != nil, result["bodyField"] != nil', redact)
         self.assertIn('!selections.values.contains(value)', retry)
-        self.assertIn('guard selectionIsUsable else', retry)
+        self.assertIn('guard !didReportExit, selectionIsUsable else', retry)
         self.assertIn('mapping.hasDistinctRequiredFields', importer)
         self.assertIn('selectedFieldsAreUnique(selected, among: structure.fields)', importer)
         self.assertIn('selectedFieldsAreUnique(Array(selections.values), among: structure.fields)', retry)
@@ -36,6 +36,21 @@ class ImportStructuredPrivacy(unittest.TestCase):
             self.assertIn('BearyDiaryImportAnalyze.analyze(structure: structure, authorized:', route)
             self.assertNotIn('structure.aiStructure', route)
             self.assertNotIn('structure.aiSamples', route)
+    def test_broken_diary_database_does_not_fall_back_to_other_files(self):
+        # A readable CSV next to a broken database must not be offered as
+        # the import instead, including through automatic field mapping.
+        picker = settings.split('private func handleDiaryImportPicked(', 1)[1].split(
+            'private func presentBackupRestoreConfirm(', 1)[0]
+        self.assertIn('nested.durianReadFailed', importer)
+        self.assertIn('result?.durianReadFailed != true', picker.split('inspectUnrecognized(', 1)[0])
+        failure = picker.index('if let result, result.durianReadFailed')
+        preview = picker.index('self.presentImportPreview(')
+        self.assertLess(failure, preview)
+        block = picker[failure:preview].split('\n                }', 1)[0]
+        for step in ('result.cleanupTempFiles()', 'self.resetDiaryImportState()',
+                     'settings.import.failed_retry', 'return'):
+            self.assertIn(step, block)
+
     def test_general_import_preflight_routes(self):
         def section(src, start, end):
             return src.split(start, 1)[1].split(end, 1)[0]

@@ -488,7 +488,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.restoreSpaceIssue == nil && result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0 && result?.collectionLimitIssue == nil) {
+            if result == nil || (result?.durianReadFailed != true && result?.restoreSpaceIssue == nil && result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0 && result?.collectionLimitIssue == nil) {
                 result?.cleanupTempFiles()
                 let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -543,6 +543,12 @@ final class BearyDiaryImportCoordinator: NSObject {
                     result?.cleanupTempFiles()
                     self.resetDiaryImportState()
                     presenter.showToast(message: Self.restoreSpaceMessage(issue))
+                    return
+                }
+                if let result, result.durianReadFailed {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    presenter.showToast(message: NSLocalizedString("settings.import.failed_retry", comment: ""))
                     return
                 }
                 if let result = result, result.backupInvalid {
