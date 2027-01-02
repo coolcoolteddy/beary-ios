@@ -11,7 +11,7 @@ import XCTest
 //         真上传＝须 Li 的 iPhone＋容器（TestFlight 走生产环境），
 //         测 60MB 与 100MB 各一件、看 CloudKit 报错还是成功。
 //   P0-2  两台真机首次同步＋增量＋冲突：
-//         CI 能跑的＝冲突裁决（updatedAt 新者胜，设计稿 §5.2）与
+//         CI 能跑的＝实际冲突合并（BearyEntrySyncIncrementalTests）与
 //         mapping 往返（BearyCloudKitMappingTests）；
 //         真同步＝须 Li 的 iPhone＋iPad 同时在手，两台各写一篇、
 //         各改同一篇，看首次全量、增量、冲突快照三件事。
@@ -70,28 +70,6 @@ final class BearyCloudKitSpikeTests: XCTestCase {
         let record = CKRecord(recordType: "DiaryEntry", recordID: CKRecord.ID(recordName: "entry-spike"))
         record["imageAsset"] = asset
         XCTAssertNotNil(record["imageAsset"] as? CKAsset)
-    }
-
-    // MARK: - P0-2: conflict rule (newer updatedAt wins) — local half
-
-    func testP0_2ConflictNewerUpdatedAtWins() {
-        func entryJSON(id: String, updatedAt: Int) -> Entry {
-            let data = try! JSONSerialization.data(withJSONObject: [
-                "id": id, "content": "x", "createdAt": 1735689600000, "updatedAt": updatedAt,
-            ])
-            return try! JSONDecoder().decode(Entry.self, from: data)
-        }
-        let local = entryJSON(id: "entry-1", updatedAt: 1735693200000)
-        let remote = entryJSON(id: "entry-1", updatedAt: 1735693300000)
-        let localRecord = BearyCloudKitRecord.record(for: local)!
-        let remoteRecord = BearyCloudKitRecord.record(for: remote)!
-        let localBack = BearyCloudKitRecord.entry(from: localRecord)!
-        let remoteBack = BearyCloudKitRecord.entry(from: remoteRecord)!
-        // Design §5.2: the merge only trusts updatedAt (ms); the newer
-        // side wins and the loser is snapshotted (snapshot is P1's job).
-        let winner = (remoteBack.updatedAt ?? 0) > (localBack.updatedAt ?? 0) ? remoteBack : localBack
-        XCTAssertEqual(winner.updatedAt, 1735693300000)
-        XCTAssertEqual(winner.id, "entry-1")
     }
 
     // MARK: - P0-3: account status callback — informational in CI

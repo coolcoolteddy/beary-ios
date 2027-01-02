@@ -152,13 +152,6 @@ class BookDeletionProvenance(unittest.TestCase):
         self.assertLess(note.index("guard owner.isCurrent"),
                         note.index("self.kickIfNeeded(userId: accountId"))
         self.assertNotIn("owner.isCurrent, var state", note)
-        # A committed A deletion stays in A's ledger, not the current B
-        # ledger; no old transport kick is authorized after the switch.
-        captured, now = "A", "B"
-        ledgers = {"A": {}, "B": {}}
-        ledgers[captured]["book"] = 100
-        self.assertEqual(ledgers, {"A": {"book": 100}, "B": {}})
-        self.assertFalse(captured == now)
 
     def test_old_delete_void_no_ack_no_infinite_reissue(self):
         legacy = BOOK.split("private func drainPendingDeleteList(",1)[1].split("private func pull(",1)[0]

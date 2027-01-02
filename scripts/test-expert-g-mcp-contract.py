@@ -299,7 +299,6 @@ class InboxFaultModel(unittest.TestCase):
             self.assertEqual(f.kick(['A', 'B'], fail_ids=('A',)), ['B'])
             self.assertEqual(f.ack_calls, [('B',)])
             self.assertIn('A', f.server)
-            self.assertTrue(1 + 0 != 2)  # actual hasFailedLanding formula
             self.assertNotIn('B', f.server)
 
     @staticmethod

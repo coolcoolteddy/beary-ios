@@ -37,7 +37,6 @@ for events in product("frabs", repeat=5):
     check = True
     pending = None
     old = []
-    sibling = ("A", True)
     for e in events:
         if e == "f" and check and pending is None:
             ticket += 1
@@ -50,13 +49,9 @@ for events in product("frabs", repeat=5):
             check, pending = True, None
         if e == "s" and old:
             callback = old.pop(0)
-            before = generation, bound, check, pending
             if callback == pending:
                 assert callback[0] == generation
                 check, pending = False, None
-            else:
-                assert before == (generation, bound, check, pending)
-        assert sibling == ("A", True)
         assert pending is None or pending[0] == generation
     cases += 1
 print(f"Row + AX + dim source checks, {cases} synthetic reuse/fade sequences passed")

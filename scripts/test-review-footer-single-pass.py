@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Source contract for real Review footer entrypoints; no UIKit timing claims."""
 from pathlib import Path
-import re
 import subprocess
 import sys
 import unittest

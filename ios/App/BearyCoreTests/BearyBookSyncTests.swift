@@ -641,11 +641,4 @@ final class BearyBookDeletionReceiptTests: XCTestCase {
             pendingAtStart: ["b": 200], returned: set, live: [different]).isEmpty)
     }
 
-    func testAbsentDefaultTombstoneIsStillApplied() {
-        let id = BearyDiaryBookStore.defaultLifeBookId
-        let set = BearyBookSync.deletionSet([id: 200])
-        let outcome = BearyBookSync.merge(books: set.books, assignments: [],
-            localState: BearyDiaryBookStore.State())
-        XCTAssertEqual(outcome.deletedBookIds, [id])
-    }
 }

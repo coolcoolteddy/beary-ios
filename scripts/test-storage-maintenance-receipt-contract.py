@@ -196,14 +196,6 @@ class Contract(unittest.TestCase):
                 seen.add(key)
             count += 1
         self.assertEqual(count, 6)
-        original = "marker-before"
-        outside = original
-        self.assertEqual(outside, original)
-        # Another writer ends before maintenance obtains idle admission.
-        admitted = "marker-after"
-        self.assertNotEqual(admitted, original)
-        self.assertFalse(outside == original and admitted == original)
-        self.assertTrue(outside == original and original == original)
 
     def test_durable_clear_gate_reused_and_checked_at_publication(self):
         source = (APP / "BearySettingsViewControllerDelete.swift").read_text()
@@ -243,13 +235,11 @@ class Contract(unittest.TestCase):
         self.assertTrue(can_start(False, True, True))
         self.assertFalse(can_start(True, True, True))
         self.assertFalse(can_start(True, True, False))
-        self.assertTrue(can_start(False, True, True)) # admitted before clear
         def can_publish(pending, owner, token):
             return not pending and owner and token
         self.assertFalse(can_publish(True, True, True)) # own admitted fence
         self.assertTrue(can_publish(False, True, True))
         self.assertFalse(can_publish(False, True, False)) # revoked old ticket
-        self.assertTrue(can_start(False, True, True)) # verified later clear
 
     def test_actual_cache_identity_and_retired_receipt(self):
         # Real isolated directory identities; construct the replacement before
@@ -304,7 +294,6 @@ class Contract(unittest.TestCase):
         self.assertEqual(outcome([], None, 0, False), "incomplete")
         self.assertEqual(outcome([], 0, 0, True), "rebuild")
         self.assertEqual(outcome(["day"], None, 0, True), "rebuild")
-        self.assertFalse(False and True) # no source never earns a verified index receipt
 
     def test_synthetic_cache_snapshot_failure_and_recreation(self):
         with TemporaryDirectory() as d:
@@ -328,9 +317,6 @@ class Contract(unittest.TestCase):
             self.assertTrue(protected <= remaining)
             self.assertIn("new-cache", remaining)
             self.assertEqual((base / "icloud-media" / "synthetic.txt").read_text(), "icloud-media")
-        for archive, index, cache in [(True, True, True), (True, True, False),
-                                      (True, False, True), (False, True, True)]:
-            self.assertEqual(archive and index and cache, (archive, index, cache) == (True, True, True))
 
 if __name__ == "__main__":
     unittest.main()

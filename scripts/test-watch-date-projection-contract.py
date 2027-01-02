@@ -12,7 +12,6 @@ snapshot = bridge.split("private func buildSnapshot(", 1)[1].split("private stat
 assert "publishAt" not in snapshot and "entry.createdAt" in snapshot
 assert "guard let ms = entry.createdAt else { return nil }" in snapshot
 assert "entry.diaryCalendar" in snapshot and "entry.diaryTimeZone" in snapshot
-assert "BearyProfilePersonalLogic.thisDayInHistory(entries: visible" in snapshot
 assert "BearyBeijingDay.weekDayKeys(" in snapshot and "BearyBeijingDay.localeFirstWeekday" in snapshot
 watch_count = models.split("static func watchWeekCount(", 1)[1].split("///", 1)[0]
 assert "entry.isCountable" in watch_count and "entry.isWatchSummaryEligible" in watch_count

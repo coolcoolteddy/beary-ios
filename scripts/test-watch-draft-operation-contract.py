@@ -37,8 +37,6 @@ class Contract(unittest.TestCase):
         self.assertIn("self.recordId == recordId && self.text == text", SHARED)
         self.assertIn("store.status(recordId: recordId, text: content)", WATCH)
         self.assertNotIn("pendingDraftId", WATCH)
-        a = Submission("a","a","first","scope")
-        self.assertNotEqual(a.text, "edited")
         b = Submission("b","b","edited","scope")
         b.apply("a","a","scope","saved")
         self.assertEqual(b.state, "pending")
@@ -160,7 +158,6 @@ class Contract(unittest.TestCase):
         self.assertFalse(permits(old, new))
         self.assertTrue(permits(old, old))
         old.apply("old", "old", "scope", "saved")
-        self.assertEqual(editor_text, "new edited text")
         self.assertTrue(permits(old, new))
 
     def test_synthetic_retry_after_receipt_eviction_or_unknown_write(self):

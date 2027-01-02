@@ -110,9 +110,6 @@ for length in (1, 7, 42, 4200, 1000000, 2**63-1):
     assert sum(min(b-a,4096) * (1 if b-a <= 4096 else 3) for a,b in zip(cuts,cuts[1:])) <= 42*4096*3
 # No automatic full archive proof on unopened saved cards, versus new local
 # recording and deliberate seek/play, with exact cancellation generation.
-for saved in (False, True):
-    for explicit in (False, True):
-        assert (not saved or explicit) == (explicit if saved else True)
 print("Real waveform/seek/morph wiring, source authority, cancellation, bounded sampling and target membership contracts pass")
 
 # Synthetic visibility, retry, authority and pending seek cases.
@@ -129,8 +126,6 @@ assert admits((30, 130, 160, 154), (0, 0, 320, 640), [((0, 120, 320, 450), True,
 assert not admits((30, 90, 160, 114), (0, 0, 320, 640), [((0, 120, 320, 450), True, False, 1)])
 assert not admits((30, 130, 160, 154), (0, 0, 320, 640), [((0, 0, 320, 640), False, True, 1)])
 assert not admits((30, 130, 160, 154), (0, 0, 320, 640), [((0, 0, 320, 640), False, False, .001)])
-snapshot = (42, 2, 7, 9, 11)
-assert all(not (snapshot == tuple(value + (index == changed) for index, value in enumerate(snapshot))) for changed in range(5))
 def request_admitted(attempted, explicit, in_flight, has_peaks, saved):
     return (not attempted or explicit) and not in_flight and not has_peaks and (not saved or explicit)
 assert not request_admitted(True, False, False, False, False) # no retry loop

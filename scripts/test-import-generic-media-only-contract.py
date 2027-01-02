@@ -156,10 +156,6 @@ class GenericMediaOnly(unittest.TestCase):
             self.assertTrue(prove(good, key))
             for bad in (empty, wrong, link, root / "missing", root):
                 self.assertFalse(prove(bad, key))
-            for kind in ("image", "voice", "video"):
-                self.assertTrue([kind] if prove(good, key) else [])
-                self.assertFalse([kind] if prove(wrong, key) else [])
-            self.assertTrue(prove(good, key))
             good.write_bytes(b"changed after preview")
             self.assertFalse(prove(good, key))
 

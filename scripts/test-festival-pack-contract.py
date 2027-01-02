@@ -164,11 +164,10 @@ class FestivalPacks(unittest.TestCase):
         self.assertIn('if let start = lunarDayNumber(year: year, month: 5, day: 4)', ANNUAL)
         self.assertIn('add("chongyang", "chongyangmountainview", single(lunarDayNumber(year: year, month: 9, day: 9)))', ANNUAL)
         self.assertIn('add("christmas", "christmastree", start...(start + 6))', ANNUAL)
-        # Synthetic priority model retains strong calendar icons and all labels.
+        # Synthetic priority model retains same-day festival label ordering.
         for strong, weak in [("spring", "valentine"), ("easter", "qingming"), ("fathersday", "duanwu")]:
             sorted_events = sorted([(3, weak), (0 if strong == "spring" else 2, strong)])
             self.assertEqual([x[1] for x in sorted_events], [strong, weak])
-            self.assertEqual(sorted_events[0][1], strong)
 
 
 if __name__ == "__main__":

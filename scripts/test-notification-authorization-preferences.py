@@ -66,9 +66,8 @@ class AuthorizationPreferences(unittest.TestCase):
         # The production projection is an explicit stored value or the
         # source-derived default. Authorization only gates scheduling.
         defaults = defaults_from_source()
-        for authorization, first_card, stored in itertools.product(
+        for authorization, stored in itertools.product(
                 ("denied", "notDetermined", "authorized", "provisional"),
-                ("notShown", "confirmed", "dismissedTwice"),
                 itertools.product((None, False, True), repeat=3)):
             choices = dict(zip(defaults, stored))
             projection = {kind: default if choices[kind] is None else choices[kind]
@@ -77,9 +76,9 @@ class AuthorizationPreferences(unittest.TestCase):
             self.assertEqual(projection["pastDay"], False if choices["pastDay"] is None else choices["pastDay"])
             if authorization in ("denied", "notDetermined"):
                 self.assertEqual(desired, {})
-            self.assertIn("enabled[.pastDay] == true", N)
-            self.assertIn("enabled[.dailyReminder] == true", N)
-            self.assertIn("enabled[.trashExpiry] == true", N)
+        self.assertIn("enabled[.pastDay] == true", N)
+        self.assertIn("enabled[.dailyReminder] == true", N)
+        self.assertIn("enabled[.trashExpiry] == true", N)
         self.assertIn("let disabledKinds = Kind.allCases.filter { enabled[$0] != true }", N)
 
 if __name__ == "__main__":

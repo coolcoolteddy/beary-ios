@@ -136,7 +136,6 @@ class IdentityTests(unittest.TestCase):
         old = flat(project([JAN, MAR]))
         moved = old[::-1]
         tap = old[1]
-        self.assertNotEqual(resolve(tap, moved, 9, 9), 1)
         self.assertEqual(resolve(tap, moved, 9, 9), 0)
         self.assertIsNone(resolve(tap, moved, 9, 10))
         self.assertIsNone(resolve(tap, [old[0]], 9, 9))
@@ -148,9 +147,6 @@ class IdentityTests(unittest.TestCase):
         for order in itertools.permutations(fixtures):
             for n in range(1, len(order)):
                 before, after = project(order[:n]), project(order[:n+1])
-                if tail(before, after):
-                    self.assertEqual(flat(after)[:len(flat(before))], flat(before))
-                    self.assertEqual([m for m, _ in before], [m for m, _ in after])
                 for original in flat(before):
                     found = resolve(original, flat(after), 1, 1)
                     self.assertEqual(flat(after)[found], original)

@@ -51,10 +51,6 @@ class OriginalTicket(unittest.TestCase):
         self.assertIn("item.cropRevision == revision",crop)
         self.assertIn("consumeCameraScope(picker)",crop)
         self.assertIn("cameraPickerIdentity == ObjectIdentifier(picker)",crop)
-        # Two queued results: only the newest revision can change the item.
-        current_revision=2
-        self.assertFalse(1 == current_revision)
-        self.assertTrue(2 == current_revision)
     def test_cache_final_replace_short_claim_and_no_shared_migration_read(self):
         publish=src("BearyComposerPublish.swift")
         cloud=src("BearyCloudKitSync.swift")
@@ -295,8 +291,6 @@ class OriginalTicket(unittest.TestCase):
             self.assertFalse(ticket==generation)
             self.assertEqual((stamp(source),stamp(target)),before)
             # A failed clear permits a new editor, never the old receipt.
-            new_ticket=generation
-            self.assertEqual(new_ticket,generation)
             target.write_bytes(b"newer")
             self.assertNotEqual(stamp(target),before[1])
             # Verified legacy hash matches case-insensitively. Preserve old

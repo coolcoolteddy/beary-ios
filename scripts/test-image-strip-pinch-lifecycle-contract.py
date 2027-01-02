@@ -137,8 +137,6 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(f.scroll)
         self.assertTrue(f.joined)
         self.assertEqual(f.haptics, 1)
-        f.scroll = True  # actual reveal policy
-        self.assertTrue(f.scroll)
 
     def test_carousel_lock_layout_reduce_motion_and_late_terminal(self):
         active = True

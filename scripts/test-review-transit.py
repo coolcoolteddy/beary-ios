@@ -55,7 +55,6 @@ class Paper:
         self.photos, self.shown = {}, set()
         self.shares = []
         self.scan = (1, 1)
-        self.cache_mutations = []
         self.set_source(self.ticket)
 
     def set_source(self, new):
@@ -187,7 +186,6 @@ class Review(TestCase):
                         self.assertEqual(p.map_image(token, key), key if key in p.shown else None)
                     if revoked:
                         self.assertEqual((p.view, p.ax, p.viewer, len(p.shown)), (None, None, None, 0))
-                self.assertFalse(p.cache_mutations)
 
     def test_map_batch_and_cold_miss(self):
         p = Paper()
@@ -195,7 +193,7 @@ class Review(TestCase):
         p.set_source(replace(p.ticket, source=2))
         for k in p.photos:
             self.assertIsNone(p.map_image(p.ticket, k))
-        self.assertEqual((len(p.photos), p.projects, p.cache_mutations), (4000, 2, []))
+        self.assertEqual((len(p.photos), p.projects), (4000, 2))
 
     def test_calendar_rollover(self):
         zone = ZoneInfo('America/New_York')

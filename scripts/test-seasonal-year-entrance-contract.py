@@ -91,8 +91,4 @@ assert not can_open((2026, 2), (2026, 3), owner_a, owner_a)
 assert not can_open((2026, 2), (2026, 2), owner_a, owner_b)
 assert not can_open((2026, 2), (2026, 2), owner_a, owner_a, False)
 assert can_open((2026, 2), (2026, 2), owner_a, owner_a)
-# Actual page-return at the first instant of Tokyo December: LA still Nov30,
-# no device day notification needed; a recomputed entrance becomes available.
-assert entrance("2026-11-30T14:59:59+00:00", east, counts) is None
-assert entrance("2026-11-30T15:00:00+00:00", east, counts) == (2026, 2)
 print("annual entrance source wiring, seasonal/calendar and stale ownership fixtures passed")

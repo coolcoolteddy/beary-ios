@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Source and catalog guard for the annual reader. Run from any working directory."""
 from pathlib import Path
-from datetime import datetime
-from zoneinfo import ZoneInfo
-import json, re, collections
+import json, re
 root=Path(__file__).resolve().parents[1]
 app=root/'ios/App/App'
 read=lambda name:(app/('BearyAnnual'+name+'.swift')).read_text('utf8')
@@ -53,14 +51,9 @@ for key in ['annual_report.share_fallback','annual_report.share_fallback_past']:
     for locale in ['en','zh-Hans']:
         f=catalog['strings'][key]['localizations'][locale]['stringUnit']['value']
         assert f.count('%d')==3 and '2026' in (f%(2026,16,16))
-for zone in ['Asia/Shanghai','America/Los_Angeles']:
-    for stamp in ['2026-12-31T15:59:00+00:00','2026-12-31T16:01:00+00:00']:
-        dt=datetime.fromisoformat(stamp).astimezone(ZoneInfo(zone))
-        assert dt.month in (1,12) and dt.year-int(dt.month==1)==2026
-        print(zone,dt.isoformat(),'expected report 2026')
 core=(app.parent/'BearyCoreTests/BearyAnnualCopyTests.swift').read_text('utf8')
 ui=(app.parent/'BearyScreenshotTests/BearyScreenshotTests.swift').read_text('utf8')
 assert 'canImport' not in core and '@testable import App' not in core and 'AnnualReportFillLogic.seasonYear' in core
 assert all(q in ui for q in ['test58AnnualReportQuoteGeometry','testAnnualEnglishDecemberImage','testAnnualEnglishJanuaryFallback','2026 Year in Review','2026 Annual Report','annual.image.1080x1440','annual.text.past.2026.16'])
 assert 'annualReportForcePreview' not in ui
-print('OK:',len(keys),'catalog bindings x 2 languages; source guards, count forms, transitions and UTC oracles. No native execution.')
+print('OK:',len(keys),'catalog bindings x 2 languages; source guards, count forms and transitions. No native execution.')

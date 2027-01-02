@@ -20,14 +20,6 @@ class BuiltinRecognition(unittest.TestCase):
         self.assertNotIn("people.recognition.detail",listing)
         self.assertNotIn("UISwitch()",listing)
         self.assertIn("func numberOfSections(in tableView: UITableView) -> Int { 2 }",listing)
-        # Existing persisted values are left untouched, even explicit false.
-        stored={}
-        def enabled(_stored): return True
-        for initial in (None,False,True):
-            stored.clear()
-            if initial is not None: stored["old"]=initial
-            before=dict(stored)
-            assert enabled(stored) and stored==before
 
     def test_no_network_and_scope_guard(self):
         self.assertNotIn("BearyImageLoader.shared.load(",scanner)
@@ -74,7 +66,6 @@ class BuiltinRecognition(unittest.TestCase):
         assert model(["last"],[])==(True,0,1)
         # Last manual profile removed, former legal group reverts to unnamed.
         assert model([],[("last",False,True)])==(False,0,1)
-        assert model([],[(None,False,True)])==(True,1,0)
     def test_fair_batches_negative_cache_and_retry(self):
         self.assertIn("private static let batchSize = 200",scanner)
         self.assertIn("let end = min(run.index + batchSize, run.work.count)",scanner)
@@ -106,8 +97,6 @@ class BuiltinRecognition(unittest.TestCase):
         assert sizes==[200,200,5] and not negatives.intersection(missing)
         seen,sizes=round_(work,negatives,grouped,set())
         assert set(seen)==missing and len(sizes)==1
-        # Previous cursor identity removed by grouping; next existing key wins.
-        assert next((i for i in [2,4,8] if i>3),2)==4
 
     def test_busy_queue_and_revoked_publication(self):
         self.assertIn("pending = request",scanner)

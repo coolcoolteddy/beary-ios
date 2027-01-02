@@ -62,8 +62,6 @@ class ProjectionGeneration(unittest.TestCase):
         assert published is None
         publish(current,"new","new",list(range(200)))
         assert published==(current,[0,1,2])
-        for _ in range(100):
-            assert len(published[1])==3
         assert computations==2
         begin()
         assert published is None
