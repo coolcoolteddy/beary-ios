@@ -62,9 +62,9 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         titleLabel.text = NSLocalizedString("settings.security.mcp_title", comment: "")
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
-        scrollStack.addArrangedSubview(titleLabel)
+        if !deviceMode { scrollStack.addArrangedSubview(titleLabel) }
         contentStack.axis = .vertical
-        contentStack.spacing = BearySpace.lg
+        contentStack.spacing = deviceMode ? BearySpace.md : BearySpace.lg
         scrollStack.addArrangedSubview(contentStack)
         SheetScrollPin.pin(scrollView: scroll, contentView: scrollStack, in: view,
                            bottom: scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor))
@@ -204,7 +204,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         let safe = view.safeAreaInsets
         let margins = UIEdgeInsets(top: max(safe.top, BearySheetChrome.titleTopInset),
                                    left: safe.left + BearySpace.lg,
-                                   bottom: BearySystemSheet.contentBottomPadding,
+                                   bottom: deviceMode ? max(BearySystemSheet.contentBottomPadding, 28 - safe.bottom) : BearySystemSheet.contentBottomPadding,
                                    right: safe.right + BearySpace.lg)
         if scrollStack.layoutMargins != margins {
             scrollStack.layoutMargins = margins
@@ -230,8 +230,9 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
 
     override func accessibilityPerformEscape() -> Bool {
         guard presentingViewController != nil, presentedViewController == nil, !isCreatingKey,
+              (!deviceMode || device.state != "revoking"),
               !BearyMotion.isPageTransitionActive(self) else { return false }
-        dismiss(animated: BearyMotion.animated(true))
+        if deviceMode { closeDeviceSheet() } else { dismiss(animated: BearyMotion.animated(true)) }
         return true
     }
 
@@ -247,13 +248,32 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     }
 
     private var device: BearyMCPDeviceConnection { .shared }
-    // A stale session can retire a device capability but cannot list account keys.
+    // The legacy account route remains available for existing account sessions.
     private let deviceMode = MCPDevicePilot.local ||
         (MCPDevicePilot.hasDevice && !MCPDevicePilot.accountReady)
     private var canPairHere: Bool {
         deviceMode && MCPDevicePilot.local && !device.legacy && ownsCurrentSession
     }
     private var deviceWrite = false
+
+    // Only an admitted real TestFlight build can offer a new beta proof.
+    // The server still determines whether the tester is eligible.
+    private var canOfferBetaProof: Bool {
+        #if DEBUG || targetEnvironment(simulator) || BEARY_INTERNAL_MCP_DEVICE
+        return false
+        #else
+        return canPairHere && device.canEnrollDevice &&
+            BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current) &&
+            BearyDistributionChannel.isCurrentTestFlight &&
+            Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }
+    private var pendingRevocation: String?
+    private var lastDevicePresentation: String?
+    private var startsAfterRevocation = false
+    private var devicePrimaryButton: UIButton?
+    private var deviceBetaButton: UIButton?
+    private var deviceScopeButtons: [UIButton] = []
 
     private func deviceText(_ id: String) -> String {
         NSLocalizedString("settings.mcp_device.\(id)", comment: "")
@@ -268,7 +288,14 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
     @objc private func deviceChanged() {
         guard isViewLoaded, !didRetireSheet else { return }
         guard ownsCurrentSession else { ownerChanged(); return }
-        if deviceMode, !canPairHere || device.state != "online" { freshKey = nil }
+        if deviceMode {
+            if !canPairHere || device.state != "online" || device.hasCompletedFirstRequest {
+                freshKey = nil
+            }
+            if let target = pendingRevocation, target != device.revocationTarget {
+                pendingRevocation = nil
+            }
+        }
         render()
     }
 
@@ -278,86 +305,274 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         return bearySettingsTappableRow(content: bearySettingsNavContent(title: title, detail: nil), button: button)
     }
 
-    private func renderDevice() {
-        guard canPairHere, let base = MCPDevicePilot.sandbox else {
-            freshKey = nil
-            let note = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
-            let states = ["unknown", "revoking", "revoked", "storage"]
-            note.text = states.contains(device.state) ? deviceText(device.state) :
-                (device.hasKey ? deviceText("manage") : NSLocalizedString("common.operation_unavailable", comment: ""))
-            contentStack.addArrangedSubview(note)
-            if device.hasKey, device.state != "revoking" {
-                contentStack.addArrangedSubview(makeGroupCard(title: deviceText("device"), rows: [
-                    deviceAction("revoke", action: #selector(revokeDevice))
-                ]))
-            }
-            return
-        }
-        if !device.hasKey, device.state != "storage", let illustration = BearyIllustration.mcpFirstConnection(
-            confirmedEmpty: true, isCreating: device.busy, hasFreshKey: false) {
+    private func deviceHeading(_ title: String, _ message: String, robot: Bool = false, icon: String? = nil) {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = BearySpace.sm
+        if robot {
             let slot = UIView()
-            if let art = illustration.install(in: slot) {
+            if let art = BearyIllustration.mcpRobot.install(in: slot) {
                 art.topAnchor.constraint(equalTo: slot.topAnchor).isActive = true
                 art.bottomAnchor.constraint(equalTo: slot.bottomAnchor).isActive = true
-                contentStack.addArrangedSubview(slot)
+                stack.addArrangedSubview(slot)
             }
+        } else if let icon {
+            let badge = UIImageView(image: UIImage(systemName: icon))
+            badge.contentMode = .scaleAspectFit
+            badge.tintColor = BearyColors.deepOrangeText
+            badge.isAccessibilityElement = false
+            let slot = UIView()
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(badge)
+            NSLayoutConstraint.activate([
+                badge.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                badge.topAnchor.constraint(equalTo: slot.topAnchor),
+                badge.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+                badge.widthAnchor.constraint(equalToConstant: 42),
+                badge.heightAnchor.constraint(equalToConstant: 42),
+            ])
+            stack.addArrangedSubview(slot)
         }
-        let note = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
-        var lines = [deviceText(device.state == "rebind" ? "rebind" : device.state)]
-        if let scope = device.scope { lines.append(deviceText(scope)) }
-        if let end = device.expiresAt {
-            lines.append(deviceText("until") + BearyLocalizedDate.shortDateTimeString(from: end))
-        }
-        note.text = lines.joined(separator: "\n")
-        contentStack.addArrangedSubview(note)
-        if let freshKey {
-            let key = BearySettingsUI.makeCopyRow(text: freshKey, target: self, action: #selector(freshKeyCopyTapped(_:)))
-            contentStack.addArrangedSubview(makeGroupCard(title: deviceText("once"), rows: [key]))
-        }
-        let endpoint = BearySettingsUI.makeCopyRow(text: base.absoluteString,
-                                                  target: self, action: #selector(endpointCopyTapped(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_endpoint_title", comment: ""),
-                                                      rows: [endpoint]))
-        var rows: [UIView] = []
-        if device.hasKey {
-            if device.canResume {
-                if device.awaitingReveal { rows.append(deviceAction("retry", action: #selector(pairDevice))) }
-                else { rows.append(deviceAction("resume", action: #selector(resumeDevice))) }
-            }
-            if device.state != "revoking" { rows.append(deviceAction("revoke", action: #selector(revokeDevice))) }
-        } else if !device.busy && device.state != "storage" {
-            let mode = UISegmentedControl(items: [deviceText("read"), deviceText("write")])
-            mode.selectedSegmentIndex = deviceWrite ? 1 : 0
-            mode.addTarget(self, action: #selector(updateScope(_:)), for: .valueChanged)
-            rows.append(mode)
-            rows.append(deviceAction("pair", action: #selector(pairDevice)))
-            rows.append(deviceAction("beta", action: #selector(pairBetaDevice)))
-        }
-        if !rows.isEmpty { contentStack.addArrangedSubview(makeGroupCard(title: deviceText("device"), rows: rows)) }
+        let heading = UILabel()
+        BearySheetChrome.configureConsequenceTitle(heading)
+        heading.text = title
+        heading.textAlignment = .center
+        heading.numberOfLines = 0
+        heading.accessibilityTraits.insert(.header)
+        stack.addArrangedSubview(heading)
+        let detail = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+        detail.text = message
+        detail.textAlignment = .center
+        stack.addArrangedSubview(detail)
+        contentStack.addArrangedSubview(stack)
     }
 
-    @objc private func updateScope(_ control: UISegmentedControl) { deviceWrite = control.selectedSegmentIndex == 1 }
+    private func deviceNote(_ text: String) {
+        let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        label.text = text
+        contentStack.addArrangedSubview(label)
+    }
+
+    private func deviceButton(_ title: String, action: Selector, primary: Bool = true,
+                              destructive: Bool = false, enabled: Bool = true) {
+        let button: UIButton
+        if primary {
+            button = BearyButton.make(style: destructive ? .destructiveOutline(.regular) : .primaryPill(.orange), title: title)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+            devicePrimaryButton = button
+        } else {
+            let plain = BearyHit44Button(type: .system)
+            plain.setTitle(title, for: .normal)
+            plain.setTitleColor(destructive ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
+            plain.titleLabel?.font = BearyDynamicType.secondaryFont()
+            plain.titleLabel?.adjustsFontForContentSizeCategory = true
+            plain.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button = plain
+        }
+        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.textAlignment = .center
+        button.isEnabled = enabled
+        button.addTarget(self, action: action, for: .touchUpInside)
+        if action == #selector(pairBetaDevice) { deviceBetaButton = button }
+        button.bearyAddPressFeedback()
+        contentStack.addArrangedSubview(button)
+    }
+
+    private func deviceScopeRow(write: Bool, selected: Bool, enabled: Bool) -> UIView {
+        let title = deviceText(write ? "write" : "read")
+        let detail = deviceText(write ? "sheet_write_note" : "sheet_read_note")
+        let titleLabel = makeLabel(font: BearyDynamicType.buttonFont(), color: BearyColors.ink, lines: 0)
+        titleLabel.text = title
+        let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        detailLabel.text = detail
+        let words = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        words.axis = .vertical
+        words.spacing = BearySpace.xs
+        let tick = UIImageView(image: UIImage(systemName: selected ? "checkmark.circle.fill" : "circle"))
+        tick.tintColor = selected ? BearyColors.deepOrangeText : BearyColors.gray
+        tick.contentMode = .scaleAspectFit
+        tick.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        tick.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        let row = UIStackView(arrangedSubviews: [words, tick])
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title + " " + detail, target: self, action: #selector(selectDeviceScope(_:)))
+        button.tag = write ? 1 : 0
+        button.isEnabled = enabled
+        deviceScopeButtons.append(button)
+        if selected { button.accessibilityTraits.insert(.selected) }
+        row.accessibilityElementsHidden = true
+        return bearySettingsTappableRow(content: row, button: button)
+    }
+
+    private func renderDevice() {
+        let state = device.state
+        devicePrimaryButton = nil
+        deviceBetaButton = nil
+        deviceScopeButtons = []
+        // Once the server has received a successful revocation request, do not
+        // let a sheet dismissal interrupt the visible confirmation flow.
+        isModalInPresentation = state == "revoking"
+        if let target = pendingRevocation, target == device.revocationTarget, state != "revoking" {
+            deviceHeading(deviceText("sheet_revoke_title"), deviceText("sheet_revoke_note"), icon: "exclamationmark.circle")
+            deviceButton(deviceText("sheet_revoke_confirm"), action: #selector(confirmDeviceRevocation), destructive: true)
+            deviceButton(NSLocalizedString("common.cancel", comment: ""), action: #selector(cancelDeviceRevocation), primary: false)
+            return
+        }
+        if state == "revoking" {
+            deviceHeading(deviceText("revoking"), deviceText("sheet_revoking_note"), icon: "clock")
+            return
+        }
+        if device.needsRevokeCleanup {
+            deviceHeading(deviceText("revoked"), deviceText("sheet_revoke_cleanup"), icon: "checkmark.circle")
+            if device.revocationTarget != nil {
+                deviceButton(NSLocalizedString("common.retry", comment: ""), action: #selector(retryDeviceCleanup))
+            }
+            deviceButton(NSLocalizedString("common.close", comment: ""), action: #selector(closeDeviceSheet), primary: false)
+            return
+        }
+        if state == "revoked", !device.hasKey, !startsAfterRevocation {
+            deviceHeading(deviceText("revoked"), deviceText("sheet_revoked_note"), icon: "checkmark.circle")
+            deviceButton(NSLocalizedString("common.done", comment: ""), action: #selector(closeDeviceSheet))
+            if canPairHere && device.canEnrollDevice { deviceButton(deviceText("sheet_restart"), action: #selector(startAfterRevocation), primary: false) }
+            return
+        }
+
+        guard canPairHere, let base = MCPDevicePilot.sandbox else {
+            freshKey = nil
+            let known = ["unknown", "storage", "rebind", "retired", "paused", "membership", "denied", "failed"]
+            let message = known.contains(state) ? deviceText(state) :
+                (device.hasKey ? deviceText("manage") : NSLocalizedString("common.operation_unavailable", comment: ""))
+            deviceHeading(deviceText("device"), message, icon: "exclamationmark.circle")
+            if device.hasKey {
+                deviceButton(deviceText("revoke"), action: #selector(revokeDevice), destructive: true)
+            }
+            deviceButton(NSLocalizedString("common.close", comment: ""), action: #selector(closeDeviceSheet), primary: false)
+            return
+        }
+        if state == "online", device.displayUID != nil {
+            if device.hasCompletedFirstRequest {
+                freshKey = nil
+                deviceHeading(deviceText("sheet_connected"), deviceText("sheet_connected_note"), icon: "checkmark.circle")
+                let info = BearySettingsUI.makeStatusRow(
+                    title: deviceText("sheet_scope"), detail: deviceText(device.scope ?? "read"), lines: 0).row
+                contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [info]))
+            } else {
+                deviceHeading(deviceText("sheet_waiting"), deviceText("sheet_waiting_note"), icon: "arrow.up.right.circle")
+                let endpoint = BearySettingsUI.makeCopyRow(text: base.absoluteString,
+                    target: self, action: #selector(endpointCopyTapped(_:)))
+                contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_endpoint_title", comment: ""), rows: [endpoint]))
+                if let freshKey {
+                    let key = BearySettingsUI.makeCopyRow(text: freshKey, target: self, action: #selector(freshKeyCopyTapped(_:)))
+                    contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_new_key", comment: ""), rows: [key]))
+                    deviceNote(deviceText("once"))
+                } else {
+                    deviceNote(deviceText("sheet_key_hidden"))
+                }
+                contentStack.addArrangedSubview(makeGroupCard(title: deviceText("sheet_steps_title"), rows: [
+                    BearySettingsUI.makeFullWidthRow(text: deviceText("sheet_steps"))
+                ]))
+            }
+            deviceButton(NSLocalizedString("common.done", comment: ""), action: #selector(closeDeviceSheet))
+            deviceButton(deviceText("revoke"), action: #selector(revokeDevice), primary: false, destructive: true)
+            return
+        }
+
+        let pairing = state == "pairing"
+        if !device.canEnrollDevice, !device.hasKey || device.awaitingReveal {
+            deviceHeading(deviceText("sheet_unavailable"), deviceText("sheet_unavailable_note"), icon: "exclamationmark.circle")
+            if device.hasKey { deviceButton(deviceText("revoke"), action: #selector(revokeDevice), destructive: true) }
+            deviceButton(NSLocalizedString("common.close", comment: ""), action: #selector(closeDeviceSheet), primary: false)
+            return
+        }
+        if pairing || (!device.hasKey && ["idle", "failed", "membership", "denied", "revoked"].contains(state)) || (device.awaitingReveal && !["unknown", "storage", "rebind", "retired"].contains(state)) {
+            let lockedScope = pairing || device.awaitingReveal
+            let write = lockedScope ? (device.scope.map { $0 == "write" } ?? deviceWrite) : deviceWrite
+            if !pairing && state == "membership" {
+                deviceHeading(deviceText("sheet_membership"), deviceText("membership"), icon: "exclamationmark.circle")
+            } else if !pairing && ["failed", "denied"].contains(state) {
+                deviceHeading(deviceText("sheet_failed"), deviceText(state), icon: "exclamationmark.circle")
+            } else {
+                deviceHeading(deviceText("sheet_first"), deviceText("sheet_first_note"), robot: true)
+            }
+            contentStack.addArrangedSubview(makeGroupCard(title: deviceText("sheet_scope"), rows: [
+                deviceScopeRow(write: false, selected: !write, enabled: !lockedScope),
+                deviceScopeRow(write: true, selected: write, enabled: !lockedScope)
+            ]))
+            deviceNote(deviceText(write ? "write_confirm" : "read_confirm"))
+            let beta = device.awaitingReveal && device.useBeta
+            deviceNote(deviceText(beta ? "verify_beta" : "verify"))
+            deviceButton(pairing ? deviceText("pairing") : deviceText("sheet_allow"),
+                         action: #selector(pairDevice), enabled: !device.busy)
+            // An interrupted registration may have consumed its one-use attestation.
+            // Keep the pending credential until the server confirms revocation.
+            if device.awaitingReveal, device.hasKey, !device.busy {
+                deviceButton(deviceText("revoke"), action: #selector(revokeDevice), primary: false, destructive: true)
+            }
+            // The tester may choose the separately disclosed beta proof directly.
+            // It never silently substitutes for the Plus purchase proof.
+            if canOfferBetaProof, !device.hasKey, !device.busy {
+                deviceNote(deviceText("verify_beta"))
+                deviceButton(deviceText("beta"), action: #selector(pairBetaDevice), primary: false)
+            }
+            deviceButton(NSLocalizedString("common.cancel", comment: ""), action: #selector(closeDeviceSheet), primary: false)
+            return
+        }
+
+        let known = ["unknown", "storage", "rebind", "retired", "paused", "membership", "denied", "failed", "checking"]
+        deviceHeading(deviceText("device"), deviceText(known.contains(state) ? state : "failed"), icon: "exclamationmark.circle")
+        if state != "unknown", device.canResume, !device.awaitingReveal {
+            deviceButton(deviceText("resume"), action: #selector(resumeDevice))
+        }
+        if device.hasKey {
+            deviceButton(deviceText("revoke"), action: #selector(revokeDevice), primary: false, destructive: true)
+        } else if state != "storage" {
+            deviceButton(NSLocalizedString("common.retry", comment: ""), action: #selector(pairDevice), enabled: !device.busy)
+        }
+        deviceButton(NSLocalizedString("common.close", comment: ""), action: #selector(closeDeviceSheet), primary: false)
+    }
+
+    @objc private func startAfterRevocation() {
+        guard canUseSheet, canPairHere, device.canEnrollDevice, !device.hasKey, device.state == "revoked" else { return }
+        startsAfterRevocation = true
+        deviceWrite = false
+        render()
+    }
+
+    @objc private func selectDeviceScope(_ button: UIButton) {
+        guard canUseSheet, canPairHere, device.canEnrollDevice, !device.busy, !device.hasKey else { return }
+        deviceWrite = button.tag == 1
+        render()
+    }
 
     @objc private func pairDevice() { confirmDevice(beta: device.awaitingReveal && device.useBeta) }
-    @objc private func pairBetaDevice() { confirmDevice(beta: true) }
+    @objc private func pairBetaDevice() {
+        guard canOfferBetaProof, !device.hasKey else { return }
+        confirmDevice(beta: true)
+    }
 
     private func confirmDevice(beta: Bool) {
-        guard canUseSheet, canPairHere, presentedViewController == nil else { return }
+        guard canUseSheet, canPairHere, device.canEnrollDevice, !device.busy, presentedViewController == nil,
+              let window = view.window, !window.screen.isCaptured else { return }
         let scope = device.scope ?? (deviceWrite ? "write" : "read")
-        let message = deviceText(scope + "_confirm") + "\n\n" + deviceText(beta ? "verify_beta" : "verify")
-        let alert = UIAlertController(title: deviceText(scope), message: message,
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
-        alert.addAction(UIAlertAction(title: deviceText("authorize"), style: .default) { [weak self] _ in
-            guard let self, self.canUseSheet, self.canPairHere, let window = self.view.window else { return }
-            self.device.pair(scope: scope, beta: beta, on: window) { [weak self] secret in
-                guard let self, self.canUseSheet, self.canPairHere, self.view.window === window,
-                      self.presentedViewController == nil, !window.screen.isCaptured else { return false }
-                self.freshKey = secret
-                return true
-            }
-        })
-        present(alert, animated: BearyMotion.animated(true))
+        // The permission, processing disclosure and proof text are in the same
+        // sheet as the action: this tap alone grants the chosen scope.
+        device.pair(scope: scope, beta: beta, on: window) { [weak self] secret in
+            guard let self, self.canUseSheet, self.canPairHere, self.view.window === window,
+                  self.presentedViewController == nil, !window.screen.isCaptured else { return false }
+            self.freshKey = secret
+            return true
+        }
+    }
+
+    @objc private func closeDeviceSheet() {
+        guard canUseSheet, device.state != "revoking", presentedViewController == nil,
+              !BearyMotion.isPageTransitionActive(self) else { return }
+        isLeavingSheet = true
+        hideSecret()
+        dismiss(animated: BearyMotion.animated(true))
     }
 
     @objc private func resumeDevice() {
@@ -367,6 +582,13 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
 
     @objc private func revokeDevice() {
         guard canUseSheet, presentedViewController == nil, let target = device.revocationTarget else { return }
+        if deviceMode {
+            pendingRevocation = target
+            freshKey = nil
+            render()
+            return
+        }
+        // Existing account mode retains its original management interaction.
         let alert = UIAlertController(title: deviceText("revoke"), message: deviceText("again"), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
         alert.addAction(UIAlertAction(title: deviceText("revoke"), style: .destructive) { [weak self] _ in
@@ -376,7 +598,50 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         present(alert, animated: BearyMotion.animated(true))
     }
 
+    @objc private func retryDeviceCleanup() {
+        guard canUseSheet, device.needsRevokeCleanup, let target = device.revocationTarget else { return }
+        freshKey = nil
+        device.retryRevokeCleanup(target)
+    }
+
+    @objc private func cancelDeviceRevocation() {
+        pendingRevocation = nil
+        render()
+    }
+
+    @objc private func confirmDeviceRevocation() {
+        guard canUseSheet, let target = pendingRevocation, target == device.revocationTarget else {
+            pendingRevocation = nil
+            render()
+            return
+        }
+        pendingRevocation = nil
+        startsAfterRevocation = false
+        freshKey = nil
+        device.revoke(target)
+    }
+
     private func render() {
+        let previousPresentation = lastDevicePresentation
+        if deviceMode, !didRetireSheet, ownsCurrentSession {
+            let presentation = [device.state, device.scope ?? "", String(device.hasKey),
+                String(device.awaitingReveal), String(device.hasCompletedFirstRequest),
+                String(device.busy), String(canPairHere), String(device.canEnrollDevice), String(canOfferBetaProof),
+                String(device.needsRevokeCleanup), String(device.displayUID != nil),
+                String(freshKey != nil), String(deviceWrite), String(startsAfterRevocation),
+                String(pendingRevocation != nil)].joined(separator: "|")
+            guard presentation != previousPresentation else { return }
+            lastDevicePresentation = presentation
+            // Keep the first panel in place during the real authorization check.
+            if device.state == "pairing", canPairHere, device.canEnrollDevice, !deviceScopeButtons.isEmpty,
+               let button = devicePrimaryButton, pendingRevocation == nil {
+                button.setTitle(deviceText("pairing"), for: .normal)
+                button.isEnabled = false
+                deviceBetaButton?.isEnabled = false
+                deviceScopeButtons.forEach { $0.isEnabled = false }
+                return
+            }
+        }
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -386,7 +651,23 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
             view.setNeedsLayout()
         }
         guard !didRetireSheet, ownsCurrentSession else { return }
-        if deviceMode { renderDevice(); return }
+        if deviceMode {
+            renderDevice()
+            // Animate only the newly laid out content. Never snapshot a client
+            // key when it must be hidden, or defer clearing it until an animation ends.
+            if previousPresentation != nil, freshKey == nil,
+               !UIAccessibility.isReduceMotionEnabled, view.window != nil,
+               !isLeavingSheet, !BearyMotion.isPageTransitionActive(self) {
+                contentStack.alpha = 0.82
+                UIView.animate(withDuration: 0.20, delay: 0,
+                               options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.contentStack.alpha = 1
+                }
+            } else {
+                contentStack.alpha = 1
+            }
+            return
+        }
         if MCPDevicePilot.enabled, device.hasKey {
             contentStack.addArrangedSubview(makeGroupCard(title: deviceText("device"), rows: [
                 deviceAction("revoke", action: #selector(revokeDevice))
