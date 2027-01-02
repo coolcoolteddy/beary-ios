@@ -60,7 +60,7 @@ class ResponseTests(unittest.TestCase):
 
     def test_filter_replacement_retires_both_authorities(self):
         timeline = read("TimelineViewController")
-        for prop in ("selectedDayKey", "selectedTagFilter", "selectedBookId"):
+        for prop in ("selectedDayKey", "selectedTagFilter", "selectedBookScope"):
             self.ordered(timeline, "var " + prop, "if oldValue != " + prop,
                          "lockMenu.leave()", "responsePicker.leave()")
         tag = read("TagEntriesViewController")

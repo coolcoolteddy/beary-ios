@@ -1627,7 +1627,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 同草稿钮裸图标去玻璃圆底。
     let bookButton = BearyHit44Button(type: .custom)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
-    /// 编辑模式初值是原篇当前归属（restoreLastUsedBook 填）。
+    /// 编辑模式初值是原篇当前归属（restoreInitialBookSelection 填）。
     var selectedBookId: String? {
         didSet {
             guard isViewLoaded, oldValue != selectedBookId else { return }
