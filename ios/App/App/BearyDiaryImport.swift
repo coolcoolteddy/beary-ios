@@ -931,9 +931,6 @@ enum BearyDiaryImport {
 
     // MARK: - Markdown（A front matter / B Beary 导出）
 
-    private static func parseMarkdown(text: String, fileName: String, mediaFiles: MediaFiles) -> ImportEntry? {
-        parseMarkdownEntries(text: text, fileName: fileName, mediaFiles: mediaFiles).entries.first
-    }
 
     /// 一份 .md → 0..n 篇：先试既有单篇写法（front matter date／
     /// Beary 自家），再走本地自动分篇（榴莲文件名时间戳、日期标题

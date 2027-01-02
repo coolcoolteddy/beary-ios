@@ -60,9 +60,7 @@ private enum BearyEmoteRecentStore {
 
     /// 有效集：小熊表情（回应 32 只＋编辑器内置 40 只）与节日表情
     /// （opt-A20：节日表情也进最近使用；自定义图混排待预览，不在此列）。
-    static var validKeys: Set<String> {
-        Set(BearyEmoteKeys.all).union(bearyEmoteFestivalGroups.flatMap { $0.keys })
-    }
+    static var validKeys: Set<String> { BearyBearResponse.validKeys }
 
     static func load() -> [String] {
         let stored = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
@@ -111,9 +109,7 @@ private let bearyEmoteFestivalGroups: [BearyEmoteFestivalGroup] = [
 /// 其余数据保留在 entry.emotes 里不删。落盘与服务端切换收口在此，
 /// 时间线与详情共用。
 enum BearyBearResponse {
-    static var validKeys: Set<String> {
-        Set(BearyEmoteKeys.all).union(bearyEmoteFestivalGroups.flatMap { $0.keys })
-    }
+    static let validKeys = Set(BearyEmoteKeys.all).union(bearyEmoteFestivalGroups.flatMap { $0.keys })
 
     /// 当前显示的回应 key：mine 里首个有效 key；无 mine 时 nil。
     static func currentKey(entry: Entry) -> String? {

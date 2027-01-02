@@ -84,16 +84,6 @@ extension BearyEditProfileViewController {
         avatarWrap.translatesAutoresizingMaskIntoConstraints = false
         avatarWrap.addSubview(avatarImageView)
         avatarWrap.addSubview(avatarCamBadge)
-        // F9：头像上传进度条——贴头像圆底边（上 1pt 压圆、下 2pt 伸进与表单
-        // 间的 16pt 空隙，不撑高 wrap、不动静置布局）；插在相机角标之下，
-        // 条的右端藏进角标后，不横穿角标。平时隐藏（isHidden），不占位。
-        avatarWrap.insertSubview(avatarUploadProgressView, belowSubview: avatarCamBadge)
-        NSLayoutConstraint.activate([
-            avatarUploadProgressView.topAnchor.constraint(equalTo: avatarImageView.bottomAnchor, constant: -1),
-            avatarUploadProgressView.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
-            avatarUploadProgressView.trailingAnchor.constraint(equalTo: avatarImageView.trailingAnchor),
-            avatarUploadProgressView.heightAnchor.constraint(equalToConstant: 3),
-        ])
         NSLayoutConstraint.activate([
             avatarImageView.topAnchor.constraint(equalTo: avatarWrap.topAnchor),
             avatarImageView.leadingAnchor.constraint(equalTo: avatarWrap.leadingAnchor),

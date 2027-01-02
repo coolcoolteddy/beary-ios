@@ -248,34 +248,6 @@ extension BearyEditProfileViewController {
         }
     }
 
-    /// 头像已改本地保存，不再随 PUT 上传，行内进度条恒隐藏
-    /// （视图保留，布局不动）。
-    func showUploadProgress(for snapshot: SaveSnapshot) {
-        uploadProgressValue = 0
-        avatarUploadProgressView.setProgress(0, animated: false)
-        avatarUploadProgressView.isHidden = true
-    }
-
-    /// F9：上传字节进度回调（URLSession delegate 线程，非主线程）——
-    /// 回主线程、只在保存进行中更新；封顶 0.95，成功／失败回包才撤条。
-    func updateUploadProgress(sent: Int64, expected: Int64) {
-        guard expected > 0, sent >= 0 else { return }
-        let value = min(Float(sent) / Float(expected), 0.95)
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isSaving, value > self.uploadProgressValue else { return }
-            self.uploadProgressValue = value
-            self.avatarUploadProgressView.setProgress(value, animated: true)
-        }
-    }
-
-    /// F9：成功／失败回包即撤行内进度条（两处 finish 共用；保存未发 PUT 时
-    /// 条本就隐藏，此处是空操作）。
-    func hideUploadProgress() {
-        uploadProgressValue = 0
-        avatarUploadProgressView.isHidden = true
-        avatarUploadProgressView.setProgress(0, animated: false)
-    }
-
     /// 第二步资料保存：只读点按时定格的快照，不读输入框、不读待存标记。
     func saveProfile(snapshot: SaveSnapshot) {
         var body: [String: Any] = [:]
@@ -291,17 +263,13 @@ extension BearyEditProfileViewController {
             finishSavingSuccess()
             return
         }
-        showUploadProgress(for: snapshot)
         requestProfileSave(body: body, snapshot: snapshot)
     }
 
     /// 第二步资料保存的 PUT 请求：抽出来供 5xx/超时重试复用（同 body 重发
     /// 幂等；handle 步已成功时重试不再重发 handle，见 G3）。
-    /// 上传字节进度经 uploadProgress 回调驱动行内进度条（发布中心同款接线）。
     func requestProfileSave(body: [String: Any], snapshot: SaveSnapshot) {
-        BearyAPI.shared.request("/api/account/profile", method: "PUT", jsonBody: body, uploadProgress: { [weak self] sent, expected in
-            self?.updateUploadProgress(sent: sent, expected: expected)
-        }) { [weak self] (result: Result<BearyProfileUpdateResponse, APIError>) in
+        BearyAPI.shared.request("/api/account/profile", method: "PUT", jsonBody: body) { [weak self] (result: Result<BearyProfileUpdateResponse, APIError>) in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 switch result {
@@ -384,7 +352,6 @@ extension BearyEditProfileViewController {
             pendingAvatarData = nil
             savingSnapshot = nil
             isSaving = false
-            hideUploadProgress()
             updateSaveButtonState()
             if snapshot.signatureChanged && !signatureConfirmed {
                 verifySignatureAfterSave(expected: snapshot.signatureValue.nilIfEmpty)
@@ -396,7 +363,6 @@ extension BearyEditProfileViewController {
         }
         savingSnapshot = nil
         isSaving = false
-        hideUploadProgress()
         updateSaveButtonState()
         optimisticSaveRetainer = nil
         onSaved?()
@@ -448,7 +414,6 @@ extension BearyEditProfileViewController {
             BearyPendingProfileEdit.record(pending)
             savingSnapshot = nil
             isSaving = false
-            hideUploadProgress()
             updateSaveButtonState()
             let container = backgroundToastContainer
             optimisticDismissed = false
@@ -468,7 +433,6 @@ extension BearyEditProfileViewController {
         // 已提交 handle 保留（G3：重试跳过已成功的 handle 步）。
         savingSnapshot = nil
         isSaving = false
-        hideUploadProgress()
         updateSaveButtonState()
         // 乐观回滚：点按时已把新值写进 currentUser，失败须把旧值写回（否则
         // 顶栏/信息流一直顶着没落库的新值）。已调 onSaved 关页时，再在底层

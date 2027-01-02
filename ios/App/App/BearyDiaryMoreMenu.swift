@@ -2,7 +2,7 @@ import UIKit
 
 // ===== 日记 ••• 菜单共用 builder（2026-12-11 Li 定）=====
 // 时间线卡片 ••• 与详情页 ••• 是同一份菜单：两边行数内容完全一样，
-// 都调 BearyDiaryMoreMenu.actions，不按页面开关行。
+// 都调 BearyDiaryMoreMenu.groupedActions，不按页面开关行。
 // 8 行 5 组（2026-12-14 Li 定语义版）：[编辑内容]／[置顶、收藏]／
 // [保存为图片、快照]／[暗格、上锁]／[删除]，危险单独最后。
 // 各行回调由调用方给；回调为 nil 的行不显示（四处调用方现均接齐
@@ -84,8 +84,4 @@ enum BearyDiaryMoreMenu {
         return [editGroup, stateGroup, exportGroup, privacyGroup, deleteGroup].filter { !$0.isEmpty }
     }
 
-    /// 摊平版（兼容旧调用方；新调用走 groupedActions＋showGrouped）。
-    static func actions(for entry: Entry, in viewController: UIViewController, config: Config) -> [BearyConfirmSheet.Action] {
-        groupedActions(for: entry, in: viewController, config: config).flatMap { $0 }
-    }
 }

@@ -17,11 +17,6 @@ extension BearyDiaryCardCell {
         BearyIconMotion.playDenyShake(on: button, key: "bearyDenyShake")
     }
 
-    /// 卡片 ⋯ 显隐（与详情 isAuthor 同口径）：本人／本机篇显，其余藏；
-    /// 头行右缩进恒 −16，⋯ 留位走标题行末 titleMoreSpacer。
-    func refreshPublishRow() {
-        refreshMoreRow()
-    }
     /// 卡片底线：只在“更多日记”行衔接时塌掉（suppressBottomSeparator），
     /// 其余一律显。
     func refreshSeparator() {
