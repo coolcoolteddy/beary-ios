@@ -685,20 +685,33 @@ final class BearyLocalNotifications: NSObject {
         // 2. 那年今日：往后 30 天内每个 9:00（本地时间），那天往年有日记才排一条；
         // 只看下一个早上会漏掉更晚的纪念日（没有后续重算时尤其如此）。
         // 每日一条独立 id（旧单 id 待发送由差分清掉）。
-        // 隐私 a（2026-12-20）：选篇先滤暗格／上锁（本体亦 fail-closed 双保险），
+        // 隐私 a（2026-12-20）：建索引前排除暗格／上锁／示例／占位，
         // 只有暗格／上锁篇在往年今天时不排——通知出现本身即泄露其存在。
         // 标题／正文全中性固定文案，不带摘录、标题、图；本地通知投递前
         // 无法重验状态，排程后改暗格／上锁靠状态变更处 refreshAll 重排撤除
         // （DiaryLock.setLocked、暗格 sheet 落盘、移出暗格），App 久未打开
         // 且状态在别处变更时残余风险为一条中性通知，不含任何日记信息。
         if enabled[.pastDay] == true {
-            let pastDayEntries = entries.filter { $0.isContentVisible && !$0.isSample && !$0.isPlaceholder }
+            // 通知只问是否有往年记录，不需要为每个早晨重新分组、排序。
+            // 按写下时的日历取月日；只保留本轮各月日最早年份，跨年时按目标年判断。
+            var earliestYearByMonthDay: [Int: Int] = [:]
+            for entry in entries where entry.isContentExposable {
+                guard let ms = entry.createdAt,
+                      let parts = BearyBeijingDay.components(ofMs: ms, tzName: entry.tzName) else { continue }
+                let key = parts.month * 100 + parts.day
+                earliestYearByMonthDay[key] = min(earliestYearByMonthDay[key] ?? parts.year, parts.year)
+            }
             let nextMorning = Self.nextOccurrence(hour: Self.morningHour, after: now, calendar: localCalendar)
             for offset in 0..<30 {
                 guard let morning = localCalendar.date(byAdding: .day, value: offset, to: nextMorning) else { continue }
-                guard BearyProfilePersonalLogic.thisDayInHistory(entries: pastDayEntries, today: morning, calendar: localCalendar) != nil else { continue }
                 let morningParts = localCalendar.dateComponents([.year, .month, .day], from: morning)
                 guard let year = morningParts.year, let month = morningParts.month, let day = morningParts.day else { continue }
+                let hasHistory = (earliestYearByMonthDay[month * 100 + day] ?? year) < year
+                // 与 thisDayHistoryByYear 一致：平年 2 月 28 日也翻到往年的闰日。
+                let leapDayFallback = month == 2 && day == 28
+                    && (earliestYearByMonthDay[229] ?? year) < year
+                    && localCalendar.range(of: .day, in: .month, for: morning)?.count == 28
+                guard hasHistory || leapDayFallback else { continue }
                 let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
                 desired.append(DesiredRequest(identifier: Self.pastDayIdentifier + "-" + dayKey, fireDate: morning, body: NSLocalizedString("local_notifications.past_day.body", comment: ""), kind: .pastDay, userInfo: ["kind": Kind.pastDay.rawValue, "accountId": accountId, "dayKey": dayKey]))
             }
