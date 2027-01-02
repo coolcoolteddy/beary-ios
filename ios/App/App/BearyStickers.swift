@@ -1749,7 +1749,7 @@ private final class StampAddButton: BearyHit44Button {
     override func layoutSubviews() {
         super.layoutSubviews()
         outline.frame = bounds
-        outline.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 13).cgPath
+        outline.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: BearyCorners.single).cgPath
         outline.strokeColor = BearyColors.ink.withAlphaComponent(0.27).resolvedColor(with: traitCollection).cgColor
         let measured = caption.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         let showCaption = measured.width <= bounds.width - 4 && measured.height + 26 <= bounds.height
