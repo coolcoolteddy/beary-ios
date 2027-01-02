@@ -1187,12 +1187,17 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 15), .completed, "点关闭后活动页未消失")
     }
 
-    private func choosePaperSelection(_ app: XCUIApplication, row: XCUIElement) {
+    private func choosePaperSelection(_ app: XCUIApplication, row: XCUIElement, expectsPopover: Bool) {
         row.press(forDuration: 0.65)
         let select = app.buttons["选择"].firstMatch
-        waitForHittable(app, select, name: "paper-select")
-        XCTAssertFalse(app.buttons["batch.done"].exists)
-        select.tap()
+        if expectsPopover {
+            waitForHittable(app, select, name: "paper-select")
+            XCTAssertFalse(app.buttons["batch.done"].exists)
+            select.tap()
+        } else {
+            XCTAssertTrue(app.buttons["batch.done"].waitForExistence(timeout: 5))
+            XCTAssertFalse(select.exists)
+        }
     }
 
     func testBatchTimelineEntrySelectAllCancelAndReenter() {
@@ -1203,7 +1208,7 @@ final class BearyScreenshotTests: XCTestCase {
         let all = app.buttons["batch.all"]
         let count = app.buttons["batch.count"]
         for _ in 0..<2 {
-            choosePaperSelection(app, row: row)
+            choosePaperSelection(app, row: row, expectsPopover: false)
             XCTAssertTrue(done.waitForExistence(timeout: 5))
             func number() -> Int? { Int(count.label.filter { $0.isNumber }) }
             XCTAssertEqual(number(), 1)
@@ -1226,7 +1231,7 @@ final class BearyScreenshotTests: XCTestCase {
         let row = textContaining(app, "Paper fixture")
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-        choosePaperSelection(app, row: row)
+        choosePaperSelection(app, row: row, expectsPopover: today)
         let count = app.buttons["batch.count"]
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
@@ -2981,7 +2986,7 @@ extension BearyScreenshotTests {
                 waitForHittable(app, row, name: key)
                 let initial = !today && n == 3
                 if initial { try parity161Start("batch") }
-                choosePaperSelection(app, row: row)
+                choosePaperSelection(app, row: row, expectsPopover: today)
                 let count = app.buttons["batch.count"]
                 XCTAssertTrue(count.waitForExistence(timeout: 8))
                 XCTAssertEqual(count.label.filter { $0.isNumber }, "1")
