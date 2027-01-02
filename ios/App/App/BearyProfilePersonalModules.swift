@@ -1575,6 +1575,8 @@ final class BearyProfilePersonalModulesCard: UIView {
     private weak var anniversaryDateRow: UIStackView?
     private var anniversaryYearsWidth: NSLayoutConstraint?
     private var annualPaperBand = false
+    private var annualPaperBackground: UIView?
+    private var annualPaperEdges: [NSLayoutConstraint] = []
 
     /// Only the anniversary uses the live year tabs in the heading at normal
     /// sizes. Large accessibility text gives the same tabs their own row.
@@ -1623,10 +1625,47 @@ final class BearyProfilePersonalModulesCard: UIView {
         contentStack.isLayoutMarginsRelativeArrangement = true
         contentStack.directionalLayoutMargins = NSDirectionalEdgeInsets(
             top: BearySpace.md, leading: BearySpace.sm, bottom: BearySpace.md, trailing: BearySpace.sm)
-        backgroundColor = UIColor { traits in
+        let paper = UIView()
+        paper.translatesAutoresizingMaskIntoConstraints = false
+        paper.isUserInteractionEnabled = false
+        paper.accessibilityElementsHidden = true
+        paper.backgroundColor = UIColor { traits in
             BearyColors.orange.resolvedColor(with: traits).withAlphaComponent(
                 traits.userInterfaceStyle == .dark ? 0.15 : 0.10)
         }
+        insertSubview(paper, at: 0)
+        annualPaperBackground = paper
+        NSLayoutConstraint.activate([
+            paper.topAnchor.constraint(equalTo: topAnchor),
+            paper.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        updateAnnualPaperEdges()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateAnnualPaperEdges()
+    }
+
+    private func updateAnnualPaperEdges() {
+        guard let paper = annualPaperBackground else { return }
+        NSLayoutConstraint.deactivate(annualPaperEdges)
+        var ancestor = superview
+        while let view = ancestor, !(view is BearyProfileModuleScrollView) {
+            ancestor = view.superview
+        }
+        if window != nil, let scroll = ancestor as? BearyProfileModuleScrollView {
+            annualPaperEdges = [
+                paper.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
+                paper.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
+            ]
+        } else {
+            annualPaperEdges = [
+                paper.leadingAnchor.constraint(equalTo: leadingAnchor),
+                paper.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ]
+        }
+        NSLayoutConstraint.activate(annualPaperEdges)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
