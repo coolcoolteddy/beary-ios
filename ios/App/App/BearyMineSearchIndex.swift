@@ -29,6 +29,13 @@ import Darwin
 final class BearyMineSearchIndex {
     static let shared = BearyMineSearchIndex()
 
+    // The local FTS population, its current-hit proof and archive fallbacks
+    // share this exact visibility policy. Keep the stricter placeholder/ID
+    // census and tag-search gates at their existing independent boundaries.
+    private static func isSearchEligible(_ entry: Entry) -> Bool {
+        entry.isContentVisible && !entry.isSample
+    }
+
     private let queue = DispatchQueue(label: "beary.mineSearchIndex", qos: .userInitiated)
     private let pageSize = 20
     /// 分词方案版本（mine_meta.schema_version）："1" = unicode61（旧版，未记
@@ -350,7 +357,7 @@ final class BearyMineSearchIndex {
             }
             guard let loaded = loaded, current(),
                   BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision else { return false }
-            let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
+            let visible = loaded.filter(Self.isSearchEligible)
             // Preserve the atomic writer, maintenance admission and source stamp.
             guard rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial,
                                   forceRebuild: true, isCancelled: { !current() }) else { return false }
@@ -445,7 +452,7 @@ final class BearyMineSearchIndex {
         let blocked = trash.union(tombstones)
         for row in rows {
             guard let id = row.id, !id.isEmpty, allIDs.insert(id).inserted, !row.isPlaceholder else { return nil }
-            if row.isContentVisible && !row.isSample {
+            if Self.isSearchEligible(row) {
                 guard !blocked.contains(id) else { return nil }
                 eligibleIDs.insert(id)
             }
@@ -571,7 +578,7 @@ final class BearyMineSearchIndex {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）：搜索摘要不得露锁住的内容。
-                let visibleEntries = entries.filter { $0.isContentVisible && !$0.isSample }
+                let visibleEntries = entries.filter(Self.isSearchEligible)
                 guard rebuildIfNeeded(entries: visibleEntries, revision: revision, partialArchive: false,
                                       forceRebuild: repairRequested,
                                       isCancelled: { !self.isGenerationCurrent(generation) || !source.isCurrentForPresentation() || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) }) else { return .unavailable }
@@ -586,7 +593,7 @@ final class BearyMineSearchIndex {
                 // fail-closed。
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引（与完整态同口径）。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）。
-                let visiblePartialEntries = partialEntries.filter { $0.isContentVisible && !$0.isSample }
+                let visiblePartialEntries = partialEntries.filter(Self.isSearchEligible)
                 guard rebuildIfNeeded(entries: visiblePartialEntries, revision: revision, partialArchive: true,
                                       forceRebuild: repairRequested,
                                       isCancelled: { !self.isGenerationCurrent(generation) || !source.isCurrentForPresentation() || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) }) else { return .unavailable }
@@ -739,7 +746,7 @@ final class BearyMineSearchIndex {
                 if resumable && ftsOffset <= maxCursorRows { rawIDs.insert(id) }
                 else { resumable = false }
                 let entry = pageById[id]
-                let eligible = entry.map { $0.isContentVisible && !$0.isSample } ?? false
+                let eligible = entry.map(Self.isSearchEligible) ?? false
                 if let proof, proof.eligibleIDs.contains(id) != eligible {
                     // Never infer a vanished/locked ID or an empty page from
                     // a prior cursor when the current read disagrees.
@@ -783,10 +790,10 @@ final class BearyMineSearchIndex {
             var scanPartial = partialArchive
             if scanVisible == nil {
                 if markerComplete, let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
-                    scanVisible = all.filter { $0.isContentVisible && !$0.isSample }
+                    scanVisible = all.filter(Self.isSearchEligible)
                     scanPartial = false
                 } else if let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
-                    scanVisible = readable.filter { $0.isContentVisible && !$0.isSample }
+                    scanVisible = readable.filter(Self.isSearchEligible)
                     scanPartial = true
                 }
             }
@@ -886,7 +893,7 @@ final class BearyMineSearchIndex {
                 partial = false
             }
             guard let loaded = loaded, source.isCurrentOnIndexQueue() else { return }
-            let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
+            let visible = loaded.filter(Self.isSearchEligible)
             let rebuilt = self.rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial,
                                                 forceRebuild: self.retryRebuildAccountId == accountId, isCancelled: {
                 !self.isGenerationCurrent(generation)

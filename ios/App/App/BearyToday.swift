@@ -832,7 +832,7 @@ final class BearyToday: UITableViewController {
                     let first = IndexPath(row: 0, section: 0)
                     if let cell = self.tableView.cellForRow(at: first) as? BearyTimelineCell,
                        let entry = entries.first, let id = entry.id, cell.displayedEntryId == id,
-                       entry.isContentExposable, !entry.isDeviceOnly, !entry.isArchived, !entry.isFaceLocked,
+                       entry.isContentExposable, !entry.isDeviceOnly,
                        !cell.isLockFoamActive, self.tableView.indexPath(for: cell) == first,
                        self.valid?() == true {
                         self.firstWrite.firstWritten(cell, from: emptyOrigin.frame)
@@ -879,7 +879,7 @@ final class BearyToday: UITableViewController {
         let current: () -> Bool = { [weak self, weak cell] in
             guard let self, let cell, valid(), !BearyAppLockManager.shared.isLocked,
                   self.batchSelect?.isActive != true, self.shells.isEmpty,
-                  entry.isContentExposable, !entry.isFaceLocked, !cell.isLockFoamActive,
+                  entry.isContentExposable, !cell.isLockFoamActive,
                   cell.lockBlurView.bindingGeneration == binding,
                   self.tableView.cellForRow(at: indexPath) === cell,
                   self.rows.indices.contains(indexPath.row) else { return false }
