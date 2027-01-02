@@ -53,7 +53,6 @@ extension BearyProfileViewController {
 
     @objc func withdrawReviewWeek() {
         reviewWeekPendingRequest = nil
-        sprout.withdraw()
         reviewDayTimer?.invalidate()
         reviewDayTimer = nil
         reviewWeekRequest &+= 1
@@ -82,7 +81,6 @@ extension BearyProfileViewController {
         let ticket = source.ticketOnly
         let now = Date()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let plant = BearySprout.project(exposure, now: now)
             let result = BearyReviewWeek(exposure: exposure, generation: generation,
                                          rows: rows, proof: proof, now: now)
             DispatchQueue.main.async { [weak self] in
@@ -99,14 +97,12 @@ extension BearyProfileViewController {
                     self.reviewInactiveSource = nil
                     self.withdrawReviewWeek()
                     self.refreshFooter()
-                    self.sprout.apply(plant, to: self)
                     return
                 }
                 guard let end = result.days.last, !BearyReviewMidnight.changed(from: end.date, to: Date(), calendar: end.calendar)
                 else { self.refreshReviewWeek(); return }
                 self.reviewWeek = result
                 self.reviewInactiveSource = nil
-                self.sprout.apply(plant, to: self)
                 self.scheduleReviewMidnight()
                 let retained = self.reviewRetainedOwner == ticket.owner ? self.reviewRetainedDate : nil
                 self.pickReviewDay(result.selection(retaining: retained), animate: false)

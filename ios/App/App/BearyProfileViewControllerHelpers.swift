@@ -55,8 +55,7 @@ extension BearyProfileViewController {
     /// 批 C 回页钩子：容器切页只改 isHidden、不触发 appearance 回调时，
     /// 容器在 showPage 切回 .me/.user 处显式调用——补 #220 的 tab 往返缺口：
     /// 切走时若封面正处下拉拉伸态，回页时强制回自然态，不留拉伸残影。
-    func retireSproutVisit() {
-        sprout.withdraw()
+    func retireReviewVisit() {
         reviewDayTimer?.invalidate()
         reviewDayTimer = nil
         reviewWeekRequest &+= 1
@@ -64,7 +63,7 @@ extension BearyProfileViewController {
 
     func pageDidReturn() {
         yearReviewPageActive = true
-        if sprout.button.isHidden { refreshReviewWeek() }
+        refreshReviewWeek()
         startPeopleRecognitionIfNeeded()
         refreshYearEntranceForCurrentDate()
         // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
@@ -81,7 +80,7 @@ extension BearyProfileViewController {
     /// 0.26s 交叉淡入完成回调（或减动效直接显隐分支）里调。离页停卡片 GIF 播放。
     func pageDidLeave() {
         yearReviewPageActive = false
-        retireSproutVisit()
+        retireReviewVisit()
         resetPeopleRecognitionVisit()
         cancelYearReviewBoundary()
         setCardGIFOverlaysVisible(false)
