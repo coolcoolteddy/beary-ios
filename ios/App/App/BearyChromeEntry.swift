@@ -219,18 +219,13 @@ extension BearyChromeViewController {
                     // B1：与手动重试同一裁决（见 BearyDetailViewController.decideFetchedDetail）。
                     BearyDetailViewController.decideFetchedDetail(fetched) { [weak self, weak detail] decision in
                         guard let self = self, let detail = detail else { return }
-                        // R22-A1：互关校验回包同样复核会话与日记 ID，旧会话的
-                        // 互关结论不得把旧篇放进新账号页面。
+                        // 裁决完成后复核发起时的会话与日记 ID。
                         guard fetched.id == request.entryId, self.isStillSameDetailSession(request) else { return }
                         switch decision {
-                        case .show(let updatedEntry, let isMutualFriend):
-                            detail.noteMutualFriend(isMutualFriend, forEntryId: updatedEntry.id)
+                        case .show(let updatedEntry):
                             detail.update(with: updatedEntry, baseline: supplementBaseline)
                         case .showPlaceholder(let placeholderEntry):
                             detail.update(with: placeholderEntry, baseline: supplementBaseline)
-                        case .keepContent:
-                            // 公开但定不出作者：保持卡片页（不更新、不 toast）。
-                            break
                         }
                     }
                 }

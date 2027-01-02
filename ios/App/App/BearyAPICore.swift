@@ -131,7 +131,6 @@ extension BearyAPI {
     func defaultTimeout(for path: String, method: String) -> TimeInterval? {
         if method == "POST" && path == "/beary/api/images/upload" { return Self.uploadTimeout }
         if method == "POST" && path == "/beary/api/entries" { return Self.publishTimeout }
-        if method == "GET" && path == "/beary/api/search" { return Self.searchTimeout }
         if Self.isOptimisticWrite(path: path, method: method) { return Self.optimisticWriteTimeout }
         return nil
     }

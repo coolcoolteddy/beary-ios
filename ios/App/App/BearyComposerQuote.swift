@@ -704,14 +704,12 @@ extension BearyComposerViewController {
             return
         }
         if let cached = quotePanelCachedEntries {
-            quotePanelLoading = false
             quotePanelFailed = false
             quotePanelSpinner.stopSpinning()
             BearyMotion.setHidden(true, on: quotePanelLoadingLabel)
             renderQuotePanelRows(entries: cached)
             return
         }
-        quotePanelLoading = false
         quotePanelFailed = false
         quotePanelSpinner.stopSpinning()
         BearyMotion.setHidden(true, on: quotePanelLoadingLabel)

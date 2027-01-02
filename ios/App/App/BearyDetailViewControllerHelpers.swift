@@ -1,16 +1,9 @@
 import UIKit
 
-// O-2 拆分：noteMutualFriend＋图片条捏合 helpers＋通知 handlers（自 BearyDetailViewController.swift 纯搬移，零行为变化）
+// 图片条捏合 helpers 与通知 handlers。
 
 extension BearyDetailViewController {
 
-    /// 2026-12-06 本地优先收窄：互关裁决已删，本函数为空壳——
-    /// SceneDelegate 的补拉链路仍在调它（互关结论已恒为 false），
-    /// 接线方清理后删。
-    func noteMutualFriend(_ mutual: Bool, forEntryId id: String?) {
-        _ = mutual
-        _ = id
-    }
 
     func installImageStripPinch() {
         stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: imagesScrollView)

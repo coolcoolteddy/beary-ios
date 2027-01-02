@@ -1069,11 +1069,7 @@ final class BearyChromeViewController: UIViewController {
     var syncSeamWantsVisible = false
     /// 缝线不浮层（Li 2026-12-21 改回）：显时时间线顶距多留
     /// 缝线高推开内容、藏时收回，占位态在时间线侧。
-    /// 「已同步」停留计时（可取消，时长见 BearySyncSeamTiming）：
-    /// 状态一变就取消，不让旧计时藏掉后来显示的缝线。
-    var syncSeamLingerWork: DispatchWorkItem?
-    /// 本轮同步已浮现过缝线（完成时才显「已同步」停留再淡出；
-    /// 快同步全程没浮现过，完成也不冒字）。
+    /// 本轮同步状态是否已呈现。
     var syncSeamShownSyncing = false
     /// 待同步篇数（outbox 待推 save 数，后台数完回主线程刷缝线字）。
     var syncSeamPendingCount = 0
@@ -1087,9 +1083,7 @@ final class BearyChromeViewController: UIViewController {
     var syncSeamContext: BearySyncSeamContext?
     var syncSeamGeneration = 0
     var syncSeamPendingRequest = 0
-    /// 流程规格防闪烁：同步中浮现时刻（最短显示 800ms）与可见
-    /// 同步淡出后 3 秒冷却（冷却内新同步静默阈值 2.5→5 秒）。
-    var syncSeamSyncingVisibleSince: Date?
+    /// 同步淡出后冷却，延长新同步静默阈值。
     var syncSeamCooldownUntil: Date?
     /// 下拉手势驱动缝线进行中（Li 2026-12-16）：拉动进度直接画橙墨，
     /// 松手过阈值触发同步；期间状态机不抢缝线。
@@ -1216,11 +1210,6 @@ final class BearyChromeViewController: UIViewController {
     var drawerEdgePan: UIScreenEdgePanGestureRecognizer?
     /// 抽屉滑出进度（0 关 → 1 开，宿主据此平移内容；见 BearyChromeDrawer）。
     var drawerSlideProgress: CGFloat = 0
-    /// 抽屉选标签待落筛选（动效叠加修复 2026-12-21）：选标签先关
-    /// 抽屉、落定后才落内容更新；外层 nil=无待落，内层 nil=全部。
-    /// 落定完成回调与 onOpenStateChanged 双路消费、只生效一次
-    /// （关闭中被抓取打断时完成回调不跑，靠状态回调兜底）。
-    var pendingDrawerTagFilter: String??
     /// 内容左滑收抽屉的手势（抽屉开着时才放行，见 BearyChromeDelegates）。
     var drawerClosePan: UIPanGestureRecognizer?
     /// 点时间线收抽屉的手势（只在抽屉开着时启用）。

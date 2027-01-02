@@ -518,6 +518,13 @@ enum BearyBatchOperations {
             guard exit.isCurrent else { return }
             let newTags = picked.compactMap { BearyTagPicker.normalizeTag($0) }
             guard !newTags.isEmpty else { done(false); return }
+            let mergeTags: ([String]) -> [String] = { tags in
+                var merged = tags
+                for tag in newTags where !merged.contains(where: { $0.lowercased() == tag.lowercased() }) {
+                    merged.append(tag)
+                }
+                return merged
+            }
             // 免费标签上限 10：新建标签触上限拦截弹 Plus，保留选择。
             if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
                 // 本地聚合计数（批2 C/D）：本地桶全部篇标签并集，
@@ -540,25 +547,12 @@ enum BearyBatchOperations {
                             done(false)
                             return
                         }
-                        applyTagChange(entries: entries, host: host, reload: reload, done: done, exit: exit) { tags in
-                            var merged = tags
-                            for tag in newTags
-                            where !merged.contains(where: { $0.lowercased() == tag.lowercased() }) {
-                                merged.append(tag)
-                            }
-                            return merged
-                        }
+                        applyTagChange(entries: entries, host: host, reload: reload, done: done, exit: exit, transform: mergeTags)
                     }
                 }
                 return
             }
-            applyTagChange(entries: entries, host: host, reload: reload, done: done, exit: exit) { tags in
-                var merged = tags
-                for tag in newTags where !merged.contains(where: { $0.lowercased() == tag.lowercased() }) {
-                    merged.append(tag)
-                }
-                return merged
-            }
+            applyTagChange(entries: entries, host: host, reload: reload, done: done, exit: exit, transform: mergeTags)
         }
     }
 

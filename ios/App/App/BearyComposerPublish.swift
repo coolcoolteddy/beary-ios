@@ -557,9 +557,7 @@ extension BearyComposerViewController {
         updatePublishState()
     }
 
-    /// 按检查点重建图片条：原图与未上传本地图都建项；本地缩略图后台解码后
-    /// 贴回，随后按草稿恢复同款 resumePendingUploads（有本地文件、无 key、
-    /// 非失败态自动重传；失败态等用户点图重试）。
+    /// 按检查点重建图片条：后台解码本地缩略图，回填后更新发布状态。
     func rebuildImageItemsFromCheckpoint(_ images: [BearyDraftImageItem], accountId: Int? = nil) {
         removeAllImageViews()
         for img in images {
@@ -577,7 +575,6 @@ extension BearyComposerViewController {
         decodeRestoredImages(decodingImages, accountId: accountId) { [weak self] decoded, liveVideos in
             guard let self = self else { return }
             self.applyRestoredImages(decoded: decoded, liveVideos: liveVideos)
-            self.resumePendingUploads()
             self.updatePublishState()
         }
     }

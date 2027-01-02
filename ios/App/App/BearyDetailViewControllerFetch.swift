@@ -221,11 +221,11 @@ extension BearyDetailViewController {
             viewerIsAuthor = fetched.isMine == true
         }
         if viewerIsAuthor {
-            completion(.show(fetched, isMutualFriend: false))
+            completion(.show(fetched))
             return
         }
         if fetched.placeholder == true {
-            completion(.show(fetched, isMutualFriend: false))
+            completion(.show(fetched))
             return
         }
         var placeholderEntry = fetched
@@ -329,19 +329,15 @@ extension BearyDetailViewController {
                     // B1：与首开补拉同一裁决（本人直更，非本人占位）。
                     Self.decideFetchedDetail(fetched) { [weak self] decision in
                         guard let self = self else { return }
-                        // R22-A1：互关校验是异步回包，裁决到达时再验一次会话；
-                        // 旧会话的结论不得写进新账号页面。
+                        // 裁决完成后复核发起时的会话身份。
                         guard requestEpoch == BearyAPI.shared.authEpoch,
                               requestAccountId == BearyAPI.shared.authAccountId,
                               requestAccountId == SessionManager.shared.currentUser?.id else { return }
                         switch decision {
-                        case .show(let updatedEntry, _):
+                        case .show(let updatedEntry):
                             self.update(with: updatedEntry, baseline: retryBaseline)
                         case .showPlaceholder(let placeholderEntry):
                             self.update(with: placeholderEntry, baseline: retryBaseline)
-                        case .keepContent:
-                            // 公开但定不出作者：保留旧内容，回到失败轻提示，toast 重试钮仍在。
-                            self.showFetchFailed()
                         }
                     }
                 }

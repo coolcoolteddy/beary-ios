@@ -82,14 +82,6 @@ extension Quote {
     }
 }
 
-/// 全量同步落盘用：Entry 加 Encodable（只补编码能力，不改字段语义；
-/// 解码仍走 convertFromSnakeCase，编码配 convertToSnakeCase 往返）。
-/// 32 注销口径：后端下发的“已注销用户”在 App 界面原样显示
-/// （个人页／卡片／详情／时间线／引用卡／@ 行／通知同口径；
-/// Li 2026-11-23 定统一显“已注销用户”。函数保留供各调用点复用，不再映射。）
-func bearyDeletedAuthorDisplayName(_ raw: String?) -> String? {
-    raw
-}
 
 /// 视频日记新建／编辑载荷（Codable，convertFromSnakeCase 直解）：
 /// key = 服务端视频 key，posterKey = 首帧封面图片 key，
@@ -510,10 +502,6 @@ struct BearyTag: Decodable {
     var count: Int?
 }
 
-/// GET /beary/api/tags 回包：{tags: [BearyTag]}。
-struct MyTagsResponse: Decodable {
-    var tags: [BearyTag]?
-}
 
 struct TlCounts: Decodable {
     var total: Int?
@@ -540,15 +528,6 @@ struct EntryList: Decodable {
 
 
 
-/// iCity 回收站恢复响应：服务端返回恢复后的实际可见性（published 0/1 或 is_public 二选一，
-/// 均缺失时调用方按“已恢复”通用文案 + 时间线重拉为准，不猜原态）。
-struct RestoreResponse: Decodable {
-    var ok: Bool?
-    var published: Int?
-    var isPublic: Bool?
-    /// 好友第一期：恢复后的实际可见性三档（服务端透传时调用方按它分流文案）。
-    var visibility: String?
-}
 
 
 

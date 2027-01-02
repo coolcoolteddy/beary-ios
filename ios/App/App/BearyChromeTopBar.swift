@@ -754,7 +754,6 @@ extension BearyChromeViewController {
         syncSeamGeneration &+= 1
         syncSeamPendingRequest &+= 1
         cancelSyncSeamDelay()
-        cancelSyncSeamLinger()
         cancelSyncSeamCollapse()
         syncSeamView?.cancelTextMorph()
     }
@@ -769,7 +768,6 @@ extension BearyChromeViewController {
             syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
             syncSeamPendingCount = 0
-            syncSeamSyncingVisibleSince = nil
             syncSeamCooldownUntil = nil
             syncSeamPullActive = false
             syncSeamPullArmed = false
@@ -885,7 +883,6 @@ extension BearyChromeViewController {
             // success announcement or completion haptic without a receipt.
             syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
-            syncSeamSyncingVisibleSince = nil
             seam.setSyncProgress(0)
             if sync.currentRoadKind != .local, syncSeamPendingCount > 0 {
                 // 有待同步就显示（2026-12-19 精简：未同步提示
@@ -987,12 +984,6 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 取消「已同步」停留计时（show/hide 入口统一调，旧计时
-    /// 永不跨状态存活）。
-    private func cancelSyncSeamLinger() {
-        syncSeamLingerWork?.cancel()
-        syncSeamLingerWork = nil
-    }
 
     /// 待同步／失败收小字调度（Li 2026-12-21）：全显
     /// collapseDelay 后收成小字（去线去衬底，占位不收回、
@@ -1038,7 +1029,6 @@ extension BearyChromeViewController {
                               morphText: Bool = true) {
         // The live presenter has no source of versioned round receipts.
         guard kind != .synced else { return }
-        cancelSyncSeamLinger()
         // 收小字口径：待同步／失败先全显、到时收小字；已收且
         // 同文案保持小字；文案变重新展开并重计时；其余态清掉。
         let compact: Bool
@@ -1138,7 +1128,6 @@ extension BearyChromeViewController {
     /// 无隐形热区）；完成回调只认目标态仍为 hidden 才真正藏，
     /// 不查 alpha——被 show 打断或顶栏切换都不复活/误藏。
     private func hideSyncSeam(_ seam: BearySyncSeamView) {
-        cancelSyncSeamLinger()
         cancelSyncSeamCollapse()
         if syncSeamWantsVisible {
             // 可见缝线淡出后进冷却窗（流程规格防闪烁）。

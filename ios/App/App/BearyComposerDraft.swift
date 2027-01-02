@@ -1459,7 +1459,6 @@ extension BearyComposerViewController {
         decodeRestoredImages(decodingImages, accountId: accountId) { [weak self] decoded, liveVideos in
             guard let self, self.draftDocumentIdentity.matches(generation) else { return }
             self.applyRestoredImages(decoded: decoded, liveVideos: liveVideos)
-            self.resumePendingUploads()
             self.updatePublishState()
         }
     }

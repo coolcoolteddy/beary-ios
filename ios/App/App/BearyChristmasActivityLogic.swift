@@ -32,7 +32,7 @@ enum BearyChristmasActivityLogic {
         if claimed { return false }
         if isActivityDay(year: year, month: month, day: day) { return true }
         return isClaimDay(year: year, month: month, day: day)
-            && openedCount >= 4 && !claimed
+            && openedCount >= 4
     }
 
     struct State: Equatable, Codable {

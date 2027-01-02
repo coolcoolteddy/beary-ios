@@ -18,40 +18,6 @@ extension BearyAPI {
         request("/beary/api/entries/\(safe)/unpin", method: "POST", completion: completion)
     }
 
-    /// 归档：POST /beary/api/entries/:id/archive（无 body）。
-    func archiveEntry(id: String, completion: @escaping (Result<ArchiveResponse, APIError>) -> Void) {
-        let safe = id.urlPathEscaped
-        request("/beary/api/entries/\(safe)/archive", method: "POST", completion: completion)
-    }
-
-    /// 取消归档：POST /beary/api/entries/:id/unarchive（无 body）。
-    func unarchiveEntry(id: String, completion: @escaping (Result<ArchiveResponse, APIError>) -> Void) {
-        let safe = id.urlPathEscaped
-        request("/beary/api/entries/\(safe)/unarchive", method: "POST", completion: completion)
-    }
-
-    /// 行为事件：POST /beary/api/events {event_type, target_id?, duration_ms?}。
-    /// 仅 app_open / dwell 由客户端上报（阅读、翻转、搜索计数由后端记）。
-    /// 上报失败不得阻塞流程、不得弹 toast：调用方忽略失败；suppressUnauthorized 避免
-    /// 游客态 401 触发全局 onUnauthorized（游客事件服务端记 user_id NULL）。
-    func sendEvent(eventType: String, targetId: String? = nil, durationMs: Int? = nil, completion: ((Result<Void, APIError>) -> Void)? = nil) {
-        // 埋点停发（纯本地定版）：行为事件一律不再外发。
-        _ = eventType; _ = targetId; _ = durationMs
-        completion?(.success(()))
-        return
-        var body: [String: Any] = ["event_type": eventType]
-        if let targetId = targetId { body["target_id"] = targetId }
-        if let durationMs = durationMs { body["duration_ms"] = durationMs }
-        requestVoid("/beary/api/events", method: "POST", jsonBody: body, suppressUnauthorized: true) { result in
-            completion?(result)
-        }
-    }
-
-    /// 回收站恢复（带原可见性回包）：POST /beary/api/trash/:id/restore。
-    func restoreTrashDetail(id: String, completion: @escaping (Result<RestoreResponse, APIError>) -> Void) {
-        let safe = id.urlPathEscaped
-        request("/beary/api/trash/\(safe)/restore", method: "POST", completion: completion)
-    }
 
     // MARK: - 日记删除与回收站
 

@@ -12,6 +12,4 @@ enum BearyAssets {
     static var logoHorizontal: String {
         BearyChristmasHat.isChristmasPeriod ? "LogoHorizontalChristmas" : "LogoHorizontal"
     }
-    /// 皇冠图（BearyCrownView／原图上传 sheet 共 2 处）。
-    static let crown = "crown"
 }

@@ -9,7 +9,7 @@ import Foundation
 //   选图权限在 App 内走系统流程，扩展里不录不选）。
 // 本文件同时编进 App 与 BearyWidget（控制中心按钮意图类型
 // 两边可达，同 BearyWriteDiaryIntent 先例）；AppShortcuts
-// 注册只在 App target（BearyCaptureShortcuts.swift）。
+// 注册只在 App target（SceneDelegate.swift）。
 
 /// 记一句进编辑器预填（快捷指令可传变量／听写结果）。
 struct BearyCaptureTextIntent: AppIntent {

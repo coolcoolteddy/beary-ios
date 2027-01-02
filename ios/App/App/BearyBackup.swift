@@ -427,10 +427,8 @@ enum BearyBackup {
             // 歌曲 sidecar 随已含篇（含回收站篇）与已含草稿进包，
             // 暗格／示例篇已不在 entries／trash 里，歌曲随正文
             // 同口径排除；authority 损坏整包失败不静默漏段。
-            let songEntryIds = Set(entries.compactMap { $0.id })
-                .union(trash.map { $0.id })
             guard let songRecords = BearyPublishedSongStore
-                .backupRecords(entryIDs: songEntryIds) else { return false }
+                .backupRecords(entryIDs: includedIds) else { return false }
             payload.songs = songRecords.isEmpty ? nil : songRecords
             let draftSongRecords = BearyDraftSongStore.backupRecords(
                 draftIDs: Set(payload.drafts.map { $0.draftId }))
@@ -1363,6 +1361,11 @@ enum BearyBackup {
         case ready(hash: String, fileExtension: String)
     }
 
+    private static func hasVoice(_ entry: Entry) -> Bool {
+        entry.voiceKey?.nonBlank != nil || entry.voiceDuration != nil
+            || entry.voiceFileExtension?.nonBlank != nil
+    }
+
     /// A VoiceRef names a physical entry ID, not a record revision. Only a
     /// unique archive owner may claim it. Both explicit refs and legacy
     /// media/voiceKey refs end at the same content-addressed store, never
@@ -1388,18 +1391,14 @@ enum BearyBackup {
                 aliases[stem, default: []].insert(id)
                 if localStems.contains(stem) { ids.insert(id) }
             }
-            func hasVoice(_ entry: Entry) -> Bool {
-                entry.voiceKey?.nonBlank != nil || entry.voiceDuration != nil
-                    || entry.voiceFileExtension?.nonBlank != nil
-            }
             for entry in payload.diaries {
                 guard let id = entry.id, !id.isEmpty else { continue }
                 noteOwner(id)
-                if hasVoice(entry) { ids.insert(id) }
+                if BearyBackup.hasVoice(entry) { ids.insert(id) }
             }
             for item in payload.trash {
                 noteOwner(item.id)
-                if let entry = item.entrySnapshot, hasVoice(entry) { ids.insert(item.id) }
+                if let entry = item.entrySnapshot, BearyBackup.hasVoice(entry) { ids.insert(item.id) }
             }
             // A ref can itself supply a competing lossy/case alias even if
             // the other owner record is missing or invalid.
@@ -1482,10 +1481,6 @@ enum BearyBackup {
               let localFiles = currentBackupVoiceFiles(entryId: entryId, accountId: accountId)
         else { return .unavailable }
         let trashed = trash.filter { $0.id == entryId }
-        func hasVoice(_ entry: Entry) -> Bool {
-            entry.voiceKey?.nonBlank != nil || entry.voiceDuration != nil
-                || entry.voiceFileExtension?.nonBlank != nil
-        }
         if !sources.scopedIds.contains(entryId), localFiles.isEmpty,
            !live.contains(where: hasVoice),
            !trashed.compactMap(\.entrySnapshot).contains(where: hasVoice),
@@ -1888,12 +1883,9 @@ enum BearyBackup {
         let initialEntries = BearyDiaryBookStore.localEntries(accountId: accountId)
         // These tolerant reads can only expand the reject scope. The actual
         // owner decision still requires strict current primary/trash proof.
-        var localVoiceIds = Set(initialEntries.filter {
-            $0.voiceKey?.nonBlank != nil || $0.voiceDuration != nil || $0.voiceFileExtension?.nonBlank != nil
-        }.compactMap { $0.id })
+        var localVoiceIds = Set(initialEntries.filter(hasVoice).compactMap { $0.id })
         for item in BearyTrashSyncStore.loadAll(accountId: accountId) ?? [] {
-            if let snapshot = item.entrySnapshot,
-               snapshot.voiceKey?.nonBlank != nil || snapshot.voiceDuration != nil || snapshot.voiceFileExtension?.nonBlank != nil {
+            if let snapshot = item.entrySnapshot, hasVoice(snapshot) {
                 localVoiceIds.insert(item.id)
             }
         }
@@ -2356,7 +2348,6 @@ enum BearyBackup {
             report.failed += 1
             return (report, [])
         }
-        var scopedTrashWrites = Set<String>()
         var trashById: [String: TrashItem] = [:]
         var restoredTrashIds = Set<String>()
         var trashRetry = [String: TrashItem]()
@@ -2422,15 +2413,11 @@ enum BearyBackup {
             }
             trashById[item.id] = item
             restoredTrashIds.insert(item.id)
-            switch decision {
-            case .notApplicable where trashPlans[item.id] == nil: break
-            default: scopedTrashWrites.insert(item.id)
-            }
             report.trash += 1
         }
         if report.trash > 0 {
             let saved: Bool
-            scopedTrashWrites.formUnion(restoredTrashIds)
+            let scopedTrashWrites = restoredTrashIds
             saved = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
                     let revision = BearyTombstoneStore.currentPeopleExposureRevision()
                     guard shouldContinue(),
