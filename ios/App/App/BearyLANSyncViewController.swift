@@ -1040,7 +1040,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         actionButton.bearyAddPressFeedback()
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        buttonStack.spacing = BearySpace.lg
+        buttonStack.spacing = BearySettingsActionSizing.groupSpacing
         buttonStack.addArrangedSubview(actionButton)
         BearySettingsActionSizing.preferSingleHeight(actionButton)
         actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: actionButton.style.height).isActive = true

@@ -17,8 +17,21 @@ import UIKit
 
 @MainActor
 enum BearySettingsActionSizing {
-    static let single: CGFloat = BearySheetChrome.listRowMinHeight
-    static let detailed: CGFloat = BearySheetChrome.listRowTwoLineMinHeight
+    // App-owned sheet actions only. Keep ordinary content-list geometry separate.
+    static let single: CGFloat = 48
+    static let detailed: CGFloat = 60
+    static let groupSpacing: CGFloat = BearySpace.md
+
+    static func minimumHeight(for subtitle: String?) -> CGFloat {
+        (subtitle ?? "").isEmpty ? single : detailed
+    }
+
+    static func selectionTitleFont() -> UIFont {
+        BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .medium))
+    }
+    static func selectionSubtitleFont() -> UIFont {
+        BearyDynamicType.captionFont()
+    }
     // All app-owned action sheets use the same independently scrolling action area.
     // Keep the frame fit below Dynamic Type's label compression priority.
     static func scrollableActions(_ stack: UIStackView, in host: UIView) -> UIScrollView {
@@ -75,7 +88,7 @@ enum BearyConfirmSheet {
         /// 后续菜单支（Timeline/Feed/Profile 卡片菜单）复用本扩展。
         let isEnabled: Bool
         /// 选中态（默认 false）：仅档位选择器这类“当前档”用，选中行挂
-        /// 官方 icon_check 图标（分组行不加粗、单操作分支加粗）；
+        /// 官方 icon_check 图标（选择标题统一 15 medium）；
         /// 其余确认弹窗不受影响。
         let isSelected: Bool
         /// 行首图标名（默认 nil）：菜单项用，收藏项传 icon_bookmark／
@@ -319,14 +332,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        // 组间距定版 BearySpace.lg（16，2026-12-17 Li 定用定版，
-        // 不收紧）。此前实测间隙约 24 是被拉伸放大：#3618 滚动区
-        // 贴内容高后，detent 多出的高度无处去、被 .equalSpacing
-        // 均分进组间隙。只修根因去拉伸：distribution 回 .fill
-        // 固定间距，余高走按钮组下方弹性出口（见下 bottomSpacer）、
-        // 不再进组间隙，间隙回定版 16；136/138 末行被拉高同源，
-        // 多余高度不进栈即解。
-        buttonStack.spacing = BearySpace.lg
+        // Keep the existing fill/bottom-spacer layout; only the action group gap is smaller.
+        buttonStack.spacing = BearySettingsActionSizing.groupSpacing
         buttonStack.distribution = .fill
         if let toggleCard {
             toggleCard.translatesAutoresizingMaskIntoConstraints = false
@@ -336,9 +343,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 只有一个操作时保持单独主按钮（Threads 式「完成」口径，sheetPrimary
         // 带 1pt ink 25% 描边）；两个及以上时全部进一张分组卡，原顺序、原样式
         // 区分（default／取消 ink 字、destructive 红字、选中行右侧官方
-        // icon_check 图标不加粗（单操作分支才加粗），
+        // icon_check 与选择标题样式统一，
         // 取消仍垫底）。
-        if !forceGroupedCards, orderedActions.count == 1, let only = orderedActions.first {
+        if !forceGroupedCards, orderedActions.count == 1, let only = orderedActions.first,
+           (only.subtitle ?? "").isEmpty {
             let button: BearyButton
             switch only.style {
             case .default:
@@ -352,9 +360,9 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.setTitle(only.title, for: .normal)
             button.tag = 0
             button.isEnabled = only.isEnabled
-            // 选中态口径同原循环分支：官方 icon_check（15pt）＋标题加粗。
+            // 选中态：官方 icon_check（15pt）＋选择标题 15 medium。
             if only.isSelected {
-                button.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
+                button.titleLabel?.font = BearySettingsActionSizing.selectionTitleFont()
                 button.accessibilityTraits.insert(.selected)
                 if let check = BearyIconImages.image(named: "icon_check", pointSize: 15) {
                     button.setImage(check, for: .normal)
@@ -383,7 +391,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             buttonStack.addArrangedSubview(button)
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
-            // buttonStack.spacing（BearySpace.lg＝16 定版）；卡圆角 16、
+            // buttonStack.spacing（12pt）；卡圆角 16、
             // 卡底 surface3，分隔线左缩 49 与文字对齐（16 边距＋
             // 21 图标＋12 间距）。tag 仍是摊平后的下标，回调路子不变。
             var flatIndex = 0
@@ -391,9 +399,12 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 let card = BearyGroupedSheetCardView()
                 // 卡高由行数定，不吃栈的多余高度（去拉伸，见上）。
                 card.setContentHuggingPriority(.required, for: .vertical)
-                // Align sibling choices even if only one of them has a subtitle.
-                var firstRoomyRow: UIView?
-                let minimum = group.contains { !($0.subtitle ?? "").isEmpty } ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
+                // Size each action from its own text; a sibling subtitle or long title
+                // must not increase the height of a single-line action.
+                let hasDetail = group.contains { !($0.subtitle ?? "").isEmpty }
+                let preservesConsequences = group.contains { $0.style == .destructive }
+                let isChoiceGroup = group.allSatisfy { $0.style == .default }
+                    && (hasDetail || group.contains { $0.isSelected || $0.previewStyle != nil })
                 for action in group {
                     let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
                     let previewsTheme = illustration == .theme && action.previewStyle != nil
@@ -406,23 +417,14 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                         title: action.title, subtitle: action.subtitle, textColor: textColor,
                         isSelected: action.isSelected, isEnabled: action.isEnabled,
                         iconName: action.iconName, iconTintColor: action.iconTintColor,
-                        selectionMark: captureMark)
+                        selectionMark: captureMark, isChoice: isChoiceGroup,
+                        preservesConsequenceSubtitle: preservesConsequences)
                     row.tag = flatIndex
                     flatIndex += 1
                     let tap = previewsTheme ? #selector(themeTapped(_:event:)) : #selector(actionTapped(_:))
                     row.addTarget(self, action: tap, for: .touchUpInside)
                     row.bearyAddPressFeedback()
-                    let defaultHeight = BearyButtonStyle.primaryPill(.ink).height + (action.subtitle == nil ? 0 : BearySpace.lg)
-                    card.addRow(row, height: max(minimum, defaultHeight))
-                    // Match the tallest sibling, without imposing one height on
-                    // unrelated groups or preventing Dynamic Type from wrapping.
-                    if let first = firstRoomyRow {
-                        let match = row.heightAnchor.constraint(equalTo: first.heightAnchor)
-                        match.priority = UILayoutPriority(rawValue: 990)
-                        match.isActive = true
-                    } else {
-                        firstRoomyRow = row
-                    }
+                    card.addRow(row, height: BearySettingsActionSizing.minimumHeight(for: action.subtitle))
                     row.setContentHuggingPriority(UILayoutPriority(rawValue: 960), for: .vertical)
                 }
                 buttonStack.addArrangedSubview(card)
@@ -881,10 +883,7 @@ private final class BearyCenterDialogViewController: UIViewController {
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        buttonStack.spacing = BearySpace.md
-        let minimum = dialogActions.contains { !($0.subtitle ?? "").isEmpty }
-            ? BearySettingsActionSizing.detailed : BearySettingsActionSizing.single
-        var firstAction: UIView?
+        buttonStack.spacing = BearySettingsActionSizing.groupSpacing
         for (index, action) in dialogActions.enumerated() {
             let button: BearyButton
             switch action.style {
@@ -903,14 +902,7 @@ private final class BearyCenterDialogViewController: UIViewController {
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
             buttonStack.addArrangedSubview(button)
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: minimum).isActive = true
-            if let first = firstAction {
-                let match = button.heightAnchor.constraint(equalTo: first.heightAnchor)
-                match.priority = UILayoutPriority(rawValue: 990)
-                match.isActive = true
-            } else {
-                firstAction = button
-            }
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearySettingsActionSizing.minimumHeight(for: action.subtitle)).isActive = true
         }
         let actionArea: UIView
         if !dialogActions.isEmpty {
