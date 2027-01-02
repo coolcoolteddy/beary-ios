@@ -255,6 +255,9 @@ extension BearyComposerViewController {
         toolbarTools.insetsLayoutMarginsFromSafeArea = false
         toolbarTools.translatesAutoresizingMaskIntoConstraints = false
         toolbarContainer.addSubview(toolbarTools)
+        toolbarDockContainer.translatesAutoresizingMaskIntoConstraints = false
+        toolbarDockContainer.isHidden = true
+        toolbarContainer.addSubview(toolbarDockContainer)
         installOrganizer()
         updateToolbarRows(width: view.safeAreaLayoutGuide.layoutFrame.width)
 
@@ -298,6 +301,11 @@ extension BearyComposerViewController {
         let compactTop = toolbarTools.topAnchor.constraint(equalTo: toolbarSeparator.bottomAnchor, constant: BearySpace.md)
         toolbarToolRowTopToSeparatorConstraint = compactTop
         toolbarToolRowTopToBannerConstraint = toolbarTools.topAnchor.constraint(equalTo: draftStatusBanner.bottomAnchor, constant: BearySpace.sm)
+        let dockHeight = toolbarDockContainer.heightAnchor.constraint(equalToConstant: 0)
+        let dockBelow = toolbarDockContainer.topAnchor.constraint(equalTo: toolbarTools.bottomAnchor)
+        toolbarDockHeightConstraint = dockHeight
+        toolbarDockBelowToolsConstraint = dockBelow
+        toolbarDockReplacingToolsConstraint = toolbarDockContainer.topAnchor.constraint(equalTo: toolbarTools.topAnchor)
         NSLayoutConstraint.activate([
             iconWidth, retryWidth, compactTop,
             draftStatusIcon.heightAnchor.constraint(equalToConstant: 15),
@@ -310,14 +318,111 @@ extension BearyComposerViewController {
             draftStatusBanner.trailingAnchor.constraint(equalTo: toolbarSeparator.trailingAnchor),
             toolbarTools.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             toolbarTools.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
-            toolbarTools.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -BearySpace.tightGap),
+            toolbarDockContainer.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
+            toolbarDockContainer.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
+            toolbarDockContainer.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor, constant: -BearySpace.tightGap),
+            dockBelow, dockHeight,
         ])
+    }
+
+    // One real, content-sized dock above the keyboard. The sticker shelf adds
+    // to the existing row; the organizer takes its place. The same container
+    // height drives the existing metadata and body viewport constraints.
+    func toolbarDockMaximumHeight(replacingTools: Bool) -> CGFloat {
+        let metadata = metaSectionStack.superview == nil ? 0 : metaSectionStack.bounds.height + 2 * BearySpace.sm
+        let originalTools = replacingTools ? 0 : toolbarTools.bounds.height
+        let available = max(0, toolbarContainer.frame.maxY - topBar.frame.maxY
+                            - max(0, toolbarTools.frame.minY) - originalTools
+                            - BearySpace.tightGap - toolStripStack.bounds.height - metadata)
+        // Keep a body touch target whenever there is room for the header and
+        // at least one row. A short dock scrolls instead of covering metadata.
+        let bodyReserve = min(BearyHit44.minSize, max(0, available - 2 * BearyHit44.minSize))
+        return max(0, available - bodyReserve)
+    }
+
+    func updateToolbarDockHeight() {
+        guard let height = toolbarDockHeightConstraint else { return }
+        let active = toolbarDockOrganizing || toolbarStickerDockView != nil
+        let target = active ? min(toolbarDockRequestedHeight,
+                                  toolbarDockMaximumHeight(replacingTools: toolbarDockOrganizing)) : 0
+        if abs(height.constant - target) > 0.5 {
+            height.constant = target
+            view.setNeedsLayout()
+        }
+    }
+
+    private func attachToolbarDockContent(_ content: UIView) {
+        content.translatesAutoresizingMaskIntoConstraints = false
+        toolbarDockContainer.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: toolbarDockContainer.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: toolbarDockContainer.trailingAnchor),
+            content.topAnchor.constraint(equalTo: toolbarDockContainer.topAnchor),
+            content.bottomAnchor.constraint(equalTo: toolbarDockContainer.bottomAnchor)
+        ])
+        toolbarDockContainer.isHidden = false
+    }
+
+    // nil only retires the sticker shelf; it cannot close a live organizer.
+    func setStickerDock(_ content: UIView?, height: CGFloat) {
+        if let content {
+            guard toolbarEditor == nil, !toolbarDockOrganizing, height.isFinite,
+                  toolbarDockHeightConstraint != nil else { return }
+            if toolbarStickerDockView !== content {
+                toolbarStickerDockView?.removeFromSuperview()
+                toolbarStickerDockView = content
+                attachToolbarDockContent(content)
+            }
+            toolbarDockRequestedHeight = max(0, height)
+        } else {
+            guard let old = toolbarStickerDockView else { return }
+            old.removeFromSuperview()
+            toolbarStickerDockView = nil
+            toolbarDockRequestedHeight = 0
+            toolbarDockContainer.isHidden = true
+        }
+        updateToolbarDockHeight()
+    }
+
+    func mountToolbarOrganizer(_ content: UIView, height: CGFloat) -> Bool {
+        guard !toolbarDockOrganizing, toolbarStickerDockView == nil,
+              let below = toolbarDockBelowToolsConstraint,
+              let replacing = toolbarDockReplacingToolsConstraint else { return false }
+        toolbarDockOrganizing = true
+        below.isActive = false
+        replacing.isActive = true
+        // Keep the original recognizer's view alive for the initiating hold.
+        // The opaque organizer occupies its actual layout slot instead.
+        toolbarTools.alpha = 0
+        toolbarTools.accessibilityElementsHidden = true
+        attachToolbarDockContent(content)
+        setToolbarOrganizerDockHeight(height)
+        return true
+    }
+
+    func setToolbarOrganizerDockHeight(_ height: CGFloat) {
+        guard toolbarDockOrganizing, height.isFinite else { return }
+        toolbarDockRequestedHeight = max(0, height)
+        updateToolbarDockHeight()
+    }
+
+    func unmountToolbarOrganizer(_ content: UIView) {
+        guard toolbarDockOrganizing, content.superview === toolbarDockContainer else { return }
+        content.removeFromSuperview()
+        toolbarDockOrganizing = false
+        toolbarDockRequestedHeight = 0
+        toolbarDockReplacingToolsConstraint?.isActive = false
+        toolbarDockBelowToolsConstraint?.isActive = true
+        toolbarTools.alpha = 1
+        toolbarTools.accessibilityElementsHidden = false
+        toolbarDockContainer.isHidden = true
+        updateToolbarDockHeight()
     }
 
     @objc private func didTapStickerTool() {
         guard DiaryStamp.enabled, toolbarEditor == nil, presentedViewController == nil else { return }
         stampBoard.refresh(self)
-        stampBoard.open("file")
+        stampBoard.toggleToolbarDock()
     }
 
     /// 先给每个实际按钮留足 44pt，再分配两侧留白。只有跨过换行阈值才重排。

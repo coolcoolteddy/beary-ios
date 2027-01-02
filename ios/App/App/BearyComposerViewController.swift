@@ -1577,6 +1577,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     weak var toolbarDismissTap: UITapGestureRecognizer?
     let toolbarHold = UILongPressGestureRecognizer()
     let toolbarTools = UIStackView()
+    let toolbarDockContainer = UIView()
+    var toolbarDockHeightConstraint: NSLayoutConstraint?
+    var toolbarDockBelowToolsConstraint: NSLayoutConstraint?
+    var toolbarDockReplacingToolsConstraint: NSLayoutConstraint?
+    var toolbarDockRequestedHeight: CGFloat = 0
+    var toolbarDockOrganizing = false
+    var toolbarStickerDockView: UIView?
     var lastToolLayoutWidth: CGFloat?
     let draftStatusBanner = UIStackView()
     let draftStatusRetryButton = BearyHit44Button(type: .system)
@@ -1996,6 +2003,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 约束常量，约束若在某次布局中被打破也能在下次布局恢复；同值重设不触发重排。
         refreshDraftPillWidth()
         updateToolbarRows(width: toolbarContainer.bounds.width)
+        updateToolbarDockHeight()
         let w = view.bounds.width
         // 审计 7-9：视口高也进重算门——键盘升降只动工具栏锚点（keyboardLayoutGuide），
         // view 帧不动、滚动区帧变，旧宽门会把纯高变跳过，正文高滞留旧视口值。

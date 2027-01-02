@@ -155,26 +155,31 @@ extension BearyComposerViewController {
     }
 
     private func beginOrganizing(from button: UIButton?) -> BearyToolbarOrganizer? {
-        guard let button, button.isEnabled, button.isDescendant(of: toolbarTools),
-              canBeginEdgeCancel(), !editOriginFrozen, !editDocumentRetiredByClear, editDocumentClearIsCurrent,
+        guard let button, button.isEnabled, !button.isHidden, button.isDescendant(of: toolbarTools),
+              !toolbarContainer.isHidden, toolbarContainer.bounds.width > 0,
+              canBeginEdgeCancel(), !stampBoard.isDraggingStamp,
+              !editOriginFrozen, !editDocumentRetiredByClear, editDocumentClearIsCurrent,
               !isPublishOriginMismatch(), !isBeingDismissed, !isMovingFromParent, view.window != nil,
               let editor = BearyToolbarOrganizer(inline: true) else { return nil }
+        if DiaryStamp.enabled { stampBoard.closeToolbarDock() }
         editor.returnFocus = button
         toolbarEditor = editor
         addChild(editor)
-        let cover = editor.view!
-        cover.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(cover)
-        NSLayoutConstraint.activate([
-            cover.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            cover.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            cover.topAnchor.constraint(equalTo: view.topAnchor),
-            cover.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            editor.panel.bottomAnchor.constraint(equalTo: toolbarContainer.bottomAnchor),
-            editor.panel.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
-            editor.panel.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor)
-        ])
+        let height = editor.prepareInline(width: toolbarContainer.bounds.width)
+        guard mountToolbarOrganizer(editor.view, height: height) else {
+            editor.willMove(toParent: nil)
+            editor.removeFromParent()
+            toolbarEditor = nil
+            return nil
+        }
+        editor.installInlineShield(in: self)
         editor.didMove(toParent: self)
+        // A dock normally stays above the keyboard. Only give up a keyboard
+        // that leaves no room for its header plus one tool row.
+        if toolbarDockMaximumHeight(replacingTools: true) < min(height, 2 * BearyHit44.minSize),
+           currentKeyboardHeight > 0 {
+            editor.suspendInput(in: self)
+        }
         view.layoutIfNeeded()
         BearyHaptics.selection()
         editor.focusDone()
@@ -210,7 +215,8 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
     private let done = UIButton(type: .system)
     private let header = UIStackView()
     private let organizerTitle = UILabel()
-    private var inlineHeight: NSLayoutConstraint?
+    private weak var inlineShield: UIView?
+    private weak var suspendedInput: UIView?
     private var previewSpaces: [ObjectIdentifier: UIView] = [:]
     private var previewHeights: [ObjectIdentifier: NSLayoutConstraint] = [:]
     private var previewKey: String?
@@ -231,8 +237,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
     override func viewDidLoad() {
         super.viewDidLoad()
         view.accessibilityViewIsModal = true
-        // Transparent inline backdrop protects the original document without dimming it.
-        view.backgroundColor = inline ? .clear : BearyColors.sheetBackground
+        view.backgroundColor = BearyColors.sheetBackground
         panel.backgroundColor = BearyColors.sheetBackground
         panel.layer.cornerRadius = inline ? 0 : 18 // beary-lint: allow Approved settings organizer radius (18 pt).
         panel.clipsToBounds = true
@@ -241,25 +246,12 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         view.addSubview(panel)
         let safe = view.safeAreaLayoutGuide
         if inline {
-            // Catch horizontal swipes only on the uncovered backdrop, never on a tool.
-            let backdrop = UIView()
-            backdrop.translatesAutoresizingMaskIntoConstraints = false
-            view.insertSubview(backdrop, belowSubview: panel)
             NSLayoutConstraint.activate([
-                backdrop.topAnchor.constraint(equalTo: view.topAnchor),
-                backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                backdrop.bottomAnchor.constraint(equalTo: panel.topAnchor)
+                panel.topAnchor.constraint(equalTo: view.topAnchor),
+                panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                panel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
             ])
-            for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
-                let swipe = UISwipeGestureRecognizer(target: self, action: #selector(abort))
-                swipe.direction = direction
-                backdrop.addGestureRecognizer(swipe)
-            }
-            let height = panel.heightAnchor.constraint(equalToConstant: 176) // beary-lint: allow initial inline estimate; fitted from actual controls after layout.
-            height.priority = .defaultHigh
-            inlineHeight = height
-            NSLayoutConstraint.activate([height, panel.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor)])
         } else {
             NSLayoutConstraint.activate([
                 panel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
@@ -269,7 +261,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             ])
         }
         let cancel = UIButton(type: .system)
-        configure(cancel, NSLocalizedString("common.cancel", comment: ""), #selector(abort))
+        configure(cancel, NSLocalizedString("common.cancel", comment: ""), #selector(cancelTapped))
         configure(done, NSLocalizedString("common.done", comment: ""), #selector(commit))
         if inline { cancel.setTitleColor(BearyColors.ink, for: .normal) }
         header.axis = .horizontal
@@ -358,37 +350,55 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         if inline { fitInlineHeight() }
     }
 
-    // Grow the actual toolbar stack's top margin so metadata and document
-    // viewport reflow above the in-place editor, not behind an overlay.
-    private func fitInlineHeight() {
-        guard let composer = parent as? BearyComposerViewController,
-              let inlineHeight, gridWidth > 0 else { return }
-        let heading = header.systemLayoutSizeFitting(
-            CGSize(width: gridWidth, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let body = content.systemLayoutSizeFitting(
-            CGSize(width: gridWidth, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let bottom = composer.toolbarContainer.convert(composer.toolbarContainer.bounds, to: view).maxY
-        let available = max(44, bottom - view.safeAreaLayoutGuide.layoutFrame.minY)
-        let desired = min(available, ceil(heading + body + 12))
-        if abs(inlineHeight.constant - desired) > 0.5 { inlineHeight.constant = desired }
-        var margins = composer.toolbarTools.directionalLayoutMargins
-        let baseHeight = max(0, composer.toolbarContainer.bounds.height - margins.top)
-        let expansion = max(0, desired - baseHeight)
-        if abs(margins.top - expansion) > 0.5 {
-            margins.top = expansion
-            composer.toolbarTools.directionalLayoutMargins = margins
-            composer.view.setNeedsLayout()
-        }
+    // Render the true grid against the existing visible toolbar width before
+    // exposing it. It must not depend on the child scroll view's first layout.
+    fileprivate func prepareInline(width: CGFloat) -> CGFloat {
+        loadViewIfNeeded()
+        gridWidth = width
+        render()
+        view.frame.size = CGSize(width: width, height: max(view.bounds.height, BearyHit44.minSize))
+        view.layoutIfNeeded()
+        return fittedInlineHeight()
     }
 
-    private func restoreToolbarSpace() {
-        guard inline, let composer = parent as? BearyComposerViewController else { return }
-        var margins = composer.toolbarTools.directionalLayoutMargins
-        margins.top = 0
-        composer.toolbarTools.directionalLayoutMargins = margins
-        composer.view.setNeedsLayout()
+    private func fittedInlineHeight() -> CGFloat {
+        let size = CGSize(width: gridWidth, height: UIView.layoutFittingCompressedSize.height)
+        let heading = header.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required,
+                                                       verticalFittingPriority: .fittingSizeLevel).height
+        let body = content.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required,
+                                                      verticalFittingPriority: .fittingSizeLevel).height
+        return ceil(heading + body + BearySpace.md)
+    }
+
+    private func fitInlineHeight() {
+        guard let composer = parent as? BearyComposerViewController, gridWidth > 0 else { return }
+        composer.setToolbarOrganizerDockHeight(fittedInlineHeight())
+    }
+
+    // Keep the old modal interaction boundary, without using it for panel
+    // geometry. The document and metadata remain in their own real layout.
+    fileprivate func installInlineShield(in composer: BearyComposerViewController) {
+        let shield = UIView()
+        shield.translatesAutoresizingMaskIntoConstraints = false
+        composer.view.addSubview(shield)
+        NSLayoutConstraint.activate([
+            shield.topAnchor.constraint(equalTo: composer.view.topAnchor),
+            shield.leadingAnchor.constraint(equalTo: composer.view.leadingAnchor),
+            shield.trailingAnchor.constraint(equalTo: composer.view.trailingAnchor),
+            shield.bottomAnchor.constraint(equalTo: composer.toolbarDockContainer.topAnchor)
+        ])
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(abort))
+            swipe.direction = direction
+            shield.addGestureRecognizer(swipe)
+        }
+        inlineShield = shield
+    }
+
+    fileprivate func suspendInput(in composer: BearyComposerViewController) {
+        if composer.textView.isFirstResponder { suspendedInput = composer.textView }
+        else if composer.headlineField.isFirstResponder { suspendedInput = composer.headlineField }
+        composer.view.endEditing(true)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -430,8 +440,10 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         button.titleLabel?.font = .preferredFont(forTextStyle: .body)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.titleLabel?.numberOfLines = 0
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let minimumHeight = button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize)
+        if inline { minimumHeight.priority = UILayoutPriority(999) }
+        minimumHeight.isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize).isActive = true
         button.addTarget(self, action: selector, for: .touchUpInside)
     }
 
@@ -450,13 +462,20 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         }
     }
 
+    private func inlineRowHeight(_ concealed: Bool) -> CGFloat {
+        BearyHit44.minSize + (concealed ? BearySpace.xs : 2 * BearySpace.xs)
+    }
+
+    private var inlineMinimumWidth: CGFloat { BearyHit44.minSize + BearySpace.xs }
+
     private func render() {
         cells.removeAll()
         for group in [shown, hiddenGroup] {
             group.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let concealed = group === hiddenGroup
             let ids = draft.list(concealed, camera)
-            let layout = ToolbarGrid(width: gridWidth, count: ids.count, minimum: BearyHit44.minSize, inset: BearySpace.lg)
+            let layout = ToolbarGrid(width: gridWidth, count: ids.count,
+                                     minimum: inline ? inlineMinimumWidth : BearyHit44.minSize, inset: BearySpace.lg)
             let margin = inline ? layout.margin : BearySpace.lg
             group.superview?.layoutMargins = UIEdgeInsets(top: 0, left: margin, bottom: 0, right: margin)
             if ids.isEmpty {
@@ -505,7 +524,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         icon.widthAnchor.constraint(equalToConstant: inline ? 44 : 24).isActive = true
         let item = UIStackView()
         item.alignment = .center
-        item.heightAnchor.constraint(greaterThanOrEqualToConstant: inline ? 44 : 46).isActive = true // beary-lint: allow approved R2 list row
+        item.heightAnchor.constraint(greaterThanOrEqualToConstant: inline ? inlineRowHeight(concealed) : 46).isActive = true // beary-lint: allow approved R2 list row
         if !inline {
             item.spacing = 13 // beary-lint: allow approved R2 icon-to-title gap
             item.isLayoutMarginsRelativeArrangement = true
@@ -525,20 +544,18 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         primary.accessibilityValue = "\(index + 1) / \(count)"
         let handle: UIView
         if inline {
-            if !concealed {
-                let tile = UIView()
-                tile.backgroundColor = BearyColors.sheetCard
-                tile.layer.cornerRadius = BearyCorners.single
-                tile.isUserInteractionEnabled = false
-                tile.translatesAutoresizingMaskIntoConstraints = false
-                item.insertSubview(tile, at: 0)
-                NSLayoutConstraint.activate([
-                    tile.leadingAnchor.constraint(equalTo: item.leadingAnchor, constant: 2),
-                    tile.trailingAnchor.constraint(equalTo: item.trailingAnchor, constant: -2),
-                    tile.topAnchor.constraint(equalTo: item.topAnchor, constant: 2),
-                    tile.bottomAnchor.constraint(equalTo: item.bottomAnchor, constant: -2)
-                ])
-            }
+            let tile = UIView()
+            tile.backgroundColor = concealed ? BearyColors.sheetBackground : BearyColors.sheetCard
+            tile.layer.cornerRadius = BearyCorners.single
+            tile.isUserInteractionEnabled = false
+            tile.translatesAutoresizingMaskIntoConstraints = false
+            item.insertSubview(tile, at: 0)
+            NSLayoutConstraint.activate([
+                tile.leadingAnchor.constraint(equalTo: item.leadingAnchor, constant: 2),
+                tile.trailingAnchor.constraint(equalTo: item.trailingAnchor, constant: -2),
+                tile.topAnchor.constraint(equalTo: item.topAnchor, constant: 2),
+                tile.bottomAnchor.constraint(equalTo: item.bottomAnchor, constant: -2)
+            ])
             item.addArrangedSubview(UIView())
             item.addArrangedSubview(icon)
             item.addArrangedSubview(UIView())
@@ -579,6 +596,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         handle.accessibilityIdentifier = id
         let pan = UIPanGestureRecognizer(target: self, action: #selector(reorder(_:)))
         pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
         handle.addGestureRecognizer(pan)
         scroll.panGestureRecognizer.require(toFail: pan)
         cells[id] = item
@@ -621,6 +639,9 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
     fileprivate func drag(_ sender: UIGestureRecognizer, id: String?) {
         guard !closed else { return }
         let point = sender.location(in: view)
+        // Keep inline movement measured in the window, which does not move
+        // with a resizing dock or the keyboard. Hit testing stays in the dock.
+        let finger = inline ? sender.location(in: view.window) : point
         if sender.state == .began {
             guard lifted == nil, let id, cells[id] != nil else { return }
             lifted = id
@@ -628,12 +649,11 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             if !inline { isModalInPresentation = true }
             done.isEnabled = false
             reset.isEnabled = false
-            start = point
+            start = finger
             dragMoved = false
             ghost.image = tool(id).0
             ghost.bounds.size = CGSize(width: 50, height: 50)
             if inline {
-                organizerTitle.text = tool(id).1
                 ghost.center = CGPoint(x: point.x, y: point.y - 8)
                 ghost.transform = CGAffineTransform(scaleX: 1.1, y: 1.1)
                 ghost.isHidden = false
@@ -646,7 +666,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         case .changed, .ended:
             let end = sender.state == .ended
             defer { if end { clearDrag() } }
-            guard dragMoved || hypot(point.x - start.x, point.y - start.y) >= 7 else { return }
+            guard dragMoved || hypot(finger.x - start.x, finger.y - start.y) >= 7 else { return }
             dragMoved = true
             pointer = point
             ghost.center = CGPoint(x: point.x, y: point.y - 8)
@@ -656,8 +676,9 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
             if !end { updateTimer() }
             locate(source, commit: end)
         case .cancelled, .failed:
+            // Opening the dock can retire the original toolbar touch. Leave
+            // the organizer open and let the next real drag start in its grid.
             clearDrag()
-            if sender is UILongPressGestureRecognizer { abort() }
         default: break
         }
     }
@@ -708,7 +729,8 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
         var frames: [String: CGRect] = [:]
         if inline {
             let grid = ToolbarGrid(width: outer.width, count: ids.count,
-                                   minimum: BearyHit44.minSize, inset: BearySpace.lg)
+                                   minimum: inlineMinimumWidth, inset: BearySpace.lg)
+            let rowHeight = inlineRowHeight(group === hiddenGroup)
             let width = max(0, outer.width - 2 * grid.margin)
             let rtl = group.effectiveUserInterfaceLayoutDirection == .rightToLeft
             for start in stride(from: 0, to: ids.count, by: grid.columns) {
@@ -717,8 +739,8 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
                 for col in 0..<count {
                     let visual = rtl ? grid.columns - 1 - col : col
                     frames[ids[start + col]] = CGRect(x: outer.minX + grid.margin + CGFloat(visual) * slot,
-                        y: groupFrame.minY + CGFloat(start / grid.columns) * BearyHit44.minSize,
-                        width: slot, height: BearyHit44.minSize)
+                        y: groupFrame.minY + CGFloat(start / grid.columns) * rowHeight,
+                        width: slot, height: rowHeight)
                 }
             }
         } else {
@@ -785,7 +807,7 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
                 let old = draft.list(hidden, camera)
                 let next = proposed.list(hidden, camera)
                 let origin = group.convert(group.bounds, to: scroll).minY
-                let oldBottom = old.compactMap(baseFrame).map(\.maxY).max() ?? (origin + BearyHit44.minSize)
+                let oldBottom = old.compactMap(baseFrame).map(\.maxY).max() ?? (origin + group.bounds.height)
                 let nextBottom = projectedFrames(group, ids: next).values.map(\.maxY).max() ?? (origin + BearyHit44.minSize)
                 setPreviewSpace(group, extra: max(0, nextBottom - oldBottom))
             }
@@ -880,27 +902,33 @@ final class BearyToolbarOrganizer: UIViewController, UIAdaptivePresentationContr
     }
 
     @objc func abort() { finish(false) }
-    @objc private func commit() { finish(true) }
+    @objc private func cancelTapped() { finish(false, restoreInput: true) }
+    @objc private func commit() { finish(true, restoreInput: true) }
 
     override func accessibilityPerformEscape() -> Bool {
-        abort()
+        cancelTapped()
         return true
     }
 
-    private func finish(_ save: Bool, dismissed: Bool = false) {
+    private func finish(_ save: Bool, dismissed: Bool = false, restoreInput: Bool = false) {
         guard !closed else { return }
         closed = true
         NotificationCenter.default.removeObserver(self)
-        restoreToolbarSpace()
         if save && lifted == nil && UIApplication.shared.applicationState == .active {
             session.save(draft, replacing: initial)
         }
         clearDrag()
         if let composer = parent as? BearyComposerViewController {
             willMove(toParent: nil)
-            view.removeFromSuperview()
+            inlineShield?.removeFromSuperview()
+            composer.unmountToolbarOrganizer(view)
             removeFromParent()
             composer.toolbarEditor = nil
+            if restoreInput, ToolbarSession() == session, composer.viewIfLoaded?.window != nil,
+               composer.editDocumentClearIsCurrent, !composer.isBeingDismissed,
+               !composer.isMovingFromParent, !composer.editOriginFrozen {
+                suspendedInput?.becomeFirstResponder()
+            }
             let previous = returnFocus.flatMap { $0.isDescendant(of: composer.toolbarTools) ? $0 : nil }
             let first = composer.toolbarOrder.first.flatMap { composer.toolbarButtons[$0] }
             UIAccessibility.post(notification: .screenChanged, argument: previous ?? first)

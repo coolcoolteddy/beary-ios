@@ -16,6 +16,9 @@ extension BearyComposerViewController {
     /// 键盘刚弹出时的修正走 applyKeyboard 动画完成回调（inset 落定后再算，不与
     /// 系统自动 caret 滚动打架；已在位时修正为 no-op）。
     func textViewDidBeginEditing(_ textView: UITextView) {
+        // Restore the real typing viewport before keyboard/focus layout begins.
+        // This only retires the sticker shelf and its pending work, not placed art.
+        if textView === headlineField || textView === self.textView { stampBoard.closeForTextInput() }
         if textView === headlineField {
             headlineDidBeginEditing()
             return
