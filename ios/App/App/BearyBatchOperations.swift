@@ -488,25 +488,22 @@ enum BearyBatchOperations {
             guard let entryId = entry.id else { return nil }
             return (entryId, BearyDiaryBookStore.bookId(forEntryId: entryId, accountId: account))
         }
-        var allOk = true
-        for (entryId, _) in previous {
-            if !BearyDiaryBookStore.assign(accountId: account, entryId: entryId, bookId: bookId) {
-                allOk = false
-            }
-        }
-        if !allOk {
+        func applyBooks(restoring: Bool) -> Bool {
+            // A missing book or failed write must not prevent the remaining restores.
+            var allOk = true
             for (entryId, old) in previous {
-                _ = BearyDiaryBookStore.assign(accountId: account, entryId: entryId, bookId: old)
+                let destination = restoring ? old : bookId
+                if !BearyDiaryBookStore.assign(accountId: account, entryId: entryId, bookId: destination) {
+                    allOk = false
+                }
             }
+            return allOk
         }
+        let allOk = applyBooks(restoring: false)
+        if !allOk { _ = applyBooks(restoring: true) }
         finish(ok: allOk, host: host, reload: reload, done: done, exit: exit,
                successMessage: countMessage("batch.moved_format", entries.count),
-               undo: { completion in
-                   for (entryId, old) in previous {
-                       _ = BearyDiaryBookStore.assign(accountId: account, entryId: entryId, bookId: old)
-                   }
-                   completion(true)
-               })
+               undo: { completion in completion(applyBooks(restoring: true)) })
     }
 
     // MARK: - 标签

@@ -594,11 +594,13 @@ enum BearyTranscriptService {
         // 双回调的二次 resume，任务句柄保留才谈得上超时取消。
         let box = BearyResumeOnceBox<Result<String, Failure>>()
         let task = recognizer.recognitionTask(with: request) { result, error in
-            if let result = result, result.isFinal {
+            if let error = error as NSError? {
+                // SFSpeechRecognitionTask.error: only this domain/code means no speech.
+                // Other errors must leave the segment nil so a retry can fill it.
+                let noSpeech = error.domain == "kAFAssistantErrorDomain" && error.code == 1110
+                box.resume(returning: noSpeech ? .success("") : .failure(.other))
+            } else if let result, result.isFinal {
                 box.resume(returning: .success(result.bestTranscription.formattedString))
-            } else if error != nil {
-                // 无语音段按空文本成功，不整段判失败。
-                box.resume(returning: .success(""))
             }
         }
         let deadline = max(segmentDuration, 0) + 60
@@ -1297,7 +1299,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             text = NSLocalizedString("transcript.transcribing", comment: "")
             rowEnabled = false
         } else if record.state == .failed {
-            text = NSLocalizedString(hasText ? "transcript.done_view" : "transcript.failed_retry", comment: "")
+            // A previous transcript is still readable, not proof that this retry finished.
+            let priorTitle = localRetry ? "settings.privacy.transcript_title" : "transcript.done_view"
+            text = NSLocalizedString(hasText ? priorTitle : "transcript.failed_retry", comment: "")
             chevronHidden = !hasText
         } else {
             // 默认端侧转录：不联网、不计配额，游客也能用。
