@@ -1182,7 +1182,7 @@ extension BearyChromeViewController {
         composer.isModalInPresentation = true
         composer.sheetPresentationController?.detents = [.large()]
         composer.sheetPresentationController?.prefersGrabberVisible = false
-        composer.sheetPresentationController?.preferredCornerRadius = UIDevice.current.userInterfaceIdiom == .phone ? BearySheetChrome.cornerRadius : 19
+        composer.sheetPresentationController?.preferredCornerRadius = UIDevice.current.userInterfaceIdiom == .phone ? BearySheetChrome.cornerRadius : 19 // beary-lint: allow iPad 编辑器保留原圆角 19
         composer.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
         composer.presentationController?.delegate = composer
     }
