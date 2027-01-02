@@ -1182,7 +1182,7 @@ extension BearyChromeViewController {
         composer.isModalInPresentation = true
         composer.sheetPresentationController?.detents = [.large()]
         composer.sheetPresentationController?.prefersGrabberVisible = false
-        composer.sheetPresentationController?.preferredCornerRadius = BearySheetChrome.cornerRadius
+        composer.sheetPresentationController?.preferredCornerRadius = nil
         composer.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
         composer.presentationController?.delegate = composer
     }

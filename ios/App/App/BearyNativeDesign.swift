@@ -6,13 +6,13 @@ import UIKit
 
 
 /// 阴影 token（视觉清单 Grok 项 2；2026-12-14 统一优化批1改暖灰＋三层档）：
-/// hairline 用于搜索框、callout；raised 用于 FAB、新内容条、居中弹层、底 sheet；
+/// hairline 用于搜索框、callout；raised 用于 FAB、新内容条、居中弹层；
 /// focused 为聚焦态。旧三档签名与数值（opacity／radius／offset）不动，
 /// 只把影色由纯黑改暖灰 rgb(68,64,60)——纯黑影压在暖白底上发脏。
 /// 新增 L1（卡片／悬浮件）三层档见 applyL1；旧单层档仍有调用（搜索框／聚焦／
-/// 历史登录卡／系统 sheet），且列表 cell 禁用三层档，故旧档保留不删。
-/// CALayer shadowRadius 取 CSS blur 一半（本仓既有口径，见 BearySheetChrome
-/// 注释）：统一口径三层写作 y/blur/spread/opacity，落到 radius 时除以 2。
+/// 历史登录卡），且列表 cell 禁用三层档，故旧档保留不删。
+/// CALayer shadowRadius 取 CSS blur 一半：统一口径三层写作
+/// y/blur/spread/opacity，落到 radius 时除以 2。
 enum BearyShadow {
     /// 暖灰影色 rgb(68,64,60)，浅色三层与旧三档共用。
     static var warmGrayColor: CGColor {
@@ -752,67 +752,9 @@ enum BearyScrollAnchor {
 
 // MARK: - Sheet/居中模态统一口径（B 批）
 
-/// 底 sheet 与居中模态的共享 chrome：悬浮圆角上 37 下同心（2026-12-20 Li 定 C 版，见下 token）、抓手 40×4（顶距 10、圆角 2）、
-/// 自绘居中模态遮罩走 BearyColors.sheetScrim 浅 0.32／深 0.45；系统底 sheet 由 UIKit 模态压暗。
-/// 2026-12-14 Li 定调暗融合：浅色遮罩加深
-/// 反而拉大与卡的明度差更脱离，浅色减淡、深色不动。
-/// 2026-10-28 Li 令：回应 Sheet 与草稿箱 Sheet 统一走本 chrome（此前草稿箱遮罩全透明、
-/// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）。
-/// 注意：CenteredModal 旧值 UIColor(white: 0, alpha: 0.45) 与 sheetScrim 深色档等值。
-/// 面板阴影（2026-11-01 清理批：此前各面板自写两组数值，现统一于此，视觉不变）：
-/// 底 sheet（手机布局、Composer 底 sheet、草稿箱 sheet）0.22 / radius 16 / offset (0, -12)。
-/// CALayer radius 取 CSS blur 一半（网页 32 → 16），不要照 CSS 值直写。
-/// 注意（2026-11-02 样式定版第 2 组，Li 定）：旧 0.30 / radius 30 / offset (0, 24) 档
-/// 已废弃并删除——@ 选人 iPad 卡片改走 raised（BearyShadow.applyRaised），
-/// 草稿箱 sheet 改走底 sheet 档；居中卡片此前已走 raised（见 BearyCenteredModal），不变。
+/// 底 sheet 的内容 chrome（抓手、间距、标题与分组）和居中提示共用的文案样式。
+/// 自绘居中提示保留 sheetScrim；系统 sheet 的外壳和模态压暗由 UIKit 决定。
 enum BearySheetChrome {
-    /// 底 sheet 悬浮圆角（2026-12-20 Li 定 C 版，作废同日四角等大
-    /// 口径）：留边 floatingMargin，上两角 37、下两角屏幕角减留边
-    /// 同心（iPhone 17 Pro 下角 62－8＝54）。150 真机实测系统单值
-    /// preferredCornerRadius 四角全 37；spc.cornerConfiguration
-    /// 经 CI 编译证伪不存在，改 preferredCornerRadius=nil 宿主
-    /// 同心＋presented view 非对称 cornerConfiguration 裁内容
-    /// （见 BearySystemSheet.configure），低版本回落单值；不自绘补。
-    /// 小屏／iPad 屏幕角小时上角不大于下角同心值、且不小于 28：
-    /// cornerRadius＝min(37, max(屏幕角－8, 28))，SE 方角／iPad
-    /// 小角取 28，查不到机型屏幕角回落 38 时取 30。不再自绘 mask
-    /// 与宿主打架（拖动回弹漏底板即双层轮廓不一致所致）。
-    static let floatingMargin: CGFloat = 8
-    static var bottomCornerRadius: CGFloat {
-        max(BearyScreenCornerRadius.current - floatingMargin, 28)
-    }
-    static var cornerRadius: CGFloat {
-        min(37, bottomCornerRadius)
-    }
-    /// 键盘升档垫色顶角：与 sheet 上两角同值，键盘态贴边放大时
-    /// 垫色轮廓与卡片顶角齐平，不再留 28 的错位。
-    static var keyboardPadTopCornerRadius: CGFloat { cornerRadius }
-
-    /// 悬浮卡片轮廓：上两角 cornerRadius、下两角 bottomCornerRadius。
-    /// 阴影背板与点外关闭判定共用；矮 sheet 两档半径各钳到高/2，
-    /// 与系统圆角的钳制一致。cardRect 为卡片自身坐标系下的框
-    /// （原点可非零）。
-    static func floatingCardPath(cardRect: CGRect) -> UIBezierPath {
-        let top = min(cornerRadius, cardRect.width / 2, cardRect.height / 2)
-        let bottom = min(bottomCornerRadius, cardRect.width / 2, cardRect.height / 2)
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: cardRect.minX + top, y: cardRect.minY))
-        path.addLine(to: CGPoint(x: cardRect.maxX - top, y: cardRect.minY))
-        path.addArc(withCenter: CGPoint(x: cardRect.maxX - top, y: cardRect.minY + top),
-                    radius: top, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
-        path.addLine(to: CGPoint(x: cardRect.maxX, y: cardRect.maxY - bottom))
-        path.addArc(withCenter: CGPoint(x: cardRect.maxX - bottom, y: cardRect.maxY - bottom),
-                    radius: bottom, startAngle: 0, endAngle: .pi / 2, clockwise: true)
-        path.addLine(to: CGPoint(x: cardRect.minX + bottom, y: cardRect.maxY))
-        path.addArc(withCenter: CGPoint(x: cardRect.minX + bottom, y: cardRect.maxY - bottom),
-                    radius: bottom, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
-        path.addLine(to: CGPoint(x: cardRect.minX, y: cardRect.minY + top))
-        path.addArc(withCenter: CGPoint(x: cardRect.minX + top, y: cardRect.minY + top),
-                    radius: top, startAngle: .pi, endAngle: .pi * 3 / 2, clockwise: true)
-        path.close()
-        return path
-    }
-
     static let grabberWidth: CGFloat = 40
     static let grabberHeight: CGFloat = 4
     static let grabberTop: CGFloat = 10
@@ -834,10 +776,8 @@ enum BearySheetChrome {
     static let listRowMinHeight: CGFloat = 56
     static let listRowTwoLineMinHeight: CGFloat = 68
 
-    /// 旧入口保留（内容 VC viewDidLoad 调用）：圆角由系统
-    /// cornerConfiguration／preferredCornerRadius 定
-    /// （BearySystemSheet.configure 设），此处只统一面板底色，
-    /// 不再装自绘 mask。
+    /// 保留旧入口给内容 VC：这里只统一面板底色。
+    /// 系统 sheet 的外壳由 UIKit 决定，不在内容根上指定圆角。
     static func applyTopCorners(to view: UIView) {
         view.backgroundColor = BearyColors.sheetBackground
     }

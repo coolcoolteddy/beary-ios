@@ -17,17 +17,9 @@ import UIKit
 // 面板底色实色 sheetBackground 统一底、不透底（2026-12-16 Li 定统一弹窗底，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
-// 悬浮圆角 C 版（2026-12-20 Li 定）：留边 8、上两角 37、下两角
-// 屏幕角减留边同心。150 真机实测 preferredCornerRadius 单值被
-// 系统四角统一应用（下角也是 37、非同心 54）。先试 iOS 26
-// spc.cornerConfiguration，CI 编译证伪：UISheetPresentation
-// Controller 无此成员（第三方 skill 说法不成立）。改走系统路：
-// preferredCornerRadius=nil 让宿主同心＋presented view
-// .cornerConfiguration 非对称裁内容（见 configure）；低版本
-// 回落单值 37。不再自绘 mask
-// 与每帧清宿主裁剪（双层轮廓不一致是拖动回弹底部漏底板之源）。
-// 阴影背板 path 与点外判定同走上 37 下同心轮廓，
-// 宿主已内缩时不再二次内缩（见 FloatingShadowHandler）；
+// 外壳由 UISheetPresentationController 统一决定（2027-01-02 Li 定系统圆角）：
+// 不再按设备计算圆角、对内容叠一层圆角，或用阴影/垫色另画外壳。
+// 视图框以系统实际呈现为准；点外关闭不猜系统的圆角路径。
 // 不包容器 VC，内容约束／
 // 量高／点外／下滑／键盘／iPad 居中／不可关闭路径一律原样；
 // 出现/消失走系统弹簧，不再是 0.38s/damping 0.7 定制弹簧；iPad 宽屏 600
@@ -51,13 +43,9 @@ enum BearySystemSheet {
     private static let maxHeightRatio: CGFloat = 0.88
     /// 系统 sheet 内容底边距（Li 2026-11-27 定：16→8）。
     static let contentBottomPadding: CGFloat = 8
-    /// 悬浮卡片内有效安全区底（2026-12-13 Li 真机：所有弹窗底部
-    /// 空隙过大）。悬浮留边 8 后，内容仍锚系统安全区底（34）再减
-    /// contentBottomPadding，指示区那份被关进卡内、卡外又多留边，
-    /// 按钮距卡片底边 34。把 sheet 有效安全区底统一压到 16：按钮
-    /// 距卡片底边 16、距屏幕底 24（留边 8＋卡内 16）；无指示区
-    /// 机型反向补足到同一口径。量高公式读 view.safeAreaInsets.bottom
-    /// 自动跟随，进场前 extraBottomInset 传本值与进窗口后一致。
+    /// 底 sheet 内容的有效安全区底（保留既有 16pt 内容间距）。
+    /// 系统决定外壳和实际留边；量高公式只使用这里的内容安全区。
+    /// 进场前 extraBottomInset 传本值，与进窗口后量高口径一致。
     static let floatingBottomSafeArea: CGFloat = BearySheetSizing.floatingBottomSafeArea
 
     /// 标准弹出：按 window 宽算 sheet 宽并预排一次内容高，再配系统 sheet 并 present。
@@ -182,26 +170,11 @@ enum BearySystemSheet {
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = false
-        // 上两角 37、下两角屏幕同心（2026-12-20 Li 定 C 版）：
-        // 150 真机实测 preferredCornerRadius 单值四角全 37、下角
-        // 没跟屏幕同心（17 Pro 应 54＝62－8）。先试 spc.corner
-        // Configuration，CI 编译证伪无此成员。iOS 26 改走系统路：
-        // preferredCornerRadius=nil 让系统宿主按悬浮同心定轮廓，
-        // presented view 用 UIView.cornerConfiguration 非对称
-        // 裁内容（上 fixed 角值、下 containerConcentric 相对
-        // 容器同心，下限同上角值防 iPad 居中／键盘升档塌方角）
-        // ＋clipsToBounds；低版本回落现行单值 37。不自绘 mask；
-        // 阴影背板与点外 path 已是上 37 下同心，与此一致。
-        // 未真机验：下角是否真到 54 待 Li 真机看。
+        // 和 Plus / 编辑器一样，系统自己决定各形态的外壳。
+        spc.preferredCornerRadius = nil
         if #available(iOS 26.0, *) {
-            spc.preferredCornerRadius = nil
-            sheet.view.cornerConfiguration = .uniformEdges(
-                topRadius: .fixed(Double(BearySheetChrome.cornerRadius)),
-                bottomRadius: .containerConcentric(minimum: BearySheetChrome.cornerRadius)
-            )
+            // 保留已有矩形内容裁剪，不再覆盖 UIKit 宿主的圆角。
             sheet.view.clipsToBounds = true
-        } else {
-            spc.preferredCornerRadius = BearySheetChrome.cornerRadius
         }
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
@@ -209,8 +182,7 @@ enum BearySystemSheet {
         // Keep every detent modal. An undimmed detent explicitly lets
         // the presenting content receive touches; an animated scrim is
         // not a reliable interaction boundary (including cancelled drags).
-        // UIKit owns both modality and dimming; the custom backing draws
-        // only the floating card shadow, never a second full-window veil.
+        // UIKit owns the whole shell, including modality and dimming.
         spc.largestUndimmedDetentIdentifier = nil
         spc.widthFollowsPreferredContentSizeWhenEdgeAttached = true
     }
@@ -497,16 +469,15 @@ enum BearySystemSheet {
         return [customDetent(for: sheet), keyboardDetent()]
     }
 
-    /// 键盘大档：占满键盘上方可用高（不再封顶 88%），贴边放大
-    /// 是 Li 2026-12-14 定版保留的形态，两侧垫色由 handler 的
-    /// padView 与卡面同色补齐。
+    /// 键盘大档：仍占满键盘上方可用高（不封顶 88%）。
+    /// 贴边放大的外壳由 UIKit 绘制。
     private static func keyboardDetent() -> UISheetPresentationController.Detent {
         UISheetPresentationController.Detent.custom(identifier: keyboardDetentIdentifier) { context in
             context.maximumDetentValue
         }
     }
 
-    /// 键盘升／降档（FloatingShadowHandler 键盘监听调）：升档挂
+    /// 键盘升／降档（KeyboardDetentHandler 监听）：升档挂
     /// 大档并选中，降档先选回内容档再摘大档，同 animateChanges
     /// 一次完成，收键盘动画与 detent 回落同帧。
     fileprivate static func setKeyboardRaised(_ raised: Bool, for sheet: UIViewController, animated: Bool = true) {
@@ -586,20 +557,25 @@ enum BearySystemSheet {
         }
 
         private func isOutside(_ point: CGPoint, in containerView: UIView, sheet: UIViewController) -> Bool {
-            guard let presentedView = sheet.viewIfLoaded else { return false }
-            // 悬浮留边（左右下总留边 8pt 透明带）算卡片外，点之关闭；
-            // 卡片框内点按仍忽略，按钮／滚动照常。卡框走 container
-            // 坐标（presentedView.frame 是宿主内坐标，漏宿主偏移会错位，
-            // 与阴影背板暗带同根，2026-12-14 真机）。
-            let cardFrame = BearySystemSheet.floatingCardFrame(
-                sheetView: presentedView, containerView: containerView
-            )
-            // 按轮廓判内外：圆角镂空区算卡外，点之关闭。
-            return !BearySheetChrome.floatingCardPath(cardRect: cardFrame).contains(point)
+            guard let pc = sheet.presentationController, pc.containerView === containerView,
+                  let content = sheet.viewIfLoaded,
+                  let window = containerView.window, content.window === window,
+                  content.isDescendant(of: containerView),
+                  point.x.isFinite, point.y.isFinite else { return false }
+            // UIKit 不承诺公开精确圆角路径。用真实内容框作为保守边界：
+            // 不按屏幕猜半径/留边，也不把可能满容器的呈现 wrapper
+            // 当作卡片（否则点外取消会失效）。
+            let contentFrame = content.convert(content.bounds, to: containerView)
+            guard contentFrame.minX.isFinite, contentFrame.minY.isFinite,
+                  contentFrame.maxX.isFinite, contentFrame.maxY.isFinite,
+                  !contentFrame.isEmpty else { return false }
+            return !contentFrame.contains(point)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let sheet = dismissableSheet(), let container = gestureRecognizer.view else { return false }
+            guard let sheet = dismissableSheet(), let container = gestureRecognizer.view,
+                  let content = sheet.viewIfLoaded else { return false }
+            if let hit = touch.view, hit === content || hit.isDescendant(of: content) { return false }
             return isOutside(touch.location(in: container), in: container, sheet: sheet)
         }
 
@@ -621,296 +597,45 @@ enum BearySystemSheet {
 
     }
 
-    /// 悬浮卡片在 container 坐标系下的框（阴影背板／点外关闭
-    /// 共用唯一口径）：总留边 floatingMargin，系统宿主
-    /// 已内缩的部分不再二次内缩——宿主贴边时内缩满 8，宿主已留边 8
-    /// 时内缩 0（2026-12-14 真机内容留边 16 即双重内缩）；iPad 居中
-    /// 宿主离边远，内缩 0、卡框不扩张；键盘顶升宿主离底远，底内缩 0
-    /// 卡底贴宿主底；下滑拖动宿主越过容器底，底内缩封顶 8 卡随宿主走。
-    fileprivate static func floatingCardFrame(sheetView: UIView, containerView: UIView) -> CGRect {
-        let rootFrame = sheetView.convert(sheetView.bounds, to: containerView)
-        let margin = BearySheetChrome.floatingMargin
-        let containerBounds = containerView.bounds
-        let leftInset = min(margin, max(0, margin - (rootFrame.minX - containerBounds.minX)))
-        let rightInset = min(margin, max(0, margin - (containerBounds.maxX - rootFrame.maxX)))
-        let bottomInset = min(margin, max(0, margin - (containerBounds.maxY - rootFrame.maxY)))
-        return CGRect(
-            x: rootFrame.minX + leftInset,
-            y: rootFrame.minY,
-            width: max(rootFrame.width - leftInset - rightInset, 0),
-            height: max(rootFrame.height - bottomInset, 0)
-        )
-    }
-
-    /// 悬浮卡片阴影背板（2026-12-13）：宿主裁剪会把 sheet 自身阴影
-    /// 一并裁掉，故在 container 里 sheet view 下方贴一张同轮廓的
-    /// 弹窗底色背板只出阴影，KVO 跟随 sheet frame——出现／下滑拖动／
-    /// 退场全程贴合。由焦点移交子 VC 的 viewWillAppear 调（present 与
-    /// configure 两条路径都覆盖），viewDidDisappear 摘掉。
-    fileprivate static func installFloatingShadow(for sheet: UIViewController, animated: Bool) {
+    /// 键盘升降档属于交互，不属于外壳。保留原有 appearance 安装点，
+    /// 但不再向 UIKit 的 presentation container 塞阴影或垫色视图。
+    fileprivate static func installKeyboardDetentObserver(for sheet: UIViewController) {
         guard let containerView = sheet.sheetPresentationController?.containerView else { return }
-        if let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler,
-           handler.isInstalled(in: containerView) {
-            handler.update()
-            handler.animateShadow(to: 1, sheet: sheet, animated: animated)
-            return
+        if let previous = objc_getAssociatedObject(sheet, &keyboardDetentHandlerKey) as? KeyboardDetentHandler {
+            if previous.isInstalled(in: containerView) { return }
+            previous.remove()
         }
-        let handler = FloatingShadowHandler(sheet: sheet, containerView: containerView)
-        objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        handler.animateShadow(to: 1, sheet: sheet, animated: animated)
+        let handler = KeyboardDetentHandler(sheet: sheet, containerView: containerView)
+        objc_setAssociatedObject(sheet, &keyboardDetentHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    /// 退场时卡片阴影随转场淡出（交互下滑拖动同步变淡、取消回滚恢复）。
-    fileprivate static func fadeFloatingShadow(for sheet: UIViewController, animated: Bool) {
-        guard let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler else { return }
-        handler.animateShadow(to: 0, sheet: sheet, animated: animated)
-    }
-
-    fileprivate static func removeFloatingShadow(for sheet: UIViewController) {
-        guard let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler else { return }
+    fileprivate static func removeKeyboardDetentObserver(for sheet: UIViewController) {
+        guard let handler = objc_getAssociatedObject(sheet, &keyboardDetentHandlerKey) as? KeyboardDetentHandler else { return }
         handler.remove()
-        objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(sheet, &keyboardDetentHandlerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    private final class FloatingShadowHandler: NSObject, UIGestureRecognizerDelegate {
+    private final class KeyboardDetentHandler: NSObject {
         private weak var sheet: UIViewController?
         private weak var containerView: UIView?
-        private let shadowView = UIView()
-        private var lastShadowSize: CGSize?
-        /// 上一帧全量 update 的几何签名（性能口径批 20）：displayLink
-        /// 静止期每帧只算卡框＋presentation 偏移比签名，无变化早退，
-        /// 不再每帧重算背板框。转场/拖动期偏移逐帧变、签名不等，
-        /// 照常全量跟随；KVO/键盘等显式 update() 恒全量（force）。
-        private var lastTickSignature: [CGFloat]?
-        private var lastTickBackgroundColor: UIColor?
-        /// 跟随宿主 presentation 位置：呈现/退场动画与下滑拖动动的是
-        /// 系统宿主，sheetView 在宿主内的 frame 不变，KVO center 跟不
-        /// 到；displayLink 采样宿主 presentation frame 的偏移，阴影
-        /// 背板全程贴卡。只在弹窗存续期跑，remove 时停。
-        private var displayLink: CADisplayLink?
-        /// 静止暂停（补修组 D）：签名连续无变化满 stablePauseInterval
-        /// 后 displayLink.isPaused=true，不再每帧空转比签名。恢复
-        /// 条件明确：显式 update()（KVO center/bounds/alpha、键盘
-        /// 升降档、install 重入）、animateShadow 转场开始、容器上
-        /// pan 观察者 began/changed（下滑拖动/拖 detent 时宿主
-        /// presentation 偏移变、sheetView 的 KVO 跟不到，靠它唤醒）。
-        private var stableSince: CFTimeInterval?
-        private static let stablePauseInterval: CFTimeInterval = 0.4
-        private var resumePan: UIPanGestureRecognizer?
-        /// 键盘升档两侧垫色（2026-12-14 Li 定）：放大贴边后卡左右
-        /// 留边 8 露系统底板色、与卡面不一致；pad 垫满宿主框、
-        /// 色取 sheet 底色，上圆角同卡顶，键盘态显示、收起隐藏，
-        /// 两侧条与卡面同色读作整块放大弹窗。
-        private let padView = UIView()
         private var isKeyboardRaised = false
         private var keyboardTokens: [NSObjectProtocol] = []
-        private var observations: [NSKeyValueObservation] = []
+
         init(sheet: UIViewController, containerView: UIView) {
             self.sheet = sheet
             self.containerView = containerView
             super.init()
-            // 背板本身透明、只出 shadowPath 的阴影：实色底会把卡片
-            // 圆角外的方角填上弹窗底色，悬浮轮廓就没了。
-            shadowView.backgroundColor = .clear
-            shadowView.isUserInteractionEnabled = false
-            shadowView.isAccessibilityElement = false
-            shadowView.alpha = 0
-            BearyShadow.applyRaised(to: shadowView.layer, trait: containerView.traitCollection)
-            // 专家包 D 组 18-M18-03 三模型复核：模态声明须挂内容容器，
-            // 挂在兄弟遮罩上会让读屏忽略其兄弟（含 sheet 本身）。
-            sheet.view.accessibilityViewIsModal = true
-            padView.isUserInteractionEnabled = false
-            padView.isAccessibilityElement = false
-            padView.alpha = 0
-            padView.clipsToBounds = true
-            padView.layer.cornerRadius = BearySheetChrome.keyboardPadTopCornerRadius
-            padView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-            containerView.insertSubview(shadowView, belowSubview: sheet.view)
-            containerView.insertSubview(padView, belowSubview: shadowView)
             installKeyboardObserver()
-            observations = [
-                sheet.view.observe(\.center, options: [.new]) { [weak self] _, _ in self?.update() },
-                sheet.view.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.update() },
-                sheet.view.observe(\.alpha, options: [.new]) { [weak self] _, _ in self?.update() },
-            ]
-            let link = CADisplayLink(target: self, selector: #selector(displayLinkTick))
-            link.add(to: .main, forMode: .common)
-            displayLink = link
-            // pan 观察者只唤醒 displayLink，不拦触摸：不取消/不延迟
-            // 触摸、与系统拖动及内容滚动同时识别（delegate 放行）。
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(resumePanChanged(_:)))
-            pan.cancelsTouchesInView = false
-            pan.delaysTouchesBegan = false
-            pan.delaysTouchesEnded = false
-            pan.delegate = self
-            containerView.addGestureRecognizer(pan)
-            resumePan = pan
-            update()
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            gestureRecognizer === resumePan
-        }
-
-        @objc private func resumePanChanged(_ gesture: UIPanGestureRecognizer) {
-            if gesture.state == .began || gesture.state == .changed {
-                resumeDisplayLink()
-            }
-        }
-
-        /// 唤醒静止暂停的 displayLink 并重新计静止时长；转场/拖动/
-        /// 键盘动画期签名逐帧变，不会误暂停，停稳后自动再暂停。
-        private func resumeDisplayLink() {
-            stableSince = nil
-            displayLink?.isPaused = false
-        }
-
-        @objc private func displayLinkTick() {
-            // sheet 已释放而 remove 未被调到时自停，免 displayLink
-            // 强持有 handler 空转。
-            guard sheet != nil, shadowView.superview != nil else {
-                displayLink?.invalidate()
-                displayLink = nil
-                return
-            }
-            if update(force: false) {
-                // 签名无变化：连续静止满阈值即暂停，恢复见 stableSince。
-                let now = CACurrentMediaTime()
-                if let since = stableSince {
-                    if now - since >= Self.stablePauseInterval {
-                        displayLink?.isPaused = true
-                    }
-                } else {
-                    stableSince = now
-                }
-            } else {
-                stableSince = nil
-            }
-        }
+        deinit { remove() }
 
         func isInstalled(in containerView: UIView) -> Bool {
-            shadowView.superview === containerView
+            self.containerView === containerView
         }
 
-        /// 卡片阴影跟转场 alongside 淡入／淡出，交互取消回滚。
-        /// UIKit 的原生压暗层和触摸边界不由本动画管理。
-        func animateShadow(to target: CGFloat, sheet: UIViewController, animated: Bool) {
-            // 转场开始（呈现/退场/交互取消回滚）唤醒跟随。
-            resumeDisplayLink()
-            guard animated, let coordinator = sheet.transitionCoordinator else {
-                shadowView.alpha = target
-                return
-            }
-            let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
-                self?.shadowView.alpha = target
-            }, completion: { [weak self, weak sheet] context in
-                // alpha 按最终呈现状态定，不按 1 - target 反推：交互下滑
-                // 取消时 viewWillDisappear 先登记淡出（target 0）、
-                // viewWillAppear 又登记淡入（target 1），两条 completion
-                // 都收到 isCancelled，后登记那条按 1 - target 会把
-                // 还在台上的卡片阴影压成 0。取消时最终呈现的是
-                // from 侧、完成时是 to 侧，sheet 在哪侧 alpha 就定哪边。
-                guard let self = self, let sheet = sheet else { return }
-                let finalPresented = context.isCancelled
-                    ? context.viewController(forKey: .from) === sheet
-                    : context.viewController(forKey: .to) === sheet
-                self.shadowView.alpha = finalPresented ? 1 : 0
-            })
-            if !registered {
-                shadowView.alpha = target
-            }
-        }
-
-        /// 返回 true 表示本帧签名无变化早退（displayLink 据此计
-        /// 静止暂停）；force 的显式调用恒全量并唤醒 displayLink。
-        @discardableResult
-        func update(force: Bool = true) -> Bool {
-            if force { resumeDisplayLink() }
-            guard let sheetView = sheet?.view, let containerView = containerView,
-                  sheetView.superview != nil else { return false }
-            // 卡框一律 container 坐标：旧写法拿 sheetView.frame（宿主
-            // 内坐标，原点约 0）偏移背板，漏宿主顶偏移，透明背板的
-            // shadowPath 内侧透影在屏顶成一整块暗带（2026-12-14 真机
-            // 暗区高与弹窗卡同高、暗度与 shadowOpacity 一致）。
-            let cardFrame = BearySystemSheet.floatingCardFrame(
-                sheetView: sheetView, containerView: containerView
-            )
-            // 呈现/退场动画中宿主 model frame 已是终值、presentation
-            // 还在路上：背板按两者偏移跟随视觉位置，下滑拖动同理。
-            var host = sheetView
-            while let superview = host.superview, superview !== containerView {
-                host = superview
-            }
-            var presentationOffset = CGPoint.zero
-            if host.superview === containerView,
-               let presentation = host.layer.presentation() {
-                // 偏移只取 position 差（同为 superlayer 坐标、原点
-                // 相消）：frame 差混了两套坐标系——host.frame 是
-                // container 视图坐标，presentation frame 是 superlayer
-                // 坐标，系统宿主 bounds origin 非零时两者原点差一个
-                // 宿主顶偏移，静止态也算出约 -609 的假偏移，把透明
-                // 阴影背板顶到屏顶、内侧透影成一整块暗带（2026-12-17
-                // Li 真机截图量测：暗块宽约卡宽、高约卡高，暗度与
-                // applyRaised 暖灰 0.12 逐值对上，压暗层本身均匀）。
-                presentationOffset = CGPoint(
-                    x: presentation.position.x - host.layer.position.x,
-                    y: presentation.position.y - host.layer.position.y
-                )
-                // 偏移钳制兜底：呈现/拖动/退场的合法偏移只有向下
-                // （进场从屏下上来、下滑跟手）与小幅上冲回弹；算出
-                // 大幅负偏移必是坐标系对不上，钳住免透明背板内侧
-                // 透影再成暗块（同上真机量测）。
-                presentationOffset.x = min(max(presentationOffset.x, -32), 32)
-                presentationOffset.y = max(presentationOffset.y, -32)
-            }
-            let shadowFrame = cardFrame.offsetBy(
-                dx: presentationOffset.x, dy: presentationOffset.y
-            )
-            let padFrame = host.frame.offsetBy(
-                dx: presentationOffset.x, dy: presentationOffset.y
-            )
-            // 静止早退：几何签名与上一帧全量一致时本帧无事可做。
-            let signature: [CGFloat] = [
-                cardFrame.minX, cardFrame.minY, cardFrame.width, cardFrame.height,
-                shadowFrame.minX, shadowFrame.minY,
-                padFrame.minX, padFrame.minY, padFrame.width, padFrame.height,
-                sheetView.bounds.width, sheetView.bounds.height,
-                containerView.bounds.width, containerView.bounds.height,
-            ]
-            if !force, signature == lastTickSignature,
-               sheetView.backgroundColor == lastTickBackgroundColor {
-                return true
-            }
-            lastTickSignature = signature
-            lastTickBackgroundColor = sheetView.backgroundColor
-            if shadowView.frame != shadowFrame {
-                shadowView.frame = shadowFrame
-            }
-            // pad 垫满宿主框（贴边放大形态），色随 sheet 底色
-            // （分组弹窗 willAppear 覆盖底色也在此跟随）。
-            if padView.frame != padFrame {
-                padView.frame = padFrame
-            }
-            if padView.backgroundColor != sheetView.backgroundColor {
-                padView.backgroundColor = sheetView.backgroundColor
-            }
-            // shadow alpha 由 animateShadow 跟转场驱动，不在此
-            // 跟 sheet alpha（KVO 终值会把淡入打回全亮、生硬突现）。
-            if lastShadowSize != cardFrame.size {
-                lastShadowSize = cardFrame.size
-                shadowView.layer.shadowPath = BearySheetChrome.floatingCardPath(
-                    cardRect: CGRect(origin: .zero, size: cardFrame.size)
-                ).cgPath
-            }
-            return false
-        }
-
-        /// 带输入框弹窗键盘升档（2026-12-14 Li 定，统一呈现层）：
-        /// 停靠键盘弹起升大档＋pad 垫色，收键盘回原档＋pad 隐藏。
-        /// 输入框在键盘通知时现扫子树（晚建的输入框也覆盖）；
-        /// 登录页自带 inset 处理不升（旧口径）；iPad 宽屏不升
-        /// （居中卡形态不变）；浮动/分屏键盘不贴底不升。
+        /// 带输入框弹窗的停靠键盘升档行为不变。
+        /// 登录页自带 inset 处理不升；iPad 宽屏不升；浮动/分屏键盘不贴底不升。
         private func installKeyboardObserver() {
             let center = NotificationCenter.default
             keyboardTokens.append(center.addObserver(
@@ -921,7 +646,7 @@ enum BearySystemSheet {
             ) { [weak self] note in self?.keyboardChanged(note) })
             keyboardTokens.append(center.addObserver(
                 forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main
-            ) { [weak self] note in self?.setRaised(false, note: note) })
+            ) { [weak self] _ in self?.setRaised(false) })
         }
 
         private func keyboardChanged(_ note: Notification) {
@@ -934,11 +659,11 @@ enum BearySystemSheet {
             let docked = frame.minY < containerView.bounds.maxY - 1
                 && frame.maxY >= containerView.bounds.maxY - 1
                 && frame.intersects(containerView.bounds)
-            setRaised(docked && Self.hasFirstResponderTextInput(sheet.view), note: note)
+            setRaised(docked && Self.hasFirstResponderTextInput(sheet.view))
         }
 
         /// 只认卡内正在编辑的输入框：子树里有隐藏字段、或键盘
-        /// 来自背后页面时不误升（Muse 核对指摘）。
+        /// 来自背后页面时不误升。
         private static func hasFirstResponderTextInput(_ view: UIView) -> Bool {
             if (view is UITextField || view is UITextView) && view.isFirstResponder { return true }
             return view.subviews.contains { hasFirstResponderTextInput($0) }
@@ -950,48 +675,26 @@ enum BearySystemSheet {
             return vc.children.contains { isLoginSheet($0) }
         }
 
-        private func setRaised(_ raised: Bool, note: Notification) {
+        private func setRaised(_ raised: Bool) {
             guard raised != isKeyboardRaised, let sheet = sheet else { return }
-            // 动效叠加修复（2026-12-21）：退场中冻结 detent/垫色跟随
-            // ——整卡下滑退场时键盘 hide 不再触发降档收缩，三层同下
-            // 只留整卡一层；进场中升档落终值不另起动画（见
-            // setKeyboardRaised animated 口径），垫色同理直设。
+            // 退场中冻结 detent；只更新状态机，避免交互取消后
+            // 下一次键盘升起被 raised == isKeyboardRaised 吞掉。
             if sheet.isBeingDismissed {
-                // 只更新状态机不动画：交互退场取消后下一次键盘升起
-                // 不被 raised == isKeyboardRaised 守卫吞掉。
                 isKeyboardRaised = raised
                 return
             }
             isKeyboardRaised = raised
             BearySystemSheet.setKeyboardRaised(raised, for: sheet, animated: !sheet.isBeingPresented)
-            let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-            if UIAccessibility.isReduceMotionEnabled || sheet.isBeingPresented {
-                padView.alpha = raised ? 1 : 0
-            } else {
-                UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState]) { [weak self] in
-                    self?.padView.alpha = raised ? 1 : 0
-                }
-            }
-            update()
         }
 
         func remove() {
             keyboardTokens.forEach { NotificationCenter.default.removeObserver($0) }
             keyboardTokens = []
-            if let resumePan { resumePan.view?.removeGestureRecognizer(resumePan) }
-            resumePan = nil
-            stableSince = nil
-            displayLink?.invalidate()
-            displayLink = nil
-            observations.forEach { $0.invalidate() }
-            observations = []
-            shadowView.removeFromSuperview()
-            padView.removeFromSuperview()
         }
     }
 }
 
-private var floatingShadowHandlerKey: UInt8 = 0
+private var keyboardDetentHandlerKey: UInt8 = 0
 private var outsideTapHandlerKey: UInt8 = 0
 
 /// 审查批2-41 的焦点移交子 VC（见 installAccessibilityFocusHandoff）。
@@ -1001,6 +704,7 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
     /// 打开 sheet 前读屏停靠的元素（触发控件）：关闭后焦点回它，
     /// 不回整页让用户重新滑找位置。
     private weak var triggerElement: UIView?
+    private weak var observedSheet: UIViewController?
 
     /// 被呈现的 sheet 本体：本子 VC 可能挂在导航容器的栈顶页下，
     /// 向上找到 presentingViewController 非空的那一层。
@@ -1017,19 +721,18 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
         if !didAppearOnce, triggerElement == nil {
             triggerElement = UIAccessibility.focusedElement(using: nil) as? UIView
         }
-        // 悬浮阴影背板随出现装上，挂转场 alongside 淡入
-        // （退场动画期间 KVO 跟随，消失后摘）。
         if let sheet = sheetAncestor {
-            BearySystemSheet.installFloatingShadow(for: sheet, animated: animated)
+            observedSheet = sheet
+            BearySystemSheet.installKeyboardDetentObserver(for: sheet)
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // viewWillAppear 时 containerView 若还没就绪，这里补装一次
-        // （幂等；已出现完，阴影直设终值不重播淡入）。
+        // viewWillAppear 时 containerView 若还没就绪，这里幂等补装一次。
         if let sheet = sheetAncestor {
-            BearySystemSheet.installFloatingShadow(for: sheet, animated: false)
+            observedSheet = sheet
+            BearySystemSheet.installKeyboardDetentObserver(for: sheet)
         }
         didAppearOnce = true
         if presenter == nil { presenter = parent?.presentingViewController }
@@ -1038,20 +741,12 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
         }
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        // 真退场才淡出阴影（被上层页面盖住不淡，回来不重播）；
-        // 交互下滑拖动同步变淡、取消回滚由 alongside 恢复。
-        if let sheet = sheetAncestor, sheet.isBeingDismissed {
-            BearySystemSheet.fadeFloatingShadow(for: sheet, animated: animated)
-        }
-    }
-
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if let sheet = sheetAncestor,
+        if let sheet = observedSheet ?? sheetAncestor,
            sheet.isBeingDismissed || sheet.presentingViewController == nil {
-            BearySystemSheet.removeFloatingShadow(for: sheet)
+            BearySystemSheet.removeKeyboardDetentObserver(for: sheet)
+            observedSheet = nil
         }
         guard didAppearOnce, parent?.isBeingDismissed == true || parent?.presentingViewController == nil else { return }
         if let triggerElement = triggerElement, triggerElement.window != nil,
