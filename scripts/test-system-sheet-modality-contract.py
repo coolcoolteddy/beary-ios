@@ -19,32 +19,73 @@ class SheetModality(unittest.TestCase):
         self.assertIn("sheet.view.accessibilityViewIsModal = true", config)
 
     def test_outside_tap_is_only_outside_and_never_double_routes(self):
-        tap = SOURCE.split("private static func installOutsideTapDismiss", 1)[1].split("fileprivate static func floatingCardFrame", 1)[0]
+        tap = SOURCE.split("private static func installOutsideTapDismiss", 1)[1].split("fileprivate static func installKeyboardDetentObserver", 1)[0]
         for required in ("previous.remove()", "shouldReceive touch: UITouch", "tap.cancelsTouchesInView = true",
                          "sheet.presentingViewController != nil", "sheet.presentedViewController == nil",
                          "!sheet.isBeingDismissed", "!sheet.isModalInPresentation",
                          "isOutside(touch.location(in: container)", "isOutside(gesture.location(in: containerView)",
                          "presentationControllerShouldDismiss?(pc) == false",
                          "presentationControllerDidAttemptToDismiss?(pc)",
-                         "floatingCardPath(cardRect: cardFrame).contains(point)"):
+                         "pc.containerView === containerView", "content.window === window",
+                         "content.isDescendant(of: containerView)",
+                         "content.convert(content.bounds, to: containerView)",
+                         "contentFrame.contains(point)",
+                         "hit === content || hit.isDescendant(of: content)",
+                         "contentFrame.minX.isFinite", "contentFrame.maxY.isFinite", "!contentFrame.isEmpty"):
             self.assertIn(required, tap)
         self.assertNotIn("shouldRecognizeSimultaneouslyWith", tap)
+        for old_geometry in ("floatingCardPath", "floatingCardFrame", "floatingMargin", "insetBy"):
+            self.assertNotIn(old_geometry, tap)
         present = SOURCE.split("static func present(", 1)[1].split("private static func installAccessibilityFocusHandoff", 1)[0]
         self.assertIn("if dismissable {\n                installOutsideTapDismiss(for: sheet)", present)
         self.assertIn("sheet.isModalInPresentation = true", present)
 
-    def test_dismiss_and_keyboard_chrome_survive(self):
+    def test_native_shell_owns_corners_and_keyboard_detent_survives(self):
+        config = SOURCE.split("static func configure(", 1)[1].split("static func applyPreferredContentSize(", 1)[0]
         for required in ("spc.prefersScrollingExpandsWhenScrolledToEdge = false",
                          "spc.prefersGrabberVisible = false",
                          "spc.widthFollowsPreferredContentSizeWhenEdgeAttached = true",
-                         ".containerConcentric(minimum: BearySheetChrome.cornerRadius)",
+                         "spc.preferredCornerRadius = nil", "sheet.view.clipsToBounds = true",
                          "spc.detents = detents(for: sheet)", "setKeyboardRaised",
-                         "shadowView.isUserInteractionEnabled = false", "padView.isUserInteractionEnabled = false",
-                         "shadowView.layer.shadowPath", "context.isCancelled", "shadowView.alpha = finalPresented ? 1 : 0",
-                         "removeFloatingShadow", "UIAccessibility.post(notification: .screenChanged"):
+                         "installKeyboardDetentObserver", "removeKeyboardDetentObserver",
+                         "UIAccessibility.post(notification: .screenChanged"):
             self.assertIn(required, SOURCE)
-        # Centered modal and other independently-owned surfaces retain their original dim token.
+        for forbidden in ("sheet.view.cornerConfiguration", "sheet.view.layer.cornerRadius"):
+            self.assertNotIn(forbidden, config)
+        self.assertEqual(SOURCE.count("preferredCornerRadius ="), 1)
+        for old_shell in ("floatingCardPath", "FloatingShadowHandler", "shadowView.layer.shadowPath",
+                          "padView", "keyboardPadTopCornerRadius", "CADisplayLink"):
+            self.assertNotIn(old_shell, SOURCE)
+        keyboard = SOURCE.split("private final class KeyboardDetentHandler", 1)[1].split("private var keyboardDetentHandlerKey", 1)[0]
+        for required in ("UIResponder.keyboardWillShowNotification",
+                         "UIResponder.keyboardWillChangeFrameNotification", "UIResponder.keyboardWillHideNotification",
+                         "containerView.bounds.width < 821", "!Self.isLoginSheet(sheet)",
+                         "frame.intersects(containerView.bounds)", "frame.maxY >= containerView.bounds.maxY - 1",
+                         "docked && Self.hasFirstResponderTextInput(sheet.view)",
+                         "view.isFirstResponder", "vc.children.contains { isLoginSheet($0) }",
+                         "if sheet.isBeingDismissed", "isKeyboardRaised = raised",
+                         "setKeyboardRaised(raised, for: sheet, animated: !sheet.isBeingPresented)",
+                         "keyboardTokens.forEach { NotificationCenter.default.removeObserver($0) }",
+                         "deinit { remove() }"):
+            self.assertIn(required, keyboard)
+        self.assertIn("if previous.isInstalled(in: containerView) { return }", SOURCE)
+        self.assertIn("sheet.isBeingDismissed || sheet.presentingViewController == nil", SOURCE)
+        # Centered modal and inner groups are independent of system shell geometry.
         self.assertIn("BearyColors.sheetScrim", (APP / "BearyConfirmSheet.swift").read_text())
+        self.assertIn("cardView.layer.cornerRadius = BearyCorners.groupedCard", (APP / "BearyConfirmSheet.swift").read_text())
+        self.assertIn("layer.cornerRadius = BearyCorners.groupedCard", SOURCE)
+
+    def test_writing_sheet_uses_system_corners_without_changing_editor_guards(self):
+        entry = (APP / "BearyChromeEntry.swift").read_text()
+        writing = entry.split("private func configureWritingSheet(", 1)[1].split("func configureComposerPresentation(", 1)[0]
+        for token in ("composer.modalPresentationStyle = .pageSheet",
+                      "composer.isModalInPresentation = true",
+                      "composer.sheetPresentationController?.detents = [.large()]",
+                      "composer.sheetPresentationController?.prefersGrabberVisible = false",
+                      "composer.sheetPresentationController?.preferredCornerRadius = nil",
+                      "composer.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false",
+                      "composer.presentationController?.delegate = composer"):
+            self.assertIn(token, writing)
 
     def test_probe_starts_with_completed_onboarding_before_root_eligibility(self):
         seed = (APP / "BearyScreenshotSeed.swift").read_text()
