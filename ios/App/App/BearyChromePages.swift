@@ -869,6 +869,7 @@ extension BearyChromeViewController {
         // 时间线抽屉是时间线页的导航，换页即收；未开时 no-op（duration 0、无动画）。
         timelineDrawerVC?.close(animated: false)
         currentPage = page
+        updatePhoneDock?()
         let incomingView: UIView = pageView(for: page).view
         // 快速反向切回时入场页可能正淡出中（未隐藏、transform 在途），
         // 记下是否真隐藏：真隐藏才预置位移起点，在途的靠

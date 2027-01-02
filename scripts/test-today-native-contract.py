@@ -19,6 +19,18 @@ for key in ["ensureSearchVC()", "clearRetainedSearchDisplayIfOwnerChanged", "Bea
 assert "UISearchBar()" not in pull
 assert "timelineVC?.view.isHidden = true" in source("BearyChromePages")
 assert "searchButton.isHidden = true" in source("BearyChromeTopBar")
+chrome = source("BearyChromeTopBar")
+assert "var offersTodayCompose: Bool { currentPage == .today }" in chrome
+assert "guard offersTodayCompose else { return }" in chrome.split("func didTapCompose()", 1)[1]
+assert "presentComposer(todayOrigin: true)" in chrome.split("func didTapCompose()", 1)[1]
+assert "let fabVisible = self.offersTodayCompose" in chrome
+assert "let fabAvailable = fabVisible && self.chromeHideProgress < 0.5" in chrome
+assert "self.composeFabButton?.isUserInteractionEnabled = fabAvailable" in chrome
+assert "self.composeFabButton?.isAccessibilityElement = fabAvailable" in chrome
+assert "self.offersTodayCompose && BearyPhoneDock.inline" in chrome
+assert "currentPage = page\n        updatePhoneDock?()" in source("BearyChromePages")
+for no_fab_page in ("BearyTimelineEntry", "BearyTimelineViewController", "BearyMemoryViewController", "BearyProfileViewControllerLayout"):
+    assert "BearyChrome.chromeBottomInset(includesFab: false," in source(no_fab_page)
 assert "drawerEdgePan?.isEnabled" in source("BearyChromeBottomBar")
 assert "paper.place()" in t.split("func enter()")[1].split("func leave()")[0]
 assert t.count("paper.place()")==1

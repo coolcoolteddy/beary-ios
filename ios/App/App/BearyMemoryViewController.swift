@@ -105,7 +105,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         let top = view.safeAreaInsets.top + (visible ? 60 : 0)
             + (SceneDelegate.chrome?.devBannerReservedHeight
                 ?? BearyDeveloperMode.shared.devBannerInset)
-        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
+        let bottom = BearyChrome.chromeBottomInset(includesFab: false, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         skeletonTopConstraint?.constant = top + BearySpace.md
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow

@@ -384,6 +384,8 @@ extension BearyChromeViewController {
         composeFabButton = fab
         fab.alpha = 0
         fab.isUserInteractionEnabled = false
+        fab.isAccessibilityElement = false
+        fab.accessibilityElementsHidden = true
         let fabEdgeTrailing = fab.trailingAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg)
         // 列右缘 = 屏心 + 内容列半宽，留既有边距 BearySpace.lg 后即
@@ -409,7 +411,7 @@ extension BearyChromeViewController {
         ])
         updatePhoneDock = { [weak self, weak fab] in
             guard let self, let fab else { return }
-            let inline = BearyPhoneDock.inline(width: self.view.bounds.width,
+            let inline = self.offersTodayCompose && BearyPhoneDock.inline(width: self.view.bounds.width,
                 safeWidth: self.view.safeAreaLayoutGuide.layoutFrame.width,
                 phone: self.traitCollection.userInterfaceIdiom == .phone)
             let size = inline ? BearyPhoneDock.button : BearyChromeMetrics.fabSize
@@ -1604,14 +1606,14 @@ extension BearyChromeViewController {
             self.bottomTabBar?.accessibilityElementsHidden = self.chromeHideProgress >= 0.5
             self.bottomBlurPad?.transform = bottomTransform
             self.bottomBlurPad?.alpha = bottomAlpha
-            // Approved phone Review has no writing FAB. Diary/Today and
-            // split/desktop retain their existing write routes.
-            let fabVisible = self.currentPage != .me || self.splitActive
-                || self.traitCollection.userInterfaceIdiom != .phone
+            // Only Today owns the floating writing entry, including on iPad.
+            let fabVisible = self.offersTodayCompose
             self.composeFabButton?.transform = bottomTransform
             self.composeFabButton?.alpha = fabVisible ? bottomAlpha : 0
-            self.composeFabButton?.isUserInteractionEnabled = fabVisible && self.chromeHideProgress < 0.5
-            self.composeFabButton?.accessibilityElementsHidden = !fabVisible || self.chromeHideProgress >= 0.5
+            let fabAvailable = fabVisible && self.chromeHideProgress < 0.5
+            self.composeFabButton?.isUserInteractionEnabled = fabAvailable
+            self.composeFabButton?.isAccessibilityElement = fabAvailable
+            self.composeFabButton?.accessibilityElementsHidden = !fabAvailable
             for (index, cap) in self.christmasSnowCaps.enumerated() {
                 cap.transform = bottomTransform
                 cap.alpha = index == 1 && !fabVisible ? 0 : bottomAlpha
@@ -1764,11 +1766,13 @@ extension BearyChromeViewController {
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }
-    /// 悬浮写日记钮：点按直接开编辑器，
-    /// 不改 currentPage、不留选中态。
+    /// Today 的纸张入口与悬浮写日记钮共用同一个页面门。
+    var offersTodayCompose: Bool { currentPage == .today }
+
     @objc func didTapCompose() {
+        guard offersTodayCompose else { return }
         BearySoundPlayer.play(.fabPop)
-        presentComposer(todayOrigin: currentPage == .today)
+        presentComposer(todayOrigin: true)
     }
 
     // F4 深链入口（SceneDelegate 调用）：BearyRoute.parse 命中则 navigator.open，

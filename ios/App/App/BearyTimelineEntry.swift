@@ -103,7 +103,7 @@ extension BearyTimelineViewController {
         let devHeight = chrome?.devBannerReservedHeight ?? BearyDeveloperMode.shared.devBannerInset
         let header = (visible ? BearyChromeMetrics.topHeaderHeight(for: traitCollection.userInterfaceIdiom) : 0) + devHeight
         let base = view.safeAreaInsets.top + header
-        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width,
+        let bottom = BearyChrome.chromeBottomInset(includesFab: false, width: view.bounds.width,
                                                   safeAreaBottom: view.safeAreaInsets.bottom)
         let target = chrome?.syncSeamWantsVisible == true
             ? (chrome?.syncSeamCurrentHeight ?? BearyChromeMetrics.syncSeamMinHeight) : 0
