@@ -1192,10 +1192,6 @@ class BearyProfileViewController: UIViewController {
         modulesRetrying
     }
 
-    /// 主题氛围开关点：默认墨色现行（= 现行底色，视觉零变化）；三档色值见
-    /// BearyProfileThemeTint。可自选功能与 theme_tint 列均未开通——开通时只需把
-    /// 这里的 .ink 换成该用户的档位（届时 profile 需先接 theme_tint 字段），
-    /// 卡片布局与本函数签名不动。他人页同理：档位来自该用户资料，而非观看者。
 
     // MARK: 批 D —— 个人签名
 

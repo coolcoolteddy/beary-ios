@@ -1366,10 +1366,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
 
     @objc private func scanTapped() {
         guard AVCaptureDevice.default(for: .video) != nil else {
-            BearyToast.show(
-                in: view,
-                message: NSLocalizedString("settings.lan_sync.scan_camera_denied", comment: "")
-            )
+            showCameraDenied()
             return
         }
         BearyCameraPermission.request(

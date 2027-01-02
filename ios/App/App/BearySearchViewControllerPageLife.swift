@@ -80,16 +80,4 @@ extension BearySearchViewController {
         scrollView.contentOffset = CGPoint(x: 0, y: targetY)
     }
 
-    /// T3：详情关闭时把该篇放回打开时的视口位置；已在原位（±1pt）或
-    /// 不在列表里时不动（与广场／时间线／个人页同口径）。
-    func restoreDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
-        guard let row = entryRowById[entryId] else { return }
-        scrollView.layoutIfNeeded()
-        let rowTop = row.convert(CGPoint.zero, to: scrollView).y
-        let targetY = rowTop - viewportOffset
-        guard abs(targetY - scrollView.contentOffset.y) >= 1 else { return }
-        let minY = -scrollView.contentInset.top
-        let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
-        scrollView.contentOffset = CGPoint(x: 0, y: min(max(targetY, minY), maxY))
-    }
 }

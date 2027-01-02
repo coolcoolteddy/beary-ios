@@ -78,10 +78,7 @@ extension BearyProfileViewController {
         presentedPhotosVC?.refreshFromPhotoSource()
     }
 
-    /// 日记是否滑到底（内容底 ≤ 视口底，留 8pt 容差）：到底时下箭头出现。
 
-    /// 抽屉位移落位：日记层平移；吸顶按打开进度淡出
-    /// （收起时不动，收起完成回调里由滚动回调重算）。
 
     func reviewWall(in projection: ReviewPhotoIndex) -> [BearyProfilePhotoItem] {
         // Suppress matching artwork on the paper only. Viewer order and occurrence identity stay intact.
@@ -455,9 +452,7 @@ extension BearyProfileViewController {
         }
     }
 
-    /// 加载三件套·底部脚部：加载中 3 个跳动小圆点（0.45s 错峰 0.15s）。
 
-    /// 自定义下拉指示器跟随（消息页同款）：手指行程 ×0.48 阻尼、上限 116。
 
 
 

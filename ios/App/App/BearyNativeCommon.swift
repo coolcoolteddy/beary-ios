@@ -9,7 +9,6 @@ import Network
 // 三个原生页（列表 / 详情 / 编辑器）共用：动态色、图片地址与加载、时间文案、
 // 心情与天气名字、写接口响应模型、BearyAPI 扩展、图片压缩。
 // 本地草稿 v2（文件原子写 + 图片落盘）见 BearyDraftFiles.swift。
-// 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 /// 本地优先：已删 BearyFeedCache（随广场页删除）的小口径替代——只留仍需要的
 /// 桶名与冷启动用户提示（同 key "beary.feed.lastUserId"，与旧快照互通）。
@@ -23,11 +22,6 @@ enum BearyLocalBucket {
         "local"
     }
 
-    /// 上次已知登录用户 id（仅作冷启动桶提示）。
-    static func lastKnownUserId() -> Int? {
-        let v = UserDefaults.standard.integer(forKey: lastUserIdKey)
-        return v == 0 ? nil : v
-    }
 
     static func forgetUserId() {
         UserDefaults.standard.removeObject(forKey: lastUserIdKey)
@@ -74,13 +68,6 @@ enum BearyCameraPermission {
 /// 不在 BearyCoreTests target 内，token 须放双 target 共用文件，
 /// 与 BearyCorners 同款处理）。
 
-/// 个人页封面高（第二十四批第 4 项）：个人页（ProfileVC）与编辑资料页
-/// 共用同一值，改一处两处同步；编辑资料页裁剪窗比例按同一高算。
-/// 注意：CoverView :710 的 [180, 480, 760] 是 overlay 元素 x 坐标、
-/// Timeline estimatedRowHeight 与 DraftBox chip 宽上限 180 语义不同，不走本值。
-enum BearyProfileCover {
-    static let height: CGFloat = 180
-}
 
 /// 圆角唯一档 BearyCorners 见 BearyColors.swift（#790 修红：本文件不在
 /// BearyCoreTests target 内，双 target 文件单测编不过；token 须放双 target

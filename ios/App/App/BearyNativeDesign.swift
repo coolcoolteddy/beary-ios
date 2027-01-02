@@ -3,20 +3,6 @@ import UIKit
 // O-2 拆分：导航／阴影／动效／键盘／Sheet／玻璃／44pt 热区（自 BearyNativeCommon.swift 纯搬移，零行为变化）
 
 
-/// 导航栏左返回钮（地图等页共用）：有图用 icon_back 图、无图用「返回」文字；
-/// 图标 fallback 口径只定这一处，两页不再各写一份 if/else。
-enum BearyNavigation {
-    static func backItem(target: Any?, action: Selector) -> UIBarButtonItem {
-        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
-            let item = UIBarButtonItem(image: backImage, style: .plain, target: target, action: action)
-            item.tintColor = BearyColors.ink
-            return item
-        }
-        let item = UIBarButtonItem(title: NSLocalizedString("topbar.back", comment: ""), style: .plain, target: target, action: action)
-        item.tintColor = BearyColors.ink
-        return item
-    }
-}
 
 
 /// 阴影 token（视觉清单 Grok 项 2；2026-12-14 统一优化批1改暖灰＋三层档）：
@@ -700,59 +686,6 @@ enum KeyboardInset {
 }
 
 
-// MARK: - 登录成功／取消收尾共享
-
-/// 历史登录成功／取消收尾共享（可复用资源第十六批第 5 项，现行顶栏不再提供登录入口）：
-/// 登录页 onLoggedIn 原在四处各写一套同一组收尾——关登录页 →
-/// refreshMe 立新态 → 主线程跑各页后续动作；onCancelled 原在五处各写同一行
-/// （关登录页）。各页差异只在三处，本 helper 不动它们：
-/// - refreshMe 是否等 dismiss 完成再发：设置页／主登录路等，盲盒／许愿墙与 dismiss 并行；
-/// - 邀请绑定 toast 的落点与时机：各页自己的 view／showToast／拼串／暂存；
-/// - 后续动作（loadInitial／补投／意图消费／引导）作闭包传入。
-
-enum BearyLoginFinish {
-    /// 登录成功收尾。followUp 在 refreshMe 回包后主线程跑，两入参为登录页带来的
-    /// 邀请绑定原文与拼好的 toast 文案（无邀请绑定时两入参均为 nil；toast 文案
-    /// 的 Plus 到期日补全在 refreshMe 回包后、currentUser 已立新态时算）。
-    /// loginVC 已释放时只跳过 dismiss，其余三步照走（与原各页 `self?.dismiss` 为
-    /// 空操作时 refreshMe 仍跑一致）。
-    static func finish(
-        loginVC: UIViewController?,
-        referralText: String?,
-        refreshAfterDismiss: Bool = false,
-        followUp: @escaping (_ referralText: String?, _ toastText: String?) -> Void
-    ) {
-        let refresh = {
-            SessionManager.shared.refreshMe { _ in
-                DispatchQueue.main.async {
-                    let toastText: String?
-                    if let text = referralText, !text.isEmpty {
-                        toastText = text
-                    } else {
-                        toastText = nil
-                    }
-                    followUp(referralText, toastText)
-                }
-            }
-        }
-        guard let loginVC = loginVC else {
-            refresh()
-            return
-        }
-        if refreshAfterDismiss {
-            loginVC.dismiss(animated: BearyMotion.animated(true), completion: refresh)
-        } else {
-            loginVC.dismiss(animated: BearyMotion.animated(true), completion: nil)
-            refresh()
-        }
-    }
-
-    /// 登录取消收尾：只关登录页。
-    /// loginVC 已释放时是空操作。
-    static func cancel(loginVC: UIViewController?) {
-        loginVC?.dismiss(animated: BearyMotion.animated(true), completion: nil)
-    }
-}
 
 
 /// 新卡片入场统一配置（性能口径批 24）：只首屏前 6 行错峰，
@@ -986,21 +919,6 @@ enum SheetScrollPin {
 }
 
 
-// MARK: - 抓手拖动统一口径（2026-10-30 抓手批）
-
-/// 抓手热区透传视图：透明覆盖在抓手行上方时，只把 passthroughView
-/// （如右上角关闭钮）那一块的触摸放过去，其余触摸归自己（挂在其上的
-/// pan 手势接管）。视觉不动：本视图自身不画任何东西。
-final class BearyGrabHitView: UIView {
-    weak var passthroughView: UIView?
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if let target = passthroughView, let parent = superview {
-            let pointInParent = convert(point, to: parent)
-            if target.frame.contains(pointInParent) { return nil }
-        }
-        return super.hitTest(point, with: event)
-    }
-}
 
 
 /// 审计第 9 项：滚动取消共享类——抽取首页（BearyFeedTableView）、个人页
@@ -1218,15 +1136,7 @@ final class BearyProgressiveBlurView: UIView {
         effectView.isUserInteractionEnabled = false
         self.effectView = effectView
         super.init(frame: .zero)
-        isUserInteractionEnabled = false
-        pinEffectView()
-        layer.mask = maskLayer
-        applyReduceTransparency()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(reduceTransparencyChanged),
-            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
-            object: nil)
+        configureBlur()
     }
 
     required init?(coder: NSCoder) {
@@ -1235,6 +1145,10 @@ final class BearyProgressiveBlurView: UIView {
         effectView.isUserInteractionEnabled = false
         self.effectView = effectView
         super.init(coder: coder)
+        configureBlur()
+    }
+
+    private func configureBlur() {
         isUserInteractionEnabled = false
         pinEffectView()
         layer.mask = maskLayer
@@ -1588,9 +1502,7 @@ class BearyHit44Button: UIButton {
         get {
             let frame = super.accessibilityFrame
             guard frame.width > 0, frame.height > 0 else { return frame }
-            let dx = max(0, (BearyHit44.minSize - frame.width) / 2)
-            let dy = max(0, (BearyHit44.minSize - frame.height) / 2)
-            return frame.insetBy(dx: -dx, dy: -dy)
+            return BearyHit44.expandedRect(for: frame)
         }
         set { super.accessibilityFrame = newValue }
     }
@@ -1610,9 +1522,7 @@ final class BearyHit44Control: UIControl {
         get {
             let frame = super.accessibilityFrame
             guard frame.width > 0, frame.height > 0 else { return frame }
-            let dx = max(0, (BearyHit44.minSize - frame.width) / 2)
-            let dy = max(0, (BearyHit44.minSize - frame.height) / 2)
-            return frame.insetBy(dx: -dx, dy: -dy)
+            return BearyHit44.expandedRect(for: frame)
         }
         set { super.accessibilityFrame = newValue }
     }
@@ -1629,9 +1539,7 @@ final class BearyHit44SegmentedControl: UISegmentedControl {
         get {
             let frame = super.accessibilityFrame
             guard frame.width > 0, frame.height > 0 else { return frame }
-            let dx = max(0, (BearyHit44.minSize - frame.width) / 2)
-            let dy = max(0, (BearyHit44.minSize - frame.height) / 2)
-            return frame.insetBy(dx: -dx, dy: -dy)
+            return BearyHit44.expandedRect(for: frame)
         }
         set { super.accessibilityFrame = newValue }
     }
@@ -1719,45 +1627,3 @@ enum BearyDotIndicator {
     }
 }
 
-// audit batch3 H: shared tooltip bubble (mood picker spec, unchanged values)
-final class BearyTooltipView: UIView {
-    let label = UILabel()
-    private var hideTimer: Timer?
-    init(text: String, accessibilityText: String) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BearyColors.ink
-        layer.cornerRadius = BearyCorners.single
-        layer.masksToBounds = true
-        isHidden = true
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.text = text
-        label.font = BearyDynamicType.secondaryFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.bg
-        label.numberOfLines = 0
-        label.isAccessibilityElement = true
-        label.accessibilityLabel = accessibilityText
-        addSubview(label)
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md + 2),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(BearySpace.md + 2)),
-        ])
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(hide)))
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func toggle() {
-        if isHidden {
-            isHidden = false
-            hideTimer?.invalidate()
-            hideTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.hide() }
-        } else { hide() }
-    }
-    @objc func hide() {
-        hideTimer?.invalidate()
-        hideTimer = nil
-        isHidden = true
-    }
-}

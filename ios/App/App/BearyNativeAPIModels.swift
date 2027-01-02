@@ -345,32 +345,7 @@ final class BearyEmoteSerialSubmitter {
 
     /// 单只切换增量（与各处 emoteDelta 同款口径）：贴上 +1／mine，摘下 −1（到 0 消失）。
     private static func withMine(_ list: [EmoteCount], key: String, mine: Bool) -> [EmoteCount] {
-        var out: [EmoteCount] = []
-        var found = false
-        for var item in list {
-            guard let itemKey = item.emote, !itemKey.isEmpty else { continue }
-            if itemKey == key {
-                found = true
-                if mine {
-                    item.count = max(0, item.count ?? 0).saturatingAdd(1)
-                    item.mine = true
-                    out.append(item)
-                } else {
-                    let next = max(0, item.count ?? 0).saturatingSubtract(1)
-                    if next > 0 {
-                        item.count = next
-                        item.mine = false
-                        out.append(item)
-                    }
-                }
-            } else {
-                out.append(item)
-            }
-        }
-        if mine && !found {
-            out.append(EmoteCount(emote: key, count: 1, mine: true))
-        }
-        return out
+        BearyEmoteOrder.delta(list, key: key, added: mine)
     }
 }
 

@@ -38,23 +38,11 @@ extension BearySearchViewController {
             // 新旧区分走 lastResultRowKeys（Profile animatedRowIds 同款集合口径），
             // 故 6-9 不需“无法区分则不加”的兜底：区分在静态上已证实。
             var order = 0
-            let staggerIn: (UIView, CGFloat) -> Void = { rowView, _ in
-                BearyLoadingUX.staggerIn(rowView, order: order, yOffset: 8, allowUserInteraction: false)
-                order += 1
-            }
-            if let fastEntryIds = fastEntryIds {
-                for entryId in fastEntryIds {
-                    let key = "entry:" + entryId
-                    if lastResultRowKeys.contains(key) == false, let rowView = entryRowById[entryId] {
-                        staggerIn(rowView, 1)
-                    }
-                }
-            } else {
-                for entryId in rowEntryIds {
-                    let key = "entry:" + entryId
-                    if !lastResultRowKeys.contains(key), let rowView = entryRowById[entryId] {
-                        staggerIn(rowView, 1)
-                    }
+            for entryId in fastEntryIds ?? rowEntryIds {
+                let key = "entry:" + entryId
+                if !lastResultRowKeys.contains(key), let rowView = entryRowById[entryId] {
+                    BearyLoadingUX.staggerIn(rowView, order: order, yOffset: 8, allowUserInteraction: false)
+                    order += 1
                 }
             }
         }

@@ -210,13 +210,6 @@ public final class ProfileCoverView: UIView {
         }
     }
 
-    /// 景深设置页进页时预热：只解当前已应用主题（个人页封面已在用，多半已缓存）；
-    /// 其余行由 cell 创建与 table prefetch 按需触发，六张不再一次全幅解码
-    ///（第十轮 01：六张全幅图集约 113 MiB，#846 的 720 封顶曾糊帧，故不降画质、
-    /// 只改加载时机＋内存预算）。
-    static func prewarmBackdrops(for themes: [ProfileCoverTheme]) {
-        CoverBackdropCache.shared.preload(themes: themes)
-    }
 
     /// art 图后台预解码队列（串行，与底图缓存同款 qos）。
     private static let artPredecodeQueue = DispatchQueue(label: "com.beary.cover-art-predecode", qos: .userInitiated)
@@ -1249,9 +1242,6 @@ private final class CoverBackdropCache: NSObject {
         NotificationCenter.default.removeObserver(self)
     }
 
-    func preload(themes: [ProfileCoverTheme]) {
-        for theme in themes { load(theme: theme) { _ in } }
-    }
 
     func load(theme: ProfileCoverTheme, completion: @escaping (CGImage?) -> Void) {
         let key = theme.rawValue

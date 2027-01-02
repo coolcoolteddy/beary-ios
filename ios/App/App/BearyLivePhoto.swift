@@ -1286,34 +1286,27 @@ final class BearyLivePhotoView: UIView {
     /// 元素，在它上面挂自定义操作——就绪时“播放实况”，失败时“重试实况”；
     /// 失败时角标文字与读屏标签都说明加载失败，加载中不挂操作。
     private func updateAccessibility() {
+        func playbackActions(_ name: String) -> [UIAccessibilityCustomAction] {
+            [UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                self?.startPlayback() ?? false
+            }]
+        }
         if waitingForSync {
             badgeLabel.text = NSLocalizedString("live_photo.waiting", comment: "")
             badgeLabel.accessibilityLabel = badgeLabel.text
             badgeLabel.accessibilityHint = NSLocalizedString("live_photo.waiting_hint", comment: "")
-            badgeLabel.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: NSLocalizedString("live_photo.retry_action", comment: "")) { [weak self] _ in
-                    self?.startPlayback() ?? false
-                }
-            ]
+            badgeLabel.accessibilityCustomActions = playbackActions(NSLocalizedString("live_photo.retry_action", comment: ""))
         } else if loadFailed {
             badgeLabel.text = NSLocalizedString("live_photo.badge_load_failed", comment: "")
             badgeLabel.accessibilityLabel = NSLocalizedString("live_photo.load_failed_accessibility", comment: "")
             badgeLabel.accessibilityHint = NSLocalizedString("live_photo.load_failed_hint", comment: "")
-            badgeLabel.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: NSLocalizedString("live_photo.retry_action", comment: "")) { [weak self] _ in
-                    return self?.startPlayback() ?? false
-                }
-            ]
+            badgeLabel.accessibilityCustomActions = playbackActions(NSLocalizedString("live_photo.retry_action", comment: ""))
         } else if liveView.livePhoto != nil {
             badgeLabel.text = NSLocalizedString("live_photo.badge", comment: "")
             badgeLabel.accessibilityLabel = NSLocalizedString("live_photo.badge", comment: "")
             // 审查批2-31：就绪态补长按提示（自定义 action「播放实况」已有）。
             badgeLabel.accessibilityHint = NSLocalizedString("live_photo.hint_play", comment: "")
-            badgeLabel.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: NSLocalizedString("live_photo.play_action", comment: "")) { [weak self] _ in
-                    return self?.startPlayback() ?? false
-                }
-            ]
+            badgeLabel.accessibilityCustomActions = playbackActions(NSLocalizedString("live_photo.play_action", comment: ""))
         } else {
             badgeLabel.text = NSLocalizedString("live_photo.badge", comment: "")
             badgeLabel.accessibilityLabel = NSLocalizedString("live_photo.badge", comment: "")

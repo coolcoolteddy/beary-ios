@@ -165,12 +165,6 @@ enum BearyScreenshotSeed {
     /// 里能直接看到会话到底立没立起来（NSLog 进模拟器日志、CI 读不到）。
     static var seedDiagnosis = "not-run"
 
-    /// 个人页快照诊断（test07 抓因用）：profileVC 在每次 load／apply 快照时
-    /// 把结果写进这里，并同步到个人页根 view 的 accessibilityIdentifier 上，
-    /// 测试的心跳轮询从层级里读。NSLog 进模拟器日志、CI 读不到，所以不用它；
-    /// chrome 根 view 的 identifier 之前几轮层级里从没出现过 seed[，那条路
-    /// 不可靠，才改写个人页根 view（它是容器，层级里一定出现）。
-    static var profileSnapshotTrace = "not-run"
 
     /// 种子准备（SceneDelegate.willConnectTo 里、建窗之前调；见该处注释）：
     /// 离线＋种子会话，必须在容器 viewDidLoad 之前立起来——
@@ -392,11 +386,6 @@ enum BearyScreenshotSeed {
 
     // MARK: - 种子数据
 
-    /// r6：系统信种子文案（放进 i18n 豁免的种子文件，不进 SceneDelegate——
-    /// i18n-guard 只扫 App 源码里的硬编码中文，种子文件在豁免表里）。
-    static let letterTitle = "截图测试·系统消息"
-    static let letterBody = "截图测试·这是一封系统信的正文。"
-    static let letterSource = "系统消息"
 
     /// 假用户（JSON 解码进 MeUser，不走登录）。
     static func makeSeedUser() -> MeUser? {
@@ -406,21 +395,6 @@ enum BearyScreenshotSeed {
         return try? JSONDecoder().decode(MeUser.self, from: json)
     }
 
-    /// 假个人资料（JSON 解码进 BearyUserProfile）。
-    static func makeSeedProfile() -> BearyUserProfile? {
-        let json = """
-        {"profileIdValue":\(seedUserId),"displayName":"截图用户","handle":"screenshot_user","diaryCount":3,"signature":"截图测试种子账号"}
-        """.data(using: .utf8) ?? Data()
-        return try? JSONDecoder().decode(BearyUserProfile.self, from: json)
-    }
-
-    /// r6：他人页种子资料（id 90002，配 makePeer 的好友）。
-    static func makePeerProfile() -> BearyUserProfile? {
-        let json = """
-        {"profileIdValue":\(peerUserId),"displayName":"截图好友","handle":"screenshot_friend","diaryCount":3,"signature":"截图测试种子账号"}
-        """.data(using: .utf8) ?? Data()
-        return try? JSONDecoder().decode(BearyUserProfile.self, from: json)
-    }
 
     static func nowMs() -> Int {
         Date.nowMs

@@ -65,8 +65,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 搜索防抖走共用 BearyDebouncer（0.25s；与选人搜索同款计时 plumbing）。
     let searchDebouncer = BearyDebouncer(interval: 0.25)
     var navigationThrottle = TapThrottle()
-    /// 顶栏透度批：容器最后一次发来的栏态（本页属性内边距不含安全区顶，见 applyHeaderTopInset）。
-    var headerTopInsetVisible = false
     var searchFieldToBoxTrailing: NSLayoutConstraint?
     var searchFieldToClearLeading: NSLayoutConstraint?
     // P2-1：600 列口径（与个人主页 isDesktopColumn 同口径：宽 ≥821 才锁 600，
@@ -165,9 +163,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// R13 (c)：最近搜索展开态，只影响展示，不改存储。
     var isRecentSearchesExpanded = false
 
-    /// 滚动重测节流步长——日记行默认高 72pt，大字号下只会更高；
-    /// 滚动不足一行时不重测。
-    let followReorderMinScrollDelta: CGFloat = 72
     /// r11-11：内联 GIF 可见性重测节流步长——一行约 72pt；滚动不足一行
     /// 时可见行集合至多差一行，重测收益小于整批测量成本。
     let gifVisibleRefreshMinScrollDelta: CGFloat = 72
