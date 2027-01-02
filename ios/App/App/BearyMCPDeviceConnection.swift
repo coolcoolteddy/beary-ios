@@ -3,22 +3,68 @@ import CryptoKit
 import Security
 import StoreKit
 
-// No project target enables this pilot. Only a separately reviewed build
-// may pin an isolated HTTPS host. Never derive it from user input or receipts.
+// Internal builds retain their isolated endpoint.
+// Release TestFlight must pass the existing App Store distribution checks.
 enum MCPDevicePilot {
     #if BEARY_INTERNAL_MCP_DEVICE
     static let enabled = true
-    #else
-    static let enabled = false
-    #endif
     private static let approvedSandboxHost: String? = nil
+
     static var sandbox: URL? {
-        guard enabled, let host = approvedSandboxHost, !host.isEmpty,
-              host == host.lowercased(), host != "teddyhn.com", !host.hasSuffix(".teddyhn.com"),
-              host.last != ".", host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 46 }),
-              let url = URL(string: "https://" + host + "/mcp"), url.host == host else { return nil }
+        guard let host = approvedSandboxHost,
+              !host.isEmpty,
+              host == host.lowercased(),
+              host != "teddyhn.com",
+              !host.hasSuffix(".teddyhn.com"),
+              host.last != ".",
+              host.utf8.allSatisfy({
+                  (97...122).contains($0) ||
+                  (48...57).contains($0) ||
+                  $0 == 45 || $0 == 46
+              }),
+              let url = URL(
+                  string: "https://" + host + "/mcp"
+              ),
+              url.host == host
+        else {
+            return nil
+        }
+
         return url
     }
+
+    static let markerPrefix = "beary.mcp.sandbox."
+    static let credentialPrefix = "sandbox:"
+
+    #else
+
+    private static var isGenuineTestFlight: Bool {
+        #if DEBUG || targetEnvironment(simulator)
+        return false
+        #else
+        return BearyDistributionChannel.isAppStore(
+            channel: BearyDistributionChannel.current
+        ) &&
+        BearyDistributionChannel.isCurrentTestFlight &&
+        Bundle.main.appStoreReceiptURL?.lastPathComponent
+            == "sandboxReceipt" &&
+        Bundle.main.bundleIdentifier == "com.teddyhn.beary"
+        #endif
+    }
+
+    static var enabled: Bool {
+        isGenuineTestFlight
+    }
+
+    static var sandbox: URL? {
+        guard isGenuineTestFlight else { return nil }
+        return URL(string: "https://teddyhn.com/mcp")
+    }
+
+    static let markerPrefix = "beary.mcp.testflight."
+    static let credentialPrefix = "testflight:"
+
+    #endif
     @MainActor static var accountReady: Bool {
         let manager = SessionManager.shared
         guard let id = manager.currentUser?.id, !manager.authUnknown, !manager.cloudSessionExpired else { return false }
@@ -40,6 +86,7 @@ private final class MCPMembershipTransport: NSObject, URLSessionTaskDelegate, @u
         let uid: String
         let expiresAt: Int64
         let source: String
+        let registrationIntent: String?
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, // local-first: allow isolated Apple membership proof (docs/local-first.md)
@@ -48,7 +95,11 @@ private final class MCPMembershipTransport: NSObject, URLSessionTaskDelegate, @u
         completionHandler(nil)
     }
 
-    func resolve(_ proof: String, store: Bool) async throws -> Reply {
+    func resolve(
+        _ proof: String,
+        store: Bool,
+        registrationManager: String? = nil
+    ) async throws -> Reply {
         guard let base = MCPDevicePilot.sandbox, !Task.isCancelled else { throw Failure.unavailable }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -63,7 +114,38 @@ private final class MCPMembershipTransport: NSObject, URLSessionTaskDelegate, @u
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let key = store ? "transactionJWS" : "appTransactionJWS"
-        request.httpBody = try JSONEncoder().encode([key: proof])
+        if let manager = registrationManager {
+            guard manager.hasPrefix("bd1_"),
+                  manager.utf8.count == 68,
+                  manager.dropFirst(4).utf8.allSatisfy({
+                      (48...57).contains($0) ||
+                      (97...102).contains($0)
+                  })
+            else {
+                throw Failure.denied
+            }
+
+            request.setValue(
+                "Bearer " + manager,
+                forHTTPHeaderField: "Authorization"
+            )
+
+            request.setValue(
+                "no-store",
+                forHTTPHeaderField: "Cache-Control"
+            )
+
+            request.httpBody = try JSONSerialization.data(
+                withJSONObject: [
+                    key: proof,
+                    "registrationIntent": true
+                ] as [String: Any]
+            )
+        } else {
+            request.httpBody = try JSONEncoder().encode(
+                [key: proof]
+            )
+        }
         let (data, response) = try await client.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url == endpoint, data.count <= 4096 else { throw URLError(.badServerResponse) }
@@ -75,6 +157,17 @@ private final class MCPMembershipTransport: NSObject, URLSessionTaskDelegate, @u
                     && UUID(uuidString: String(reply.uid.dropFirst(2)))?.uuidString.lowercased() == String(reply.uid.dropFirst(2)))
         else {
             throw URLError(.cannotParseResponse)
+        }
+        if registrationManager != nil {
+            guard let intent = reply.registrationIntent,
+                  !intent.isEmpty,
+                  intent.utf8.count <= 2048,
+                  intent.utf8.allSatisfy({
+                      (33...126).contains($0)
+                  })
+            else {
+                throw Failure.denied
+            }
         }
         return reply
     }
@@ -93,7 +186,17 @@ private enum MCPDeviceVault {
     private static func isolatedQuery() throws -> [String: Any] {
         guard let host = MCPDevicePilot.sandbox?.host else { throw Failure.storage }
         var q = query
-        q[kSecAttrService as String] = "com.teddyhn.beary.mcp.sandbox." + host
+        #if BEARY_INTERNAL_MCP_DEVICE
+        q[kSecAttrService as String] =
+            "com.teddyhn.beary.mcp.sandbox." + host
+        #else
+        guard host == "teddyhn.com" else {
+            throw Failure.storage
+        }
+
+        q[kSecAttrService as String] =
+            "com.teddyhn.beary.mcp.testflight.device.v1"
+        #endif
         return q
     }
 
@@ -159,7 +262,16 @@ private final class MCPDeviceTransport: NSObject, URLSessionTaskDelegate, @unche
         completionHandler(nil)
     }
 
-    enum Route: String { case pair, status, claim, result, revoke }
+    enum Route: String {
+        case pair
+        case status
+        case claim
+        case result
+        case revoke
+        case challenge
+        case registrationChallenge = "registration-challenge"
+        case registrationComplete = "registration-complete"
+    }
     typealias JSON = [String: Any]
 
     @MainActor func start(_ route: Route, token: String, body: JSON, legacy: Bool = false,
@@ -181,6 +293,10 @@ private final class MCPDeviceTransport: NSObject, URLSessionTaskDelegate, @unche
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let task = session.dataTask(with: request) { data, response, error in
             let result = Result<JSON, Error> {
+                if route == .registrationComplete,
+                   let transportError = error as? URLError {
+                    throw transportError
+                }
                 guard error == nil, let http = response as? HTTPURLResponse, http.url == url else {
                     throw Failure.unavailable
                 }
@@ -211,7 +327,8 @@ final class BearyMCPDeviceConnection: NSObject {
               activeOwner == BearyBookmarkStore.currentOwner(), permit?.isCurrent == true else { return nil }
         return verifiedUID
     }
-    private let marker = "beary.mcp.sandbox.installation.v2"
+    private let marker =
+        MCPDevicePilot.markerPrefix + "installation.v2"
     private let retiredMarker = "beary.mcp.device.installation.v1"
     private let retiredPurchaseMarker = "beary.mcp.device.purchase.v1"
     private var generation = UUID()
@@ -222,7 +339,8 @@ final class BearyMCPDeviceConnection: NSObject {
     private var permit: BearyAppLockReadAuthority.Permit?
     private weak var window: UIWindow?
     private var token: String?
-    private let purchaseMarker = "beary.mcp.sandbox.purchase.v2"
+    private let purchaseMarker =
+        MCPDevicePilot.markerPrefix + "purchase.v2"
     private var needsRebind = false
     private var resuming = false
     private(set) var useBeta = false
@@ -231,17 +349,113 @@ final class BearyMCPDeviceConnection: NSObject {
     private(set) var state = "idle"
     private(set) var busy = false
     private(set) var expiresAt: Date?
-    private let pendingMarker = "beary.mcp.sandbox.unrevealed.v1"
-    private let memberMarker = "beary.mcp.sandbox.member.v1"
+    private let pendingMarker =
+        MCPDevicePilot.markerPrefix + "unrevealed.v1"
+
+    private let memberMarker =
+        MCPDevicePilot.markerPrefix + "member.v1"
     private(set) var awaitingReveal = false
     var hasKey: Bool { token != nil }
     var canResume: Bool { scope != nil && !busy && state != "online" }
+    private let confirmedRevokeMarker =
+        "beary.mcp.device.confirmedRevocation.v1"
+
+    private let firstRequestMarker =
+        "beary.mcp.device.firstConfirmedRequest.v1"
+
+    private var firstRequestEvent: String?
+
+    var needsRevokeCleanup: Bool {
+        guard let target = revocationTarget else {
+            return false
+        }
+
+        return UserDefaults.standard.string(
+            forKey: confirmedRevokeMarker
+        ) == target
+    }
+
+    var canEnrollDevice: Bool {
+        MCPDevicePilot.local &&
+        !legacy &&
+        !needsRevokeCleanup &&
+        BearyMCPDeviceEnrollment.hardwareAvailable &&
+        BearyMCPAppAttest.supported
+    }
+
+    var hasCompletedFirstRequest: Bool {
+        guard !legacy,
+              !needsRevokeCleanup,
+              displayUID != nil,
+              let target = revocationTarget
+        else {
+            return false
+        }
+
+        return UserDefaults.standard.string(
+            forKey: firstRequestMarker
+        ) == target
+    }
+
+    func consumeFirstValidRequest() -> Bool {
+        guard let target = revocationTarget,
+              firstRequestEvent == target,
+              hasCompletedFirstRequest,
+              displayUID != nil
+        else {
+            return false
+        }
+
+        firstRequestEvent = nil
+        return true
+    }
+
+    private func recordFirstRequest(
+        run: UUID,
+        managementToken: String
+    ) {
+        do {
+            try check(run)
+        } catch {
+            return
+        }
+
+        guard token == managementToken,
+              displayUID != nil,
+              state == "online",
+              !needsRevokeCleanup,
+              !hasCompletedFirstRequest,
+              let target = revocationTarget
+        else {
+            return
+        }
+
+        UserDefaults.standard.set(
+            target,
+            forKey: firstRequestMarker
+        )
+
+        firstRequestEvent = target
+        BearyBroadcast.post(name: Self.changed, object: self)
+    }
+
+    private func restoreConfirmedRevocation() -> Bool {
+        guard needsRevokeCleanup else { return false }
+
+        scope = nil
+        awaitingReveal = false
+        resuming = false
+        needsRebind = false
+        firstRequestEvent = nil
+        state = "revoked"
+        return true
+    }
 
     private override init() {
         super.init()
         guard MCPDevicePilot.enabled else { return }
         reload()
-        if !legacy && (SessionManager.shared.currentUser != nil || BearyLocalClearDurableState.hasUnresolved) {
+        if !legacy && !needsRevokeCleanup && (SessionManager.shared.currentUser != nil || BearyLocalClearDurableState.hasUnresolved) {
             forgetRetry()
             UserDefaults.standard.removeObject(forKey: marker)
             UserDefaults.standard.removeObject(forKey: purchaseMarker)
@@ -270,12 +484,14 @@ final class BearyMCPDeviceConnection: NSObject {
                 // Never present a legacy capability to the sandbox, or rebind it.
                 legacy = true
                 token = existing
+                if restoreConfirmedRevocation() { return }
                 state = "paused"
                 return
             }
             legacy = false
             guard MCPDevicePilot.sandbox != nil else { token = nil; state = "idle"; return }
             token = try MCPDeviceVault.read()
+            if restoreConfirmedRevocation() { return }
             if let token {
                 let defaults = UserDefaults.standard
                 // Old or unknown markers can never become current authority.
@@ -367,6 +583,11 @@ final class BearyMCPDeviceConnection: NSObject {
 
     @objc private func invalidate() {
         if legacy { return }
+        if needsRevokeCleanup {
+            stop()
+            publish("revoked")
+            return
+        }
         forgetRetry()
         resuming = false
         activeOwner = nil
@@ -379,6 +600,11 @@ final class BearyMCPDeviceConnection: NSObject {
     }
 
     @objc private func pause() {
+        if needsRevokeCleanup {
+            stop()
+            publish("revoked")
+            return
+        }
         guard state != "revoking", state != "storage" || hasKey else { return }
         stop()
         publish(hasKey ? (needsRebind ? "rebind" : (scope == nil ? "retired" : "paused")) : "idle")
@@ -526,48 +752,187 @@ final class BearyMCPDeviceConnection: NSObject {
     }
 
     var revocationTarget: String? {
-        token.map { v2Digest((legacy ? "legacy:" : "sandbox:") + $0) }
-    }
-
-    func revoke(_ target: String) {
-        guard MCPDevicePilot.enabled, let token, target == revocationTarget, state != "revoking" else { return }
-        if legacy { stop() } else { invalidate() }
-        let run = generation
-        publish("revoking", busy: true)
-        work = Task {
-            guard generation == run else { return }
-            do {
-                _ = try await send(.revoke, token)
-                guard generation == run else { return }
-                try MCPDeviceVault.remove(legacy: legacy)
-                self.token = nil
-                if legacy {
-                    try? MCPDeviceVault.remove(client: true, legacy: true)
-                    for suffix in ["installation.v2","purchase.v2","unrevealed.v1","member.v1","installation.v1","purchase.v1"] {
-                        UserDefaults.standard.removeObject(forKey: "beary.mcp.device." + suffix)
-                    }
-                    legacy = false
-                    reload()
-                    publish(hasKey || state == "storage" ? state : "revoked")
-                    return
-                }
-                UserDefaults.standard.removeObject(forKey: memberMarker)
-                needsRebind = false
-                publish("revoked")
-            } catch {
-                guard generation == run else { return }
-                publish("unknown")
-            }
+        token.map {
+            v2Digest(
+                (legacy
+                    ? "legacy:"
+                    : MCPDevicePilot.credentialPrefix) + $0
+            )
         }
     }
 
+    func revoke(_ target: String) {
+        guard MCPDevicePilot.enabled,
+              let managementToken = token,
+              target == revocationTarget,
+              state != "revoking"
+        else {
+            return
+        }
+
+        if needsRevokeCleanup {
+            retryRevokeCleanup(target)
+            return
+        }
+
+        if legacy {
+            stop()
+        } else {
+            invalidate()
+        }
+
+        let run = generation
+        publish("revoking", busy: true)
+
+        work = Task {
+            guard generation == run else { return }
+
+            do {
+                _ = try await send(.revoke, managementToken)
+            } catch {
+                guard generation == run,
+                      target == revocationTarget,
+                      token == managementToken
+                else {
+                    return
+                }
+
+                publish("unknown")
+                return
+            }
+
+            guard generation == run,
+                  target == revocationTarget,
+                  token == managementToken
+            else {
+                return
+            }
+
+            UserDefaults.standard.set(
+                target,
+                forKey: confirmedRevokeMarker
+            )
+
+            finishConfirmedRevocation(
+                target: target,
+                managementToken: managementToken
+            )
+        }
+    }
+
+    func retryRevokeCleanup(_ target: String) {
+        guard needsRevokeCleanup,
+              target == revocationTarget,
+              let managementToken = token
+        else {
+            return
+        }
+
+        finishConfirmedRevocation(
+            target: target,
+            managementToken: managementToken
+        )
+    }
+
+    private func finishConfirmedRevocation(
+        target: String,
+        managementToken: String
+    ) {
+        guard needsRevokeCleanup,
+              target == revocationTarget,
+              token == managementToken
+        else {
+            return
+        }
+
+        scope = nil
+        awaitingReveal = false
+        resuming = false
+        needsRebind = false
+        firstRequestEvent = nil
+        verifiedUID = nil
+        expiresAt = nil
+
+        if !legacy {
+            if let identifier = try?
+                BearyMCPDeviceEnrollment.localDeviceID(
+                    managementToken: managementToken
+                ) {
+                try? BearyMCPDeviceEnrollment.removeRevokedKey(
+                    managementToken: managementToken,
+                    expectedDeviceID: identifier
+                )
+            }
+
+            try? BearyMCPAppAttest.removeRevokedRecord(
+                managementToken: managementToken
+            )
+        }
+
+        do {
+            try MCPDeviceVault.remove(legacy: legacy)
+        } catch {
+            publish("revoked")
+            return
+        }
+
+        let defaults = UserDefaults.standard
+
+        defaults.removeObject(forKey: confirmedRevokeMarker)
+
+        if defaults.string(forKey: firstRequestMarker) == target {
+            defaults.removeObject(forKey: firstRequestMarker)
+        }
+
+        token = nil
+
+        if legacy {
+            try? MCPDeviceVault.remove(
+                client: true,
+                legacy: true
+            )
+
+            for suffix in [
+                "installation.v2",
+                "purchase.v2",
+                "unrevealed.v1",
+                "member.v1",
+                "installation.v1",
+                "purchase.v1"
+            ] {
+                defaults.removeObject(
+                    forKey: "beary.mcp.device." + suffix
+                )
+            }
+
+            legacy = false
+            reload()
+
+            if hasKey || state == "storage" {
+                publish(state)
+            } else {
+                publish("revoked")
+            }
+
+            return
+        }
+
+        defaults.removeObject(forKey: memberMarker)
+        publish("revoked")
+    }
+
     func resume(on window: UIWindow) {
+        guard !needsRevokeCleanup else { return }
         guard !awaitingReveal, let scope, canResume else { return }
         start(scope, window: window, reveal: nil)
     }
 
     func pair(scope: String, beta: Bool, on window: UIWindow, reveal: @escaping (String) -> Bool) {
         guard !legacy, !busy, MCPDevicePilot.local, scope == "read" || scope == "write" else { return }
+        guard canEnrollDevice else {
+            publish("failed")
+            return
+        }
         if hasKey {
             guard awaitingReveal, self.scope == scope, useBeta == beta else { return }
             start(scope, window: window, reveal: reveal)
@@ -646,6 +1011,9 @@ final class BearyMCPDeviceConnection: NSObject {
         } else {
             management = try MCPDeviceVault.generate("bd1_")
             client = try MCPDeviceVault.generate("bk1_")
+            try BearyMCPDeviceEnrollment.prepareNewKey(
+                managementToken: management
+            )
             try MCPDeviceVault.remove(client: true)
             try MCPDeviceVault.insert(client, client: true)
             defaults.set(v2Digest(management + ":" + proof.member), forKey: memberMarker)
@@ -660,8 +1028,78 @@ final class BearyMCPDeviceConnection: NSObject {
         }
         try check(run)
         guard proof.expires > Date() else { throw Failure.denied }
-        let body = ["keyHash": MCPDeviceVault.digest(client), "scope": requested, proof.field: proof.jws]
-        let reply = try await send(.pair, management, body)
+        guard canEnrollDevice,
+              let kind = BearyMCPEnrollmentEvidence.Kind(
+                  rawValue: proof.field
+              )
+        else {
+            throw Failure.unavailable
+        }
+
+        let evidence = BearyMCPEnrollmentEvidence(
+            kind: kind,
+            signedEvidence: proof.jws,
+            validUntil: proof.expires
+        )
+
+        let authorization: BearyMCPDeviceEnrollment
+            .AuthorizationCheck = { [weak self] in
+                guard let self else {
+                    throw Failure.unavailable
+                }
+
+                try self.check(run)
+
+                guard self.canEnrollDevice,
+                      self.token == management,
+                      self.awaitingReveal,
+                      self.scope == requested,
+                      self.matches(proof, token: management),
+                      UserDefaults.standard.string(
+                          forKey: self.memberMarker
+                      ) == self.v2Digest(
+                          management + ":" + proof.member
+                      )
+                else {
+                    throw Failure.denied
+                }
+            }
+
+        let transport = MCPRegistrationTransport(
+            connection: self,
+            managementToken: management,
+            expectedMember: proof.member,
+            evidence: evidence,
+            authorization: authorization
+        )
+
+        let attestor = BearyMCPAppAttest(
+            managementToken: management,
+            authorize: authorization
+        )
+
+        let enrollment = BearyMCPDeviceEnrollment(
+            transport: transport,
+            trustedEvidence: attestor
+        )
+
+        let signed = try await enrollment.preparePair(
+            managementToken: management,
+            clientToken: client,
+            scope: requested,
+            evidence: evidence,
+            authorization: authorization
+        )
+
+        try authorization()
+
+        let signedBody = try signed.requestBody()
+
+        let reply = try await send(
+            .pair,
+            management,
+            signedBody
+        )
         try check(run)
         _ = try expiry(reply, requested, proof)
         let status = try await verifiedStatus(management, proof: proof)
@@ -789,7 +1227,17 @@ final class BearyMCPDeviceConnection: NSObject {
                     guard self.generation == run else { return }
                     self.work?.cancel()
                     switch response {
-                    case .success: self.poll(run)
+                    case .success:
+                        if result["ok"] as? Bool == true {
+                            self.recordFirstRequest(
+                                run: run,
+                                managementToken: token
+                            )
+                        }
+                        guard self.generation == run else {
+                            return
+                        }
+                        self.poll(run)
                     case .failure(let error): self.fail(error, run)
                     }
                 }
@@ -797,5 +1245,242 @@ final class BearyMCPDeviceConnection: NSObject {
                 DispatchQueue.main.async { self.fail(error, run) }
             }
         })
+    }
+}
+
+@MainActor
+private final class MCPRegistrationTransport:
+    BearyMCPEnrollmentTransport {
+
+    private weak var connection: BearyMCPDeviceConnection?
+
+    private let managementToken: String
+    private let expectedMember: String
+    private let approvedEvidence: BearyMCPEnrollmentEvidence
+    private let authorization:
+        BearyMCPDeviceEnrollment.AuthorizationCheck
+
+    init(
+        connection: BearyMCPDeviceConnection,
+        managementToken: String,
+        expectedMember: String,
+        evidence: BearyMCPEnrollmentEvidence,
+        authorization: @escaping
+            BearyMCPDeviceEnrollment.AuthorizationCheck
+    ) {
+        self.connection = connection
+        self.managementToken = managementToken
+        self.expectedMember = expectedMember
+        self.approvedEvidence = evidence
+        self.authorization = authorization
+    }
+
+    private func validate(
+        _ evidence: BearyMCPEnrollmentEvidence
+    ) throws {
+        try Task.checkCancellation()
+        try authorization()
+        try approvedEvidence.validate()
+        try evidence.validate()
+
+        guard !expectedMember.isEmpty,
+              evidence.kind == approvedEvidence.kind,
+              evidence.signedEvidence ==
+                approvedEvidence.signedEvidence,
+              evidence.validUntil ==
+                approvedEvidence.validUntil
+        else {
+            throw BearyMCPEnrollmentError.identityChanged
+        }
+    }
+
+    private func perform<Response: Decodable>(
+        _ route: MCPDeviceTransport.Route,
+        body: [String: Any],
+        as type: Response.Type
+    ) async throws -> Response {
+        try validate(approvedEvidence)
+
+        guard let connection else {
+            throw Failure.unavailable
+        }
+
+        let response = try await connection.enrollmentRequest(
+            route: route,
+            managementToken: managementToken,
+            body: body
+        )
+
+        try validate(approvedEvidence)
+
+        let data = try JSONSerialization.data(
+            withJSONObject: response
+        )
+
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    func registrationChallenge(
+        evidence: BearyMCPEnrollmentEvidence
+    ) async throws -> BearyMCPRegistrationChallenge {
+        try validate(evidence)
+
+        let resolver = MCPMembershipTransport()
+
+        let reply = try await resolver.resolve(
+            evidence.signedEvidence,
+            store: evidence.kind == .purchase,
+            registrationManager: managementToken
+        )
+
+        try validate(evidence)
+
+        guard reply.ok,
+              reply.uid == expectedMember,
+              reply.source == (
+                  evidence.kind == .purchase
+                    ? "store"
+                    : "testflight"
+              ),
+              reply.expiresAt > Int64(Date.nowMs),
+              let registrationIntent = reply.registrationIntent,
+              !registrationIntent.isEmpty
+        else {
+            throw Failure.denied
+        }
+
+        // Intentionally local to this single request.
+        // No persistent storage and no reuse on retry.
+        let challenge = try await perform(
+            .registrationChallenge,
+            body: [
+                "registrationIntent": registrationIntent
+            ],
+            as: BearyMCPRegistrationChallenge.self
+        )
+
+        try validate(evidence)
+
+        guard reply.expiresAt > Int64(Date.nowMs),
+              challenge.expiresAt > Int64(Date.nowMs),
+              challenge.expiresAt <= reply.expiresAt
+        else {
+            throw BearyMCPEnrollmentError.expired
+        }
+
+        return challenge
+    }
+
+    func completeRegistration(
+        evidence: BearyMCPEnrollmentEvidence,
+        request: BearyMCPRegistrationRequest
+    ) async throws -> BearyMCPRegistrationReceipt {
+        try validate(evidence)
+
+        guard request.challengeID ==
+                request.deviceEvidence.challengeID
+        else {
+            throw BearyMCPEnrollmentError.invalidChallenge
+        }
+
+        let encoded = try JSONEncoder().encode(request)
+
+        guard let body = try JSONSerialization.jsonObject(
+            with: encoded
+        ) as? [String: Any] else {
+            throw Failure.denied
+        }
+
+        let receipt = try await perform(
+            .registrationComplete,
+            body: body,
+            as: BearyMCPRegistrationReceipt.self
+        )
+
+        try validate(evidence)
+
+        guard receipt.registered,
+              receipt.deviceID ==
+                request.deviceEvidence.deviceID
+        else {
+            throw BearyMCPEnrollmentError.keyMismatch
+        }
+
+        return receipt
+    }
+
+    func pairChallenge(
+        managementToken: String,
+        intent: BearyMCPPairIntent
+    ) async throws -> BearyMCPIntentChallenge {
+        try validate(intent.evidence)
+
+        guard managementToken == self.managementToken else {
+            throw BearyMCPEnrollmentError.identityChanged
+        }
+
+        return try await perform(
+            .challenge,
+            body: intent.challengeBody,
+            as: BearyMCPIntentChallenge.self
+        )
+    }
+}
+
+extension BearyMCPDeviceConnection {
+    fileprivate func enrollmentRequest(
+        route: MCPDeviceTransport.Route,
+        managementToken: String,
+        body: [String: Any]
+    ) async throws -> [String: Any] {
+        try Task.checkCancellation()
+
+        guard canEnrollDevice,
+              !legacy,
+              !needsRevokeCleanup,
+              awaitingReveal,
+              managementToken == token
+        else {
+            throw Failure.denied
+        }
+
+        switch route {
+        case .registrationChallenge:
+            guard body.count == 1,
+                  let intent = body["registrationIntent"] as? String,
+                  !intent.isEmpty
+            else {
+                throw Failure.denied
+            }
+
+        case .registrationComplete:
+            guard body.count == 2,
+                  let challengeID = body["challengeID"] as? String,
+                  let device = body["deviceEvidence"]
+                    as? [String: Any],
+                  device.count == 5,
+                  device["challengeID"] as? String == challengeID,
+                  device["deviceID"] is String,
+                  device["keySPKI"] is String,
+                  device["assertion"] is String,
+                  device["trustedDeviceEvidence"] is String
+            else {
+                throw Failure.denied
+            }
+
+        case .challenge:
+            guard body["purpose"] as? String == "pair" else {
+                throw Failure.denied
+            }
+
+        default:
+            throw Failure.denied
+        }
+
+        return try await send(
+            route,
+            managementToken,
+            body
+        )
     }
 }
