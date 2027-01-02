@@ -136,13 +136,6 @@ extension BearyTimelineViewController {
         // 并行，不再等 0.18s 退场完成才在提交里碰磁盘；减动效 / 无可见旧行 /
         // 无旧面板时直接提交的路径同样先预读，无等待。
         prepareDayEntriesInBackground(key: key)
-        // 6A 定位守卫：定位触发的切日保留 pending；用户手动切日即作废 pending。
-        if locateDaySelection {
-            locateDaySelection = false
-        } else {
-            pendingLocateEntryId = nil
-            pendingLocateDayKey = nil
-        }
         // 点选同步 calendarAnchor（网页周视图点选口径；此前点选不更新
         // 锚点是 bug：翻周基点会落在旧锚点而非点选日）。解析失败时不动锚点。
         // 重复点选同日也同步（修锚点漂移后重拍即回正）。
@@ -278,60 +271,6 @@ extension BearyTimelineViewController {
         commitDaySwitch()
     }
 
-    /// 6A gotoEntry 落点（自己篇）：按 createdAt 日切到当日面板并滚动高亮。
-    /// 已在当日面板里时直接滚，不重拉；无 createdAt 时只在已加载分区里找。
-    /// tzName：有则按篇时区定日（日记时区口径），缺省回落 Asia/Shanghai（旧调用方）。
-    func locateEntry(entryId: String, createdAt: Int?, tzName: String? = nil) {
-        guard let ms = createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: ms, tzName: tzName) else {
-            pendingLocateEntryId = nil
-            pendingLocateDayKey = nil
-            tryLocateInLoadedSections(entryId: entryId)
-            return
-        }
-        if dayEntriesKey == dayKey, dayEntries.contains(where: { $0.id == entryId }) {
-            pendingLocateEntryId = nil
-            pendingLocateDayKey = nil
-            scrollToEntryRow(section: 0, row: dayEntries.firstIndex(where: { $0.id == entryId }) ?? 0, entryId: entryId)
-            return
-        }
-        // 引用点按快路径：已加载时间线分区里已有该篇时直接滚，不再切日重拉；
-        // 切日才走 selectDay → fetchDayEntries（1 次往返）。日历选区保持原选区不变，
-        // 落点行与高亮与旧路径一致；同时清掉旧定位挂起，避免前一次切日请求的回包
-        // 把用户拽回旧目标（快速连点两篇引用时）。
-        if tryLocateInLoadedSections(entryId: entryId) {
-            pendingLocateEntryId = nil
-            pendingLocateDayKey = nil
-            return
-        }
-        pendingLocateEntryId = entryId
-        pendingLocateDayKey = dayKey
-        locateDaySelection = true
-        selectDay(key: dayKey)
-    }
-
-    /// 6A：当日回包尾部消费定位挂起（只消费一次；找不到时静默停在当日）。
-    func consumePendingLocate() {
-        guard let target = pendingLocateEntryId else { return }
-        pendingLocateEntryId = nil
-        pendingLocateDayKey = nil
-        if let row = dayEntries.firstIndex(where: { $0.id == target }) {
-            scrollToEntryRow(section: 0, row: row, entryId: target)
-            return
-        }
-        tryLocateInLoadedSections(entryId: target)
-    }
-
-    /// 6A：在已加载全部分区里找目标行（时间线分区兜底），找到即滚动高亮并返回 true。
-    func tryLocateInLoadedSections(entryId: String) -> Bool {
-        let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            if let row = section.entries.firstIndex(where: { $0.id == entryId }) {
-                scrollToEntryRow(section: sectionIndex, row: row, entryId: entryId)
-                return true
-            }
-        }
-        return false
-    }
 
     func detailRow(for entryId: String) -> IndexPath? {
         let sections = currentSections()
@@ -363,71 +302,6 @@ extension BearyTimelineViewController {
                                               viewportOffset: viewportOffset)
     }
 
-    /// 6A：滚动到指定行并闪一下。先等重载落定再滚；高亮等滚动动画
-    /// 真正结束才播（scrollViewDidEndScrollingAnimation 消费挂起），
-    /// 不在下一 runloop 就闪——远行时高亮会在滚动中播完。减动效
-    /// 无滚动动画，落定后直接消费。
-    func scrollToEntryRow(section: Int, row: Int, entryId: String) {
-        let sections = currentSections()
-        guard section < sections.count, row < sections[section].entries.count else { return }
-        let path = tableIndexPath(forEntryRow: row, section: section)
-        let animated = UIAccessibility.isReduceMotionEnabled == false
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            let fresh = self.currentSections()
-            guard section < fresh.count, row < fresh[section].entries.count else { return }
-            self.locateHighlightGeneration += 1
-            let generation = self.locateHighlightGeneration
-            self.pendingLocateHighlight = (path: path, entryId: entryId, generation: generation)
-            self.tableView.scrollToRow(at: path, at: .middle, animated: animated)
-            if animated {
-                // 兜底：已在位无滚动动画、或动画被打断时 delegate 不回调。
-                // 只在确认静止（呈现 offset 与模型一致、非拖动/减速）且
-                // 目标行可见时消费；仍在滚则续等，有限次后作废不误闪。
-                self.scheduleLocateHighlightFallback(generation: generation, attemptsLeft: 6)
-            } else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.consumePendingLocateHighlight(generation: generation)
-                }
-            }
-        }
-    }
-
-    private func scheduleLocateHighlightFallback(generation: Int, attemptsLeft: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self, self.pendingLocateHighlight?.generation == generation else { return }
-            let presentationY = self.tableView.layer.presentation()?.bounds.origin.y
-                ?? self.tableView.contentOffset.y
-            let settled = !self.tableView.isDragging && !self.tableView.isDecelerating
-                && abs(presentationY - self.tableView.contentOffset.y) < 0.5
-            let targetVisible = self.pendingLocateHighlight.map {
-                self.tableView.indexPathsForVisibleRows?.contains($0.path) == true
-            } ?? false
-            if settled, targetVisible {
-                self.consumePendingLocateHighlight(generation: generation)
-            } else if attemptsLeft > 0 {
-                self.scheduleLocateHighlightFallback(generation: generation,
-                                                     attemptsLeft: attemptsLeft - 1)
-            }
-            // 耗尽只停轮询、保留挂起等滚动结束回调（长距离滚动可能
-            // 超过兜底窗）；用户拖动/新定位会作废，不误闪。
-        }
-    }
-
-    /// 消费定位高亮挂起（只消费一次）：重取 cell 并核 entryId 一致、
-    /// 行在可见区内才闪，防复用错行/已滚走误闪。
-    func consumePendingLocateHighlight(generation: Int? = nil) {
-        guard let pending = pendingLocateHighlight else { return }
-        if let generation, pending.generation != generation { return }
-        pendingLocateHighlight = nil
-        guard tableView.indexPathsForVisibleRows?.contains(pending.path) == true,
-              let cell = tableView.cellForRow(at: pending.path) as? BearyTimelineCell,
-              cell.displayedEntryId == pending.entryId else { return }
-        cell.flashHighlight()
-        // E3：定位落定后，目标行天气标重播 Lottie（同 key 覆盖层只重播、不重建）。
-        // 全站统一彩色动图后各行 configure 已逐行播，不再停其他可见行。
-        cell.playWeatherLottie()
-    }
 
     /// 当日面板分区安全重载（行数版）：在分区数守卫之外，再核对表当前已渲染
     /// 的当日面板分区行数与调用方传入的更新前快照一致——日历滑动时当日回包与
@@ -506,9 +380,7 @@ extension BearyTimelineViewController {
             : mergingDiskLocalOnly(key: key, entries: derivedFromTimeline)
         if pendingEntryJumpCheck {
             pendingEntryJumpCheck = false
-            if derived.isEmpty, checkEntryJumpForSelectedDay() {
-                return
-            }
+            if derived.isEmpty { _ = checkEntryJumpForSelectedDay() }
         }
         dayEntries = derived
         dayEntriesKey = key
@@ -721,10 +593,7 @@ extension BearyTimelineViewController {
                     // 第 4 项：删除后挂起的守卫在当日面板已空时也跑一次
                     // （以日历计数为准；守卫现不跳转，恒返回 false、走正常重载）。
                     if strongSelf.pendingFixSelCheck && strongSelf.dayEntries.isEmpty {
-                        if strongSelf.checkFixSelForSelectedDay() {
-                            strongSelf.pendingEntryJumpCheck = false
-                            return
-                        }
+                        _ = strongSelf.checkFixSelForSelectedDay()
                     }
                     // 第 2 项 A：初次进入 / 下拉刷新守卫在当日回包处消费。
                     // 当日已空才跑（非空即清挂起、不跳转）；缓存未到时
@@ -733,9 +602,7 @@ extension BearyTimelineViewController {
                     if strongSelf.pendingEntryJumpCheck {
                         strongSelf.pendingEntryJumpCheck = false
                         if strongSelf.dayEntries.isEmpty {
-                            if strongSelf.checkEntryJumpForSelectedDay() {
-                                return
-                            }
+                            _ = strongSelf.checkEntryJumpForSelectedDay()
                         }
                     }
                 case .failure:
@@ -797,9 +664,6 @@ extension BearyTimelineViewController {
                     strongSelf.tableView.reloadData()
                 }
                 strongSelf.updateChrome()
-                // 6A：当日回包尾部消费定位挂起（成功与失败都走：失败时 dayEntries
-                // 不变，若目标仍在已加载行里照常滚到，找不到则静默清掉）。
-                strongSelf.consumePendingLocate()
             }
         }
             }

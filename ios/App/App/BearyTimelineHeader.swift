@@ -801,15 +801,11 @@ extension BearyTimelineViewController {
             chromeScrollTracker.rebase(offsetY: scrollView.contentOffset.y)
         }
         BearyImagePrefetcher.shared.cancel()
-        // 用户接管滚动：定位高亮挂起作废，不在滚走后误闪。
-        pendingLocateHighlight = nil
-        locateHighlightGeneration += 1
     }
 
-    /// 程序化定位滚动结束：消费高亮挂起（等滚动落定才闪）。
+    /// Finalize deferred work after a programmatic scroll.
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
-        consumePendingLocateHighlight()
         consumePendingSyncRefreshIfNeeded()
         consumeDeferredWelcomeBack()
     }
@@ -990,13 +986,6 @@ extension BearyTimelineViewController {
     }
 
 
-    /// 116 数据填入动效：文案／数字变化时只淡入该元素本身（alpha 0→1、
-    /// 0.26s，不动 transform／布局、不重建节点、不缩放弹一下）；同值不赋值
-    /// 不重播；减动效或未进窗口时直设终值。按钮只淡入 titleLabel，图标
-    /// （火苗／回收站图标）不动，符合“数字只动数字本身”。
-    func setLabelTextFaded(_ label: UILabel, _ text: String) {
-        BearyLabelFade.setText(text, on: label, duration: BearyMotion.normal)
-    }
 
     /// 计数行入口（v14 改版）：统计已并入标题下方一行小字，统一走
     /// updateMergedStatsLine（116：文案不变时不重写、不重播淡入）。
@@ -1008,8 +997,6 @@ extension BearyTimelineViewController {
     /// 使随后 reloadTimeline 的非强制月份拉取真正走网络（否则缓存命中、统计恒旧）。
     /// 切日期、翻页、删除、恢复均不调本方法（删除/恢复走强制重拉 + 签名比对）。
     func invalidateStatsLine() {
-        lastStatsLineSignature = nil
-        lastStatsMonthTotal = nil
         for key in monthKeysForCurrentView() {
             calendarCache.removeValue(forKey: key)
             // r17-C1：calendarSnapshotRestoreTried 故意不清——删缓存后走网络重拉，
@@ -1372,14 +1359,4 @@ extension BearyTimelineViewController {
         refreshHeaderHeight()
     }
 
-    func primaryStatsMonthKey() -> String? {
-        switch calendarMode {
-        case .week:
-            guard let anchor = calendarAnchor else { return nil }
-            return BearyBeijingDay.monthKey(year: anchor.year, month: anchor.month)
-        case .month:
-            guard let displayed = calendarDisplayedMonth else { return nil }
-            return BearyBeijingDay.monthKey(year: displayed.year, month: displayed.month)
-        }
-    }
 }

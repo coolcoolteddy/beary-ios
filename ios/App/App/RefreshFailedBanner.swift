@@ -9,8 +9,6 @@ final class RefreshFailedBanner: UIView {
     /// 重试点按时调用，时间线接自己的重拉（reloadTimeline）。
     var onRetry: (() -> Void)?
 
-    /// 条当前是否在屏（含淡出中途，isHidden 落定前仍为真）。
-    var isBannerVisible: Bool { !isHidden }
 
     private let messageLabel = UILabel()
     private let retryButton = UIButton(type: .system)

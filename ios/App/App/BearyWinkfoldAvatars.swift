@@ -184,9 +184,6 @@ enum BearyWinkfoldAvatars {
         return map
     }()
 
-    static func isDefaultAvatarData(_ data: Data) -> Bool {
-        assetName(forData: data) != nil
-    }
 
     static func assetName(forData data: Data) -> String? {
         if let portrait = BearyCrayonPortraits.name(forHash: BearyCrypto.sha256Hex(data)) { return portrait }

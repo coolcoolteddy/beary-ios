@@ -476,16 +476,6 @@ extension BearyTimelineViewController {
     }
 
     /// 可见行 ⋯ 钮拒绝动效：摇头 + warning 震动（与卡片 playDenyShake 同口径）。
-    func shakeVisibleTimelinePublishButton(entryId: String) {
-        let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
-            guard let cell = tableView.cellForRow(at: path) as? BearyTimelineCell else { return }
-            cell.playPublishDenyShake()
-            return
-        }
-    }
 
     @objc func didTapStats() {
         // G14：重试全部可视失败月份（周视图跨月时次要月份也有入口，不只主月份）。

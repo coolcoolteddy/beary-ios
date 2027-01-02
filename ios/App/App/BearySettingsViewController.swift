@@ -141,10 +141,6 @@ final class BearySettingsViewController: UIViewController {
     /// （账号与隐私组结构常驻，只换账号行内容，不整组消失）。
     var mcpRowWrapper: UIView?
     var mcpRowSeparator: UIView?
-    /// 注销末行容器（账号与隐私卡末行）：游客整行连分隔线藏。
-    let deleteAccountRowContainer = UIView()
-    var deleteAccountRowWrapper: UIView?
-    var deleteAccountRowSeparator: UIView?
     /// 五组容器（2026-12-15 Li 定设置页重组）：plusWrap = [Plus]、
     /// personalizeWrap = [个性化]、generalNotifyWrap = [通用]、
     /// storageDataWrap = [数据与同步]、accountSecurityWrap =
@@ -159,8 +155,6 @@ final class BearySettingsViewController: UIViewController {
     /// 反馈与建议组（2026-10-28 反馈 v3）：只剩「反馈与改进」一行；与通用 /
     /// 存储与数据组同款恒可见，不随登录态切换（游客进不了设置页，见任务说明）。
     let dataFeedbackWrap = UIStackView()
-    weak var logoutWrapper: UIView?
-    weak var logoutSeparator: UIView?
     /// 账号卡内当前账号行栈（refreshAccountCard 重建本栈的单行；
     /// 行内边距口径与 makeGroupCard 同款）。
     weak var profileGroupTitle: UILabel?

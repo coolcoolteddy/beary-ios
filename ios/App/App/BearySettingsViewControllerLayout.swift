@@ -6,12 +6,6 @@ extension BearySettingsViewController {
 
     // MARK: - 布局
 
-    /// F3：行图标容器（网页 row-icon 口径：36 圆角 12、底色取页面 bg、内 18 灰 svg）。
-    /// 图标一律走 BearyIconImages（官方 sprite 渲染的黑色描边 PNG + alwaysTemplate），
-    /// 不用 SF Symbol；iconName 为 nil 的行（网页本身无图标的 Plus/ID 卡行）不补图标。
-    func makeRowIcon(_ iconName: String) -> UIView {
-        BearySettingsUI.makeRowIcon(iconName, paperStyle: true)
-    }
 
     // 第十轮审计文案 a：可点行删「查看」二字——行标题＋行尾箭头已表达可进入。
     // detailLabel 传 nil 时不占位；showChevron 时行尾补官方右箭头（与 Plus
@@ -20,24 +14,6 @@ extension BearySettingsViewController {
         BearySettingsUI.makeNavContent(title: title, detailLabel: detailLabel, iconName: iconName, showChevron: showChevron, spacerBeforeDetail: showChevron, paperStyle: true, onIconImageView: onIconImageView)
     }
 
-    func makeCardView() -> UIView {
-        let card = BearySettingsUI.makeCardView()
-        card.backgroundColor = BearyColors.diaryPaper
-        return card
-    }
-
-    func makeCard(_ inner: UIStackView) -> UIView {
-        let card = makeCardView()
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
-            inner.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            inner.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            inner.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
-        ])
-        return card
-    }
 
     func makeDisclosureCard(title: String, rows: [UIView]) -> SettingsDisclosure {
         let card = BearySettingsUI.makeGroupedCardView(paperStyle: true)

@@ -1139,14 +1139,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return stack
     }
 
-    /// 基础段与完整版新增段之间的分界线。
-    private func buildDivider() -> UIView {
-        let line = UIView()
-        line.translatesAutoresizingMaskIntoConstraints = false
-        line.backgroundColor = FancyV12.divider
-        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        return line
-    }
 
     /// 点词进详情（与最小版年报同款）。
     private func presentWordDetail(item: BearyProfilePersonalLogic.WordprintItem) {

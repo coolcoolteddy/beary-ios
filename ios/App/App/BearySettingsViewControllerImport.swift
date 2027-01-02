@@ -215,7 +215,6 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 预览／手动页呈现方式：设置页走 presentSettingsPage（EdgeDismiss），
     /// 引导侧由宿主直接 present。
     private let presentPage: (UIViewController) -> Void
-    private var isImporting = false
     /// 识别中页（预览 v2 第 1 步）：选完文件先弹它，解析／AI 识别期间
     /// 一直在，认出进预览、认不出进手动、要同意／报错先收它再弹 sheet。
     /// 强持有：延迟呈现前没人持有它，弱引用会在弹出来前就释放；
@@ -395,7 +394,6 @@ final class BearyDiaryImportCoordinator: NSObject {
         cloudConsentGeneration = nil
         isRecognizing = false
         dismissRecognizingPage()
-        isImporting = false
         onImportingChanged?(false)
         setDiaryImportProgress(nil)
         finish()
@@ -478,7 +476,6 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 失败回落手动；连结构都没有只 toast、不进预览页。
     /// 纯文本走脱敏切篇（analyzeThenSegment），CSV/JSON 走字段映射（analyzeThenMap）。
     private func handleDiaryImportPicked(url: URL, deleteAfterParse: Bool = false) {
-        isImporting = true
         onImportingChanged?(true)
         setDiaryImportProgress(NSLocalizedString("settings.import.picking", comment: ""))
         flowGeneration += 1

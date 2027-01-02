@@ -71,8 +71,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// C-P1-6：本地桶快照标注——本次列表来自磁盘桶（非新鲜网络回包）时
     /// 置位，noteRow 下亮「上次数据·X 前」；静默刷新成功提交或网络
     /// 首拉成功后清掉。飞行模式下静默刷新失败，标注常驻。
-    var trashShowingLocalSnapshot = false
-    var trashSnapshotSavedAt: Date?
     var trashLoginEmpty = false
     /// 旧空缓存未确认态：本地桶为空、静默刷新失败（非 401），服务器未确认
     /// 列表为空——此时不显示「回收站是空的」，改显「回收站内容暂时看不了」
@@ -89,10 +87,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// Plus 过期降档提示本页只弹一次：关掉／稍后再说不删存量，
     /// 下次进回收站再提示（满 90 天前不静默清，见 Load 降档保护）。
     var trashDowngradePromptShown = false
-    /// 恢复请求网络失败后未确认态的 id：请求可能已送达、只是回包丢了，
-    /// 恢复与否未知——行按钮改成「重新检查」，点按先核对服务端状态，
-    /// 确认仍在回收站才可再次恢复；核对完成（在／不在）即清掉。
-    var trashRecheckIdentifiers: Set<String> = []
     var restoreEntries = BearyRowButtonLookup<TrashItem>(id: \.entryIdentifier)
     var purgeEntries = BearyRowButtonLookup<TrashItem>(id: \.entryIdentifier)
     var rowViewsByIdentifier: [String: UIView] = [:]
@@ -125,15 +119,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     let closeButton = BearyGlassButton.navCircle(type: .custom)
     /// 一键清空钮（页头右上角红色胶囊，有日记才出现，见 renderStateViews）。
     let emptyAllButton = BearyHit44Button(type: .custom)
-    /// C-P1-6：离线标注行（13pt 灰字，同搜索页横幅样式；隐藏即塌掉）。
-    let trashStaleLabel = UILabel()
     let listStack = UIStackView()
     var trashBatchSelect: BearyBatchSelectController?
-    /// 首屏骨架（无缓存桶网络首拉时出；有缓存先读本地秒显、再静默重拉，不出骨架）。
-    /// 回收站是 stack 列表、无 tableView，BearySkeletonCell（UITableViewCell）
-    /// 没法直接复用；此处按真实回收站行结构拼骨架行，扫光走共享
-    /// BearySkeletonShimmerView（搜索／回收站骨架行同款口径）。
-    let skeletonStack = UIStackView()
     // 空／失败／登录态共用滚动栈 wrap（stateWrap 撑满视口剩余高，
     // 中心坐上三分之一，下拉回弹与头行同拍；不再覆盖层贴屏）。
     let stateWrap = UIView()

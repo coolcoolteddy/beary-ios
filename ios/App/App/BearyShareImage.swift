@@ -41,8 +41,6 @@ private enum BearyShareImageMetrics {
     static let logoWidth: CGFloat = 120
     /// 照片圆角（App 图片条同值）。
     static let photoCornerRadius: CGFloat = 12
-    /// 照片之间的间距。
-    static let photoGap: CGFloat = 12
     /// 照片最多张数（详情图片条同上限）。
     static let maxPhotos: Int = 9
     /// 离屏渲染倍率。

@@ -31,8 +31,6 @@ extension BearyTrashViewController {
         trashDraggingRow = nil
         trashItems = []
         trashHasMore = false
-        trashShowingLocalSnapshot = false
-        trashSnapshotSavedAt = nil
         trashFirstLoadFailed = false
         trashLoginEmpty = false
         trashLoadMoreFailed = false

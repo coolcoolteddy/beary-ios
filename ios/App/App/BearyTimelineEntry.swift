@@ -1086,11 +1086,7 @@ extension BearyTimelineViewController {
         let allEntries = timelineEntries + dayEntries
         for entry in allEntries {
             guard let entryId = entry.id else { continue }
-            var emoteParts: [String] = []
-            for emote in entry.emotes ?? [] {
-                emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
-            }
-            snapshot[entryId] = "\(emoteParts.joined(separator: ","))"
+            snapshot[entryId] = BearyEmoteOrder.signature(entry.emotes)
         }
         return snapshot
     }
@@ -1100,11 +1096,7 @@ extension BearyTimelineViewController {
         let allEntries = timelineEntries + dayEntries
         for entry in allEntries {
             guard let entryId = entry.id, !fired.contains(entryId) else { continue }
-            var emoteParts: [String] = []
-            for emote in entry.emotes ?? [] {
-                emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
-            }
-            let signature = "\(emoteParts.joined(separator: ","))"
+            let signature = BearyEmoteOrder.signature(entry.emotes)
             if before[entryId] != signature {
                 fired.insert(entryId)
                 onInteractionChanged?(entryId, entry.emotes)

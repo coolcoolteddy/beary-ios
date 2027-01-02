@@ -655,8 +655,6 @@ final class BearyVideoPlayerView: UIView {
     private var player: AVPlayer?
     private weak var presentedPlayerVC: AVPlayerViewController?
 
-    /// 封面加载后回调（长宽比首帧已定版、不随封面到达改高，调用方一般不用管）。
-    var onPosterLoaded: ((UIImage) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -769,10 +767,7 @@ final class BearyVideoPlayerView: UIView {
         // 首帧定版：入库宽高夹在 [3:4, 16:9] 内（极端竖图不把卡撑爆），
         // 无宽高用默认 16:9；封面到达只换图、不改高。
         setAspectRatio(Self.posterAspect(posterSize))
-        posterImageView.bearySetImage(url: posterURL, placeholder: nil, onSuccess: { [weak self] image in
-            guard let self = self, image.size.width > 0, image.size.height > 0 else { return }
-            self.onPosterLoaded?(image)
-        })
+        posterImageView.bearySetImage(url: posterURL, placeholder: nil)
     }
 
     /// 签名刷新后自动续播（调用方重拉条目、重新 configure 后调）。

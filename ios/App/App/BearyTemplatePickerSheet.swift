@@ -171,7 +171,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.rowHeight).isActive = true
-        let button = makeRowButton(iconName: "icon_file_text", title: template.name, subtitle: BearyDiaryTemplateStore.previewSubtitle(for: template), showsMore: isCustom)
+        let button = BearyNavRow.makeIconSubtitleRow(iconName: "icon_file_text", title: template.name, subtitle: BearyDiaryTemplateStore.previewSubtitle(for: template), showsMore: isCustom)
         button.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
         NSLayoutConstraint.activate([
@@ -237,10 +237,6 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         return container
     }
 
-    /// 行按钮本体：图标＋两行文案；副行无内容时只显名字一行。
-    private func makeRowButton(iconName: String, title: String, subtitle: String?, showsMore: Bool) -> UIButton {
-        BearyNavRow.makeIconSubtitleRow(iconName: iconName, title: title, subtitle: subtitle, showsMore: showsMore)
-    }
 
     // MARK: - 自定义模板列表
 
