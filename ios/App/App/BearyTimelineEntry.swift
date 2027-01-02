@@ -1290,8 +1290,12 @@ extension BearyTimelineViewController {
                 BearyEntrySyncStore.oldestPaperPage(accountId: accountId, proof: $0,
                     after: nil, seenIds: [], limit: window, supplemental: extra)
             } : nil
-            let local = ascending ? nil : (BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
-                ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId))
+            // 改日要把原日精确重计，不能把部分可读档案里缺失的一天当作零篇。
+            // 正常档案只读一遍；部分档案仍可展示，圆点等完整读取后再纠正。
+            let needsCounts = !ascending && !editedDays.isEmpty
+            let complete = needsCounts ? BearyEntrySyncStore.loadAllEntries(accountId: accountId) : nil
+            let local = ascending ? nil : (complete ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                ?? (needsCounts ? nil : BearyEntrySyncStore.loadAllEntries(accountId: accountId)))
             // 两个本地读取器都已按时间、ID 降序去重。选中日与改日圆点
             // 同一轮在后台分组，不在主线程逐篇跑日历换算。
             let sorted = paper?.entries ?? local?.filter { !$0.isArchived }
@@ -1333,7 +1337,9 @@ extension BearyTimelineViewController {
                         return
                     }
                 }
-                self.updateEditedCalendarDays(editedDays, rows: byDay)
+                if paper != nil || complete != nil {
+                    self.updateEditedCalendarDays(editedDays, rows: byDay)
+                }
                 self.applySyncedLocalTimeline(sorted, selectedRows: selected.flatMap { byDay[$0] } ?? [],
                     paper: paper, photoRetryAccount: accountId,
                     photoRetryRevision: revisionAfterRead, footerSourceOwner: sourceOwner)
