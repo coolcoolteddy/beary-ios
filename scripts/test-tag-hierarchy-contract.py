@@ -33,23 +33,39 @@ class TagHierarchyContract(unittest.TestCase):
         picker = read("BearyTagPickerViewController.swift")
         stats = read("BearyTagStats.swift")
         retire = picker.split("func retireLocalTagNames()", 1)[1].split("private func", 1)[0]
-        for reset in ("creationQuota = nil", "localTagProof = nil", "serverTags.removeAll()"):
+        for reset in ("creationQuota = nil", "localTagProof = nil", "quotaSourceReady = false", "verifiedLocalKeys.removeAll()"):
             self.assertIn(reset, retire)
-        load = picker.split("func loadMyTags()", 1)[1].split("private func fetchServerTags", 1)[0]
+        load = picker.split("func loadMyTags()", 1)[1].split("private func rebuildMyTags", 1)[0]
         self.assertLess(load.index("creationQuota = nil"), load.index("captureLocalMutation"))
         self.assertLess(load.index("guard let quota = localSnapshot?.quota else"), load.index("self.creationQuota = quota"))
         self.assertIn("acceptsLocalMutation(clear), proof.current()", load)
-        self.assertIn("!BearySyncRouter.allowsBearyServerSync", load)
+        self.assertIn("quotaSourceReady = false", load)
+        self.assertIn("generation == self.localTagGeneration", load)
+        self.assertLess(load.index("acceptsLocalMutation(clear), proof.current()"),
+                        load.index("self.localTagProof = proof"))
+        self.assertLess(load.index("self.creationQuota = quota"),
+                        load.index("self.quotaSourceReady = true"))
+        self.assertIn("self.loadFailed = true", load)
+        self.assertIn("self.localTagProof = nil", load)
+        self.assertIn("self.selectedKeys.contains(key)", load)
+        self.assertIn("self.refreshTagList()", load)
+        self.assertNotIn("fetchServerTags", picker)
+        self.assertNotIn("fetchMyTags", picker)
+        self.assertNotIn("serverTags", picker)
+        retry = picker.split("func loadRetryTapped()", 1)[1].split("private func", 1)[0]
+        self.assertIn("loadMyTags()", retry)
         self.assertIn("if let quotaKeys {", stats)
         self.assertIn("for entry in raw { membership.include", stats)
-        server = picker.split("func fetchServerTags()", 1)[1].split("case .failure", 1)[0]
-        self.assertIn("self.localTagGeneration == generation", server)
-        self.assertIn("self.quotaSourceReady = true", server)
         check = picker.split("func permitsPending(", 1)[1].split("private func toggleTag", 1)[0]
         self.assertNotIn("localEntries(", check)
         self.assertIn("originCurrent && localTagProof?.current() == true", check)
-        self.assertIn("serverKeys: Set(serverTags.map", check)
+        self.assertIn("serverKeys: []", check)
+        self.assertIn("sourceReady: quotaSourceReady", check)
         self.assertIn("case nil, .incomplete:", check)
+        self.assertIn("case .overLimit:", check)
+        self.assertEqual(check.count("return false"), 2)
+        self.assertIn("BearyPlusGate.freeTagLimit", check)
+        self.assertIn("BearyPlusGate.presentPlusPage", check)
 
     def test_model_sources_registered_in_both_existing_targets(self):
         pbx = (ROOT / "ios/App/App.xcodeproj/project.pbxproj").read_text()

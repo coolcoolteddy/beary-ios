@@ -59,13 +59,10 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 停靠键盘顶升（只跟停靠键盘，浮动/分屏不动，见 BearySystemSheet）。
     private var keyboardAvoidance: BearySheetKeyboardAvoidance?
 
-    /// 服务端回的历史标签（GET /beary/api/tags，按篇数倒序）。
-    private var serverTags: [BearyTag] = []
-    /// 本次新建、服务端历史里还没有的标签（最新在首位），以及进来时已选、
-    /// 但服务端历史里没有的标签；回包／失败都不清掉，点行可取消选中。
+    /// 本地可见标签、新建标签（最新在首位）和进来时已选的标签。
+    /// 保留已选行，点行可取消选中。
     private var localTags: [BearyTag] = []
-    /// 面板显示列：本地标签在前、服务端历史在后，按小写 key 去重合并；
-    /// 拉取失败时保持原样，选择器仍可用（可新建），不弹失败态。
+    /// 面板显示列：保留本地标签顺序，并补齐已选项。
     private var myTags: [BearyTag] = []
     private struct DisplayRow {
         let item: BearyTag
@@ -98,7 +95,6 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         creationQuota = nil
         quotaSourceReady = false
         verifiedLocalKeys.removeAll()
-        serverTags.removeAll()
         // Keep this sheet's explicit choices and input, not retired history.
         localTags = selectedTags.map { BearyTag(tag: $0, count: nil) }
         rebuildMyTags()
@@ -436,10 +432,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     }
 
     private func loadMyTags() {
-        // 本地先行（批2 C）：本地可见篇（滤暗格/上锁，标签名不
-        // 泄露）聚合标签+计数先出；本地存档完整时不打服务器
-        // （本地化第四批），不完整才后台合并补齐旧篇标签；
-        // 断网保留本地列不亮失败。
+        // 现行路线只用本地可见篇聚合标签；不读取旧服务器历史。
+        // 本机有效投影即终态（含尚无完整性标记的有效投影）。
         guard originCurrent, !localTagLoading else { return }
         creationQuota = nil
         quotaSourceReady = false
@@ -460,7 +454,6 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             // 单次全量读：原先 loadAllEntries 判完整 + visibleLocalEntries
             // 聚合各全量解码一遍全部日文件，打开标签页白等一倍。
             let localSnapshot = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof, quotaKeys: initial)
-            let localComplete = localSnapshot?.complete == true
             var counts: [String: (tag: String, count: Int)] = [:]
             for entry in localSnapshot?.entries ?? [] {
                 var seen = Set<String>()
@@ -490,11 +483,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                 }
                 self.localTagProof = proof
                 self.creationQuota = quota
-                if !localComplete, let uid = SessionManager.shared.currentUser?.id {
-                    self.quotaSourceReady = !BearySyncRouter.allowsBearyServerSync(accountId: uid)
-                } else {
-                    self.quotaSourceReady = true
-                }
+                self.quotaSourceReady = true
                 self.refreshChildPreview()
                 self.loadFailed = false
                 let oldVerified = self.verifiedLocalKeys
@@ -504,64 +493,18 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                     return oldVerified.contains(key) && !self.verifiedLocalKeys.contains(key)
                         && !self.selectedKeys.contains(key)
                 }
-                for item in local where !self.serverTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() })
-                    && !self.localTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() }) {
+                for item in local where !self.localTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() }) {
                     self.localTags.append(item)
                 }
                 self.rebuildMyTags()
                 self.refreshTagList()
-                // 本地完整：标签以本地聚合为准，不发服务器请求。
-                // 路线门（16 主要1）：游客无完整性标记此前必打
-                // 服务器；现行非云路恒拦，本地聚合即终态。
-                guard !self.quotaSourceReady else { return }
-                self.fetchServerTags()
             }
         }
     }
 
-    private func fetchServerTags() {
-        guard originCurrent, localTagProof?.current() == true else { return }
-        let generation = localTagGeneration
-        BearyAPI.shared.fetchMyTags { [weak self] result in
-            guard let self = self else { return }
-            // 回包跑在 NSURLSession delegate 队列（后台线程）：直接碰 UI
-            // 会在 systemLayoutSizeFitting 里触发 _AssertAutoLayoutOnAllowedThreadsOnly
-            // 抛异常闪退（134 真机实证），先切回主线程再做事。
-            DispatchQueue.main.async {
-                guard self.originCurrent, self.localTagGeneration == generation,
-                      self.localTagProof?.current() == true else { return }
-                switch result {
-                case .success(let tags):
-                    self.loadFailed = false
-                    self.serverTags = tags
-                    self.quotaSourceReady = true
-                    // 服务端已有的本地行不再单存（服务端行带篇数）；服务端没有的
-                    // 已选标签补进本地行，面板里有行可点才能取消选中。
-                    self.localTags.removeAll { local in
-                        tags.contains { $0.tag.lowercased() == local.tag.lowercased() }
-                    }
-                    for tag in self.selectedTags {
-                        let key = tag.lowercased()
-                        guard !tags.contains(where: { $0.tag.lowercased() == key }),
-                              !self.localTags.contains(where: { $0.tag.lowercased() == key }) else { continue }
-                        self.localTags.append(BearyTag(tag: tag, count: nil))
-                    }
-                    self.rebuildMyTags()
-                case .failure:
-                    // Keep admitted rows and allow retry when the quota source is incomplete.
-                    self.loadFailed = true
-                }
-                self.refreshTagList()
-            }
-        }
-    }
-
-    /// 本地标签在前、服务端历史在后，按小写 key 去重合并成显示列。
+    /// 保留本地标签顺序并补齐预选项。
     private func rebuildMyTags() {
         var merged = localTags
-        for tag in serverTags where !merged.contains(where: { $0.tag.lowercased() == tag.tag.lowercased() }) {
-            merged.append(tag)
-        }
         for name in selectedTags where !merged.contains(where: { BearyTagPath.key($0.tag) == BearyTagPath.key(name) }) {
             merged.append(BearyTag(tag: name, count: nil))
         }
@@ -751,7 +694,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         guard !pending.isEmpty,
               !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else { return true }
         let quota = originCurrent && localTagProof?.current() == true ? creationQuota : nil
-        switch quota?.decision(pending, serverKeys: Set(serverTags.map { BearyTagPath.key($0.tag) }),
+        switch quota?.decision(pending, serverKeys: [],
                                sourceReady: quotaSourceReady, limit: BearyPlusGate.freeTagLimit) {
         case .allowed:
             return true
@@ -841,9 +784,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             selectedTags.append(tag)
         }
         // 直接新建子标签排在已有兄弟之后，普通输入新建仍置顶。
-        // 服务端已有、本地没有的不重复插行。回包只刷新服务端列，不动本地列。
-        if !serverTags.contains(where: { $0.tag.lowercased() == key })
-            && !localTags.contains(where: { $0.tag.lowercased() == key }) {
+        if !localTags.contains(where: { $0.tag.lowercased() == key }) {
             let item = BearyTag(tag: tag, count: nil)
             if addingChild { localTags.append(item) }
             else { localTags.insert(item, at: 0) }
@@ -880,8 +821,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             let key = BearyTagPath.key(suggestion)
             guard pending == Set([key]), selectedKeys == initialKeys.union([key]),
                   selectedTags.last?.utf8.elementsEqual(suggestion.utf8) == true,
-                  !verifiedLocalKeys.contains(key),
-                  !serverTags.contains(where: { BearyTagPath.key($0.tag) == key }) else { return }
+                  !verifiedLocalKeys.contains(key) else { return }
         }
         guard permitsPending(pending, presentLimit: true), originCurrent, proof?.current() != false else { return }
         resolved = true
