@@ -543,7 +543,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        endAgeForeground(scene)
+        endAgeForeground(scene, temporary: true)
         (window?.rootViewController as? BearyChromeViewController)?.weekFlight?.finish()
         BearyAppLog.event("app background")
         // 隐私遮罩（2026-10-31，独立于锁开关）：切后台的最早信号即盖遮罩，
@@ -906,7 +906,8 @@ extension SceneDelegate {
         // A replacement may connect before its predecessor disconnects.
         coordinator.leaveForeground()
         for name in [BearyAPI.authEpochDidChange, Notification.Name.CKAccountChanged,
-                     BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear] {
+                     BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+                     BearyAppLockManager.didInstallLock] {
             observeSceneNotification(name, generation: generation) { _ in coordinator.retire() }
         }
         observeSceneNotification(UIResponder.keyboardWillShowNotification, generation: generation) { owner in
@@ -918,9 +919,15 @@ extension SceneDelegate {
         }
     }
 
-    private func endAgeForeground(_ scene: UIScene?) {
+    private func endAgeForeground(_ scene: UIScene?, temporary: Bool = false) {
         guard let scene, observedScene === scene else { return }
-        if isCurrentSceneObservation(sceneObservationGeneration) { Self.ageCoordinator?.leaveForeground() }
+        if isCurrentSceneObservation(sceneObservationGeneration) {
+            // The age sheet may resign active before settling. Preserve only
+            // its request ticket; the normal App privacy shield still runs.
+            // Actual background, replacement or disconnect still retires it.
+            if temporary, Self.ageCoordinator?.phase == .requesting { return }
+            Self.ageCoordinator?.leaveForeground()
+        }
         ageRoutesDrained = false
         ageActivation = nil
         ageKeyboardVisible = false
@@ -934,8 +941,16 @@ extension SceneDelegate {
         coordinator.consider(ticket) { [weak self, weak scene, weak window, weak chrome] in
             guard let self, let scene, let window, let chrome,
                   let live = self.ageTicket(scene, window, chrome),
-                  let state = self.ageReadiness(scene, window, chrome), state.validHost else { return nil }
-            return (live, chrome, settled: state.ready)
+                  let state = self.ageReadiness(scene, window, chrome) else { return nil }
+            // Only wait through temporary deactivation or UI settling on this
+            // exact scene. Never wait for an actual lock to be unlocked.
+            let lock = BearyAppLockManager.shared
+            let temporarilyInactive = scene.activationState == .foregroundInactive &&
+                UIApplication.shared.applicationState != .background
+            let canWait = (temporarilyInactive || state.foreground) &&
+                !state.launching && !state.occupied && !state.editing && !state.clearing &&
+                !lock.isLocked && !lock.isColdLocked
+            return (live, chrome, state, canWaitForSheet: canWait)
         }
     }
 

@@ -71,14 +71,18 @@ final class AgeLabViewController: UIViewController {
             defer { self.work = nil }
             guard let window, let scene, self.valid(window, scene),
                   BearyAgeUI.settled(self) else { self.clearResult(); return }
-            let band = (try? await BearyDeclaredAgeAdapter().request(in: self)) ?? .unknown
+            let outcome = (try? await BearyDeclaredAgeAdapter().request(in: self)) ?? .failed
             guard self.valid(window, scene) else { self.clearResult(); return }
-            switch band {
-            case .under13: self.result.text = "未满 13 岁"
-            case .from13To15: self.result.text = "13 至 15 岁"
-            case .from16To17: self.result.text = "16 至 17 岁"
-            case .atLeast18: self.result.text = "18 岁及以上"
-            case .unknown: self.result.text = "未取得年龄段（未知）"
+            switch outcome {
+            case .shared(.under13): self.result.text = "未满 13 岁"
+            case .shared(.from13To15): self.result.text = "13 至 15 岁"
+            case .shared(.from16To17): self.result.text = "16 至 17 岁"
+            case .shared(.atLeast18): self.result.text = "18 岁及以上"
+            case .shared(.unknown), .unknown: self.result.text = "未取得年龄段（未知）"
+            case .declined: self.result.text = "未同意共享年龄段（未知）"
+            case .inapplicable: self.result.text = "当前不需要查询年龄段"
+            case .failed: self.result.text = "暂无法获取年龄段（未知）"
+            case .alreadyRequested: self.result.text = "本次启动已请求过年龄段"
             }
         }
     }
