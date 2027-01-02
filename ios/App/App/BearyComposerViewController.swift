@@ -1512,12 +1512,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// currentKeyboardHeight 是通知目标。只有本次成功完成的高度才能用于落定去重。
     var keyboardTransitionTicket: UInt64 = 0
     var keyboardPageSuspended = false
-    var keyboardAnimationInFlight = false {
-        didSet {
-            // 首次聚焦仍可等待键盘落定。已挂上的图层不跟随键盘移动。
-            if keyboardAnimationInFlight, weatherIntro.scene != nil { stopWeatherIntro() }
-        }
-    }
+    var keyboardAnimationInFlight = false
     var lastAppliedKeyboardHeight: CGFloat = -1
     var pendingFocusScrollAfterKeyboard = false
     // 2026-11-01：标题聚焦快照/守卫/代次已随标题滚动链整段删除
@@ -2521,7 +2516,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     func stopWeatherForInput() {
         weatherIntro.recordInput(in: draftDocumentIdentity.generation)
-        stopWeatherIntro()
+        // A late, unmounted request cannot start over typed text. A mounted
+        // decoration keeps its original 2.4s clock and normal teardown.
+        if weatherIntro.scene == nil { stopWeatherIntro() }
     }
 
     func stopWeatherIntro() {
@@ -2594,7 +2591,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             && UIApplication.shared.applicationState != .background
             && textView.window?.windowScene?.activationState != .background
             && textView.window?.windowScene?.activationState != .unattached
-            && weatherPaperIsEmpty && !writingToolsSessionActive
+            && (weatherIntro.scene != nil || weatherPaperIsEmpty) && !writingToolsSessionActive
             && !UIAccessibility.isReduceMotionEnabled && !UIAccessibility.isReduceTransparencyEnabled
             && !BearyPowerState.isConstrained && textView.effectiveUserInterfaceLayoutDirection != .rightToLeft
             && scope.diaryDay == scope.today && acceptsMetadata(scope)
@@ -2741,8 +2738,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                         self.textView.accessibilityIdentifier = "weather.manual"
                     } else {
                         self.textView.insertText("7")
-                        guard scene.superlayer == nil else { return }
-                        self.verifyWeatherInputProbe()
+                        guard scene.superlayer === self.contentStack.layer else { return }
+                        Task { @MainActor [weak self, weak scene] in
+                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            guard let self, let scene, self.weatherIntro.scene === scene,
+                                  scene.superlayer === self.contentStack.layer else { return }
+                            try? await Task.sleep(nanoseconds: 1_950_000_000)
+                            guard self.weatherIntro.scene === scene, scene.superlayer === self.contentStack.layer else { return }
+                            try? await Task.sleep(nanoseconds: 450_000_000)
+                            guard self.weatherIntro.scene == nil, scene.superlayer == nil else { return }
+                            self.stopWeatherIntro()
+                            self.verifyWeatherInputProbe()
+                        }
                     }
                 }
             }
@@ -2775,16 +2782,32 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     private var weatherFitsViewport: Bool {
-        let hint = placeholderLabel.frame
-        let frame = weatherIntroFrame
-        guard !keyboardAnimationInFlight, !hint.isEmpty,
-              let paper = BearyComposerWeatherIntro.paperFrame(in: frame, hintWidth: hint.maxX,
-                                                               hintBottom: hint.maxY) else { return false }
+        let rect: CGRect
         if let scene = weatherIntro.scene {
-            guard let mountedPaper = scene.sublayers?.first, weatherRectsMatch(scene.frame, frame),
-                  weatherRectsMatch(mountedPaper.frame, paper), scene.superlayer === contentStack.layer else { return false }
+            // Keep the admitted weather clock running when ordinary text
+            // changes move the body. Do not reshape or restart its paper.
+            let body = textView.frame
+            let reference = CGRect(origin: scene.frame.origin,
+                                   size: CGSize(width: body.width, height: scene.frame.height))
+            guard let mountedPaper = scene.sublayers?.first, scene.superlayer === contentStack.layer,
+                  weatherRectsMatch(scene.frame, reference) else { return false }
+            let next = CGRect(origin: body.origin, size: scene.frame.size)
+            rect = mountedPaper.frame.offsetBy(dx: next.minX, dy: next.minY)
+            guard body.contains(rect) else { return false }
+            if !weatherRectsMatch(scene.frame, next) {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                scene.frame = next
+                CATransaction.commit()
+            }
+        } else {
+            let hint = placeholderLabel.frame
+            let frame = weatherIntroFrame
+            guard !keyboardAnimationInFlight, !hint.isEmpty,
+                  let paper = BearyComposerWeatherIntro.paperFrame(in: frame, hintWidth: hint.maxX,
+                                                                   hintBottom: hint.maxY) else { return false }
+            rect = paper.offsetBy(dx: frame.minX, dy: frame.minY)
         }
-        let rect = paper.offsetBy(dx: frame.minX, dy: frame.minY)
         guard let window = textView.window, !scrollView.isDragging, !scrollView.isDecelerating,
               scrollView.bounds.contains(contentStack.convert(rect, to: scrollView)) else { return false }
         let visibleRect = contentStack.convert(rect, to: window)
