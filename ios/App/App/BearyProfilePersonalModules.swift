@@ -15,28 +15,6 @@ import NaturalLanguage
 // - 年度回顾入口卡与词汇指纹（年报首屏主视觉 + 写作统计卡
 //   紧凑版）只本人可见（#112 他人页模块组不渲染）；统计仍走
 //   BearyWordprint.swift 与本文件 wordprint() 的双层 fail-closed 过滤。
-// - 主题氛围不是一张卡：见 BearyProfileThemeTint（默认墨色现行，不新增 theme_tint 列，
-//   可自选功能待 Li 另定后再把该列绑到 applyProfileThemeTint 的入参上）。
-
-/// 主题氛围三档（预览示意值）。默认 .ink = 现行底色，视觉零变化；
-/// 选色 UI 与 theme_tint 列均未开通——本枚举只是把「底色取哪」收敛到一处，
-/// 以后开通时只改调用方传入的档位，不动卡片布局。
-enum BearyProfileThemeTint {
-    case ink
-    case warmOrange
-    case calmBlue
-
-    var headerBackground: UIColor {
-        switch self {
-        case .ink:
-            return BearyColors.bg
-        case .warmOrange:
-            return BearyColors.profileThemeWarmBackground
-        case .calmBlue:
-            return BearyColors.profileThemeCalmBackground
-        }
-    }
-}
 
 enum BearyProfilePersonalLogic {
 
@@ -498,7 +476,6 @@ enum BearyProfilePersonalLogic {
         var totalCounts: [String: Int] = [:]
         var docCounts: [String: Int] = [:]
         var monthDocCounts: [String: [Int: Int]] = [:]
-        var firstSeen: [String: Int] = [:]
         var lastSeen: [String: Int] = [:]
         var order = 0
         let tokenizer = NLTokenizer(unit: .word)
@@ -519,7 +496,6 @@ enum BearyProfilePersonalLogic {
                 let token = rawToken.allSatisfy({ $0.isASCII }) ? rawToken.lowercased() : rawToken
                 order += 1
                 guard isCountableWord(token) else { return true }
-                if firstSeen[token] == nil { firstSeen[token] = order }
                 lastSeen[token] = order
                 entryCounts[token, default: 0] += 1
                 return true
@@ -780,14 +756,13 @@ final class BearyMonthlyCharsChartView: UIView {
     private var monthColumns: [UIStackView] = []
     /// 点选浮层（点选／读屏激活时显示选中月完整数值）；点另一月移动、点浮层本身关闭、重建图表时移除。
     private var valuePopover: UIView?
-    private var popoverMonth: Int?
     /// 上次按实宽判定的窄屏状态；只在宽窄翻转时重刷柱顶数字，避免 layoutSubviews 里反复写 text。
     private var lastNarrowState: Bool?
 
     /// 柱顶数值文案：仅选中月显示完整数字；其余过万简写（1.2万），万以下完整。
     /// 峰值月不再在柱顶写完整数——选中月的完整数值见图表上方独立行。
     /// 本支不改这条规则，只决定柱顶常显“显／不显”（见 displayValueText）。
-    private func monthValueText(month: Int, value: Int, maxValue: Int) -> String {
+    private func monthValueText(month: Int, value: Int) -> String {
         if month == selectedMonth { return "\(value)" }
         if value >= 10000 {
             let text = String(format: "%.1f", Double(value) / 10000.0)
@@ -808,7 +783,7 @@ final class BearyMonthlyCharsChartView: UIView {
     /// 完整数值走点选浮层（showValuePopover）与读屏 label。宽屏沿用现行全部常显。
     private func displayValueText(month: Int, value: Int, maxValue: Int) -> String {
         if isNarrowChart(), month != selectedMonth, !(maxValue > 0 && value == maxValue) { return "" }
-        return monthValueText(month: month, value: value, maxValue: maxValue)
+        return monthValueText(month: month, value: value)
     }
 
     private func refreshMonthValueTexts() {
@@ -883,7 +858,6 @@ final class BearyMonthlyCharsChartView: UIView {
         centerX.priority = .defaultHigh
         centerX.isActive = true
         valuePopover = bubble
-        popoverMonth = month
         UIAccessibility.post(notification: .announcement, argument: String(format: NSLocalizedString("year_review.month_chars_announcement", comment: ""), "\(month)", "\(value)"))
     }
 
@@ -894,7 +868,6 @@ final class BearyMonthlyCharsChartView: UIView {
     private func dismissValuePopover() {
         valuePopover?.removeFromSuperview()
         valuePopover = nil
-        popoverMonth = nil
     }
 
     func configure(monthlyChars: [Int]) {
@@ -903,7 +876,6 @@ final class BearyMonthlyCharsChartView: UIView {
         monthValueLabels = []
         monthColumns = []
         valuePopover = nil
-        popoverMonth = nil
         lastNarrowState = nil
         monthValues = monthlyChars
         let maxValue = monthlyChars.max() ?? 0
@@ -1727,10 +1699,6 @@ final class BearyProfilePersonalModulesCard: UIView {
         headerStack.isHidden = true
     }
 
-    func useQuietTitle() {
-        titleLabel.font = BearyDynamicType.secondaryFont()
-        titleLabel.textColor = BearyColors.gray
-    }
 
     func setHeaderAction(_ action: UIView) {
         guard headerAction == nil else { return }

@@ -13,9 +13,7 @@ import UIKit
 /// 中文当原文：语言为中文时沿用既有格式串，输出与改前逐字节一致；非中文走系统模板
 /// （setLocalizedDateFormatFromTemplate／RelativeDateTimeFormatter），英文输出以系统
 /// 模板实际输出为准，是草稿、待 Li 定稿。@handle 不本地化，不归这里管。
-/// 2026-11-25 日记时间改版（Li 定）：日记绝对日期改“/”格式（见 slashDateString／
-/// slashDateTimeString），时分只在详情页显示；日记时间走 BearyVisibilityText
-/// .diaryTimeString；时区参数已留口（nil = 设备时区），日记时区由 #2094 接线。
+/// 日记绝对日期由 slashDateString／slashDateTimeString 统一；时区 nil 表示设备时区。
 /// 语言切换重建根界面（见 BearyAppLanguage.didChangeNotification），formatter 按
 /// 当前语言缓存、语言变了下次调用重建；调用方只在主线程做行渲染
 /// （DateFormatter 非线程安全，与既有静态 formatter 同约束）。
@@ -27,8 +25,6 @@ enum BearyLocalizedDate {
         BearyLanguageResolver.currentSelection.locale
     }
 
-    /// 部署目标仍为 iOS 15（升 16 的 #2054 未合），不用 iOS 16 才有的
-    /// Locale.Language API；languageCode 在 15 上可用。
     static var isChinese: Bool { locale.languageCode == "zh" }
 
     /// 既有写死时区（与原有各处 GMT+8 同值；本支不新定口径，只是把原来
@@ -61,17 +57,6 @@ enum BearyLocalizedDate {
         return Array(symbols[start...] + symbols[..<start])
     }
 
-    /// 星期短名（shortWeekdaySymbols），按首日起排，供热力图星期列用：
-    /// 中文为 ["周日"…"周六"]，与改前写死值一致；非中文取系统短名（如 "Sun" "Mon" …）。
-    /// 日期类文案走系统本地化，不进 String Catalog（本地化规范 v7：日期完全本地化）。
-    static var orderedShortWeekdaySymbols: [String] {
-        var cal = Calendar(identifier: .gregorian)
-        cal.locale = locale
-        let symbols = cal.shortWeekdaySymbols // 周日开头，索引 0=周日
-        let start = firstWeekday - 1
-        guard start > 0, start < symbols.count else { return symbols }
-        return Array(symbols[start...] + symbols[..<start])
-    }
 
     private static var cachedLocaleID: String?
     private static var cachedFormatters: [String: DateFormatter] = [:]
@@ -216,41 +201,24 @@ enum BearyLocalizedDate {
         NSLocalizedString("date.relative.justNow", comment: "")
     }
     /// X 分钟前：中文走 catalog（date.relative.minutesAgo），非中文如 5 minutes ago。
-    /// 私信／通知用；日记去“前”走 diaryMinutesString。
     static func minutesAgoString(_ value: Int) -> String {
         if isChinese { return NSString.localizedStringWithFormat(NSLocalizedString("date.relative.minutesAgo", comment: "") as NSString, value) as String }
         let ref = Date().addingTimeInterval(TimeInterval(-value * 60))
         return relativeFormatter().localizedString(for: ref, relativeTo: Date())
     }
     /// X 小时前：中文走 catalog（date.relative.hoursAgo），非中文如 2 hours ago。
-    /// 私信／通知用；日记去“前”走 diaryHoursString。
     static func hoursAgoString(_ value: Int) -> String {
         if isChinese { return NSString.localizedStringWithFormat(NSLocalizedString("date.relative.hoursAgo", comment: "") as NSString, value) as String }
         let ref = Date().addingTimeInterval(TimeInterval(-value * 3600))
         return relativeFormatter().localizedString(for: ref, relativeTo: Date())
     }
     /// X 天前：中文走 catalog（date.relative.daysAgo），非中文如 3 days ago（1 天为 yesterday）。
-    /// 私信／通知用；日记去“前”走 diaryDaysString。
     static func daysAgoString(_ value: Int) -> String {
         if isChinese { return NSString.localizedStringWithFormat(NSLocalizedString("date.relative.daysAgo", comment: "") as NSString, value) as String }
         let ref = Date().addingTimeInterval(TimeInterval(-value * 24 * 3600))
         return relativeFormatter().localizedString(for: ref, relativeTo: Date())
     }
 
-    /// 日记相对时间（2026-11-25 Li 定去“前”）：X 分钟／X 小时／X 天，中英文都走
-    /// catalog（date.relative.minutes／hours／days），不带“前”／"ago"。
-    /// 英文单复数走 catalog plural variation，须 localizedStringWithFormat
-    /// 才会按数量选 one／other，String(format:) 不处理 stringsdict 复数规则。
-    /// 刚刚／昨天／前天不动（前天是一个词，不是后缀）。
-    static func diaryMinutesString(_ value: Int) -> String {
-        NSString.localizedStringWithFormat(NSLocalizedString("date.relative.minutes", comment: "") as NSString, value) as String
-    }
-    static func diaryHoursString(_ value: Int) -> String {
-        NSString.localizedStringWithFormat(NSLocalizedString("date.relative.hours", comment: "") as NSString, value) as String
-    }
-    static func diaryDaysString(_ value: Int) -> String {
-        NSString.localizedStringWithFormat(NSLocalizedString("date.relative.days", comment: "") as NSString, value) as String
-    }
 
     /// “今天／昨天”：中文走 catalog（date.relative.today／yesterday），非中文走 doesRelativeDateFormatting（如 Today／Yesterday）。
     /// timeZone 与调用方判定今天／昨天用的日历一致（卡片／草稿箱／回收站三处原来都是 GMT+8）。
@@ -273,38 +241,14 @@ enum BearyLocalizedDate {
         return f.string(from: date)
     }
 
-    /// “Plus 至 <短日期>”后缀：走 catalog（plus.untilSuffix；英文为草稿，待 Li 定稿）。
-    static func plusUntilSuffix(untilMs: Int, timeZone: TimeZone? = nil) -> String {
-        let date = Date(millisecondsSince1970: untilMs)
-        return String(format: NSLocalizedString("plus.untilSuffix", comment: ""), shortDateString(from: date, timeZone: timeZone))
-    }
 }
 
 
 enum BearyText {
-    /// 邀请码格式：8 位大写字母或数字；邀请面板与登录页共用同一口径，
-    /// 格式一改只改此处（此前两处逐字重复，一端改漏即一端放行、一端拦截）。
-    static func isValidInviteCode(_ code: String) -> Bool {
-        return code.range(of: "^[A-Z0-9]{8}$", options: .regularExpression) != nil
-    }
 
-    /// 审计-性能：逐行新建 DateFormatter 改静态复用（每种格式一个静态实例，
-    /// 不复用同一实例改 dateFormat；调用方只在主线程做行渲染，不跨线程用）。
-    /// 2026-11-21 日期完全本地化：formatter 跟 App 语言（见 BearyLocalizedDate），
-    /// 按语言缓存、语言切换后下次调用重建；中文输出与改前逐字节一致。
-    /// 审计四轮 14：月日时分静态复用——聊天页行渲染与 timeString 共用，
-    /// 只在主线程用（DateFormatter 非线程安全，不跨线程用）。
-    static var monthDayHourMinuteFormatter: DateFormatter {
-        BearyLocalizedDate.formatter(template: "MMMMdjmm", zhFormat: "M月d日 H:mm", timeZone: BearyLocalizedDate.gmt8)
-    }
     /// 北京时区（存量口径：无篇场景与旧签名回落用）。
     static var beijingTimeZone: TimeZone { BearyBeijingDay.timeZone(tzName: nil) }
 
-    /// 跨年绝对日期（规范 §12）：同年不带年份，跨年「yyyy年M月d日」
-    /// （不带时刻，与回收站 createdLabel 同口径）；显示走北京时区。
-    static var yearMonthDayFormatter: DateFormatter {
-        BearyLocalizedDate.formatter(template: "yyyyMMMMd", zhFormat: "yyyy年M月d日", timeZone: BearyLocalizedDate.gmt8)
-    }
 
     /// 7 天外绝对时间：同年「M月d日 H:mm」，跨年「yyyy年M月d日」；
     /// 年份判定与显示均走传入时区的日历/时区。
@@ -1176,32 +1120,6 @@ enum BearyWeatherLottie {
 }
 
 
-// MARK: - 日记展示用标题
-
-/// 展示用标题（离线保存／广场轮播共用，2026-11-22 Li 定可复用抽取第 9 项）：
-/// 标题非空即用标题（不截），否则取正文行，再无即“无标题日记”。
-/// 两处调用点原有行为除 fallback 文案外一律保留：
-/// 离线 maxLength 24、只取首行；广场 maxLength 30、跳过空行取首个非空行。
-/// 截断口落在记号中间时去掉半截记号（main 的新口径，BearyInlineToken.stripTrailingPartial）。
-enum BearyEntryTitle {
-    static func displayTitle(for entry: Entry, maxLength: Int, skipEmptyLines: Bool) -> String {
-        if let title = entry.title?.trimmed, !title.isEmpty {
-            return title
-        }
-        if skipEmptyLines {
-            guard let content = entry.content else { return NSLocalizedString("entry.untitled", comment: "") }
-            for line in content.components(separatedBy: .newlines) {
-                let trimmed = line.trimmed
-                if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(maxLength))) }
-            }
-        } else if let content = entry.content?.trimmed, !content.isEmpty {
-            let firstLine = content.components(separatedBy: .newlines).first ?? content
-            let trimmed = firstLine.trimmed
-            if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(maxLength))) }
-        }
-        return NSLocalizedString("entry.untitled", comment: "")
-    }
-}
 
 
 /// 复制按钮「已复制」闪回：邀请码／诊断日志／主页链接三处共用。

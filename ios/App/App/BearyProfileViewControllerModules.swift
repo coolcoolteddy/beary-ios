@@ -386,9 +386,6 @@ extension BearyProfileViewController {
             modulesCorpusComplete = false
             modulesCorpusPartial = false
             modulesLoadFailed = false
-            // 14：新目标加载紧随其后即开始，加载旗保持 true（不复位为 false），
-            // 下方 renderModules 的未到齐分支才显“加载中…”而非失败文案。
-            modulesRetrying = true
             currentWalkEntry = nil
             lastWalkId = nil
             mapEntryHasLocatedEntries = false

@@ -143,7 +143,6 @@ extension BearySearchViewController {
             thumb.clipsToBounds = true
             thumb.layer.cornerRadius = BearyCorners.single
             thumb.accessibilityIgnoresInvertColors = true
-            thumb.layer.masksToBounds = true
             // Keep the original retry icon and 44 pt hit area.
             let thumbRetryButton = BearyFeedRetryButton(type: .custom)
             thumbRetryButton.translatesAutoresizingMaskIntoConstraints = false
@@ -459,43 +458,6 @@ extension BearySearchViewController {
 
     // MARK: - 文本工具
 
-    /// 网页 hlKw 同口径：大小写不敏感、不重叠匹配，命中段橙底 mark。
-    /// 网页 mark 样式：橙 24% 底、圆角 3、左右 padding 1；NSAttributedString 的
-    /// .backgroundColor 画不出圆角，故命中段改记自定义属性，由
-    /// BearyRoundedMarkLabel 在 drawText 里按段画圆角 3 底（见文件末尾）。
-    func highlightedText(_ text: String, query: String, font: UIFont, color: UIColor, lineHeightMultiple: CGFloat = 0, lineBreakMode: NSLineBreakMode = .byWordWrapping) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = lineBreakMode
-        if lineHeightMultiple > 0 {
-            paragraph.lineHeightMultiple = lineHeightMultiple
-        }
-        let baseAttributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-            .paragraphStyle: paragraph,
-        ]
-        let result = NSMutableAttributedString(string: text, attributes: baseAttributes)
-        let trimmedQuery = query.trimmed
-        if trimmedQuery.isEmpty || text.isEmpty {
-            return result
-        }
-        let markAttributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-            .paragraphStyle: paragraph,
-            BearyRoundedMarkLabel.markColorKey: BearyColors.orange.withAlphaComponent(0.24),
-        ]
-        var searchStart = text.startIndex
-        while searchStart < text.endIndex {
-            guard let range = text.range(of: trimmedQuery, options: [.caseInsensitive], range: searchStart..<text.endIndex) else {
-                break
-            }
-            let nsRange = NSRange(range, in: text)
-            result.setAttributes(markAttributes, range: nsRange)
-            searchStart = range.upperBound
-        }
-        return result
-    }
 
     /// 正文/标题：先走卡片同款 mood 渲染（[mood:]/[gif:] 记号转附件），
     /// 再叠加搜索词高亮。命中在渲染后的串上按字符找——附件在串里占 1 格

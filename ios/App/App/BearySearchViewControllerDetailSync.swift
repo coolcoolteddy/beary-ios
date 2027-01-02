@@ -39,11 +39,6 @@ extension BearySearchViewController {
             data.mine = mine
         }
         guard found else { return }
-        // 本地优先：搜索结果只有自己的日记；可见性翻转不换组，
-        // 本篇仍属「我的」组（只在已有本篇时才动，不把没搜到的篇插进结果）。
-        if let current = data.mine?.first(where: { $0.id == entryId }) {
-            data.mine = insertSearchEntrySorted(current, into: data.mine ?? [])
-        }
         lastRenderedData = data
         renderResults(data: data, query: query)
     }
@@ -112,13 +107,4 @@ extension BearySearchViewController {
         if let v = updated.visibility { target.visibility = v }
     }
 
-    /// 按 createdAt 倒序插回一组（换组时用）；已在组里时不动。
-    func insertSearchEntrySorted(_ entry: Entry, into list: [Entry]) -> [Entry] {
-        guard let entryId = entry.id, !list.contains(where: { $0.id == entryId }) else { return list }
-        var result = list
-        let created = entry.createdAt ?? 0
-        let index = result.firstIndex(where: { ($0.createdAt ?? 0) < created }) ?? result.endIndex
-        result.insert(entry, at: index)
-        return result
-    }
 }

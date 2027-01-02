@@ -179,23 +179,6 @@ enum BearyKeyWindow {
     }
 }
 
-enum BearySwipeActions {
-    /// 左滑删除：onDelete 回 false（宿主已释放）时 done(false)、不震动；
-    /// 否则震动＋删动作＋done(true)。删动作本身由调用方给：
-    /// 三处都是 main.async 延后一拍（等左滑收起再走后续动作；
-    /// Messages 走快照 diff，DM 弹二次确认 sheet）。
-    /// 与原地相比唯一时序差：震动与 done(true) 落在删动作发起之后（同一 tick 内）；
-    /// Messages 的 dispatch 块仍在左滑收起后跑，语义不变。
-    static func delete(accessibilityLabel: String, onDelete: @escaping () -> Bool) -> UIContextualAction {
-        let action = UIContextualAction(style: .destructive, title: NSLocalizedString("dm.delete.confirm.delete", comment: "")) { _, _, done in
-            guard onDelete() else { done(false); return }
-            BearyHaptics.press()
-            done(true)
-        }
-        action.accessibilityLabel = accessibilityLabel
-        return action
-    }
-}
 
 
 // MARK: - iCity 共享助手（可见性相对时间）
@@ -224,7 +207,7 @@ enum BearyVisibilityText {
     /// 中文沿用既有词、输出与改前逐字节一致；非中文走 RelativeDateTimeFormatter
     /// （英文如 now／5 minutes ago／2 hours ago／yesterday／3 days ago，草稿待 Li 定稿）。
     /// 口径：7 天内相对、7 天外绝对（同年 M月d日 H:mm、跨年 yyyy年M月d日，规范 §12），
-    /// 时区沿用既有口径。本函数现只供私信／通知等非日记时间用；日记时间走 diaryTimeString。
+    /// 时区沿用既有口径。草稿等非日记行使用此相对时间；日记日期使用 diaryAbsoluteTimeString。
     static func publishedRelativeString(publishedAtMs: Int?) -> String? {
         publishedRelativeString(publishedAtMs: publishedAtMs, timeZone: nil)
     }
@@ -259,29 +242,9 @@ enum BearyVisibilityText {
         return BearyText.absoluteDateString(from: date)
     }
 
-    /// 日记时间（2026-11-25 Li 定，取代日记各处对 publishedRelativeString 的调用）：
-    /// 7 天内相对时间（刚刚／X 分钟／X 小时／X 天，跟 App 语言；2026-11-25 Li 定去“前”／"ago"），7 天外“/”
-    /// 绝对日期（同年只写月日、跨年带年，月日顺序跟地区走），不带时分（时分只在详情页
-    /// 显示，见 BearyLocalizedDate.slashDateTimeString）。时区：传入日记时区，
-    /// nil = 设备时区（日记时区由 #2094 接线，在此之前按设备时区显示，不再写死北京）。
-    /// 相对时间部分与 publishedRelativeString 同口径；#2108 的昨天／前天口径落地后同步改这里。
-    /// 2026-11-30 Li 定：本函数只供广场用；广场外日记时间一律绝对，见 diaryAbsoluteTimeString。
-    static func diaryTimeString(publishedAtMs: Int?, timeZone: TimeZone? = nil) -> String? {
-        guard let ms = publishedAtMs, ms > 0 else { return nil }
-        let date = Date(millisecondsSince1970: ms)
-        let diff = Date().timeIntervalSince1970 - TimeInterval(ms) / 1000.0
-        if diff < 60 { return BearyLocalizedDate.justNowString(date: date) }
-        if diff < 3600 { return BearyLocalizedDate.diaryMinutesString(Int(diff / 60)) }
-        if diff < 24 * 3600 { return BearyLocalizedDate.diaryHoursString(Int(diff / 3600)) }
-        if diff < 7 * 24 * 3600 { return BearyLocalizedDate.diaryDaysString(Int(diff / (24 * 3600))) }
-        return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
-    }
 
-    /// 广场外日记时间（2026-11-30 Li 定，覆盖 11-25「时间线 7 天内相对时间」）：
-    /// 一律“/”绝对日期（同年只写月日、跨年带年，月日顺序跟地区走），不带时分
-    /// （时分只在详情页显示，见 BearyLocalizedDate.slashDateTimeString）。
-    /// 适用：时间线、个人页、搜索、引用、盲盒、地图、回收站、许愿墙、
-    /// 写日记页引用面板；广场仍走 diaryTimeString（相对时间）。
+    /// 日记时间：绝对日期（同年只写月日、跨年带年），不带时分。
+    /// 时分只在详情等需要精确时间的页面显示。
     /// 时区：传入日记时区，nil = 设备时区。
     static func diaryAbsoluteTimeString(publishedAtMs: Int?, timeZone: TimeZone? = nil) -> String? {
         guard let ms = publishedAtMs, ms > 0 else { return nil }
@@ -289,26 +252,12 @@ enum BearyVisibilityText {
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
-    /// 气泡/会话时间口径：相对时间（刚刚/X 分钟前/X 小时前/X 天前；2026-11-11 定版带空格）。
-    /// 新一轮 01：几秒内的时钟偏差仍算"刚刚"；明显未来（> 5 秒）不误报为刚发送，改走绝对时间显示。
-    static func relativeTimeText(ms: Int?) -> String {
-        guard let msValue = ms else { return "" }
-        let date = Date(millisecondsSince1970: msValue)
-        let diff = Date().timeIntervalSince(date)
-        if diff < -5 { return BearyText.timeString(ms: msValue) }
-        // 相对档位复用带空格共享实现（规范 §12）；共享实现无未来分支，故未来守卫放这里。
-        return publishedRelativeString(publishedAtMs: msValue) ?? ""
-    }
 }
 
 
 extension Notification.Name {
     /// 补缺 P3-38：账号真变广播（SceneDelegate onUserChanged 去重后发，无 object）：通知页据此复位 seen 水印。
     static let bearyUserDidChange = Notification.Name("bearyUserDidChange")
-    /// 秒开-启动瘦身：首页首屏网络回包已终结（广场首拉成功，或空表/有缓存时的失败终结），
-    /// 本 VC 生命周期内只发一次；容器据此再发启动期 /me，不与首屏请求挤同一窗口。
-    /// 注意：有缓存时缓存渲染本身不发——等静默刷新首拉终结再发，/me 恒在首屏回包之后。
-    static let bearyFeedFirstScreenDone = Notification.Name("bearyFeedFirstScreenDone")
     /// P0-3：App 级可达性变化广播（object = BearyReachability.shared，
     /// userInfo["isOnline"] 为 Bool；恒在主队列发出）：离线横幅、预取器
     /// 与联网重试均据此驱动，不再各起 monitor。
@@ -815,9 +764,7 @@ extension UITableView {
     ///   拿不到、或行高没变矮时回落原口径。
     func performFoldHeightUpdate(collapsing: Bool, cell: UITableViewCell, at indexPath: IndexPath, foldButtonContentY: CGFloat?) {
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        // 展开（或拿不到锚点）：行高与正文淡化/箭头同钟 normal；
-        // 减动效无动画直达终值。
-        guard collapsing, let buttonY = foldButtonContentY else {
+        func updateUnanchoredHeight() {
             if reduceMotion {
                 UIView.performWithoutAnimation {
                     performBatchUpdates(nil)
@@ -829,6 +776,10 @@ extension UITableView {
                     self.performBatchUpdates(nil)
                 }
             }
+        }
+        // 展开或没有收起锚点，保持原动画。
+        guard collapsing, let buttonY = foldButtonContentY else {
+            updateUnanchoredHeight()
             return
         }
         let oldHeight = rectForRow(at: indexPath).height
@@ -839,17 +790,7 @@ extension UITableView {
         ).height
         let delta = newHeight - oldHeight
         guard delta < -0.5, newHeight > 0 else {
-            if reduceMotion {
-                UIView.performWithoutAnimation {
-                    performBatchUpdates(nil)
-                    layoutIfNeeded()
-                }
-            } else {
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
-                    self.performBatchUpdates(nil)
-                }
-            }
+            updateUnanchoredHeight()
             return
         }
         // 钮在 cell 内的相对位置不变：行高缩 delta，钮的内容坐标同向移 delta；

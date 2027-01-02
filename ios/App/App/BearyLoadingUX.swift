@@ -317,21 +317,6 @@ final class BearySkeletonShimmerView: UIView {
     }
 }
 
-/// 加载更多预取阈值：滚动距底多少即预取下一页（消息容器与通知页共用）。
-/// 900 与网页哨兵 IntersectionObserver rootMargin 900px 一致（通知页 C-G6）。
-/// 脚部三页（Feed／Profile／Timeline）不是这口径：它们距底一屏高（bounds.height）
-/// 触发，另有 willDisplay 兜底；不要把两处混成一个常量。
-enum BearyLoadMorePrefetch {
-    /// 距底预取阈值（pt）。
-    static let threshold: CGFloat = 900
-
-    /// 距底判定：视口底边距内容底不足 threshold 即近底；contentSize 高为 0 时不触发。
-    static func isNearBottom(_ scrollView: UIScrollView, threshold: CGFloat = threshold) -> Bool {
-        let contentHeight = scrollView.contentSize.height
-        guard contentHeight > 0 else { return false }
-        return scrollView.contentOffset.y + scrollView.bounds.height >= contentHeight - threshold
-    }
-}
 
 // MARK: - 加载更多脚部
 
@@ -739,14 +724,6 @@ private final class BearyEndWavyLineView: UIView {
 
 enum BearyLoadingUX {
 
-    /// 新内容入场：淡入 + 从下方 yOffset 处上移（transform + opacity）。
-    /// 只前 6 行错峰（性能口径批 24，步进递减/总封顶见
-    /// BearyEntranceConfig），其余行直设终值不播；减动效直接落终值。
-    static func staggerIn(cells: [UIView], yOffset: CGFloat) {
-        for (order, cell) in cells.enumerated() {
-            staggerIn(cell, order: order, yOffset: yOffset, allowUserInteraction: true)
-        }
-    }
 
     /// 单个新行错峰入场：order 为本批序数，前 6 行按递减步进
     /// 错峰、单行 fast 时长，总封顶 0.25s；第 7 行起直设终值。

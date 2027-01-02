@@ -329,14 +329,6 @@ final class BearyLANSyncViewModel {
     /// 已扫到码、还在等设备被浏览到（sheet 据此明示等待，不静默）。
     var hasPendingScannedPairing: Bool { pendingScannedPairing != nil }
 
-    /// 路由片喂的 LAN 同步进度（0…1）：未接前为 nil，状态行不带百分比。
-    var lanSyncProgress: Double?
-
-    /// 路由片的接线口：LAN 同步跑起来后按进度调，设置页状态行即带百分比。
-    func noteLANSyncProgress(_ progress: Double?) {
-        lanSyncProgress = progress
-        emitStateChanged()
-    }
 
     var isPeerOnline: Bool { session.isAvailable }
 

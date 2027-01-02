@@ -1126,42 +1126,6 @@ enum BearyPeopleModule {
                         contentSizeCategory: contentSizeCategory, onResize: onResize, onOpen: onOpen)
         return shelf
     }
-    static func makeAvatarChip(person: BearyPerson, proof: BearyPeopleStore.Exposure?) -> UIView {
-        let name = person.name
-        let chip = UIView()
-        let circle = UIView()
-        circle.backgroundColor = BearyColors.surface2
-        circle.frame = CGRect(x: 4, y: 0, width: 44, height: 44)
-        circle.layer.cornerRadius = circle.bounds.height / 2
-        chip.addSubview(circle)
-        let initial = UILabel()
-        initial.font = BearyDynamicType.cardTitleFont()
-        initial.adjustsFontForContentSizeCategory = true
-        initial.textColor = BearyColors.ink
-        initial.textAlignment = .center
-        initial.text = String(name.prefix(1))
-        initial.frame = circle.bounds
-        circle.addSubview(initial)
-        if let proof {
-            BearyPeopleStore.loadPortrait(for: person, in: proof, target: circle) { [weak initial] circle, image in
-                let portrait = UIImageView(frame: circle.bounds)
-                portrait.contentMode = .scaleAspectFill
-                portrait.image = image
-                circle.clipsToBounds = true
-                initial?.isHidden = true
-                circle.addSubview(portrait)
-            }
-        }
-        let label = UILabel()
-        label.font = BearyDynamicType.captionFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.gray
-        label.textAlignment = .center
-        label.text = name
-        label.frame = CGRect(x: 0, y: 46, width: 52, height: 16)
-        chip.addSubview(label)
-        return chip
-    }
 }
 
 /// Root excerpt of the existing paper list. Same source, identity, photo limit and gesture as the full list.

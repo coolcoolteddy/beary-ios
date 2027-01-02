@@ -617,9 +617,6 @@ final class BearyLocalNotifications: NSObject {
         case trash
     }
 
-    /// 最近一次排程失败的记录（第 25 轮 61：add 回调记下；下次 refreshAll
-    /// 重算时重新尝试添加，即恢复路径）。
-    static private(set) var lastScheduleError: String?
 
     private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], trashRetentionDays: Int, hasExpiredPlus: Bool,
                          isLocalBucket: Bool, attempt: RefreshAttempt) {
@@ -868,7 +865,6 @@ final class BearyLocalNotifications: NSObject {
                     pending: pendingIds, desired: desiredIds, current: current,
                     remove: { center.removePendingNotificationRequests(withIdentifiers: $0) }
                 ) else { attempt.completion?(.abandoned); return }
-                Self.lastScheduleError = nil
                 let adds = DispatchGroup()
                 let resultLock = NSLock()
                 var firstError: String?
@@ -907,7 +903,6 @@ final class BearyLocalNotifications: NSObject {
                 adds.notify(queue: self.commitQueue) {
                     guard current() else { attempt.completion?(.abandoned); return }
                     let error = resultLock.withLock { firstError }
-                    Self.lastScheduleError = error
                     guard attempt.completion != nil else { return }
                     // A partial refresh is not a successfully reconciled archive.
                     guard !preserveTrash else { self.complete(attempt, result: .failed); return }
@@ -1018,7 +1013,7 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
             BearyLog.debug(tag: "BearyLocalNotifications", message: "notification tap ignored: account mismatch")
             return
         }
-        let target: NotificationTarget? = {
+        let target: NotificationTarget = {
             switch kind {
             case .dailyReminder:
                 return .dailyReminder
@@ -1039,7 +1034,6 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
             return
         }
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-        guard let target = target else { return }
         DispatchQueue.main.async {
             // A delivered daily reminder carries the owner sampled at the tap,
             // not a newly signed-in identity that happens to be current later.

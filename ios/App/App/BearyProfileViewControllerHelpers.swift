@@ -192,10 +192,6 @@ extension BearyProfileViewController {
         scheduleModulesRefresh()
     }
 
-    /// 116 数据填入动效：文案／数字变化时只淡入该 label 本身（alpha 0→1、
-    /// 0.26s，不动 transform、不动布局、不重建节点、不弹一下）；同值不赋值
-    /// 不重播；减动效或未进窗口时直设终值。顶栏／sticky 名字为镜像同步，
-    /// 不走本函数（sticky 名有自己的滚动淡入逻辑，重复动画会冲突）。
 
     /// 116 数据填入动效（容器版）：分区首次出现时只淡入容器本身（alpha，
     /// 不动 transform／布局）；已可见时不重播。回应墙已有自己的
