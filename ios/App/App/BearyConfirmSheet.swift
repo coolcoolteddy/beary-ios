@@ -200,7 +200,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private let bottomSpacer = UIView()
     /// 2026-12-14 键盘/减动效批（C-59）：标题/说明/勾选卡走滚动区，
     /// 按钮组固定贴底——长说明/大字号下内容在滚动区内纵滚，操作钮
-    /// 不再被封顶高度挤出或裁掉（公告 sheet 同款结构）。
+    /// 不再被封顶高度挤出或裁掉。
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
 
@@ -549,7 +549,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         // 滚动区无固有高，整体系 fitting 算不出高：滚动内容高（已含底
-        // 16 留白）＋按钮组高＋底边距＋安全区分别相加（公告 sheet 同款）；
+        // 16 留白）＋按钮组高＋底边距＋安全区分别相加；
         // 封顶 0.88 由容器做，超高时标题/说明/勾选在滚动区内纵滚、
         // 按钮组贴底不动，大字号不裁。按钮组逐卡量高再加组间距，
         // 不整栈在位 fitting：预排时栈已被 800 高宿主拉伸，整栈

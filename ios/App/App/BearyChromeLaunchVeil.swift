@@ -361,9 +361,8 @@ extension BearyChromeViewController {
         veil.layer.removeAllAnimations()
         veil.removeFromSuperview()
         animation?.stop()
-        // 已换根或尚未挂窗时不从旧容器弹层；正常首次出现仍走 viewDidAppear 补检。
+        // Only the current root can resume age presentation after the veil is gone.
         guard let window = viewIfLoaded?.window, window.rootViewController === self else { return }
-        BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
         (window.windowScene?.delegate as? SceneDelegate)?.considerAgePresentation()
     }
 }

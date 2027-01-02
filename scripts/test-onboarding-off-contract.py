@@ -4,7 +4,9 @@ app = Path(__file__).resolve().parents[1] / "ios/App/App"
 source = (app / "BearyImportOnboardingSheet.swift").read_text(encoding="utf8")
 for path in app.glob("*.swift"):
     text = path.read_text(encoding="utf8")
-    for trigger in ("BearyPlantOnboardingViewController(", "BearyImportOnboarding.presentIfNeeded", "BearyImportOnboarding.devReplay", "case plantonboarding"):
+    for trigger in ("BearyPlantOnboardingViewController(", "BearyImportOnboarding.presentIfNeeded", "BearyImportOnboarding.devReplay", "case plantonboarding",
+                    "BearyAnnouncementCenter", "BearyAnnouncementSheet", "BearyForceUpdate",
+                    "BearySoftUpdateSheetViewController", "/beary/api/app-announcements", "func requestPublic<"):
         assert trigger not in text, (path, trigger)
 
 launch = source.split("static func captureLaunchEligibility()", 1)[1].split("static func markSeen()", 1)[0]
@@ -31,8 +33,10 @@ for token in ("createDirectory", "loadDay", "fileExists", "Data(contentsOf"):
 assert launch.count("isEnabled =") == 1
 scene = (app / "SceneDelegate.swift").read_text(encoding="utf8")
 assert scene.count("BearyImportOnboarding.captureLaunchEligibility()") == 1
-assert "if !veilWasPresent, launchVeilView == nil {" in scene
-assert "BearyAnnouncementCenter.shared.checkOnLaunch(from: self)" in scene
+appear = scene.split("override func viewDidAppear(_ animated: Bool)", 1)[1].split("// 搜索打开卡修：首屏后空闲预热搜索页", 1)[0]
+assert appear.index("BearyColdStartSync.noteFirstScreenShown(") < appear.index("runLaunchVeilIfNeeded()") < appear.index("considerAgePresentation()")
+assert appear.count("considerAgePresentation()") == 1
+assert "BearyPlusDowngradeNotice.hasPendingNotice" in scene
 print("Launch routes and sync initialization guards passed")
 
 # Synthetic launch matrix. A cleared disk alone never supersedes defaults.

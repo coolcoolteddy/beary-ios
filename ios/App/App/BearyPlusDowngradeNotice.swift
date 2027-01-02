@@ -161,7 +161,7 @@ enum BearyPlusDowngradeNotice {
 /// 降档提示底 sheet（2026-12-20 预览定版）：后果小标题＋正文，
 /// 橙色主钮「续费 Plus」在上、「知道了」在下；自动高、无 ×、
 /// 无底部取消，圆角走 BearySystemSheet 系统同心（上 37 下同心），
-/// 结构与公告 sheet 同款（滚动正文＋底部固定按钮组）。
+/// 结构为滚动正文＋底部固定按钮组。
 final class BearyPlusDowngradeSheetViewController: UIViewController, BearySystemSheetSizing {
 
     private let onAppear: () -> Void

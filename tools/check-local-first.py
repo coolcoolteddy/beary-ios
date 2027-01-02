@@ -68,8 +68,6 @@ REGISTERED_PREFIXES = (
     "ios/App/App/SessionManager",
     "ios/App/App/BearySettingsAccountAPI",
     "ios/App/App/BearyProfileAPI",
-    "ios/App/App/BearyAnnouncementCenter",
-    "ios/App/App/BearyForceUpdate",
     "ios/App/App/BearyLegalServerText",
     "ios/App/App/BearyDiaryImportAnalyze",
     "ios/App/App/BearyNativeConnectivity",

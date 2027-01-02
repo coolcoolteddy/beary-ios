@@ -783,7 +783,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         emoteCollectionView = collection
         view.addSubview(collection)
         NSLayoutConstraint.activate([
-            // 顶部留白与公告 sheet 同口径（抓手顶 10＋高 4＋标题间距 16）：
+            // 顶部留白走共享 sheet 口径（抓手顶 10＋高 4＋标题间距 16）：
             // 系统抓手占顶区，标题位置不动。
             titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
