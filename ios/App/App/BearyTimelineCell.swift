@@ -498,7 +498,16 @@ final class BearyTimelineCell: UITableViewCell {
         }
     }
     private var pressFeedback: PaperFeedback?
-    func prepareDiarySheet() { _ = installPaper() }
+    private var usesPlainPaperFallback = false
+    private var defaultPaperGrain: CGFloat {
+        if usesPlainPaperFallback { return 0 }
+        return reuseIdentifier == "Beary.SelectedPaper" ? 0.6 : (sheet == nil ? 0.18 : 1)
+    }
+
+    func prepareDiarySheet() {
+        usesPlainPaperFallback = false
+        _ = installPaper()
+    }
     private func installPaper() -> UIView {
         if let paperFace { return paperFace }
         let page = BearyDiaryLeaf()
@@ -553,8 +562,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func updateBookPaperGeometry() {
         guard let face = paperFace else { return }
-        let normalGrain: CGFloat = reuseIdentifier == "Beary.SelectedPaper" ? 0.6 : (sheet == nil ? 0.18 : 1)
-        (face as? BearyDiaryLeaf)?.setGrainOpacity(activeBookPaper == nil ? normalGrain : 0)
+        (face as? BearyDiaryLeaf)?.setGrainOpacity(activeBookPaper == nil ? defaultPaperGrain : 0)
         bookPaper.layer.cornerRadius = face.layer.cornerRadius
         guard let style = activeBookPaper else {
             bookPaper.apply(style: .none, lineHeight: 30, firstBaseline: 0, miniature: false)
@@ -576,16 +584,17 @@ final class BearyTimelineCell: UITableViewCell {
         releasePaper()
         paperMarks?.reset()
         BearyPaperFace.style(sheet, id: entry.id)
-        // Diary uses the clean paper of the final three-tab reference;
-        // Today keeps its recognisable dotted paper and the stack keeps its grain.
-        (sheet as? BearyDiaryLeaf)?.setGrainOpacity(reuseIdentifier == "Beary.SelectedPaper" ? 0.6 : (self.sheet == nil ? 0.18 : 1))
+        // Today has no extra grain; its selected notebook texture is a separate layer.
+        (sheet as? BearyDiaryLeaf)?.setGrainOpacity(defaultPaperGrain)
         // Today rotates the entire note including the ink. Do not tilt the
         // paper a second time; the selected reading stack is always straight.
         if deskAngle != 0 || reuseIdentifier == "Beary.SelectedPaper" { sheet.transform = .identity }
     }
 
-    // Only called by the dedicated Today reuse pool.
-    func prepareTodaySheet() {
+    // Today and the shared reading stack use the same sheet geometry.
+    // Set the host-specific appearance even when reusing an installed sheet.
+    func prepareTodaySheet(usesPlainPaperFallback: Bool) {
+        self.usesPlainPaperFallback = usesPlainPaperFallback
         guard sheet == nil, let stack = cardStackReference else { return }
         let page = installPaper()
         let clock = UILabel()

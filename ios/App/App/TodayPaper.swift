@@ -426,17 +426,9 @@ private final class TodayBlankNote: UIView {
         layer.shadowPath = outline().cgPath
     }
     override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        let paper = outline()
+        // No diary or notebook has been chosen for this empty sheet.
         BearyColors.diaryPaper.resolvedColor(with: traitCollection).setFill()
-        paper.fill()
-        paper.addClip()
-        context.setFillColor(BearyColors.diaryGrain.resolvedColor(with: traitCollection).cgColor)
-        for y in stride(from: CGFloat(7), to: bounds.height, by: 17) {
-            for x in stride(from: CGFloat(8), to: bounds.width, by: 17) {
-                context.fillEllipse(in: CGRect(x: x, y: y, width: 1.5, height: 1.5))
-            }
-        }
+        outline().fill()
     }
 }
 
