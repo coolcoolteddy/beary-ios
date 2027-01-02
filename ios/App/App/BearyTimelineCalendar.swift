@@ -567,11 +567,9 @@ final class BearyCalendarDayButton: UIButton {
         let festivalNames = festivalBadge?.nameKeys
             .map { NSLocalizedString($0, comment: "") }
             .joined(separator: NSLocalizedString("timeline.calendar.festival_name_separator", comment: ""))
-        // 节日表情态只在有图标且非 AX 档成立；弱项三节/跨月/AX 走正常数字。
-        // 先算态再换装：AX 档创建即静态，不先起播再等 layout 停。
-        showsFestivalCentered = festivalBadge?.emoteKey != nil
-            && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        updateFestivalBadge(emoteKey: festivalBadge?.emoteKey, animated: showsFestivalCentered)
+        // 周历与月历都显示日期数字；节日名称仍保留给读屏。
+        showsFestivalCentered = false
+        updateFestivalBadge(emoteKey: nil, animated: false)
         // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
         // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],
         // 见下）、选中态被 isOffMonth 分支压掉、且 isEnabled=false，
