@@ -15,10 +15,6 @@ private extension BearyMotion {
     static let stickerReveal: TimeInterval = 0.26
 }
 
-private extension BearyCorners {
-    static let stickerTray: CGFloat = 20
-}
-
 private final class StampArt {
     private var originalPDF: Data?
     let image: UIImage
@@ -1082,7 +1078,8 @@ private final class ShelfGate: @unchecked Sendable {
         editor.scheduleDraftSave()
     }
 
-    private var tray: UIScrollView?
+    private var trayPanel: StampTrayPanel?
+    private var pickerReturnsToShelf = false
     private var choices = [(Int,UUID,StampArt,StampArt?)]()
     private var nextSlot = 0
     private var job = UUID()
@@ -1092,6 +1089,22 @@ private final class ShelfGate: @unchecked Sendable {
     private var busy = Set<UUID>()
     private var librarySnapshot: BearyEntrySyncStore.RowSnapshot?
     private var privateShelf = false
+    // Organizer and editor cleanup retire the same real shelf, not a second
+    // view or a toggle. Drag cancellation remains its own operation.
+    func closeToolbarDock() { closeTray() }
+
+    func closeForTextInput() {
+        guard trayPanel != nil || librarySnapshot != nil || pickerDoc == job || authenticating || !requests.isEmpty else { return }
+        closeToolbarDock()
+    }
+
+    // Only the actual toolbar button toggles. Other source and pagination
+    // commands continue through their existing library/open implementations.
+    func toggleToolbarDock() {
+        if trayPanel != nil { closeToolbarDock(); return }
+        open("file")
+    }
+
     private func closeTray() {
         job = UUID()
         shelfGate.set(nil)
@@ -1106,17 +1119,26 @@ private final class ShelfGate: @unchecked Sendable {
         requests.forEach { $0.cancel() }
         requests.removeAll()
         work.cancelAllOperations()
-        tray?.removeFromSuperview()
-        tray = nil
+        editor?.setStickerDock(nil, height: 0)
+        trayPanel?.clear()
+        trayPanel = nil
+        pickerReturnsToShelf = false
         choices.removeAll()
         busy.removeAll()
         librarySnapshot = nil
         privateShelf = false
     }
     func open(_ id: String) {
-        guard valid, let editor, editor.presentedViewController == nil else { return }
+        guard valid, let editor, editor.toolbarEditor == nil, !editor.isClosing,
+              !editor.isDraftExitSaving, editor.presentedViewController == nil else { return }
+        // The dock replaces the keyboard area; keep the editor's existing
+        // keyboard layout and dismissal hooks responsible for actual geometry.
+        editor.view.endEditing(true)
+        guard valid, editor.toolbarEditor == nil else { return }
         if id == "file" { library(.ordinary); return }
-        if librarySnapshot != nil { closeTray() }
+        let fromShelf = librarySnapshot != nil
+        if fromShelf { closeTray() }
+        pickerReturnsToShelf = fromShelf
         pickerDoc = job
         if id == "camera", UIImagePickerController.isSourceTypeAvailable(.camera) {
             let picker = UIImagePickerController()
@@ -1157,141 +1179,127 @@ private final class ShelfGate: @unchecked Sendable {
     }
     private func fail() { editor?.showToast(message: NSLocalizedString("stamp.failure", comment: "")) }
     private func showTray() {
-        guard let editor, valid else { return }
-        let bar = tray ?? UIScrollView()
-        if tray == nil, librarySnapshot == nil, !UserDefaults.standard.bool(forKey: "beary.sticker.hint.seen") {
-            let hint = NSLocalizedString("stamp.hint",comment: "")
-            editor.showToast(message: hint)
-            UIAccessibility.post(notification: .announcement,argument: hint)
-            UserDefaults.standard.set(true,forKey: "beary.sticker.hint.seen")
+        guard let editor, valid, editor.toolbarEditor == nil, !editor.isClosing,
+              !editor.isDraftExitSaving else { closeTray(); return }
+        if let proof = librarySnapshot {
+            guard let owner, proof.current(), shelfGate.allows(job),
+                  !privateShelf || access?.permits(partition, document, owner.accountId) == true else { closeTray(); return }
         }
-        if tray == nil {
-            tray = bar
-            bar.backgroundColor = .secondarySystemBackground
-            bar.layer.cornerRadius = BearyCorners.stickerTray
-            bar.showsHorizontalScrollIndicator = false
-            editor.view.addSubview(bar)
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                bar.heightAnchor.constraint(equalToConstant: 56),
-                bar.bottomAnchor.constraint(equalTo: editor.toolbarContainer.topAnchor,constant: -5),
-                bar.centerXAnchor.constraint(equalTo: editor.toolbarContainer.centerXAnchor),
-                bar.widthAnchor.constraint(lessThanOrEqualTo: editor.toolbarContainer.widthAnchor,constant: -20)
-            ])
+        let panel = trayPanel ?? StampTrayPanel()
+        let bar = panel.strip
+        if trayPanel == nil, librarySnapshot == nil, !UserDefaults.standard.bool(forKey: "beary.sticker.hint.seen") {
+            let hint = NSLocalizedString("stamp.hint", comment: "")
+            editor.showToast(message: hint)
+            UIAccessibility.post(notification: .announcement, argument: hint)
+            UserDefaults.standard.set(true, forKey: "beary.sticker.hint.seen")
+        }
+        if trayPanel == nil {
+            trayPanel = panel
+            panel.done.addAction(UIAction { [weak self] _ in self?.closeTray() }, for: .touchUpInside)
+            panel.heightDidChange = { [weak self, weak panel] in
+                guard let self, let panel, self.trayPanel === panel,
+                      let editor = self.editor, self.valid, editor.toolbarEditor == nil else { return }
+                editor.setStickerDock(panel, height: panel.desiredHeight)
+            }
             let swipe = UISwipeGestureRecognizer(target: self, action: #selector(dismissTray))
             swipe.direction = .down
             bar.addGestureRecognizer(swipe)
         }
+
+        // Preserve the shelf's exact admission and pagination, but keep the
+        // extra commands in one secondary native menu rather than a blue row.
+        let token = job, shelf = librarySnapshot != nil
+        func command(_ key: String, _ symbol: String, _ action: @escaping (StampBoard) -> Void) -> UIAction {
+            UIAction(title: NSLocalizedString(key, comment: ""), image: UIImage(systemName: symbol)) { [weak self] _ in
+                guard let self, self.valid, self.job == token, self.editor?.toolbarEditor == nil,
+                      !shelf || self.librarySnapshot?.current() == true else { return }
+                action(self)
+            }
+        }
+        var actions: [UIAction] = []
+        if shelf {
+            if pageIndex > 0 {
+                actions.append(command("stamp.previous", "chevron.left") { board in
+                    board.library(board.partition, grant: board.access, removed: board.showingRemoved, page: board.pageIndex - 1)
+                })
+            }
+            if hasNext {
+                actions.append(command("stamp.next", "chevron.right") { board in
+                    board.library(board.partition, grant: board.access, removed: board.showingRemoved, page: board.pageIndex + 1)
+                })
+            }
+            actions.append(command(showingRemoved ? "stamp.back" : "stamp.removed",
+                                   showingRemoved ? "arrow.uturn.backward" : "clock.arrow.circlepath") { board in
+                board.library(board.partition, grant: board.access, removed: !board.showingRemoved)
+            })
+            if !showingRemoved {
+                if privateShelf {
+                    actions.append(command("stamp.back", "arrow.uturn.backward") { $0.library(.ordinary) })
+                } else {
+                    actions.append(command("stamp.private", "lock") { $0.unlock(.locked) })
+                    actions.append(command("stamp.vault", "archivebox") { $0.unlock(.vault) })
+                }
+            }
+        } else {
+            actions.append(command("stamp.back", "arrow.uturn.backward") { $0.library(.ordinary) })
+        }
+        panel.more.menu = UIMenu(children: actions)
+        panel.more.isHidden = actions.isEmpty
+
         choices.sort { $0.0 < $1.0 }
-        let anchor = bar.subviews.compactMap { $0 as? StampButton }.filter { $0.frame.maxX > bar.contentOffset.x }.min { $0.frame.minX < $1.frame.minX }
-        let delta = (anchor?.frame.minX ?? 0)-bar.contentOffset.x
-        var x: CGFloat = 4
+        var tiles: [UIView] = []
+        if !privateShelf && !showingRemoved {
+            let add = panel.add
+            var sources = [command("timeline.composer.add_image", "photo.on.rectangle") { $0.open("image") }]
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                sources.append(command("composer.camera.take_photo", "camera") { $0.open("camera") })
+            }
+            add.menu = UIMenu(children: sources)
+            if add.superview !== bar { bar.addSubview(add) }
+            tiles.append(add)
+        } else {
+            panel.add.menu = nil
+            panel.add.removeFromSuperview()
+        }
+        let old = bar.subviews.compactMap { $0 as? StampButton }
         var keep = Set<ObjectIdentifier>()
-        for (_,id,original,wax) in choices {
-            for (style,art) in [original,wax].enumerated() {
+        for (_, id, original, wax) in choices {
+            for (style, art) in [original, wax].enumerated() {
                 guard let art else { continue }
-                let key = id.uuidString+String(style)
-                let button = bar.subviews.compactMap { $0 as? StampButton }.first { $0.key == key } ?? StampButton()
+                let key = id.uuidString + String(style)
+                let button = old.first { $0.key == key } ?? StampButton()
                 if button.superview == nil {
                     button.key = key
-                    button.setImage(art.image,for: .normal)
+                    button.setImage(art.image, for: .normal)
                     button.imageView?.contentMode = .scaleAspectFit
-                    button.accessibilityLabel = NSLocalizedString(style == 0 ? "stamp.original" : "stamp.wax",comment: "")
+                    button.accessibilityLabel = NSLocalizedString(style == 0 ? "stamp.original" : "stamp.wax", comment: "")
                     button.accessibilityHint = NSLocalizedString("stamp.hint", comment: "")
-                    button.accessibilityTraits = style == 0 && wax != nil ? [.button,.selected] : .button
-                    button.onDrop = { [weak self] location in self?.insert(art,id: id,point: location) }
+                    button.accessibilityTraits = style == 0 && wax != nil ? [.button, .selected] : .button
+                    button.onDrop = { [weak self] location in self?.insert(art, id: id, point: location) }
                     button.onRemove = { [weak self] in self?.discard(id) }
-                    if librarySnapshot != nil {
+                    if shelf {
                         button.configureRemoval(showingRemoved ? "stamp.restore" : "stamp.forget")
-                        if showingRemoved { button.accessibilityHint = NSLocalizedString("stamp.restore",comment: "") }
+                        if showingRemoved { button.accessibilityHint = NSLocalizedString("stamp.restore", comment: "") }
                     }
                     bar.addSubview(button)
                     button.alpha = 0
-                    if !UIAccessibility.isReduceMotionEnabled { button.transform = CGAffineTransform(translationX: 0,y: 5).scaledBy(x: 0.88,y: 0.88) }
-                    UIView.animate(withDuration: BearyMotion.stickerReveal) { button.alpha = 1; button.transform = .identity }
+                    if !UIAccessibility.isReduceMotionEnabled {
+                        button.transform = CGAffineTransform(translationX: 0, y: 5).scaledBy(x: 0.88, y: 0.88)
+                    }
+                    UIView.animate(withDuration: BearyMotion.stickerReveal) {
+                        button.alpha = 1
+                        button.transform = .identity
+                    }
                 }
-                button.bounds.size = CGSize(width: 48,height: 48)
-                button.center = CGPoint(x: x+24,y: 28)
+                tiles.append(button)
                 keep.insert(ObjectIdentifier(button))
-                x += 52
             }
-            x += 6
         }
-        if librarySnapshot != nil {
-            for tag in 9878...9880 { bar.viewWithTag(tag)?.removeFromSuperview() }
-            func control(_ tag: Int,_ symbol: String,_ label: String,_ removed: Bool,_ page: Int) {
-                let button = UIButton(type: .system)
-                button.tag = tag
-                button.setImage(UIImage(systemName: symbol),for: .normal)
-                button.accessibilityLabel = NSLocalizedString(label,comment: "")
-                button.addAction(UIAction { [weak self] _ in
-                    guard let self,self.valid,self.librarySnapshot?.current() == true else { return }
-                    self.library(self.partition,grant: self.access,removed: removed,page: page)
-                },for: .touchUpInside)
-                button.frame = CGRect(x: x,y: 4,width: 48,height: 48)
-                bar.addSubview(button)
-                x += 52
-            }
-            if pageIndex > 0 { control(9879,"chevron.left","stamp.previous",showingRemoved,pageIndex-1) }
-            if hasNext { control(9880,"chevron.right","stamp.next",showingRemoved,pageIndex+1) }
-            control(9878,showingRemoved ? "arrow.uturn.backward" : "clock.arrow.circlepath",
-                    showingRemoved ? "stamp.back" : "stamp.removed",!showingRemoved,0)
-        }
-        for tag in 9881...9882 { bar.viewWithTag(tag)?.removeFromSuperview() }
-        if librarySnapshot != nil && !privateShelf && !showingRemoved {
-            // The dedicated sticker tool opens this real library. Preserve
-            // both former long-press creation paths without stealing toolbar
-            // organization: the ordinary shelf contains photo/camera actions.
-            func addSource(_ tag: Int, _ symbol: String, _ label: String, _ source: String) {
-                let button = UIButton(type: .system)
-                button.tag = tag
-                button.setImage(UIImage(systemName: symbol), for: .normal)
-                button.accessibilityLabel = NSLocalizedString(label, comment: "")
-                button.addAction(UIAction { [weak self] _ in
-                    guard let self, self.valid, self.librarySnapshot?.current() == true,
-                          !self.privateShelf, !self.showingRemoved else { return }
-                    self.open(source)
-                }, for: .touchUpInside)
-                button.frame = CGRect(x: x, y: 4, width: 48, height: 48)
-                bar.addSubview(button)
-                x += 52
-            }
-            addSource(9881, "photo.on.rectangle", "stamp.add", "image")
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                addSource(9882, "camera", "composer.camera.take_photo", "camera")
-            }
-            let lock = bar.viewWithTag(9876) as? UIButton ?? UIButton(type: .system)
-            if lock.superview == nil {
-                lock.tag = 9876
-                lock.setImage(UIImage(systemName: "lock"),for: .normal)
-                lock.accessibilityLabel = NSLocalizedString("stamp.private",comment: "")
-                lock.addAction(UIAction { [weak self] _ in self?.unlock(.locked) }, for: .touchUpInside)
-                bar.addSubview(lock)
-            }
-            lock.frame = CGRect(x: x,y: 4,width: 48,height: 48)
-            x += 52
-            let vault = bar.viewWithTag(9877) as? UIButton ?? UIButton(type: .system)
-            if vault.superview == nil {
-                vault.tag = 9877
-                vault.setImage(UIImage(systemName: "archivebox"),for: .normal)
-                vault.accessibilityLabel = NSLocalizedString("stamp.vault",comment: "")
-                vault.addAction(UIAction { [weak self] _ in self?.unlock(.vault) },for: .touchUpInside)
-                bar.addSubview(vault)
-            }
-            vault.frame = CGRect(x: x,y: 4,width: 48,height: 48)
-            x += 52
-        }
-        for view in bar.subviews where view is StampButton && !keep.contains(ObjectIdentifier(view)) { view.removeFromSuperview() }
-        bar.contentSize = CGSize(width: x,height: 56)
-        if let c = bar.constraints.first(where: { $0.identifier == "stamp.width" }) { c.constant = x }
-        else {
-            let c = bar.widthAnchor.constraint(equalToConstant: x)
-            c.identifier = "stamp.width"
-            c.priority = .defaultHigh
-            c.isActive = true
-        }
-        if let anchor, anchor.superview != nil { bar.contentOffset.x = max(0,anchor.frame.minX-delta) }
+        for button in old where !keep.contains(ObjectIdentifier(button)) { button.removeFromSuperview() }
+        panel.setTiles(tiles)
+        editor.setStickerDock(panel, height: panel.desiredHeight)
     }
+
     @objc private func dismissTray() { closeTray() }
     private func discard(_ id: UUID) {
         guard librarySnapshot != nil else { removeChoice(id); return }
@@ -1309,8 +1317,9 @@ private final class ShelfGate: @unchecked Sendable {
         references[id] = nil
         choices.removeAll { $0.1 == id }
         if choices.isEmpty && librarySnapshot != nil { closeTray(); return }
-        if choices.isEmpty { tray?.removeFromSuperview(); tray = nil }
-        else { showTray() }
+        // Pending Vision work may still be producing other selected photos.
+        // Keep its existing job alive even when the last ready stamp is used.
+        showTray()
     }
     private func insert(_ art: StampArt, id: UUID, point: CGPoint?) {
         guard valid, permitted(id), let editor, editor.presentedViewController == nil else { return }
@@ -1464,11 +1473,14 @@ private final class ShelfGate: @unchecked Sendable {
     private var duplicates = [UUID:[StampReference]]()
     private func library(_ target: DiaryStamp.Partition,grant: ShelfAccess? = nil,removed: Bool = false,page: Int = 0) {
         closeTray()
-        guard valid, let account = owner?.accountId, let proof = grant?.revision ?? BearyEntrySyncStore.RowSnapshot.capture(),
+        guard valid, let editor, editor.toolbarEditor == nil, !editor.isClosing,
+              !editor.isDraftExitSaving, let account = owner?.accountId,
+              let proof = grant?.revision ?? BearyEntrySyncStore.RowSnapshot.capture(),
               let claim = BearyPeoplePublicationFence.shared.voiceClaim(), claim.publication == proof.publication,
               target == .ordinary || grant?.permits(target,document,account) == true else { return }
         showingRemoved = removed
         pageIndex = page
+        hasNext = false
         let ticket = owner?.clear
         access = grant
         issue = claim
@@ -1542,15 +1554,20 @@ private final class ShelfGate: @unchecked Sendable {
                 self.showTray()
             }
         }
+        // Show the real chrome immediately; admitted thumbnails arrive through
+        // the existing asynchronous proof-gated read above.
+        showTray()
         work.addOperation(read)
     }
 }
 
 extension StampBoard: PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        let token = pickerDoc
+        let token = pickerDoc, returnToShelf = pickerReturnsToShelf
         picker.dismiss(animated: true) { [weak self] in
             guard let self, self.valid, token == self.job else { return }
+            self.pickerReturnsToShelf = false
+            if results.isEmpty, returnToShelf { self.library(.ordinary); return }
             for result in results {
                 self.nextSlot += 1
                 let slot = self.nextSlot
@@ -1568,15 +1585,179 @@ extension StampBoard: PHPickerViewControllerDelegate, UIImagePickerControllerDel
             }
         }
     }
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { picker.dismiss(animated: true) }
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        let token = pickerDoc, returnToShelf = pickerReturnsToShelf
+        picker.dismiss(animated: true) { [weak self] in
+            guard let self, self.valid, token == self.job else { return }
+            self.pickerReturnsToShelf = false
+            if returnToShelf { self.library(.ordinary) }
+        }
+    }
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        let token = pickerDoc
+        let token = pickerDoc, returnToShelf = pickerReturnsToShelf
         let image = info[.originalImage] as? UIImage
         picker.dismiss(animated: true) { [weak self] in
-            guard let self, let image, token == self.job else { return }
+            guard let self, self.valid, token == self.job else { return }
+            self.pickerReturnsToShelf = false
+            guard let image else {
+                if returnToShelf { self.library(.ordinary) }
+                return
+            }
             self.nextSlot += 1
             self.process(image,slot: self.nextSlot,token: token)
         }
+    }
+}
+
+// The actual editor dock: one 58pt horizontal row, six visible cells when
+// space permits, with the original vertical drag-to-insert gesture intact.
+private final class StampTrayPanel: UIView {
+    let strip = UIScrollView()
+    let done = BearyHit44Button(type: .system)
+    let more = BearyHit44Button(type: .system)
+    let add = StampAddButton()
+    private let title = UILabel()
+    private let divider = UIView()
+    private var tiles: [UIView] = []
+    private weak var scrollAnchor: UIView?
+    private var anchorDelta: CGFloat = 0
+    private var lastHeight: CGFloat = 0
+    var heightDidChange: (() -> Void)?
+
+    private var headerHeight: CGFloat {
+        max(44, ceil(max(title.font.lineHeight, done.titleLabel?.font.lineHeight ?? 0)) + 8)
+    }
+    var desiredHeight: CGFloat { 4 + headerHeight + 58 + 8 }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = true
+        divider.backgroundColor = BearyColors.line
+        title.text = NSLocalizedString("stamp.name", comment: "")
+        title.font = BearyDynamicType.buttonFont()
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = BearyColors.ink
+        title.textAlignment = .center
+        title.accessibilityTraits = .header
+        done.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
+        done.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        done.titleLabel?.font = BearyDynamicType.secondarySemiboldFont()
+        done.titleLabel?.adjustsFontForContentSizeCategory = true
+        done.bearyAddPressFeedback()
+        more.tintColor = BearyColors.ink
+        more.setImage(BearyIconImages.image(named: "icon_more", pointSize: 20) ?? UIImage(systemName: "ellipsis"), for: .normal)
+        more.accessibilityLabel = NSLocalizedString("settings.help.more_title", comment: "")
+        more.showsMenuAsPrimaryAction = true
+        strip.showsHorizontalScrollIndicator = false
+        strip.showsVerticalScrollIndicator = false
+        strip.alwaysBounceVertical = false
+        strip.delaysContentTouches = false
+        strip.contentInsetAdjustmentBehavior = .never
+        add.showsMenuAsPrimaryAction = true
+        let chrome: [UIView] = [divider, title, more, done, strip]
+        for child in chrome { addSubview(child) }
+        lastHeight = desiredHeight
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    func setTiles(_ next: [UIView]) {
+        scrollAnchor = tiles.first { $0.superview === strip && $0.frame.maxX > strip.contentOffset.x }
+        anchorDelta = (scrollAnchor?.frame.minX ?? 0) - strip.contentOffset.x
+        tiles = next
+        setNeedsLayout()
+    }
+
+    func clear() {
+        heightDidChange = nil
+        more.menu = nil
+        add.menu = nil
+        tiles.forEach { $0.removeFromSuperview() }
+        tiles.removeAll()
+        scrollAnchor = nil
+        strip.contentSize = .zero
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let inner = max(0, bounds.width - 20)
+        let actualHeader = min(headerHeight, max(0, bounds.height - 4))
+        let side = min(max(44, done.sizeThatFits(CGSize(width: inner, height: headerHeight)).width + 10), max(44, inner / 3))
+        divider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1 / max(1, traitCollection.displayScale))
+        let headerVisible = actualHeader >= 44 && inner >= 88
+        more.frame = CGRect(x: 10, y: 4, width: side, height: actualHeader)
+        done.frame = CGRect(x: 10 + inner - side, y: 4, width: side, height: actualHeader)
+        title.frame = CGRect(x: 10 + side, y: 4, width: max(0, inner - 2 * side), height: actualHeader)
+        more.isUserInteractionEnabled = headerVisible
+        done.isUserInteractionEnabled = headerVisible
+        more.accessibilityElementsHidden = !headerVisible
+        done.accessibilityElementsHidden = !headerVisible
+        let rowHeight = min(58, max(0, bounds.height - actualHeader - 12))
+        strip.frame = CGRect(x: 10, y: 4 + actualHeader, width: inner, height: rowHeight)
+        strip.isHidden = rowHeight < 44
+        strip.accessibilityElementsHidden = strip.isHidden
+        // Do not compress hit targets on a narrow split view.
+        let visible = max(1, min(6, Int((inner + 3) / 47)))
+        let width = max(44, (inner - CGFloat(visible - 1) * 3) / CGFloat(visible))
+        for (i, tile) in tiles.enumerated() {
+            tile.bounds.size = CGSize(width: width, height: max(44, rowHeight))
+            tile.center = CGPoint(x: CGFloat(i) * (width + 3) + width / 2, y: max(44, rowHeight) / 2)
+        }
+        let contentWidth = max(inner, CGFloat(tiles.count) * (width + 3) - 3)
+        strip.contentSize = CGSize(width: contentWidth, height: max(44, rowHeight))
+        let maxOffset = max(0, contentWidth - inner)
+        if let anchor = scrollAnchor, tiles.contains(where: { $0 === anchor }) {
+            strip.contentOffset.x = min(maxOffset, max(0, anchor.frame.minX - anchorDelta))
+        } else if strip.contentOffset.x > maxOffset {
+            strip.contentOffset.x = maxOffset
+        }
+        scrollAnchor = nil
+        if abs(lastHeight - desiredHeight) > 0.5 {
+            lastHeight = desiredHeight
+            DispatchQueue.main.async { [weak self] in self?.heightDidChange?() }
+        }
+    }
+}
+
+private final class StampAddButton: BearyHit44Button {
+    private let outline = CAShapeLayer()
+    private let plus = UIImageView(image: UIImage(systemName: "plus"))
+    private let caption = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        accessibilityLabel = NSLocalizedString("stamp.add", comment: "")
+        accessibilityTraits = .button
+        outline.fillColor = UIColor.clear.cgColor
+        outline.lineDashPattern = [3, 3]
+        outline.lineWidth = 1
+        layer.addSublayer(outline)
+        plus.tintColor = BearyColors.ink
+        plus.contentMode = .scaleAspectFit
+        plus.isUserInteractionEnabled = false
+        caption.text = NSLocalizedString("stamp.add", comment: "")
+        caption.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 11))
+        caption.adjustsFontForContentSizeCategory = true
+        caption.textColor = BearyColors.gray
+        caption.textAlignment = .center
+        caption.isUserInteractionEnabled = false
+        caption.isAccessibilityElement = false
+        addSubview(plus)
+        addSubview(caption)
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        outline.frame = bounds
+        outline.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: BearyCorners.single).cgPath
+        outline.strokeColor = BearyColors.ink.withAlphaComponent(0.27).resolvedColor(with: traitCollection).cgColor
+        let measured = caption.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        let showCaption = measured.width <= bounds.width - 4 && measured.height + 26 <= bounds.height
+        caption.isHidden = !showCaption
+        let height = showCaption ? 24 + 2 + measured.height : 24
+        let y = (bounds.height - height) / 2
+        plus.frame = CGRect(x: (bounds.width - 24) / 2, y: y, width: 24, height: 24)
+        caption.frame = CGRect(x: 2, y: y + 26, width: max(0, bounds.width - 4), height: measured.height)
     }
 }
 
@@ -1595,6 +1776,10 @@ private final class StampButton: UIButton, UIGestureRecognizerDelegate {
         addGestureRecognizer(pan)
     }
     required init?(coder: NSCoder) { return nil }
+    override func imageRect(forContentRect contentRect: CGRect) -> CGRect {
+        let side = max(0, min(48, min(contentRect.width - 8, contentRect.height - 8)))
+        return CGRect(x: contentRect.midX - side / 2, y: contentRect.midY - side / 2, width: side, height: side)
+    }
     func configureRemoval(_ key: String) {
         let label = NSLocalizedString(key, comment: "")
         menu = UIMenu(children: [UIAction(title: label,attributes: .destructive) { [weak self] _ in self?.onRemove?() }])
