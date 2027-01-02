@@ -180,14 +180,9 @@ final class BearyAPI {
     /// 的 BearyAPI 扩展里，调用方不传 timeout 即自动命中本表，无需改调用方。
     static let uploadTimeout: TimeInterval = 180
     static let publishTimeout: TimeInterval = 120
-    // 审计 #20：搜索 GET 显式短超时——同类轻量 GET（天气，BearyNativeCommon
-    // fetchLocalWeather）取 20s；搜索与 session 级默认同为 10s，显式写出
-    // 是防 session 默认日后放宽时搜索跟着变慢。GET 网络错会重试 1 次
-    // （见 request），最坏约 20s 才进失败分支。
-    static let searchTimeout: TimeInterval = 10
     /// 数据同步审阅 #11：乐观写与等待类端点 15s 上限——弱网下最多等
     /// 15 秒即转失败 toast、恢复可点；session 级 10s 默认留给读请求，
-    /// 上传／发布／搜索已显式定值。
+    /// 上传／发布已显式定值。
     static let optimisticWriteTimeout: TimeInterval = 15
 
     // MARK: - 显式凭据请求（账号隔离改造）
@@ -245,22 +240,6 @@ final class BearyAPI {
         let hasGap: Bool
     }
 
-    // MARK: - 搜索
-
-
-
-
-    /// B2：同会话首屏搜索复用——完全相同的首屏 /search 请求在短时内只发一次，
-    /// 全站搜索与编辑器选人共用同一份缓存（选人只取其中的用户组）。
-    /// 仅首屏（无游标）进缓存；翻页请求走另一重载、每次都走网络。
-    /// 内存缓存，随会话丢弃；命中须账号一致（authAccountId），不跨号复用
-    /// “我的”组等鉴权敏感内容。
-    static let searchFirstPageTTL: TimeInterval = 60
-    /// 搜索首页缓存容量上限：写时清过期＋超量淘最旧（按 at 最旧先淘），
-    /// 避免长会话多词搜索把旧结果体一直留在内存（见 storeSearchFirstPage）。
-    static let searchFirstPageCacheMaxEntries = 50
-    var searchFirstPageCache: [String: (at: Date, accountId: Int?, result: SearchResult)] = [:]
-    let searchFirstPageCacheLock = NSLock()
 
     /// hw.machine 标识 → 营销型号名（近年代 iPhone 全系；新机型未入库时走上方回退）。
     static let modelNameByIdentifier: [String: String] = [
@@ -314,16 +293,6 @@ final class BearyAPI {
         var pinnedAt: Int?
     }
 
-    // MARK: - 日记归档（2026-12-07：只藏时间线，不删除；服务端已部署）
-
-    /// 归档／取消归档响应：POST /archive → {ok, archived: true, archived_at}；
-    /// POST /unarchive → {ok, archived: false, archived_at: null}。幂等。
-    /// 错误：未登录 401、不存在 404、非作者 403。
-    struct ArchiveResponse: Decodable {
-        var ok: Bool?
-        var archived: Bool?
-        var archivedAt: Int?
-    }
 
 
     // MARK: - 旧服务端评论（切片 3 迁移只读下回，评论本体已本地化）

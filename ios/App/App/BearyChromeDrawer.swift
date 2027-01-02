@@ -341,9 +341,6 @@ extension BearyChromeViewController {
                 UIAccessibility.post(notification: .screenChanged, argument: self.drawerMenuButton)
             }
             drawerWasOpen = isOpen
-            // 选标签待落筛选兜底：关闭完成回调被抓取打断没跑时，
-            // 下一次开/关落定在此消费（抽屉静止时内容更新一层）。
-            self.applyPendingDrawerTagFilter()
         }
         drawer.onProgressChanged = { [weak self] progress in
             self?.drawerSlideProgress = progress
@@ -362,7 +359,6 @@ extension BearyChromeViewController {
             // Keep the drawer in place. The admitted tag changes the diary
             // scope behind its existing interaction veil; there is no concurrent
             // drawer-closing animation or touch penetration.
-            self.pendingDrawerTagFilter = nil
             self.ensureTimelineVC().setTagFilter(tag)
         }
         drawer.onOpenFavorites = { [weak self] in self?.presentFavorites() }
@@ -400,14 +396,6 @@ extension BearyChromeViewController {
         tablePan.require(toFail: closePan)
     }
 
-    /// 消费抽屉选标签待落筛选（只生效一次，见 pendingDrawerTagFilter）。
-    func applyPendingDrawerTagFilter() {
-        // 外层判有无待落，内层 nil 即「全部」，两层分开判。
-        guard let outer = pendingDrawerTagFilter else { return }
-        pendingDrawerTagFilter = nil
-        let tag: String? = outer
-        ensureTimelineVC().setTagFilter(tag)
-    }
 
     /// 顶栏菜单钮：开／关抽屉（只在时间线页显示，见 updateTabSelection）。
     @objc func didTapDrawerMenu() {

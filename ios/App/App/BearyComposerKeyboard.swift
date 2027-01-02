@@ -25,11 +25,8 @@ extension BearyComposerViewController {
         }
         lastFocusedComposerInput = .body
         if currentKeyboardHeight > 0 && canApplyKeyboardLayout() {
-            // 键盘动画在途时不另起一路滚动：系统 caret 滚动＋键盘 inset
-            // 动画＋本回调三路抢偏移正是闪回的来源之一；只记 pending，
-            // 由 applyKeyboard 完成回调统一做一次带键盘曲线的修正。
+            // 键盘在途时不另起一路滚动，由 applyKeyboard 完成回调统一修正。
             if keyboardAnimationInFlight {
-                pendingFocusScrollAfterKeyboard = true
                 return
             }
             _ = scrollFocusedFieldIntoView(animated: BearyMotion.animated(true))
@@ -187,7 +184,6 @@ extension BearyComposerViewController {
         keyboardTransitionTicket &+= 1
         keyboardAnimationInFlight = false
         lastAppliedKeyboardHeight = -1
-        pendingFocusScrollAfterKeyboard = false
         keyboardSavedContentOffset = nil
         if !isBeingDismissed && !toolbarReanchoredForDismiss {
             currentKeyboardHeight = 0
@@ -252,7 +248,6 @@ extension BearyComposerViewController {
         // 合法范围；键盘显示期间用户主动拖动后快照作废、不恢复）。
         let wasVisible = keyboardVisible
         let isHiding = !showing || height == 0
-        if isHiding { pendingFocusScrollAfterKeyboard = false }
         if showing && height > 0 && !wasVisible {
             keyboardSavedContentOffset = scrollView.contentOffset
             keyboardVisible = true
@@ -326,9 +321,7 @@ extension BearyComposerViewController {
             // 本身（见动画块），完成回调不再另起一段滚动；这里只剩弹出
             // 后的焦点滚动消化。
             if !isHiding {
-                // 光标已在可视区时 scrollFocused 内部 no-op；键盘在途
-                // 中点按记下的 pending 在此统一消化，只做一次。
-                self.pendingFocusScrollAfterKeyboard = false
+                // 光标已在可视区时 scrollFocused 内部 no-op，只做一次。
                 // 2026-11-01：标题抵消与守卫复查已随标题滚动链删除；
                 // 标题为焦点方时 scrollFocusedFieldIntoView 直接返回 false，
                 // 这里只剩正文路径。

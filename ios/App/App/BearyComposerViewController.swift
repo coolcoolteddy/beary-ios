@@ -1394,7 +1394,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var quotePanelRenderedLimit = 50
     var quotePanelRenderedQuery = ""
     var quotePanelSeq = 0
-    var quotePanelLoading = false
     var quotePanelFailed = false
     /// 引用 sheet 呈现态：通顶底 sheet 实例（每次打开新建，关闭完成置 nil）。
     var quoteSheet: BearyQuoteSheetViewController?
@@ -1503,7 +1502,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var keyboardPageSuspended = false
     var keyboardAnimationInFlight = false
     var lastAppliedKeyboardHeight: CGFloat = -1
-    var pendingFocusScrollAfterKeyboard = false
     // 2026-11-01：标题聚焦快照/守卫/代次已随标题滚动链整段删除
     // （点标题只聚焦、不滚动，见 headlineDidBeginEditing）。
     /// S10：textViewDidChange 高度缓存（contentSize 高度作判据）；高度不变时跳过

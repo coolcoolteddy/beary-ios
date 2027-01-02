@@ -160,7 +160,7 @@ extension BearyDetailViewController {
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
             BearyMotion.setHidden(false, on: recipientRow)
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
-            recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentioned) ?? mentioned)
+            recipientLabel.text = "@" + mentioned
         } else {
             BearyMotion.setHidden(true, on: recipientRow)
             recipientLabel.text = nil

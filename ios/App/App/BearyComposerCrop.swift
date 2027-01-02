@@ -1187,7 +1187,6 @@ extension BearyComposerViewController {
     /// B1：把解码结果填回图片条：静图填预览（解码失败且有 key 时退回远程
     /// 缩略图）；实况视频填回内存供续传，读不到的记 liveVideoMissing
     ///（保留预览、不自动续传、不静默降级）并提示重新选择。
-    /// 调用方在填完后再调 resumePendingUploads。
     func applyRestoredImages(decoded: [(name: String, image: UIImage?)], liveVideos: [(videoName: String, data: Data?)]) {
         for entry in decoded {
             for item in imageItems {
@@ -1219,17 +1218,6 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 重开编辑器时续传：有本地文件、无 key、非失败态的项自动重新上传。
-    /// 失败态的项不自动续传，等用户点图重试；本地文件读不出的项置失败态。
-    /// B1：实况视频已丢的项（liveVideoMissing）不自动续传——无视频重传
-    /// 会把实况静默降级为静态，须用户重新选择。
-    /// 一律后台读盘解码（不复用条内图：解码失败时条内可能是远程缩略图，复用会把
-    /// 缩略图当原图上传）。
-    /// 新模型：新建态不续传——本地图只存本地，发布时由发布中心统一上传。
-    func resumePendingUploads() {
-        // 媒体迁移片4：编辑态也不续传预上传——本地图保存时
-        // 统一组装。保留入口供恢复路径调用，恒为空操作。
-    }
 
     // MARK: - 上传画质（选完图后按设置定方式；2026-11-29 Li 定）
 

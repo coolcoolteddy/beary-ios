@@ -43,7 +43,7 @@ extension BearyDiaryCardCell {
         if !isLockFoamActive, let mentioned = entry.mentionedName, !mentioned.isEmpty {
             recipientRow.isHidden = false
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”（后端原名，原样显示）。
-            recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentioned) ?? mentioned)
+            recipientLabel.text = "@" + mentioned
         } else {
             recipientRow.isHidden = true
             recipientLabel.text = nil
@@ -195,7 +195,7 @@ extension BearyDiaryCardCell {
         if !isLockFoamActive, let mentioned = entry.mentionedName, !mentioned.isEmpty {
             recipientRow.isHidden = false
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”（后端原名，原样显示）。
-            recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentioned) ?? mentioned)
+            recipientLabel.text = "@" + mentioned
         } else {
             recipientRow.isHidden = true
             recipientLabel.text = nil

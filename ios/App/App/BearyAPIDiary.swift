@@ -53,15 +53,6 @@ extension BearyAPI {
         }
     }
 
-    /// 我的标签：GET /beary/api/tags → [BearyTag]（登录；失败原样回传，调用方按无旧标签处理）。
-    func fetchMyTags(completion: @escaping (Result<[BearyTag], APIError>) -> Void) {
-        request("/beary/api/tags") { (result: Result<MyTagsResponse, APIError>) in
-            switch result {
-            case .success(let resp): completion(.success(resp.tags ?? []))
-            case .failure(let error): completion(.failure(error))
-            }
-        }
-    }
 
     /// 法律文本：GET /beary/api/legal?doc=<doc>（公开接口，无需登录）。
     /// suppressUnauthorized: true——游客在登录页同样拉取，401 只作失败回传，

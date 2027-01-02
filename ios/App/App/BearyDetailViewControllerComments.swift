@@ -174,7 +174,7 @@ private final class BearyCommentImageView: UIImageView {
 }
 
 /// polish-p2-15: comment row carrying identity + content signature for reuse.
-/// 切片 3：身份改字符串 key（本地 uuid／legacy-<服务端 id>），
+/// 评论行身份为本地记录 uuid，
 /// 删除钮与配图引用留行上，渲染时按序回填 tag 下标。
 private final class BearyCommentRowView: UIStackView {
     var commentKey: String = ""
@@ -193,13 +193,12 @@ private final class BearyCommentRowView: UIStackView {
     var commentContentLabel: UILabel?
 }
 
-/// 评论行展示项：本地记录与未迁旧服务端行统一成一份排序渲染。
+/// 评论行展示项：本地记录按统一顺序渲染。
 private struct BearyCommentDisplayItem {
     var key: String
     var content: String
     var createdAt: Int64
     var imageHash: String?
-    var legacyNote: BearyAPI.DiaryNote?
     /// 锚点失效降级文末时留的原句引用；其余为 nil。
     var quote: String? = nil
 }
@@ -742,14 +741,10 @@ extension BearyDetailViewController {
     }
 
     /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
-    /// 切片 3 本地化：读本地 store 即时渲染，游客（-1 桶）与只留
-    /// 本机篇同样可用（本地存、外发过滤）；登录态且篇目曾在服务端
-    /// （非 localOrigin）且未整篇迁完时，单篇拉旧服务端评论
-    /// fallback 显示并迁移。加载键含看者 id，账号切换后同一篇重拉。
+    /// 读本地 store 即时渲染；加载键含看者 id，账号切换后同一篇重拉。
     func updateCommentsSection() {
         guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
             comments = []
-            legacyComments = []
             commentsLoadedKey = nil
             commentProjectionProof = nil
             commentsLoadFailed = false
@@ -774,7 +769,6 @@ extension BearyDetailViewController {
         let loadKey = entryId + "|" + String(viewerId)
         if commentsLoadedKey != loadKey {
             commentsLoadedKey = loadKey
-            legacyComments = []
             commentsLoadFailed = false
         }
         reloadLocalComments(entryId: entryId)
@@ -782,18 +776,12 @@ extension BearyDetailViewController {
         applyCommentBottomInsets()
     }
 
-    /// 本地评论重读＋旧 fallback 去重（已映射的旧行不再显示，
-    /// 本地行已接替）。同步到达／迁移进度／本地增删后都走这里。
+    /// 本地评论重读：同步到达／迁移进度／本地增删后都走这里。
     func reloadLocalComments(entryId: String) {
         let owner = BearyBookmarkStore.currentOwner()
         let accountId = owner.accountId
-        if commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId
-            || !BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) {
-            legacyComments = []
-        }
         guard isAuthor, entry.id == entryId else {
             comments = []
-            legacyComments = []
             commentProjectionProof = nil
             commentsLoadFailed = false
             return
@@ -802,7 +790,6 @@ extension BearyDetailViewController {
         let projection = BearyProfileAssetsStore.detailCommentRead(entryId: entryId, accountId: accountId)
         guard owner == BearyBookmarkStore.currentOwner(), isAuthor, entry.id == entryId else {
             comments = []
-            legacyComments = []
             commentProjectionProof = nil
             commentsLoadFailed = false
             return
@@ -810,10 +797,6 @@ extension BearyDetailViewController {
         comments = projection.records
         commentProjectionProof = proof
         commentsLoadFailed = !projection.isComplete
-        if accountId > 0, !legacyComments.isEmpty {
-            let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
-            legacyComments.removeAll { mapping[String($0.id)] != nil }
-        }
     }
 
     /// profile-assets 记录／字节变化：评论可能刚同步到（或图字节
@@ -853,7 +836,7 @@ extension BearyDetailViewController {
                                      baseText: String) -> [BearyCommentDisplayItem] {
         guard hasCurrentCommentProjection,
               BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) else { return [] }
-        var items = commentPlacement.footerRecords.map { record -> BearyCommentDisplayItem in
+        let items = commentPlacement.footerRecords.map { record -> BearyCommentDisplayItem in
             // Suppress a footer row only when its annotation is present in
             // the applied body. A resolved but unplaced note keeps its quote.
             let quote = record.anchor.flatMap { anchor -> String? in
@@ -863,12 +846,7 @@ extension BearyDetailViewController {
             return BearyCommentDisplayItem(
                 key: record.uuid, content: record.content,
                 createdAt: record.createdAt, imageHash: record.imageHash,
-                legacyNote: nil, quote: quote)
-        }
-        items += legacyComments.filter { $0.content.nonBlank != nil || $0.imageKey.nonBlank != nil || $0.imageUrl.nonBlank != nil }.map {
-            BearyCommentDisplayItem(
-                key: "legacy-\($0.id)", content: $0.content,
-                createdAt: Int64($0.createdAt), imageHash: nil, legacyNote: $0)
+                quote: quote)
         }
         return items.sorted { a, b in
             if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
@@ -883,12 +861,7 @@ extension BearyDetailViewController {
         let hashPart = item.imageHash.map {
             $0 + (BearyProfileAssetsStore.hasCommentAssetData(forHash: $0) ? "|1" : "|0")
         } ?? ""
-        // Signed URLs rotate per fetch; with a key they do not change the image.
-        let legacy = item.legacyNote
-        let urlPart = legacy.map {
-            ($0.imageKey?.isEmpty ?? true) ? ($0.imageUrl ?? "") + ($0.thumbUrl ?? "") : ($0.imageKey ?? "")
-        } ?? ""
-        return [item.content, item.quote ?? "", String(item.createdAt), hashPart, urlPart, local,
+        return [item.content, item.quote ?? "", String(item.createdAt), hashPart, local,
                 entry.diaryTimeZone.identifier, traitCollection.preferredContentSizeCategory.rawValue,
                 String(traitCollection.userInterfaceStyle.rawValue)].joined(separator: "\u{1}")
     }
@@ -909,7 +882,6 @@ extension BearyDetailViewController {
         if !hasCurrentCommentProjection
             || !BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear) {
             comments = []
-            legacyComments = []
             commentProjectionProof = nil
         }
         // Commit the inline body before deriving which records remain in
@@ -1012,7 +984,6 @@ extension BearyDetailViewController {
             on: commentsEmptyView, animated: immediateCommentKey == nil)
         commentsEmptyView.refreshFloatingAnimation()
         BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
-        commentsRetryButton.isEnabled = !commentsLoading
     }
 
     @objc func commentsRetryTapped() {
@@ -1022,23 +993,9 @@ extension BearyDetailViewController {
         renderComments()
     }
 
-    /// 旧评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
-    /// 低数据模式／离线时优先 thumb，否则优先原图。无签名链接时退回 key 现算
-    ///（BearyImageURLs.imageURL，同日记图口径）。本地评论图走哈希伪 URL。
+    /// 本地评论图走哈希伪 URL。
     private func commentImageURL(for item: BearyCommentDisplayItem) -> URL? {
-        if let hash = item.imageHash {
-            return BearyCommentLocal.imageURL(hash: hash)
-        }
-        guard let note = item.legacyNote else { return nil }
-        if BearyConnectivity.isConstrained || BearyConnectivity.isOffline {
-            if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
-            if let full = note.imageUrl, let url = URL(string: full) { return url }
-        } else {
-            if let full = note.imageUrl, let url = URL(string: full) { return url }
-            if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
-        }
-        guard let key = note.imageKey, !key.isEmpty else { return nil }
-        return BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key))
+        item.imageHash.flatMap { BearyCommentLocal.imageURL(hash: $0) }
     }
 
     fileprivate func makeCommentRow(item: BearyCommentDisplayItem, index: Int) -> UIView {
@@ -1109,8 +1066,8 @@ extension BearyDetailViewController {
         // 配图（2026-12-09 Li 定）：单张，日记图片条同款——模糊占位＋淡入
         // （bearyFeedLoadImage blurUp）、失败亮重试钮；本地评论图走
         // 哈希伪 URL，加载器拦截只读本机，未同步模糊占位不亮重试、
-        // 文本照常显示；乐观行先画本地原图；旧 fallback 行走签名链接。
-        let hasImage = item.imageHash != nil || commentImageURL(for: item) != nil
+        // 文本照常显示；乐观行先画本地原图。
+        let hasImage = item.imageHash != nil
         if hasImage || commentLocalImages[item.key] != nil {
             let imageView = BearyCommentImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -1825,16 +1782,12 @@ extension BearyDetailViewController {
     }
 
     /// 评论配图开灯箱（点按手势与 VoiceOver 双击共用）：本地图走
-    /// 哈希 key 灯箱（加载器只读本机），旧 fallback 走服务端 key，
-    /// 都没有时用已加载图走本地图模式；关闭后焦点回配图。
+    /// 哈希 key 灯箱（加载器只读本机），否则用已加载图走本地图模式；
+    /// 关闭后焦点回配图。
     fileprivate func openCommentImage(item: BearyCommentDisplayItem, imageView: UIImageView?) {
         let originFrame = imageView.map { $0.convert($0.bounds, to: nil) }
         if let hash = item.imageHash {
             presentImageViewer(imageKeys: [hash], startIndex: 0, thumbnail: imageView?.image, originFrame: originFrame) { viewer in
-                viewer.focusReturnElement = imageView
-            }
-        } else if let key = item.legacyNote?.imageKey, !key.isEmpty {
-            presentImageViewer(imageKeys: [key], startIndex: 0, thumbnail: imageView?.image, originFrame: originFrame) { viewer in
                 viewer.focusReturnElement = imageView
             }
         } else if let image = commentLocalImages[item.key] ?? imageView?.image {
@@ -2036,6 +1989,15 @@ extension BearyDetailViewController {
         layout.display(BearyFusionRun.resolved(items), font: font, dark: traitCollection.userInterfaceStyle == .dark)
     }
 
+    private func displayBodyWithoutAnnotations(_ base: NSAttributedString) {
+        displayDiaryBody(base)
+        annotationLayoutItems = []
+        annotationInsertedRanges = []
+        annotationLineOverlay.items = []
+        annotationLineOverlay.setNeedsDisplay()
+        bodyLabel.accessibilityCustomActions = nil
+    }
+
     func refreshBodyAnnotations() {
         let author = isAuthor && hasCurrentCommentProjection
             && BearyLocalClearDurableState.acceptsLocalMutation(commentProjectionProof?.clear)
@@ -2070,12 +2032,7 @@ extension BearyDetailViewController {
         annotationBaseText = base.string
         bodyLabel.isHidden = hidden
         guard publish, !comments.isEmpty, !base.string.isEmpty else {
-            displayDiaryBody(base)
-            annotationLayoutItems = []
-            annotationInsertedRanges = []
-            annotationLineOverlay.items = []
-            annotationLineOverlay.setNeedsDisplay()
-            bodyLabel.accessibilityCustomActions = nil
+            displayBodyWithoutAnnotations(base)
             return
         }
         let baseText = base.string
@@ -2108,12 +2065,7 @@ extension BearyDetailViewController {
                 paragraph: startParagraph))
         }
         guard !resolved.isEmpty else {
-            displayDiaryBody(base)
-            annotationLayoutItems = []
-            annotationInsertedRanges = []
-            annotationLineOverlay.items = []
-            annotationLineOverlay.setNeedsDisplay()
-            bodyLabel.accessibilityCustomActions = nil
+            displayBodyWithoutAnnotations(base)
             return
         }
         resolved.sort {

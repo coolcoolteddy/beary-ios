@@ -104,26 +104,11 @@ extension BearyChromeViewController {
         case "light": dark = false
         default: dark = traitCollection.userInterfaceStyle == .dark
         }
-        let slogan: UIView
-        if UIAccessibility.isReduceMotionEnabled {
-            // 减动效：不播 Lottie，直接挂停留帧 53 静帧（不是末帧 89，末帧是空白）。
-            // 107 修复：静帧图改 aspectFill + 裁边——图高方向上下空白带被裁掉，
-            // 墨迹竖向中心（图高 49.3%）落在框中心附近、墨迹竖向区间（图高
-            // 40.3%–58.4%）完全落在可视带内，墨迹宽度回到约 90% 框宽，与 Lottie
-            // 路径（墨迹占画布宽 94.5%）基本对齐；旧 aspectFit 是静帧变小的根因。
-            let imageView = UIImageView(image: Self.sloganHoldImage(dark: dark))
-            imageView.contentMode = .scaleAspectFill
-            imageView.clipsToBounds = true
-            slogan = imageView
-        } else {
-            // 审计动效组：106KB 标语 JSON 不再主线程同步解析——先挂帧 53
-            // 静帧占位（与旧解析失败兜底同一张图），后台线程解析后再换；
-            // 解析失败则静帧即最终兜底，并记一行反馈日志（旧失败分支同款）。
-            let imageView = UIImageView(image: Self.sloganHoldImage(dark: dark))
-            imageView.contentMode = .scaleAspectFill
-            imageView.clipsToBounds = true
-            slogan = imageView
-        }
+        // 先挂帧53作为静态图；有动效时后台解析后替换，失败或减动效保留该帧。
+        // 原图按 aspectFill 裁掉空白带，保持墨迹大小与动态标语一致。
+        let slogan = UIImageView(image: Self.sloganHoldImage(dark: dark))
+        slogan.contentMode = .scaleAspectFill
+        slogan.clipsToBounds = true
         slogan.isUserInteractionEnabled = false
         slogan.translatesAutoresizingMaskIntoConstraints = false
         veil.addSubview(slogan)

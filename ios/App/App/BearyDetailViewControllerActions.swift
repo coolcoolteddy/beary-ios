@@ -1,18 +1,9 @@
 import UIKit
 
-// O-2 拆分：停留埋点＋关闭/更多菜单/点赞/看图/引用动作（自 BearyDetailViewController.swift 纯搬移，零行为变化）
+// 编辑／关闭／更多菜单／看图／引用动作。
 
 extension BearyDetailViewController {
 
-    // MARK: - 停留埋点
-
-    func reportDwell() {
-        guard !dwellReported, let start = dwellStart, let entryId = entry.id, !entryId.isEmpty else { return }
-        dwellReported = true
-        // 共享 plumbing（BearyDwell）：App 保持无门槛直报，minimumMs 默认 0；
-        // 网页 ≥1000ms 才报，与 App 已分叉，不统一门槛。
-        BearyDwell.report(entryId: entryId, since: start)
-    }
 
     // MARK: - 动作
 
@@ -235,27 +226,7 @@ extension BearyDetailViewController {
     func openImageViewer(index: Int, thumbnail: UIImage?, originFrame: CGRect?, focusReturnElement: UIView?, originCornerRadius: CGFloat = BearyCorners.single) {
         guard !imageKeys.isEmpty, index >= 0, index < imageKeys.count else { return }
         if presentedViewController != nil { return }
-        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
-        if let localImage = BearySampleDiaries.bundledImage(forKey: imageKeys[index]) {
-            presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
-                viewer.focusReturnElement = focusReturnElement
-                viewer.dismissOriginProvider = { [weak self] index in
-                    guard let self = self else { return nil }
-                    if !self.inlineGridView.isHidden {
-                        return self.inlineGridView.origin(at: index)
-                    }
-                    guard index >= 0, index < self.imageSlots.count else { return nil }
-                    let slot = self.imageSlots[index]
-                    guard !slot.isHidden else { return nil }
-                    let frame = slot.convert(slot.bounds, to: nil)
-                    let visible = self.imagesScrollView.convert(self.imagesScrollView.bounds, to: nil)
-                    guard frame.intersects(visible) else { return nil }
-                    return (frame: frame, element: slot)
-                }
-            }
-            return
-        }
-        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
+        let configure: (BearyEntryImageViewerViewController) -> Void = { viewer in
             viewer.focusReturnElement = focusReturnElement
             viewer.dismissOriginProvider = { [weak self] index in
                 guard let self = self else { return nil }
@@ -272,6 +243,12 @@ extension BearyDetailViewController {
                 return (frame: frame, element: slot)
             }
         }
+        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
+        if let localImage = BearySampleDiaries.bundledImage(forKey: imageKeys[index]) {
+            presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius, configure: configure)
+            return
+        }
+        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius, configure: configure)
     }
 
     @objc func quoteTapped() {

@@ -147,7 +147,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 旧账号回包已由容器复核丢弃，此处再钉一次桶，防写盘时账号已变。
     let snapshotBucket: String
     var navigationThrottle = TapThrottle()
-    var lastNavigationAt: Date?
     var lastImageViewerAt: Date?
     /// 回应串行提交器（每次点按都落地、带代次、过期回包丢弃；
     /// 在途点按只记最新意图，回包后按意图补发）。
@@ -160,13 +159,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var canPostEmote: Bool {
         !(entry.id ?? "").isEmpty
     }
-    var dwellStart: Date?
-    var dwellReported = false
     var dismissedFired = false
-    var chipKeys: [String] = []
-    /// 审计三轮第三批 26：上次 renderEmotes 渲染的排序后签名（key:count:mine 串），
-    /// 相等即无变化、直接返回，不重建 chip；nil 表示尚未渲染过一次。
-    var renderedEmoteSignature: String?
     /// 详情页重做（2026-10-30 预览定版，Li 点头）：单层内容列，两分支互斥。
     /// 栏宽 ＜632：leading = view 安全区 leading＋16、trailing = view 安全区 trailing−16
     /// （required 等式，宽 = 安全区宽−32；竖屏横向 inset 为 0，393 宽即 361pt 不变），不靠 centerX＋
@@ -682,10 +675,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 本地评论（切片 3：读 BearyProfileAssetsStore 评论集合，
     /// 旧到新；游客／只留本机篇同样本地可用）。
     var comments: [BearyCommentSyncRecord] = []
-    /// 未迁完的旧服务端评论（fallback 显示，迁一条少一条；
-    /// 已映射的不进此列，防与本地行重复）。
-    var legacyComments: [BearyAPI.DiaryNote] = []
-    /// 当前渲染的评论行身份序（本地 uuid／legacy-<id>），
+    /// 当前渲染的评论行身份序（本地记录 uuid），
     /// 删除钮与配图点按凭 tag 下标回查。
     var commentRowKeys: [String] = []
     var commentsLoadedKey: String?
@@ -697,13 +687,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let entryId: String
     }
     var commentProjectionProof: CommentProjectionProof?
-    /// 旧评论拉取失败（本地行照常显示，重试行只重试旧拉取）。
+    /// 本地评论读取失败：保留有效行并提供重试。
     var commentsLoadFailed = false
-    /// 评论加载代次（opt-A16）：每次旧拉取自增，回包只认最新代次，
-    /// 换号／重试时旧回包不覆盖新结果。
-    var commentsLoadSeq = 0
-    /// 旧评论拉取在途（opt-A16）：重试行在途禁用，防连点叠发。
-    var commentsLoading = false
     /// 带图评论落盘在途（opt-A13）：期间发送／发图／移除全守卫，
     /// 连点不重复落盘、不重复发。
     var commentSending = false
@@ -881,10 +866,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         titleMoodOverlay.setVisible(true)
         commentsEmptyView.setPageVisible(true)
         refreshGIFOverlays()
-        // 停留计时：只在首次出现时起计；其上再弹灯箱／picker 后回页不重置。
-        if dwellStart == nil && !dwellReported {
-            dwellStart = Date()
-        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -897,14 +878,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         bodyMoodOverlay.setVisible(false)
         titleMoodOverlay.setVisible(false)
         commentsEmptyView.setPageVisible(false)
-        // 只在详情本身被 dismiss 时上报与回调（其上弹灯箱／picker 不触发）。
+        // 只在详情本身被 dismiss 时回调（其上弹灯箱／picker 不触发）。
         guard isBeingDismissed else { return }
         // 视频离页即停（其上弹系统播放器时本页 viewDidDisappear 不走本分支，
         // isBeingDismissed 为 false，播放不受影响）。
         videoPlayerView.stopPlayback()
         // 语音离页即停（本页内嵌播放条，离页即停）。
         voicePlayerView.stopPlayback()
-        reportDwell()
         if !dismissedFired, let entryId = entry.id, !entryId.isEmpty {
             dismissedFired = true
             onDismissed?(entryId)
@@ -1020,13 +1000,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 重试钮（G7 失败态统一，不再只弹 4 秒 toast）。
     /// 页内已因占位转占位时不动（隐私占位优先于失败态）。
     /// B1：详情取数统一裁决——首开补拉与手动重试共用（与 routeFetchedEntry 同口径）。
-    /// 2026-12-06 本地优先收窄：只开自己的日记——本人即显示，非本人一律占位；
-    /// 拉黑／仅好友互关裁决整段删掉。`isMutualFriend` 恒为 false，只留签名供
-    /// SceneDelegate 的 switch 编译通过；互关逻辑删除后接线方清理时可删。
     enum DetailFetchDecision {
-        case show(Entry, isMutualFriend: Bool)
+        case show(Entry)
         case showPlaceholder(Entry)
-        case keepContent
     }
 
     /// B3 补拉基线：发补拉时记下各互动字段的当前值；回包合并时只合并
