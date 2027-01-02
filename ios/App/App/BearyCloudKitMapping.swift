@@ -71,7 +71,6 @@ enum BearyCloudKitRecord {
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
         "purgedAt", "attachmentId", "contentHash", "size",
         "templateId", "mediaHashes",
-        "updatedAt",
         "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
     ]
 
@@ -243,16 +242,6 @@ enum BearyCloudKitRecord {
     // One optional avatar-only singleton. Legacy readers ignore this name.
     static let avatarRecordName = "profile-avatar-v1"
 
-    static func avatarOnly(from record: CKRecord) -> BearyAvatarSyncRecord? {
-        let fields: Set<String> = ["payload", encryptedPayloadField, "avatarHash", "avatarAsset", "avatarUpdatedAt"]
-        guard record.recordID.recordName == avatarRecordName,
-              Set(record.allKeys()).isSubset(of: fields),
-              let set = profileAssets(from: record), set.isAvatarOnly,
-              string(record, "avatarHash") == set.avatar.hash,
-              (record["avatarAsset"] as? CKAsset != nil) == (set.avatar.hash != nil)
-        else { return nil }
-        return set.avatar
-    }
 
     /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。

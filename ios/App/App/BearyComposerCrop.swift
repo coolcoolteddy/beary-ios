@@ -155,13 +155,6 @@ extension BearyComposerViewController {
                            scope: BearyPickerPreviewScope, revision: UInt64, croppedLiveVideoData: Data? = nil) {
         guard acceptsCrop(item, scope: scope, revision: revision) else { return }
         let clearTicket = scope.localMutationTicket
-        var stillThere = false
-        for existing in imageItems {
-            if existing === item {
-                stillThere = true
-            }
-        }
-        if !stillThere { return }
         let oldName = item.localFile
         // A6：裁剪确认时固定账号与草稿 ID——后台落盘、删旧对与回填一律用这份身份。
         let pickAccountId = BearyDraftStore.currentAccountId
@@ -210,18 +203,6 @@ extension BearyComposerViewController {
             DispatchQueue.main.async {
                 guard let self = self, let item = item, self.acceptsCrop(item, scope: scope, revision: revision) else {
                     if let saved { Self.discardPickerPair(saved, accountId: pickAccountId, scope: scope) }
-                    return
-                }
-                var stillThere = false
-                for existing in self.imageItems {
-                    if existing === item {
-                        stillThere = true
-                    }
-                }
-                if !stillThere {
-                    if let saved = saved {
-                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-                    }
                     return
                 }
                 if let saved = saved, !cropWantsOriginal || savedOriginal != nil,

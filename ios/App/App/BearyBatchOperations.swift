@@ -59,11 +59,9 @@ enum BearyBatchOperations {
     /// including A -> B -> A with the same entry id.
     private final class RowDimLease {
         let owner: BearyBookmarkProjection.Owner
-        let entryId: String
         let initialAlpha: CGFloat
-        init(owner: BearyBookmarkProjection.Owner, entryId: String, initialAlpha: CGFloat) {
+        init(owner: BearyBookmarkProjection.Owner, initialAlpha: CGFloat) {
             self.owner = owner
-            self.entryId = entryId
             self.initialAlpha = initialAlpha
         }
     }
@@ -150,7 +148,7 @@ enum BearyBatchOperations {
                 if let old = BearyBatchOperations.dimLease(on: rowView) {
                     BearyBatchOperations.releaseDimLease(old, on: rowView)
                 }
-                let lease = RowDimLease(owner: owner, entryId: entryId, initialAlpha: rowView.alpha)
+                let lease = RowDimLease(owner: owner, initialAlpha: rowView.alpha)
                 objc_setAssociatedObject(rowView, &BearyBatchOperations.rowDimLeaseKey,
                                          lease, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
                 dimmed.append((rowView, lease))

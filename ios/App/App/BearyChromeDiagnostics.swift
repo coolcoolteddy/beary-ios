@@ -10,10 +10,6 @@ import UIKit
 enum DiagFile {
     static let fileName = "beary-diag.log"
     static let maxLines = 200
-    /// D2：诊断日志总开关（设置页通用分区“诊断日志”行上方）。
-    /// 默认开（未存过值时为 true），保持现有行为不变；关时 DiagFile 不再写入。
-    /// 与消息角标开关同款取值口径：object(forKey:) as? Bool ?? true。
-    static let enabledDefaultsKey = BearyDiagnosticRecordingGate.defaultsKey
     static var isEnabled: Bool {
         BearyDiagnosticRecordingGate.shared.committedEnabled
     }

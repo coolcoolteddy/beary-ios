@@ -1086,7 +1086,7 @@ extension BearyChromeViewController {
                 }
             }
         } else {
-            configureComposerPresentation(c, forEdit: false)
+            configureComposerPresentation(c)
         }
         if let reminderIntent {
             c.loadViewIfNeeded()
@@ -1174,13 +1174,8 @@ extension BearyChromeViewController {
         pendingCaptureAction = nil
         if SessionManager.shared.isLoggedIn {
             presentComposer(captureAction: captureAction, todayOrigin: todayOrigin, reminderIntent: reminderIntent)
-        } else if SessionManager.shared.authUnknown {
-            // 纯本地定版：身份未确认也先写本地，不等 /me、不弹登录页。
-            if !isComposerPresented() && presentedViewController == nil {
-                presentComposer(captureAction: captureAction, todayOrigin: todayOrigin, reminderIntent: reminderIntent)
-            }
         } else if !isComposerPresented() && presentedViewController == nil {
-            // /me 已确认未登录：本地免登，直接开编辑器。
+            // 本地免登录：身份未确认或已确认未登录都可直接写。
             presentComposer(captureAction: captureAction, todayOrigin: todayOrigin, reminderIntent: reminderIntent)
         }
     }
@@ -1197,7 +1192,7 @@ extension BearyChromeViewController {
         composer.presentationController?.delegate = composer
     }
 
-    func configureComposerPresentation(_ composer: BearyComposerViewController, forEdit: Bool) {
+    func configureComposerPresentation(_ composer: BearyComposerViewController) {
         if traitCollection.userInterfaceIdiom == .phone {
             configureWritingSheet(composer)
             return
@@ -1339,7 +1334,7 @@ extension BearyChromeViewController {
         c.onRequireLogin = { [weak self] in
             self?.presentLoginGate()
         }
-        configureComposerPresentation(c, forEdit: true)
+        configureComposerPresentation(c)
         #if DEBUG
         if paper == nil { BearyScreenshotSeed.paperCheckNative(entry, editor: c) }
         #endif

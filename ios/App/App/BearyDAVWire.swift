@@ -203,13 +203,6 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         return try perform(r,limit:65536,protocolClass:cls,launch:{ $0.resume();return true },finish:{ _ in },current:{ true })
     }
 #endif
-#if DEBUG
-    static func fixtureGET(_ protocolClass: URLProtocol.Type, limit: Int) throws -> Reply {
-        let url = try directory("https://fixture.invalid/dav/") // local-first: allow DEBUG URLProtocol fixture
-        return try perform(URLRequest(url: url),limit: limit,protocolClass: protocolClass, // local-first: allow DEBUG URLProtocol fixture
-                           launch: { $0.resume(); return true },finish: { _ in },current: { true })
-    }
-#endif
 
     private static func perform(_ r: URLRequest, limit: Int, protocolClass: URLProtocol.Type?,
                                 launch: (URLSessionTask) -> Bool, finish: (URLSessionTask) -> Void,

@@ -692,10 +692,6 @@ final class BearyBookSync {
 
     // MARK: - 触发
 
-    func kickForCurrentUser() {
-        guard let uid = SessionManager.shared.currentUser?.id else { return }
-        kickIfNeeded(userId: uid)
-    }
 
     /// force 为手动立即同步（绕过本启动已同步去重与仅 WiFi 门）；
     /// road 为整轮入口已定死的路，传入时不再选第二次。

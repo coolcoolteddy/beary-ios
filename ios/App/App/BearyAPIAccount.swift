@@ -100,16 +100,6 @@ extension BearyAPI {
 
     // MARK: - 账户与会话
 
-    /// 401 = 未登录，不是错误：无 reason 的通用 401 返回 nil（旧口径不变）。
-    /// 审计 P1-7：带 reason 的 401（封禁/踢下线/过期）透传 .authFailure——revoked
-    /// 原因服务端一次性发放（读后即删），此处不经通用 mapStatus（它会丢体），
-    /// 直接 perform 解体；且不触发全局 onUnauthorized（登录态变迁走 refreshMe）。
-    func fetchMe(completion: @escaping (Result<MeUser?, APIError>) -> Void) {
-        perform("/api/account/me", method: "GET") { [weak self] data, status, error in
-            guard let self = self else { return }
-            self.handleMeResponse(data: data, status: status, error: error, completion: completion)
-        }
-    }
 
     /// Authoritative refresh uses the original isolated credential. Only
     /// the existing offline screenshot seed may resolve a synthetic user,

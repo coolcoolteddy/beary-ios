@@ -82,8 +82,6 @@ enum BearySyncSeamTiming {
     static let slowSyncDelayCooling: TimeInterval = 5
     /// 可见缝线淡出后的冷却窗。
     static let cooldown: TimeInterval = 3
-    /// 「同步中」最短展示。
-    static let minSyncingShow: TimeInterval = 0.8
     /// 「已同步」停留（Li 2026-12-21：0.9 太长，改 0.6）。
     static let syncedLinger: TimeInterval = 0.6
     /// 待同步／失败全显一阵后收小字。

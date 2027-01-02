@@ -233,14 +233,7 @@ extension BearyDetailViewController {
     /// 的变化分支里调用——初始 renderAll（首帧）不走这里，避免首帧延迟。
     func fadeLabel(_ label: UILabel?) {
         guard let label = label else { return }
-        guard !UIAccessibility.isReduceMotionEnabled, label.window != nil else {
-            label.alpha = 1
-            return
-        }
-        label.alpha = 0
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            label.alpha = 1
-        })
+        fadeView(label)
     }
 
     func fadeView(_ view: UIView) {

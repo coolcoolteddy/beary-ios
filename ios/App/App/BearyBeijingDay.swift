@@ -7,10 +7,7 @@ import Foundation
 
 enum BearyBeijingDay {
     static var calendar: Calendar {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? TimeZone.current
-        cal.firstWeekday = 2
-        return cal
+        calendar(timeZone: TimeZone(secondsFromGMT: 8 * 3600) ?? .current)
     }
 
     /// 日记时区（2026-11-21 v20 §二）：写下时的设备时区 IANA 标识
@@ -41,10 +38,7 @@ enum BearyBeijingDay {
 
     /// 查看设备时区的公历（周条“今天”格、那年今日的“今天”走查看语境）。
     static var deviceCalendar: Calendar {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .current
-        cal.firstWeekday = 2
-        return cal
+        calendar(timeZone: .current)
     }
 
     enum LunarNewYearHoliday: Equatable {
@@ -248,18 +242,8 @@ enum BearyBeijingDay {
         return dayNumber(year: c.year, month: c.month, day: c.day)
     }
 
-    static func mondayOf(year: Int, month: Int, day: Int) -> (year: Int, month: Int, day: Int)? {
-        guard let date = date(year: year, month: month, day: day) else { return nil }
-        let weekday = calendar.component(.weekday, from: date)
-        let offset = (weekday + 5) % 7
-        guard let monday = calendar.date(byAdding: .day, value: -offset, to: date) else { return nil }
-        let comps = calendar.dateComponents([.year, .month, .day], from: monday)
-        guard let y = comps.year, let m = comps.month, let d = comps.day else { return nil }
-        return (y, m, d)
-    }
-
     /// 所在周的周首日：firstWeekday 为 Calendar weekday 编号（1=周日…7=周六），
-    /// 与 mondayOf 同口径、只换锚点；firstWeekday=2 时与 mondayOf 等价。
+    /// 周一作为首日时 firstWeekday = 2。
     static func weekStartOf(year: Int, month: Int, day: Int, firstWeekday: Int) -> (year: Int, month: Int, day: Int)? {
         guard let date = date(year: year, month: month, day: day) else { return nil }
         let weekday = calendar.component(.weekday, from: date)

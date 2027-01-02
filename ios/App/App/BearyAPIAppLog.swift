@@ -159,10 +159,6 @@ enum BearyAppLog {
         event("api \(method) \(path) -> \(status)")
     }
 
-    /// 供 zip 打包读取：调用方须在后台队列调用（同步读文件，不上主线程）。
-    static func readData() -> Data? {
-        return try? Data(contentsOf: url)
-    }
 
     // MARK: - 反馈包脱敏尾巴（2026-12-21：包里没日志，用户反馈无从查）
 

@@ -45,16 +45,6 @@ struct BearyStoredAccount: Codable {
     /// 故 r25-7 之前存的旧记录（无此键）须走下方自定义 init(from:) 兼容。
     var unrecoverable: Bool = false
 
-    /// 账号行展示名：显示名 → 邮箱前缀 → @handle → ID。
-    var displayTitle: String {
-        if let name = displayName, !name.isEmpty { return name }
-        if let email = email, !email.isEmpty {
-            let prefix = email.components(separatedBy: "@").first ?? ""
-            if !prefix.isEmpty { return prefix }
-        }
-        if let handle = handle, !handle.isEmpty { return "@" + handle }
-        return "ID \(userId)"
-    }
 }
 
 extension BearyStoredAccount {

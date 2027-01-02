@@ -717,7 +717,7 @@ class BearyProfileViewController: UIViewController {
         return labelValue
     }()
     lazy var modulesRetryButton: BearyButton = {
-        let buttonValue = BearyButton.retryPill()
+        let buttonValue = BearyButton.retryPage()
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         buttonValue.addTarget(self, action: #selector(modulesRetryTapped), for: .touchUpInside)

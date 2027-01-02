@@ -17,10 +17,7 @@ enum AnnualReportFillLogic {
     static func seasonalEntrance(now: Date, calendar: Calendar?, isOwn: Bool,
                                  countForYear: (Int) -> Int) -> Entrance? {
         guard isOwn, let calendar else { return nil }
-        let components = calendar.dateComponents([.year, .month], from: now)
-        guard let currentYear = components.year, let month = components.month else { return nil }
-        guard month == 12 || month == 1 else { return nil }
-        let year = month == 12 ? currentYear : currentYear - 1
+        guard let year = seasonYear(now: now, calendar: calendar) else { return nil }
         let count = countForYear(year)
         guard count > 0 else { return nil }
         return Entrance(year: year, count: count)

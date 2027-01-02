@@ -191,10 +191,7 @@ private final class SunView: UIView {
 /// 位置规格（4 位年份，第 1 位 98/-4°/-5、第 2 位 92/+5°/+3、第 3 位 88/+2.5°/+4、
 //  第 4 位 94/-2°/-3；0 固定 86 太阳，用所在位的旋转与位移）。
 final class CreativeYearView: UIView {
-    private let year: Int
-
     init(year: Int) {
-        self.year = year
         super.init(frame: .zero)
         isAccessibilityElement = true
         accessibilityLabel = String(year)

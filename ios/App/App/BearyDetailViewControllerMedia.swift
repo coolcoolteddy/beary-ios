@@ -567,11 +567,6 @@ extension BearyDetailViewController {
             return
         }
         // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）。
-        let showPlaceholderForQuote = {
-            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)
-            self.quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
-            self.quoteView.isHidden = false
-        }
         switch BearyQuoteGate.quoteVisibility(quote: quote) {
         case .deleted:
             // A2：已删除为终态占位，忘掉该键的展开态。
