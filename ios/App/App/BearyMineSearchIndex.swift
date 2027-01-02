@@ -473,10 +473,12 @@ final class BearyMineSearchIndex {
     }
 
     private func strictIndexedIDs(db: OpaquePointer, count: Int, limitProof: Bool = true,
-                                  isCancelled: () -> Bool = { false }) -> Set<String>? {
+                                  isCancelled: () -> Bool = { false },
+                                  recordRowID: ((String, Int64) -> Void)? = nil) -> Set<String>? {
         guard !limitProof || count <= maxProofRows else { return nil }
+        let sql = recordRowID == nil ? "SELECT entry_id FROM mine_fts" : "SELECT entry_id, rowid FROM mine_fts"
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT entry_id FROM mine_fts", -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         var ids = Set<String>()
         var step = sqlite3_step(stmt)
@@ -485,6 +487,10 @@ final class BearyMineSearchIndex {
             guard let text = sqlite3_column_text(stmt, 0) else { return nil }
             let id = String(cString: text)
             guard !id.isEmpty, ids.insert(id).inserted, ids.count <= count else { return nil }
+            if let recordRowID {
+                guard sqlite3_column_type(stmt, 1) == SQLITE_INTEGER else { return nil }
+                recordRowID(id, sqlite3_column_int64(stmt, 1))
+            }
             step = sqlite3_step(stmt)
         }
         return step == SQLITE_DONE && ids.count == count && !isCancelled() ? ids : nil
@@ -1296,8 +1302,27 @@ final class BearyMineSearchIndex {
         guard let handle = db else { return false }
         // Existing IDs must agree with the fingerprint table before any
         // incremental update. A mismatched table can only be rebuilt whole.
-        let existingIDs = stored.flatMap {
-            strictIndexedIDs(db: handle, count: $0.count, limitProof: false, isCancelled: isCancelled)
+        // Select changed IDs once, in the same order as the previous
+        // deletion loop. For a single edit retain the old scan; for a batch,
+        // reuse the existing identity scan to avoid repeated UNINDEXED scans.
+        var changedIDs: [String] = []
+        if !forceRebuild, schemaVersion == currentSchemaVersion, let stored {
+            for (index, item) in stored.enumerated() {
+                if index % 16 == 0, isCancelled() { return false }
+                if newFingerprints[item.key] != item.value { changedIDs.append(item.key) }
+            }
+        }
+        let useRowIDs = changedIDs.count > 1
+        let changedSet: Set<String> = useRowIDs ? Set(changedIDs) : []
+        var changedRowIDs: [String: Int64] = [:]
+        let existingIDs: Set<String>? = stored.flatMap { previous in
+            if useRowIDs {
+                return strictIndexedIDs(db: handle, count: previous.count, limitProof: false, isCancelled: isCancelled,
+                                        recordRowID: { id, rowID in
+                    if changedSet.contains(id) { changedRowIDs[id] = rowID }
+                })
+            }
+            return strictIndexedIDs(db: handle, count: previous.count, limitProof: false, isCancelled: isCancelled)
         }
         guard !isCancelled() else { return false }
 
@@ -1314,21 +1339,30 @@ final class BearyMineSearchIndex {
         if fullRebuild {
             guard sqlite3_exec(db, "DELETE FROM mine_fts", nil, nil, nil) == SQLITE_OK,
                   sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil) == SQLITE_OK else { return false }
-        } else if let stored {
+        } else if stored != nil {
+            let deleteSQL = useRowIDs ? "DELETE FROM mine_fts WHERE rowid = ? AND entry_id = ?"
+                : "DELETE FROM mine_fts WHERE entry_id = ?"
             var deletion: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "DELETE FROM mine_fts WHERE entry_id = ?", -1, &deletion, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(db, deleteSQL, -1, &deletion, nil) == SQLITE_OK,
                   let deletion else { return false }
             defer { sqlite3_finalize(deletion) }
             var deletionFP: OpaquePointer?
             guard sqlite3_prepare_v2(db, "DELETE FROM mine_entry_fp WHERE entry_id = ?", -1, &deletionFP, nil) == SQLITE_OK,
                   let deletionFP else { return false }
             defer { sqlite3_finalize(deletionFP) }
-            for (index, item) in stored.enumerated() where newFingerprints[item.key] != item.value {
+            for (index, id) in changedIDs.enumerated() {
                 if index % 16 == 0, isCancelled() { return false }
-                for stmt in [deletion, deletionFP] {
-                    guard sqlite3_reset(stmt) == SQLITE_OK, sqlite3_clear_bindings(stmt) == SQLITE_OK,
-                          bindText(stmt, 1, item.key), sqlite3_step(stmt) == SQLITE_DONE else { return false }
+                guard sqlite3_reset(deletion) == SQLITE_OK, sqlite3_clear_bindings(deletion) == SQLITE_OK else { return false }
+                if useRowIDs {
+                    guard let rowID = changedRowIDs[id],
+                          sqlite3_bind_int64(deletion, 1, rowID) == SQLITE_OK,
+                          bindText(deletion, 2, id) else { return false }
+                } else {
+                    guard bindText(deletion, 1, id) else { return false }
                 }
+                guard sqlite3_step(deletion) == SQLITE_DONE, sqlite3_changes(handle) == 1,
+                      sqlite3_reset(deletionFP) == SQLITE_OK, sqlite3_clear_bindings(deletionFP) == SQLITE_OK,
+                      bindText(deletionFP, 1, id), sqlite3_step(deletionFP) == SQLITE_DONE else { return false }
             }
         }
         var insertion: OpaquePointer?
