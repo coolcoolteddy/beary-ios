@@ -1603,6 +1603,8 @@ final class BearyProfilePersonalModulesCard: UIView {
     private weak var anniversaryDateRow: UIStackView?
     private var anniversaryYearsWidth: NSLayoutConstraint?
     private var annualPaperBand = false
+    private var annualPaperLeading: NSLayoutConstraint?
+    private var annualPaperTrailing: NSLayoutConstraint?
 
     /// Only the anniversary uses the live year tabs in the heading at normal
     /// sizes. Large accessibility text gives the same tabs their own row.
@@ -1649,12 +1651,33 @@ final class BearyProfilePersonalModulesCard: UIView {
         text.spacing = BearySpace.xs
         headerStack.insertArrangedSubview(text, at: index)
         contentStack.isLayoutMarginsRelativeArrangement = true
+        // The paper background bleeds out to the scroll column's edges;
+        // the actual header stays aligned with the other module headings.
         contentStack.directionalLayoutMargins = NSDirectionalEdgeInsets(
-            top: BearySpace.md, leading: BearySpace.sm, bottom: BearySpace.md, trailing: BearySpace.sm)
-        backgroundColor = UIColor { traits in
+            top: BearySpace.md, leading: 0, bottom: BearySpace.md, trailing: 0)
+        let paper = UIView()
+        paper.translatesAutoresizingMaskIntoConstraints = false
+        paper.isUserInteractionEnabled = false
+        paper.backgroundColor = UIColor { traits in
             BearyColors.orange.resolvedColor(with: traits).withAlphaComponent(
                 traits.userInterfaceStyle == .dark ? 0.15 : 0.10)
         }
+        insertSubview(paper, at: 0)
+        let leading = paper.leadingAnchor.constraint(equalTo: leadingAnchor)
+        let trailing = paper.trailingAnchor.constraint(equalTo: trailingAnchor)
+        NSLayoutConstraint.activate([
+            leading, trailing,
+            paper.topAnchor.constraint(equalTo: topAnchor),
+            paper.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        annualPaperLeading = leading
+        annualPaperTrailing = trailing
+    }
+
+    /// Outset is relative to the actual Review column, not the device screen.
+    func setAnnualPaperOutset(_ inset: CGFloat) {
+        annualPaperLeading?.constant = -inset
+        annualPaperTrailing?.constant = inset
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
