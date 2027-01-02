@@ -167,9 +167,23 @@ class Contract(unittest.TestCase):
         timeline = (ROOT / "BearyTimelineViewController.swift").read_text().split("func pageDidLeave()",1)[1].split("\n    }",1)[0]
         self.assertIn("BearyShareImageOptionsViewController.retireHost(self)", timeline)
         chrome = (ROOT / "BearyChromeEntry.swift").read_text()
-        for marker in ("func closeSplitDetail()", "func parkSplitPane()", "if let old = splitDetailVC",
-                       "if self.currentPage != .timeline {"):
+        for marker in ("func closeSplitDetail()", "if let old = splitDetailVC"):
             self.assertIn("BearyShareImageOptionsViewController.retireHost(", chrome.split(marker,1)[1].split("\n        }",1)[0])
+        # A stale promotion must not retire a replacement. Leaving the originating
+        # page must retire the active share before the split view becomes hidden.
+        promote = chrome.split("private func schedulePromoteSplitPaneToModal(", 1)[1].split("\n    }", 1)[0]
+        origin = "guard let origin = self.splitPaneOriginPage, self.currentPage == origin else {"
+        self.assertIn(origin, promote)
+        self.assertLess(promote.index("isCurrent() else { return }"), promote.index(origin))
+        self.assertLess(promote.index(origin), promote.index("detach()"))
+        away = promote.split(origin, 1)[1].split("}", 1)[0]
+        self.assertEqual(away.split(), ["self.parkSplitPane()", "return"])
+        park = chrome.split("func parkSplitPane()", 1)[1].split("\n    }", 1)[0]
+        retire = "BearyShareImageOptionsViewController.retireHost(splitDetailVC)"
+        hide = "splitDetailVC?.view.isHidden = true"
+        self.assertIn(retire, park)
+        self.assertIn(hide, park)
+        self.assertLess(park.index(retire), park.index(hide))
         self.assertIn("retireShareNavigationOrigin()", chrome.split("func presentDetail(entry:",1)[1].split("let detail =",1)[0])
         self.assertIn("retireShareNavigationOrigin()", chrome.split('DiagFile.mark("presentComposer-authed")',1)[1].split("let c =",1)[0])
         self.assertIn("retireShareNavigationOrigin()", chrome.split("private func presentComposerForEditVerified",1)[1].split("let c =",1)[0])

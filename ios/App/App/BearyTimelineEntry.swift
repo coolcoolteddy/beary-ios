@@ -896,9 +896,9 @@ extension BearyTimelineViewController {
 
     /// 只有改了日期或时间才需要重新决定分区、分页边界和选中日。
     /// 普通编辑仍只改命中行，不重拉列表。
-    func applyEditedEntry(_ entry: Entry, original: Entry) {
+    func applyEditedEntry(_ entry: Entry, movedFrom original: Entry?) {
         guard let entryId = entry.id else { return }
-        if original.id == entryId, original.createdAt != entry.createdAt || original.tzName != entry.tzName {
+        if let original {
             let days = Set([original, entry].compactMap { row in
                 row.createdAt.flatMap { BearyBeijingDay.dayKey(ofMs: $0, tzName: row.tzName) }
             })

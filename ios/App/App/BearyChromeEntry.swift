@@ -1307,7 +1307,14 @@ extension BearyChromeViewController {
                           SessionManager.shared.currentAuthEpoch == auth else { return }
                     // commitEditSave already persisted the complete entry. This
                     // callback only projects the accepted result into the UI.
-                    self.timelineVC?.applyEditedEntry(updated, original: entry)
+                    let moved = entry.id != nil && entry.id == updated.id
+                        && (entry.createdAt != updated.createdAt || entry.tzName != updated.tzName)
+                    // 回顾或今日改日时列表可能尚未创建。只失效当前桶的可重建首屏，
+                    // 不让免登录冷启先展示迁移前的旧日期，也不拿显示行写回日记。
+                    if moved, let bucket = BearyLocalBucket.confirmedBucket() {
+                        BearyTimelineCache.purge(bucket: bucket)
+                    }
+                    self.timelineVC?.applyEditedEntry(updated, movedFrom: moved ? entry : nil)
                     self.profileVC?.applyEditedEntry(updated)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
