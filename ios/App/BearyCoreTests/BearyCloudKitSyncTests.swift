@@ -2980,6 +2980,215 @@ final class DAVRestoreAuthorityTests: XCTestCase {
         XCTAssertThrowsError(try wire("PUT","W/\"old\""))
         XCTAssertThrowsError(try wire("GET").strong())
     }
+    // These synthetic responses exercise the production proof sequence without
+    // URLSession, configuration, credentials, a diary archive or a real server.
+    private final class WriteProofFixture {
+        enum Mode: Equatable {
+            case collision, slow, noDate, digest, weak, fixed, ignoreCreate, ignoreWrong, ignoreOld
+            case readMismatch, cleanupFailure, timeoutAfterCreate, revokedAfterCreate, badRejection
+            case noPutValidator, changedValidator, createFailure, replaceFailure
+        }
+        struct Call {
+            let verb: String
+            let condition: String?
+            let bodyCount: Int?
+        }
+        let mode: Mode
+        var calls: [Call] = []
+        var data: Data?
+        var version = 0
+        var rejected: [String] = []
+        private(set) var revoked = false
+
+        init(_ mode: Mode) { self.mode = mode }
+
+        private var tag: String? {
+            guard let data else { return nil }
+            switch mode {
+            case .digest: return "\"" + BearyWebDAV.hash(data) + "\""
+            case .weak: return "W/\"v1\""
+            case .fixed: return "\"v1\""
+            case .collision where version == 2: return "\"wrong\""
+            default: return "\"v\(version)\""
+            }
+        }
+        private var date: String? {
+            if mode == .noDate { return nil }
+            if mode == .slow || mode == .digest {
+                return String(format:"Sat, 02 Jan 2027 05:00:%02d GMT",version)
+            }
+            return "Sat, 02 Jan 2027 05:00:00 GMT"
+        }
+        private func reply(_ status: Int, body: Data = Data(), etag: String? = nil) -> BearyDAVWire.Reply {
+            BearyDAVWire.Reply(status:status,data:body,etag:etag,serverDate:date)
+        }
+        func request(_ verb: String, _ body: Data?, _ condition: String?) throws -> BearyDAVWire.Reply {
+            guard !revoked else { throw BearyDAVWire.Failure.stale }
+            calls.append(.init(verb:verb,condition:condition,bodyCount:body?.count))
+            switch verb {
+            case "GET":
+                guard let data else { return reply(404) }
+                let current = mode == .readMismatch ? Data("foreign-fixture".utf8) : data
+                let etag = mode == .changedValidator ? "\"changed-on-read\"" : tag
+                return reply(200,body:current,etag:etag)
+            case "PUT":
+                guard let body, let condition else { return reply(400) }
+                let exists = data != nil
+                if !exists && mode == .createFailure { return reply(200) }
+                if exists && condition == tag && mode == .replaceFailure { return reply(409) }
+                let allowed = exists ? condition == tag : condition == "*"
+                if !allowed {
+                    let ignore = (mode == .ignoreCreate && condition == "*") ||
+                        (mode == .ignoreWrong && condition != "*" && condition != "\"v1\"") ||
+                        (mode == .ignoreOld && condition == "\"v1\"")
+                    if !ignore {
+                        rejected.append(condition)
+                        return reply(mode == .badRejection ? 409 : 412)
+                    }
+                }
+                data = body; version += 1
+                if !exists && mode == .timeoutAfterCreate {
+                    throw BearyDAVWire.WriteCheck.inconclusive(.timeout)
+                }
+                if !exists && mode == .revokedAfterCreate { revoked = true }
+                return reply(exists ? 204 : 201,etag:mode == .noPutValidator ? nil : tag)
+            case "DELETE":
+                guard condition == tag, data != nil else { return reply(412) }
+                if mode == .cleanupFailure { return reply(409) }
+                data = nil
+                return reply(204)
+            default: return reply(400)
+            }
+        }
+        func run() throws { try BearyDAVWire.verifyWritesFixture(request) }
+    }
+
+    private func assertWriteReason(_ mode: WriteProofFixture.Mode, _ expected: BearyDAVWire.WriteCheck.Reason,
+                                   file: StaticString = #filePath, line: UInt = #line) -> WriteProofFixture {
+        let server = WriteProofFixture(mode)
+        XCTAssertThrowsError(try server.run(),file:file,line:line) { error in
+            guard let check = error as? BearyDAVWire.WriteCheck,
+                  case .inconclusive(let actual) = check else {
+                return XCTFail("Expected a typed inconclusive result",file:file,line:line)
+            }
+            XCTAssertEqual(actual,expected,file:file,line:line)
+        }
+        return server
+    }
+
+    func testWriteProofOpaqueTagCollisionNoFalseUnsupported() throws {
+        let server = WriteProofFixture(.collision)
+        try server.run()
+        XCTAssertEqual(server.calls.map(\.verb),["PUT","PUT","GET","PUT","PUT","PUT","GET","DELETE"])
+        XCTAssertEqual(server.calls.first?.condition,"*")
+        XCTAssertEqual(server.rejected.count,3)
+        guard server.calls.count == 8, server.rejected.count == 3 else { return }
+        XCTAssertEqual(server.calls[1].condition,"\"v1\"")
+        XCTAssertEqual(server.rejected.first,"*")
+        XCTAssertNotEqual(server.rejected[1],"\"v1\"")
+        XCTAssertNotEqual(server.rejected[1],"\"wrong\"")
+        XCTAssertNoThrow(try BearyDAVWire.Reply(status:200,data:Data(),etag:server.rejected[1]).strong())
+        XCTAssertEqual(server.rejected.last,"\"v1\"")
+        XCTAssertEqual(server.calls.last?.condition,"\"wrong\"")
+        XCTAssertEqual(Set(server.calls.compactMap(\.bodyCount)),Set([36]))
+        XCTAssertNil(server.data)
+    }
+
+    func testWriteProofRetainsVersionEvidenceRequirement() throws {
+        for mode in [WriteProofFixture.Mode.slow,.noDate] {
+            let server = assertWriteReason(mode,.versionEvidence)
+            XCTAssertEqual(server.calls.map(\.verb),["PUT","PUT","PUT","PUT","GET","DELETE"])
+            XCTAssertTrue(server.rejected.isEmpty)
+            XCTAssertNil(server.data)
+        }
+        let digest = WriteProofFixture(.digest)
+        try digest.run()
+        XCTAssertEqual(digest.rejected.count,3)
+        XCTAssertNil(digest.data)
+        let noPut = WriteProofFixture(.noPutValidator)
+        try noPut.run()
+        XCTAssertEqual(noPut.rejected.count,3)
+        XCTAssertNil(noPut.data)
+    }
+
+    func testWriteProofRefusesUnsafeConditionalWrites() {
+        for mode in [WriteProofFixture.Mode.weak,.fixed,.ignoreCreate,.ignoreWrong,.ignoreOld] {
+            let server = WriteProofFixture(mode)
+            XCTAssertThrowsError(try server.run()) { error in
+                guard let check = error as? BearyDAVWire.WriteCheck, case .unsupported = check else {
+                    return XCTFail("Expected unsupported proof")
+                }
+            }
+            if mode == .weak { XCTAssertFalse(server.calls.contains { $0.verb == "DELETE" }) }
+        }
+        XCTAssertNotNil(assertWriteReason(.readMismatch,.readBack).data)
+        XCTAssertNotNil(assertWriteReason(.cleanupFailure,.cleanupStatus).data)
+        XCTAssertNil(assertWriteReason(.badRejection,.rejectionStatus).data)
+        _ = assertWriteReason(.createFailure,.createStatus)
+        _ = assertWriteReason(.replaceFailure,.replaceStatus)
+        _ = assertWriteReason(.changedValidator,.validatorMismatch)
+    }
+
+    func testWriteProofUncertainCommitCleanupAndRevocation() {
+        let timeout = assertWriteReason(.timeoutAfterCreate,.timeout)
+        XCTAssertEqual(timeout.calls.map(\.verb),["PUT","GET","DELETE"])
+        XCTAssertEqual(timeout.calls.last?.condition,"\"v1\"")
+        XCTAssertNil(timeout.data)
+        let revoked = WriteProofFixture(.revokedAfterCreate)
+        XCTAssertThrowsError(try revoked.run()) { error in
+            guard let failure = error as? BearyDAVWire.Failure, case .stale = failure else {
+                return XCTFail("Expected revoked admission")
+            }
+        }
+        XCTAssertEqual(revoked.calls.map(\.verb),["PUT"])
+        XCTAssertNotNil(revoked.data)
+    }
+
+    private final class WriteRetryDAV: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            guard let url = request.url, url.host == "fixture.invalid",
+                  request.value(forHTTPHeaderField:"Authorization") == nil else {
+                client?.urlProtocol(self,didFailWithError:URLError(.badURL)); return
+            }
+            let status: Int
+            switch request.httpMethod {
+            case "GET": client?.urlProtocol(self,didFailWithError:URLError(.timedOut)); return
+            case "PUT": status = 429
+            case "DELETE": status = 503
+            default: client?.urlProtocol(self,didFailWithError:URLError(.cannotConnectToHost)); return
+            }
+            guard let response = HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:nil) else {
+                client?.urlProtocol(self,didFailWithError:URLError(.badServerResponse)); return
+            }
+            client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    func testWriteProofTransportReasonsWithoutChangingOtherRequests() {
+        let cases: [(String, Data?, String?, BearyDAVWire.WriteCheck.Reason)] = [
+            ("GET",nil,nil,.timeout),("PUT",Data([1]),"*",.rateLimited),
+            ("DELETE",nil,"\"v1\"",.serverUnavailable),("PROPFIND",Data([1]),nil,.transport)
+        ]
+        for (method,body,condition,reason) in cases {
+            XCTAssertThrowsError(try BearyDAVWire.fixture(WriteRetryDAV.self,method:method,
+                                      body:body,condition:condition,writeCheck:true)) { error in
+                guard let check = error as? BearyDAVWire.WriteCheck, case .inconclusive(let actual) = check else {
+                    return XCTFail("Expected typed write proof retry")
+                }
+                XCTAssertEqual(actual,reason)
+            }
+            XCTAssertThrowsError(try BearyDAVWire.fixture(WriteRetryDAV.self,method:method,
+                                      body:body,condition:condition)) { error in
+                guard let failure = error as? BearyDAVWire.Failure, case .retry = failure else {
+                    return XCTFail("Ordinary requests still return the original retry error")
+                }
+            }
+        }
+    }
     #endif
     func testNASContractWithoutNetwork() throws {
         let base = try BearyDAVWire.directory("https://storage.invalid:5006/dav/beary/")

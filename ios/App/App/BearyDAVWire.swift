@@ -39,11 +39,13 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private var bytes = Data()
     private var reply: Reply?
     private var failed = false
+    private var timedOut = false
     private init(limit: Int) { self.limit = limit }
 
     static func request(_ config: BearyWebDAV.Config, _ owner: BearyWebDAV.Owner,
                         _ method: String, _ name: String, body: Data? = nil,
-                        condition: String? = nil, limit: Int = maxBytes, pin: BearyEntrySyncStore.RowSnapshot? = nil) throws -> Reply {
+                        condition: String? = nil, limit: Int = maxBytes, pin: BearyEntrySyncStore.RowSnapshot? = nil,
+                        writeCheck: Bool = false) throws -> Reply {
         guard !Thread.isMainThread, owner.current(),
               !config.user.isEmpty, !config.user.contains(":"), !config.password.isEmpty,
               !config.user.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
@@ -57,11 +59,18 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             return owner.commit(source, install: {
                 return owner.grant.launchAdmitted(task)
             })
-        }, finish: owner.grant.finish, current: { owner.current() })
+        }, finish: owner.grant.finish, current: { owner.current() }, writeCheck: writeCheck)
     }
 
     enum WriteCheck: Error, Sendable {
-        case unsupported, inconclusive
+        // Internal, non-sensitive categories. No endpoint, response, credentials
+        // or server-provided strings are retained or shown to the user.
+        enum Reason: Equatable, Sendable {
+            case timeout, rateLimited, serverUnavailable, transport, interrupted
+            case createStatus, replaceStatus, rejectionStatus, cleanupStatus
+            case readBack, validatorMismatch, versionEvidence
+        }
+        case unsupported, inconclusive(Reason)
         var message: String {
             switch self {
             case .unsupported:
@@ -98,10 +107,25 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }) { return }
         forgetWriteProof()
         let name = "beary14-test-" + UUID().uuidString.lowercased()
-        func send(_ verb: String, _ body: Data? = nil, _ condition: String? = nil) throws -> Reply {
+        try verifyWriteSequence { verb, body, condition in
             guard admitted() else { throw Failure.stale }
-            do { return try request(config, owner, verb, name, body: body, condition: condition, pin: pin) }
-            catch Failure.retry { throw WriteCheck.inconclusive }
+            return try request(config, owner, verb, name, body: body, condition: condition,
+                               pin: pin, writeCheck: true)
+        }
+        guard admitted() else { throw Failure.stale }
+        proofLock.withLock {
+            $0 = (scope, Date().addingTimeInterval(300), DispatchTime.now() + .seconds(300))
+        }
+    }
+
+    // Production and offline fixtures exercise the very same write sequence.
+    // The caller admits every request; this helper has no credentials or I/O
+    // except the supplied request function.
+    private static func verifyWriteSequence(
+        _ request: (String, Data?, String?) throws -> Reply
+    ) throws {
+        func send(_ verb: String, _ body: Data? = nil, _ condition: String? = nil) throws -> Reply {
+            try request(verb, body, condition)
         }
         var sent = Set<Data>()
         var cleaned = false
@@ -115,7 +139,7 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
         func verify(_ bytes: Data) throws -> String {
             let reply = try send("GET")
-            guard reply.status == 200, reply.data == bytes else { throw WriteCheck.inconclusive }
+            guard reply.status == 200, reply.data == bytes else { throw WriteCheck.inconclusive(.readBack) }
             guard let tag = try? reply.strong() else { throw WriteCheck.unsupported }
             return tag
         }
@@ -127,12 +151,12 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         func mustReject(_ bytes: Data, _ condition: String) throws {
             let reply = try send("PUT", bytes, condition)
             if (200..<300).contains(reply.status) { throw WriteCheck.unsupported }
-            guard reply.status == 412 else { throw WriteCheck.inconclusive }
+            guard reply.status == 412 else { throw WriteCheck.inconclusive(.rejectionStatus) }
         }
         var bytes = Data(UUID().uuidString.utf8)
         sent.insert(bytes)
         var write = try send("PUT", bytes, "*")
-        guard write.status == 201 else { throw WriteCheck.inconclusive }
+        guard write.status == 201 else { throw WriteCheck.inconclusive(.createStatus) }
         // A strong PUT validator allows an immediate conditional replacement.
         // Servers omitting it still have the authenticated GET fallback.
         var tag: String
@@ -142,36 +166,40 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             let next = Data(UUID().uuidString.utf8)
             sent.insert(next)
             let changed = try send("PUT", next, tag)
-            guard [200,204].contains(changed.status) else { throw WriteCheck.inconclusive }
+            guard [200,204].contains(changed.status) else { throw WriteCheck.inconclusive(.replaceStatus) }
             let supplied = try? changed.strong()
             let fresh: String
             if let supplied { fresh = supplied }
             else { fresh = try verify(next) }
             if fresh == tag {
-                guard try verify(next) == tag else { throw WriteCheck.inconclusive }
+                guard try verify(next) == tag else { throw WriteCheck.inconclusive(.validatorMismatch) }
                 throw WriteCheck.unsupported
             }
             let sameSecond = write.serverDate.map { $0.utf8.count == 29 && $0.hasSuffix(" GMT") && $0 == changed.serverDate } ?? false
             if sameSecond || (contentTag(tag, bytes) && contentTag(fresh, next)) {
-                guard try verify(next) == fresh else { throw WriteCheck.inconclusive }
+                guard try verify(next) == fresh else { throw WriteCheck.inconclusive(.validatorMismatch) }
                 try mustReject(bytes, "*")
-                try mustReject(bytes, "\"wrong\"")
+                // ETags are opaque. A fixed "wrong" can be the actual current
+                // strong ETag, making an honest server appear unsafe.
+                var wrong = "beary-test-" + UUID().uuidString.lowercased()
+                // At most two collisions: each extension is distinct from all
+                // earlier candidates as well as the previous version.
+                while "\"" + wrong + "\"" == fresh || "\"" + wrong + "\"" == tag {
+                    wrong += "x"
+                }
+                try mustReject(bytes, "\"" + wrong + "\"")
                 try mustReject(bytes, tag)
                 guard try verify(next) == fresh else { throw WriteCheck.unsupported }
                 let deleted = try send("DELETE", nil, fresh)
-                guard [200,204].contains(deleted.status) else { throw WriteCheck.inconclusive }
+                guard [200,204].contains(deleted.status) else { throw WriteCheck.inconclusive(.cleanupStatus) }
                 cleaned = true
-                guard admitted() else { throw Failure.stale }
-                proofLock.withLock {
-                    $0 = (scope, Date().addingTimeInterval(300), DispatchTime.now() + .seconds(300))
-                }
                 return
             }
             bytes = next
             write = changed
             tag = fresh
         }
-        throw WriteCheck.inconclusive
+        throw WriteCheck.inconclusive(.versionEvidence)
     }
 
     private static func makeRequest(base:URL,method:String,name:String,body:Data?,condition:String?) throws -> URLRequest {
@@ -197,16 +225,24 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         return r
     }
 #if DEBUG
-    static func fixture(_ cls:URLProtocol.Type,method:String,body:Data?,condition:String?) throws -> Reply {
+    static func verifyWritesFixture(_ request: (String, Data?, String?) throws -> Reply) throws {
+        try verifyWriteSequence(request)
+    }
+
+    static func fixture(_ cls:URLProtocol.Type,method:String,body:Data?,condition:String?, writeCheck: Bool = false) throws -> Reply {
         let base = try directory("https://fixture.invalid/dav/") // local-first: allow offline URLProtocol test only
         let r = try makeRequest(base:base,method:method,name:method == "PROPFIND" ? "" : "beary14-head",body:body,condition:condition)
-        return try perform(r,limit:65536,protocolClass:cls,launch:{ $0.resume();return true },finish:{ _ in },current:{ true })
+        return try perform(r,limit:65536,protocolClass:cls,launch:{ $0.resume();return true },finish:{ _ in },current:{ true },writeCheck:writeCheck)
     }
 #endif
 
     private static func perform(_ r: URLRequest, limit: Int, protocolClass: URLProtocol.Type?,
                                 launch: (URLSessionTask) -> Bool, finish: (URLSessionTask) -> Void,
-                                current: () -> Bool) throws -> Reply {
+                                current: () -> Bool, writeCheck: Bool = false) throws -> Reply {
+        func retry(_ reason: WriteCheck.Reason) -> Error {
+            if writeCheck { return WriteCheck.inconclusive(reason) }
+            return Failure.retry
+        }
         let delegate = BearyDAVWire(limit: limit)
         let settings = URLSessionConfiguration.ephemeral
         settings.urlCache = nil
@@ -219,11 +255,13 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         let task = session.dataTask(with: r) // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
         defer { finish(task) }
         guard launch(task) else { throw Failure.stale }
-        guard delegate.done.wait(timeout: .now() + 38) == .success,
-              let result = delegate.reply, current() else { throw Failure.retry }
+        guard delegate.done.wait(timeout: .now() + 38) == .success else { throw retry(.timeout) }
+        guard let result = delegate.reply else { throw retry(delegate.timedOut ? .timeout : .transport) }
+        guard current() else { throw retry(.interrupted) }
         switch result.status {
         case 401, 403: throw Failure.denied
-        case 429, 500...599: throw Failure.retry
+        case 429: throw retry(.rateLimited)
+        case 500...599: throw retry(.serverUnavailable)
         case 300...399: throw Failure.invalid
         default: return result
         }
@@ -249,6 +287,7 @@ final class BearyDAVWire: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { // local-first: allow opt-in DAV HTTPS transport (docs/local-first.md)
         defer { done.signal() }
+        timedOut = (error as? URLError)?.code == .timedOut
         guard !failed, error == nil, let response = task.response as? HTTPURLResponse,
               response.url == task.originalRequest?.url,
               response.value(forHTTPHeaderField: "Content-Range") == nil,
