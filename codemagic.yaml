@@ -104,7 +104,21 @@ workflows:
           for ipa in build/ios/ipa/*.ipa; do
             python3 tools/check-distribution-channel.py --ipa "$ipa" --expect appstore || exit 1
           done
+      - name: Retain dSYMs as artifact
+        script: |
+          ls -la build/ios/xcarchive/App.xcarchive/dSYMs/
+          test -d build/ios/xcarchive/App.xcarchive/dSYMs/App.app.dSYM
+          ditto -c -k --keepParent build/ios/xcarchive/App.xcarchive/dSYMs build/ios/App.dSYMs.zip
+          ls -la build/ios/App.dSYMs.zip
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ios/App.dSYMs.zip
       - build/ios/archive.log
       - build/ios/export.log
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_ID
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        submit_to_testflight: false
+        submit_to_app_store: false
