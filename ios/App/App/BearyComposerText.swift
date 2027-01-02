@@ -136,7 +136,7 @@ extension BearyComposerViewController: NSTextStorageDelegate {
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard textStorage === textView.textStorage, editedMask.contains(.editedCharacters) else { return }
-        // 组词、粘贴、占位填入与程序化回填也先撤掉天气，不等高度或保存回调。
+        // 组词、粘贴、占位填入与程序化回填均记作输入；未挂天气不再开始，已挂天气按原时钟结束。
         // 换稿时系统也会清空旧正文，不能把这次清空记作新稿输入。
         if textStorage.length > 0 { stopWeatherForInput() }
         indentationEdits.recordCharacters(in: editedRange)
