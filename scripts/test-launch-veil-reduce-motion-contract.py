@@ -32,7 +32,9 @@ class Source(unittest.TestCase):
         self.assertIn("animationView.animationSpeed = 5", run)
         self.assertLess(run.index("launchVeilPlayTimeout = timeout"), run.index("animationView.play("))
         self.assertIn("chrome?.startDeferredLaunchVeil()", SCENE)
-        self.assertIn("if !veilWasPresent, launchVeilView == nil", SCENE)
+        appear = SCENE.split("override func viewDidAppear(_ animated: Bool)", 1)[1].split("// 搜索打开卡修：首屏后空闲预热搜索页", 1)[0]
+        self.assertLess(appear.index("runLaunchVeilIfNeeded()"), appear.index("considerAgePresentation()"))
+        self.assertEqual(appear.count("considerAgePresentation()"), 1)
 
     def test_callbacks_cannot_adopt_a_replacement(self):
         fallback = SRC.split("let lastResort =", 1)[1].split("launchVeilLastResort =", 1)[0]
@@ -56,10 +58,12 @@ class Source(unittest.TestCase):
         for op in ("removeObserver(observer)", "launchVeilPlayTimeout?.cancel()", "launchVeilLastResort?.cancel()",
                    "veil.layer.removeAllAnimations()", "veil.removeFromSuperview()", "animation?.stop()"):
             self.assertLess(remove.index("launchVeilView = nil"), remove.index(op))
-            self.assertLess(remove.index(op), remove.index("BearyAnnouncementCenter.shared.checkOnLaunch"))
+            self.assertLess(remove.index(op), remove.index("considerAgePresentation()"))
         self.assertIn("window.rootViewController === self", remove)
         self.assertNotIn("BearyImportOnboarding", remove)
-        self.assertEqual(remove.count("checkOnLaunch(from: self)"), 1)
+        self.assertLess(remove.index("window.rootViewController === self"), remove.index("considerAgePresentation()"))
+        self.assertEqual(remove.count("considerAgePresentation()"), 1)
+        self.assertNotIn("checkOnLaunch(from: self)", remove)
 
 
 class Veil:

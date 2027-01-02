@@ -138,18 +138,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         // 呈现层，假数据只放内存，退出开发者模式即清。注销成功、暗格
         // Face ID、游客合并（静默并桶无可见状态）、回收站自动清除
         // （静默清理无 UI）不做假触发。
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_update", comment: ""), rows: [
-            actionRow(title: NSLocalizedString("devmode.trigger.force_update", comment: "")) { [weak self] in
-                self?.triggerForceUpdate()
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.announcement", comment: "")) { [weak self] in
-                self?.triggerAnnouncement()
-            },
-            actionRow(title: NSLocalizedString("devmode.trigger.soft_update", comment: "")) { [weak self] in
-                self?.triggerSoftUpdate()
-            },
-        ]))
-
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.trigger.section_plus", comment: ""), rows: [
             actionRow(title: NSLocalizedString("devmode.trigger.plus_gate", comment: "")) { [weak self] in
                 self?.triggerPlusGate()
@@ -226,13 +214,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             segmentedRow(title: NSLocalizedString("devmode.diag.snow_cap", comment: ""), options: [NSLocalizedString("devmode.diag.snow_follow", comment: ""), NSLocalizedString("devmode.diag.snow_on", comment: ""), NSLocalizedString("devmode.diag.snow_off", comment: "")], selected: snowCapIndex()) { index in
                 BearyDevPreviewState.snowCapForce = index == 1 ? true : (index == 2 ? false : nil)
                 BearyDeveloperMode.shared.postChange(kind: "preview")
-            },
-        ]))
-
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.replay_section", comment: ""), rows: [
-            actionRow(title: NSLocalizedString("devmode.diag.announcement_replay", comment: "")) { [weak self] in
-                guard let self = self else { return }
-                BearyAnnouncementCenter.shared.devReplay(from: self)
             },
         ]))
 
@@ -508,42 +489,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     private func presentFullScreen(_ page: UIViewController) {
         page.modalPresentationStyle = .fullScreen
         present(page, animated: BearyMotion.animated(true))
-    }
-
-    private func fakeAnnouncement() -> BearyAnnouncement {
-        BearyAnnouncement(
-            id: -1,
-            title: NSLocalizedString("devmode.trigger.announcement_title", comment: ""),
-            content: NSLocalizedString("devmode.trigger.announcement_content", comment: ""),
-            kind: "after-update",
-            startsAt: nil,
-            endsAt: nil,
-            targetBuild: nil,
-            createdAt: Date.nowMs
-        )
-    }
-
-    /// 强制更新弹窗：真实 VC，开发者版可下滑关（真实版不可关，
-    /// 假触发若照真实口径会把人锁在弹窗里）；不写任何更新状态。
-    private func triggerForceUpdate() {
-        let sheet = BearyForceUpdateViewController(
-            message: NSLocalizedString("devmode.trigger.force_message", comment: ""),
-            updateURL: BearyForceUpdateCenter.defaultUpdateURL,
-            notes: fakeAnnouncement()
-        )
-        BearySystemSheet.present(sheet, from: self, dismissable: true)
-    }
-
-    private func triggerAnnouncement() {
-        BearyAnnouncementSheet.show(from: self, announcement: fakeAnnouncement())
-    }
-
-    private func triggerSoftUpdate() {
-        BearyForceUpdateSheet.showSoft(
-            from: self,
-            updateURL: BearyForceUpdateCenter.defaultUpdateURL,
-            notes: fakeAnnouncement()
-        )
     }
 
     /// 撞门落点：非 Plus 态的真实 Plus 页（与各门 fallback 同一页）。

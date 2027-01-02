@@ -2,7 +2,7 @@ import UIKit
 
 // ===== 输入型底 sheet（编辑器气温输入框迁移，2026-11-11）=====
 // 仓内首个带输入框的底 sheet：走系统底部 sheet（UISheetPresentationController，
-// 见 BearySystemSheet）。结构照抄 BearyAnnouncementSheet（enum show(from:...) ＋
+// 见 BearySystemSheet）。结构采用共享 sheet 入口（enum show(from:...) ＋
 // ViewController、进场前算内容高＋updatePreferredContentSize）。
 // 键盘：系统 sheet 不跟键盘，按钮组改由 BearySheetKeyboardAvoidance 顶升：
 // 只跟停靠键盘（帧须与视图相交且触到底边），按钮组贴键盘顶边；浮动/分屏键盘

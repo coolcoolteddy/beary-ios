@@ -970,7 +970,7 @@ extension SceneDelegate {
         guard let view = chrome.viewIfLoaded else { return nil }
         let launchBusy = chrome.launchVeilView != nil || chrome.launchVeilRevealing ||
             chrome.launchVeilDeferredAfterUnlock || languageRefreshPending || chrome.pendingTodayComposer || chrome.pendingReminderDraftIntent != nil ||
-            BearyAnnouncementCenter.shared.hasPendingFetch || BearyPlusDowngradeNotice.hasPendingNotice
+            BearyPlusDowngradeNotice.hasPendingNotice
         let routeBusy = chrome.weekFlight != nil || !chrome.pendingDeepLinkRoutes.isEmpty || !chrome.pendingOpenedFileURLs.isEmpty ||
             chrome.pendingUnresolvedHandoff != nil || chrome.pendingCaptureAction != nil ||
             chrome.composerMeWaitPending || chrome.autoLoginPromptPending || chrome.settingsPresentInFlight ||
@@ -1626,12 +1626,7 @@ final class BearyChromeViewController: UIViewController {
         BearyColdStartSync.noteFirstScreenShown(
             currentUserId: SessionManager.shared.currentUser?.id,
             currentEpoch: BearyAPI.shared.authEpoch)
-        let veilWasPresent = launchVeilView != nil
         runLaunchVeilIfNeeded()
-        // Synchronous veil removal already checked announcements.
-        if !veilWasPresent, launchVeilView == nil {
-            BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
-        }
         (viewIfLoaded?.window?.windowScene?.delegate as? SceneDelegate)?.considerAgePresentation()
         // 搜索打开卡修：首屏后空闲预热搜索页——懒建的建视图/约束/
         // 最近搜索/快照渲染原本全挤在点搜索那一拍、淡入第一帧前。

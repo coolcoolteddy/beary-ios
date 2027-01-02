@@ -287,7 +287,7 @@ enum BearySystemSheet {
 
     /// 量高内容段：view＋该段量高宽相对 sheet 宽的扣减／上限。
     /// 多数段与 sheet 同宽（扣减 0）；标签段左右各留边传扣减
-    /// （强制更新／日记本编辑扣 32，后者上限 432），不再各页手算
+    /// （日记本编辑扣 32、上限 432），不再各页手算
     /// labelTarget／width 后逐段 fitting。
     struct FittingSegment {
         let view: UIView
