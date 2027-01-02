@@ -233,13 +233,6 @@ public final class BearyEmoteView: UIView {
         }
     }
 
-    /// E4：触发延迟加载（幂等；已加载/已触发时为空操作）。调用方在选择条
-    /// 点开时调一次即可，后续 play/showStaticFrame 按原口径走已加载的动画。
-    public func ensureLoaded() {
-        guard isDeferredLoad, !loadStarted else { return }
-        loadStarted = true
-        loadEmote()
-    }
 
     deinit {
         // 审计 29 项：未经理 teardown 就释放的视图（如 chip 复用时直接
@@ -700,22 +693,6 @@ public final class BearyEmoteView: UIView {
         }
     }
 
-    /// 冻结静态帧：不播放，只停在循环段末帧（完成帧）。未加载完成时先记
-    /// heldStaticFrame，后台挂接时 attachCachedEmote 按此置静态帧，不回 0 帧；
-    /// 已是 PNG 回退时本身就是静态图，无操作。供心情面板“只播选中、其余
-    /// 冻结”用，与 stop()（停在当前帧）不同。
-    public func showStaticFrame() {
-        isPlaying = false
-        powerPaused = false
-        heldStaticFrame = true
-        // 冻结不是暂停：恢复时以静态帧（currentFrame）为准，不以旧暂停帧为准。
-        pausedFrame = nil
-        playbackGeneration += 1
-        if let view = animationView, let cached = currentEmote {
-            view.stop()
-            view.currentFrame = cached.staticFrame
-        }
-    }
 
     private var isDark: Bool {
         traitCollection.userInterfaceStyle == .dark

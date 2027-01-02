@@ -217,7 +217,7 @@ final class BearyHeatmapGridModelTests: XCTestCase {
         XCTAssertTrue(begin.contains("concealExpiredModel()"))
         XCTAssertTrue(begin.contains("isHidden = true"))
 
-        let apply = try section(source, from: "private func applyPreparedModel", to: "private static func displayMonths")
+        let apply = try section(source, from: "private func applyPreparedModel", to: "private func daysInMonth")
         XCTAssertTrue(apply.contains("BearyHeatmapGridModel.accepts"))
         XCTAssertTrue(apply.contains("pendingRead.isCurrent"))
         XCTAssertTrue(apply.contains("admission.mayShow"))

@@ -42,7 +42,7 @@ extension BearyDetailViewController {
         chipKeys = []
         if let key = BearyBearResponse.currentKey(entry: entry) {
             let chip = BearyEmoteChipView()
-            chip.render(key: key, count: 1, mine: true)
+            chip.render(key: key, mine: true)
             chip.overlayButton.tag = 0
             chip.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
             chip.overlayButton.bearyAddPressFeedback()

@@ -17,7 +17,7 @@ class ReviewContracts(unittest.TestCase):
         self.assertIn("heatmapModelQueue.async", configure)
         self.assertIn("BearyHeatmapGridModel.prepare", configure)
         self.assertNotIn("applyScopeState()", configure)
-        self.assertIn("applyScopeState()", section(source, "private func applyPreparedModel", "private static func displayMonths"))
+        self.assertIn("applyScopeState()", section(source, "private func applyPreparedModel", "private func daysInMonth"))
         for begin, end in (("private func scopeChanged()", "func setScope("),
                            ("private func scopeChangedFromFullscreen()", "private func applyScopeState()")):
             self.assertIn("applyScopeState()", section(source, begin, end))
@@ -40,7 +40,7 @@ class ReviewContracts(unittest.TestCase):
         retire = section(source, "func retirePaperHeatmap()", "@objc private func hideExpiredRead")
         self.assertIn("modelWork.cancel()", retire)
         self.assertIn("deinit {\n        modelWork.cancel()", source)
-        apply = section(source, "private func applyPreparedModel", "private static func displayMonths")
+        apply = section(source, "private func applyPreparedModel", "private func daysInMonth")
         for token in ("currentGeneration: configureGeneration", "pendingRead.isCurrent",
                       "admission.mayShow", "reviewRead === pendingRead"):
             self.assertIn(token, apply)

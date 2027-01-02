@@ -441,7 +441,6 @@ extension BearyProfileViewController {
             mapVC.reviewFocusEntryID = id
         }
         // 审查 G16：地图空态 CTA 经本页 onCompose 转发到容器开编辑器。
-        mapVC.onCompose = { [weak self] in self?.onCompose?() }
         if let nav = navigationController {
             // 已在导航栈内时 push 自带系统左边缘返回手势，不另接 EdgeDismiss。
             nav.pushViewController(mapVC, animated: BearyMotion.animated(true))

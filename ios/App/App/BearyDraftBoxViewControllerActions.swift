@@ -4,7 +4,7 @@ import UIKit
 
 extension BearyDraftBoxViewController {
 
-    // MARK: - 退场守卫与退场（入场面板动画走系统 sheet，卡片入场见 tryPlayEntrance）
+    // MARK: - 退场守卫与退场（入场面板动画走系统 sheet，卡片随面板入场）
 
     /// 三路统一离场守卫：新建、点开、重试共用（系统 sheet 的下滑／点遮罩
     /// 关闭另走 UIAdaptivePresentationControllerDelegate，见文件末尾）。

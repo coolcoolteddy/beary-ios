@@ -23,7 +23,6 @@ extension BearyEntryImageViewerViewController {
             onViewEntryAtKey(identity.entryId, identity.imageKey)
             return
         }
-        onViewEntryAtIndex?(currentIndex)
     }
 
     /// 实况覆盖层跟随当前图：本地图模式与无实况图一律清掉；有实况时配

@@ -76,7 +76,7 @@ class Contract(unittest.TestCase):
         render = (APP / "BearyDraftBoxViewControllerRender.swift").read_text()
         box = (APP / "BearyDraftBoxViewController.swift").read_text()
         publish = (APP / "BearyPublishCenter.swift").read_text().split("func retryPublish(draftId:",1)[1].split("/// 重试尾段",1)[0]
-        scope = box.split("struct DisplayedDraftActionScope", 1)[1].split("var didPlayEntrance", 1)[0]
+        scope = box.split("struct DisplayedDraftActionScope", 1)[1].split("var isDismissing", 1)[0]
         self.assertIn("let card: UIButton", scope)
         self.assertIn("$0.button === scope.card", scope)
         self.assertIn("scope.sessionGeneration", scope)

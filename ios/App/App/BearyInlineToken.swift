@@ -30,12 +30,6 @@ enum BearyInlineToken {
         return regex.matches(in: text, options: [], range: range).compactMap { Range($0.range, in: text) }
     }
 
-    /// 去掉全部完整记号（计数用：记号不占字数）。
-    static func strippingTokens(_ text: String) -> String {
-        guard let regex = regex(for: pattern) else { return text }
-        let range = NSRange(location: 0, length: (text as NSString).length)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
-    }
 
     /// 记号形态文本里全部完整记号的 UTF-16 范围（按出现顺序，不重叠）。
     static func utf16Ranges(in text: String) -> [NSRange] {

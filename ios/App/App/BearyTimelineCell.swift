@@ -2181,7 +2181,7 @@ final class BearyTimelineCell: UITableViewCell {
         footStack.isHidden = false
         if let key = BearyBearResponse.currentKey(entry: entry) {
             let chip = BearyEmoteChipView()
-            chip.render(key: key, count: 1, mine: true)
+            chip.render(key: key, mine: true)
             chip.overlayButton.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
             chip.overlayButton.bearyAddPressFeedback()
             footStack.insertArrangedSubview(chip, at: 0)

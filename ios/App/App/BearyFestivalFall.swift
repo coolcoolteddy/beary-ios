@@ -27,80 +27,9 @@ enum BearyFestival: String, CaseIterable {
     var titleKey: String { "emote_picker.festival.\(rawValue)" }
 
     /// 每组 8 个代表表情 key（辨识度优先；亡灵节只挑花烛类）。
-    var representativeKeys: [String] {
-        switch self {
-        case .newyear:
-            return ["clockstrikesmidnight", "partypopper", "newyearclink", "sparklerstar",
-                    "countdownskyburst", "balloonpair", "firstnewyearsunrise", "starwishjar"]
-        case .eve:
-            return ["evecouplet", "evepapercut", "evehomecoming", "everedlantern",
-                    "evedumplingblessing", "evereunionseat", "evefirecrackers", "evelitwindow"]
-        case .spring:
-            return ["lantern", "redenvelope", "firecracker", "liondance",
-                    "ingot", "mandarinoranges", "chineseknot", "newyearfirework"]
-        case .lantern:
-            return ["revolvinglantern", "yuanxiaoinspoon", "rabbitpaperlantern", "goldfishlantern",
-                    "lotuslampopens", "lanternsonwire", "rollyuanxiao", "floatinglanternreflection"]
-        case .easter:
-            return ["chickhatching", "eggdyedip", "easterbasket", "rabbitbehindfence",
-                    "carrottug", "paintedeasteregg", "daffodilopens", "littlespringlamb"]
-        case .children:
-            return ["paperplanebanks", "blowandpopbubbles", "fourbladepinwheel", "kitepullsline",
-                    "balloondog", "playgroundswing", "toytrainrolls", "windupduck"]
-        case .qixi:
-            return ["magpiesbuildbridge", "milkywaytwoshores", "threadtheneedle", "weavingshuttle",
-                    "qiaoguoonplate", "weaverhairpin", "cowherdstrawhat", "qixistarmap"]
-        case .midautumn:
-            return ["moonbehindcloud", "splitmooncake", "jaderabbitpestle", "osmanthusinbreeze",
-                    "rabbithugsmoon", "bridgeundermoon", "mooncakedrawer", "moonindiary"]
-        case .halloween:
-            return ["pumpkin", "ghost", "bat", "witchhat",
-                    "candy", "spider", "hauntedcandle", "blackcat"]
-        case .dayofthedead:
-            return ["marigoldbloom", "pathofpetals", "marigoldarch", "ofrendacandles",
-                    "papelpicadogarland", "basketofmarigolds", "marigoldflowercrown", "flowersonofrenda"]
-        case .christmas:
-            return ["christmastree", "snowglobe", "surprisegift", "jinglereindeer",
-                    "snowflakecrystal", "twinchristmasbells", "candycanes", "christmasstocking"]
-        case .qingming:
-            return ["qingmingrainumbrella", "qingmingwillowbreeze", "qingmingstonebridge", "qingmingwhitechrysanthemum", "qingmingqingtuan", "qingmingspringtea", "qingmingkite", "qingmingreturningboat"]
-        case .dongzhi:
-            return ["dongzhidumplingsvinegar", "dongzhisweetpotatoballs", "dongzhininenineplum", "dongzhifamilyhotpot", "dongzhiredbeanrice", "dongzhisnowpine", "dongzhiflyingscarf", "dongzhiwontons"]
-        case .valentine:
-            return ["valentineheartarrow", "valentinesinglerose", "valentinelipstickkiss", "valentinechocolatedippedstrawberry", "valentinedessertsfortwo", "valentinecandlelitdinner", "valentineheartballoon", "valentineflyingmessage"]
-        case .duanwu:
-            return ["duanwuwrapzongzi", "duanwueggyolkzongzi", "duanwudragonboat", "duanwudrumming", "duanwudoorartemisia", "duanwusachet", "duanwucolorfulcord", "duanwupomegranateflower"]
-        case .chongyang:
-            return ["chongyangmountainview", "chongyangsteppingstones", "chongyangpottedchrysanthemum", "chongyangchrysanthemumwine", "chongyangcornel", "chongyangchongyangcake", "chongyangsouthboundgeese", "chongyanglongevitynoodles"]
-        }
-    }
 
     /// 主题光三层：主色全幅、左侧辅色、右侧辅色（RGB 0–255 与 alpha
     /// 上限 0–255；圣诞为定版值，其余节日同结构同上限）。
-    var lightColors: [(red: Double, green: Double, blue: Double, alpha: Double)] {
-        switch self {
-        case .newyear:
-            return [(255, 205, 110, 150), (230, 80, 90, 40), (90, 140, 255, 34)]
-        case .eve, .spring:
-            return [(245, 120, 70, 150), (220, 50, 50, 40), (255, 190, 80, 34)]
-        case .lantern, .duanwu:
-            return [(255, 170, 80, 150), (230, 70, 60, 40), (255, 210, 110, 34)]
-        case .easter, .qingming:
-            return [(255, 180, 200, 150), (140, 230, 180, 40), (150, 200, 255, 34)]
-        case .children:
-            return [(130, 200, 255, 150), (255, 160, 190, 40), (255, 220, 110, 34)]
-        case .qixi, .valentine:
-            return [(255, 160, 200, 150), (110, 150, 255, 40), (180, 140, 255, 34)]
-        case .midautumn, .chongyang:
-            return [(255, 214, 140, 150), (240, 170, 80, 40), (170, 200, 240, 34)]
-        case .halloween:
-            return [(255, 140, 50, 150), (150, 90, 220, 40), (110, 220, 140, 34)]
-        case .dayofthedead:
-            return [(255, 170, 60, 150), (230, 90, 160, 40), (80, 200, 190, 34)]
-        case .christmas, .dongzhi:
-            return [(255, 196, 107, 150), (229, 72, 77, 40), (46, 139, 87, 34)]
-        }
-    }
 
     /// 某天是哪个节日（本地时区口径）；同一天撞两个节日时农历优先。
     private static func legacyFestival(on date: Date, calendar: Calendar) -> BearyFestival? {

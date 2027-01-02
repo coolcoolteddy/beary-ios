@@ -156,8 +156,6 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         confirmButton.setTitle(NSLocalizedString("settings.import.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
-        NSLayoutConstraint.activate([
-        ])
 
         // 明细行卡：最早一篇／带图／标签·地点，与预告卡同列宽。
         let detail = BearySettingsUI.makeGroupCard(

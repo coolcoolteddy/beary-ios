@@ -127,7 +127,6 @@ extension BearyDiaryMapViewController {
         }
         pendingGeocodeGroupIds = Set(pendingGroups.map { $0.id })
         addLocatedAnnotations(cachedLocated)
-        refreshClusterAnnotations()
         tableView.reloadData()
         restoreMapReturnContextIfNeeded()
         // 先定 sheet 高度再取可见行淡入，免得新露出的行漏淡。

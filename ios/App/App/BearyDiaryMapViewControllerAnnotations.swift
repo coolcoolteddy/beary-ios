@@ -12,7 +12,6 @@ extension BearyDiaryMapViewController {
     /// 解析完成时按全部已定位坐标整体调整一次（审计四轮第 3 项），
     /// 此后不再抢用户正在看的区域。
     func addLocatedAnnotations(_ items: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)]) {
-        guard !items.isEmpty else { return }
         for item in items {
             locatedCoordinates[item.group.id] = item.coordinate
             resolveGroupHierarchy(for: item.group)
@@ -247,7 +246,6 @@ extension BearyDiaryMapViewController {
         let locatedIds = Set(located.map { $0.group.id })
         locatedCoordinates = locatedCoordinates.filter { locatedIds.contains($0.key) }
         addLocatedAnnotations(located)
-        refreshClusterAnnotations()
         // 首次视野：有图钉围住全部图钉，无图钉居中用户当前城市——两种
         // 都只在用户自本轮开始没动过地图时做一次。
         let userMovedMap = regionBeforeFirstGeocode.map { !regionsEqual($0, mapView.region) } ?? false
