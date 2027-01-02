@@ -96,6 +96,11 @@ final class SessionManager {
     var isConfirmedLocalGuest: Bool {
         currentUser == nil && !hasPriorSession && !hasCachedSession
     }
+    /// 新的本机身份服务还要求会话不是未知或已失效。
+    /// 不替代服务自身的 owner、撤销、发布、支付或权限证明。
+    var isConfirmedLocalGuestForServices: Bool {
+        isConfirmedLocalGuest && !authUnknown && !cloudSessionExpired
+    }
     /// 64 包反馈修（第 17 项）：本地有效会话 cookie（teddy_session 且未过期）——
     /// 首帧缓存态依据，同步读存储、不发网络；后台 refreshMe 验出 401 才切游客态。
     /// 注意：只判断 cookie 存在与过期，不证明服务端会话仍有效，401 回来即纠正。

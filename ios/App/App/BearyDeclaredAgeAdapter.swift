@@ -60,8 +60,7 @@ enum BearyAgeServiceFactory {
 
     static var showsManualPreview: Bool {
         #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(DeclaredAgeRange) && BEARY_DAR_SIGNED && !targetEnvironment(simulator)
-        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current)
-            && BearyDistributionChannel.isCurrentTestFlight
+        return BearyDistributionChannel.isCurrentStoreTestFlight
         #else
         return false
         #endif

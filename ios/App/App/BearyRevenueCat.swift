@@ -633,10 +633,7 @@ extension BearyRevenueCat {
         #if DEBUG || targetEnvironment(simulator) || BEARY_INTERNAL_MCP_DEVICE
         return false
         #else
-        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current) &&
-            BearyDistributionChannel.isCurrentTestFlight &&
-            Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" &&
-            Bundle.main.bundleIdentifier == "com.teddyhn.beary"
+        return BearyDistributionChannel.isCurrentMainAppTestFlight
         #endif
     }
 
@@ -664,8 +661,7 @@ extension BearyRevenueCat {
         let value = publicationLock.withLock { localReceipt }
         guard let value, Self.canRestoreLocalMembership,
               value.owner == .current,
-              SessionManager.shared.isConfirmedLocalGuest,
-              !SessionManager.shared.authUnknown, !SessionManager.shared.cloudSessionExpired,
+              SessionManager.shared.isConfirmedLocalGuestForServices,
               !BearyPaths.restoreAdmission.blocked,
               value.expiry > Date(), value.deadline > ContinuousClock.now,
               UserDefaults.standard.string(forKey: Self.linkedMembershipKey) == value.uid else { return nil }
@@ -687,7 +683,7 @@ extension BearyRevenueCat {
     @MainActor private func localContext(_ owner: BearyRevenueOwner) -> Bool {
         let session = SessionManager.shared
         return Self.canRestoreLocalMembership && owner.accountId == nil && owner.isCurrent &&
-            session.isConfirmedLocalGuest && !session.authUnknown && !session.cloudSessionExpired &&
+            session.isConfirmedLocalGuestForServices &&
             !BearyPaths.restoreAdmission.blocked && UIApplication.shared.isProtectedDataAvailable &&
             UIApplication.shared.applicationState != .background
     }
