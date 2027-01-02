@@ -1,7 +1,7 @@
 # 纯本地例外登记
 
 机械守卫是 `tools/check-local-first.py`（只拦 PR diff 新增行，
-覆盖 App/BearyWidget/BearyWatch/BearyWatchWidget/BearyShareExtension
+覆盖 App/BearyWidget/BearyShareExtension
 全部生产 target；扩展 target 不许直连联网）。
 本表登记现行例外与迁移残留，新增联网面先登记再写代码；
 行尾 `// local-first: allow <理由>` 单行放行须同步本表。

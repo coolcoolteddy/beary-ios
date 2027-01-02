@@ -7,9 +7,9 @@
   session 裸 URLSession/dataTask/URLRequest( 同口径（此前没有才拦）。
   host    新增硬编码 https:// 域名不在 ALLOWED_HOSTS。
   sdk     新增统计/崩溃 SDK import。
-  extension BearyWidget/BearyWatch/BearyWatchWidget/
+  extension BearyWidget/
           BearyShareExtension 新增任何联网调用（只读本地快照/
-          配对通信/分享入箱，无直连例外；确属例外走 allow+登记）。
+          分享入箱，无直连例外；确属例外走 allow+登记）。
   system-net 新引入系统联网面（地理编码/地图搜索/内购/CloudKit/
           裸连接/WKWebView/AVPlayer/AsyncImage/Data(contentsOf:)/
           MusicKit/ShazamKit 等），登记层与已登记 token 例外之外
@@ -19,8 +19,7 @@
 行尾 `// local-first: allow <理由>` 单行放行，理由必填，
 且须同步登记规范册例外清单。
 
-覆盖 ios/App/ 下全部生产 Swift target（App/BearyWidget/BearyWatch/
-BearyWatchWidget/BearyShareExtension；测试 target 与 CapApp-SPM 不扫）。
+覆盖 ios/App/ 下全部生产 Swift target（App/BearyWidget/BearyShareExtension；测试 target 与 CapApp-SPM 不扫）。
 每次增量/diff-file 运行先跑内置自测（构造 diff 钉住覆盖面），
 自测红 exit 2，不冒充通过。
 
@@ -128,8 +127,6 @@ WEATHER_MANUAL_ALLOWED = "ios/App/App/BearyComposerToolbar.swift"
 SWIFT_TARGET_DIRS = (
     "ios/App/App/",
     "ios/App/BearyWidget/",
-    "ios/App/BearyWatch/",
-    "ios/App/BearyWatchWidget/",
     "ios/App/BearyShareExtension/",
 )
 EXTENSION_DIRS = SWIFT_TARGET_DIRS[1:]
@@ -293,9 +290,9 @@ def self_test():
     """
     root = pathlib.Path(".")
     red = [
-        ("ios/App/BearyWatch/BearyWatchApp.swift",
+        ("ios/App/BearyWidget/BearyWidget.swift",
          "let s = URLSession.shared"),
-        ("ios/App/BearyWatchWidget/BearyWatchComplication.swift",
+        ("ios/App/BearyShareExtension/ShareViewController.swift",
          "let v = WKWebView()"),
         ("ios/App/BearyShareExtension/ShareViewController.swift",
          "let d = try Data(contentsOf: url)"),
@@ -307,12 +304,12 @@ def self_test():
          "import MusicKit"),
         ("ios/App/App/BearyNewThing.swift",
          "let item = AVPlayerItem(url: url)"),
-        ("ios/App/BearyWatch/BearyWatchApp.swift",
+        ("ios/App/BearyWidget/BearyWidget.swift",
          'let u = "https://evil.example.com/x"'),
     ]
     green = [
-        ("ios/App/BearyWatch/BearyWatchApp.swift",
-         'Text("watch.history")'),
+        ("ios/App/BearyWidget/BearyWidget.swift",
+         'Text("widget.today")'),
         ("ios/App/App/BearySong.swift",
          "let session = SHSession()"),
         ("ios/App/BearyCoreTests/BearyCoreTests.swift",

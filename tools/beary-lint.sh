@@ -28,8 +28,7 @@
 #            不拦 24 * 3600：存量里它是缓存 TTL（BearyNativeCommon.swift:837
 #            diskCacheMaxAge），不是日界算术，拦了是误报。
 #
-# 扫 ios/App/ 下全部生产 Swift target（App/BearyWidget/BearyWatch/
-# BearyWatchWidget/BearyShareExtension）与 BearyCoreTests 的新增行
+# 扫 ios/App/ 下全部生产 Swift target（App/BearyWidget/BearyShareExtension）与 BearyCoreTests 的新增行
 # （git diff -U0 <base>...HEAD），存量不红。例外文件：BearyDynamicType.swift
 # （字号 token 定义本身）、BearyBeijingDay.swift（日界 86400 的唯一合法出处）。
 # scaledFont(for:)/cappedFont(for:) 包裹的 systemFont 是样式册登记的
@@ -108,8 +107,6 @@ function is_swift(path) {
     if (substr(path, length(path) - 5) != ".swift") return 0
     return index(path, "ios/App/App/") == 1 || \
         index(path, "ios/App/BearyWidget/") == 1 || \
-        index(path, "ios/App/BearyWatch/") == 1 || \
-        index(path, "ios/App/BearyWatchWidget/") == 1 || \
         index(path, "ios/App/BearyShareExtension/") == 1 || \
         index(path, "ios/App/BearyCoreTests/") == 1
 }
@@ -246,7 +243,7 @@ if [ "$MODE" = "full" ]; then
     if [ ! -d "$ROOT/ios/App/App" ]; then echo "找不到 $ROOT/ios/App/App" >&2; exit 2; fi
     LIST_FILE="$(mktemp)"
     trap 'rm -f "$AWK_FILE" "$LIST_FILE"' EXIT
-    (cd "$ROOT" && find ios/App/App ios/App/BearyWidget ios/App/BearyWatch ios/App/BearyWatchWidget ios/App/BearyShareExtension ios/App/BearyCoreTests -name '*.swift' -print0 2>/dev/null | sort -z > "$LIST_FILE") || exit 2
+    (cd "$ROOT" && find ios/App/App ios/App/BearyWidget ios/App/BearyShareExtension ios/App/BearyCoreTests -name '*.swift' -print0 2>/dev/null | sort -z > "$LIST_FILE") || exit 2
     if [ ! -s "$LIST_FILE" ]; then echo "beary-lint 存量计量：没有 Swift 文件。" ; exit 0; fi
     (cd "$ROOT" && xargs -0 awk -f "$AWK_FILE" -v MODE=full < "$LIST_FILE")
     if [ -f "$ROOT/tools/check-local-first.py" ]; then
@@ -289,7 +286,7 @@ DIFF_TMP="$(mktemp)"
 ERR_TMP="$(mktemp)"
 trap 'rm -f "$AWK_FILE" "$DIFF_TMP" "$ERR_TMP"' EXIT
 rc=0
-git -C "$ROOT" diff -U0 "$BASE...HEAD" -- 'ios/App/App/*.swift' 'ios/App/BearyWidget/*.swift' 'ios/App/BearyWatch/*.swift' 'ios/App/BearyWatchWidget/*.swift' 'ios/App/BearyShareExtension/*.swift' 'ios/App/BearyCoreTests/*.swift' > "$DIFF_TMP" 2> "$ERR_TMP" || rc=$?
+git -C "$ROOT" diff -U0 "$BASE...HEAD" -- 'ios/App/App/*.swift' 'ios/App/BearyWidget/*.swift' 'ios/App/BearyShareExtension/*.swift' 'ios/App/BearyCoreTests/*.swift' > "$DIFF_TMP" 2> "$ERR_TMP" || rc=$?
 if [ "$rc" -gt 1 ]; then
     echo "取 diff 失败（base=$BASE）：$(cat "$ERR_TMP" | head -n 3)" >&2
     exit 2

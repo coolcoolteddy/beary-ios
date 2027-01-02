@@ -23,13 +23,29 @@ class WeekStart(unittest.TestCase):
             self.assertIn(trigger, delegate)
         self.assertIn("guard current != firstWeekday", delegate)
         for name in ("BearyTimelineViewController", "BearyYearReviewFancyViewController",
-                     "../BearyWidget/BearyWidgetSnapshotWriter", "BearyWatchBridge"):
+                     "../BearyWidget/BearyWidgetSnapshotWriter"):
             self.assertIn("BearyBeijingDay.weekStartChanged", read(name))
         handler = read("BearyTimelineCalendarLoad").split("func weekStartChanged()", 1)[1].split("func renderCalendar()", 1)[0]
         for call in ("refreshWeekdayOrder()", "renderCalendar()", "refreshHeaderHeight()"):
             self.assertIn(call, handler)
         for state in ("calendarAnchor", "calendarDisplayedMonth", "selectedDayKey"):
             self.assertNotIn(state + " =", handler)
+
+    def test_shared_date_and_primary_store_authority(self):
+        models = read("BearyAPIModels")
+        self.assertIn("var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }", models)
+        self.assertIn("var isSyncable: Bool { !isDeviceOnly }", models)
+        store = read("BearyEntrySyncStore")
+        marker = store.split("static func strictLocalCompletionMarker(", 1)[1].split("static func loadStrictLocalCompletionMarker(", 1)[0]
+        self.assertIn("marker.accountId == localBucketAccountId", marker)
+        self.assertIn("!BearyStoreSchema.isNewerThanSupported(data)", marker)
+        marker_load = store.split("static func loadStrictLocalCompletionMarker(", 1)[1].split("///", 1)[0]
+        self.assertIn("completionMarkerURL(accountId: accountId)", marker_load)
+        self.assertIn("strictLocalCompletionMarker(from: bytes)", marker_load)
+        self.assertIn("legacyAccountDir(accountId: localBucketAccountId)", store)
+        self.assertIn("accountId: localBucketAccountId", store.split("static func writeCompletion(", 1)[1].split("///", 1)[0])
+        self.assertIn("(0..<7)", read("BearyBeijingDay"))
+        self.assertIn("BearyBeijingDay.localizedFormatter(", read("BearyNativeText"))
 
     def test_month_and_week_columns(self):
         self.assertIn("(weekday - firstWeekday + 7) % 7", read("BearyBeijingDay"))

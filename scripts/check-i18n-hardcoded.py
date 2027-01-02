@@ -4,8 +4,8 @@
 设计（防炸队里约 270 支排队 PR）：
 - 只看 `git diff <base>...HEAD` 的新增行（+ 行），不动存量；
 - 只扫 Swift 源码（ios/App/ 下全部生产 target：App/BearyWidget/
-  BearyWatch/BearyWatchWidget/BearyShareExtension，及 BearyCoreTests）；
-  Watch/WatchWidget 文案进各自 Localizable.xcstrings，Widget/Share
+  BearyShareExtension，及 BearyCoreTests）；
+  Widget/Share
   新增文案同样走 NSLocalizedString（catalog 归属见 docs/i18n-plan.md）；
 - 已包进 NSLocalizedString(...) / String(localized: ...) 的 key 参数不算
   （key 是语义 key，不含中文）；
@@ -50,8 +50,6 @@ ASCII_LETTER = re.compile(r"[A-Za-z]")
 SWIFT_PATHS = [
     "ios/App/App/*.swift",
     "ios/App/BearyWidget/*.swift",
-    "ios/App/BearyWatch/*.swift",
-    "ios/App/BearyWatchWidget/*.swift",
     "ios/App/BearyShareExtension/*.swift",
     "ios/App/BearyCoreTests/*.swift",
 ]

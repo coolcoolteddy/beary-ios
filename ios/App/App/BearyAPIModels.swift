@@ -370,40 +370,11 @@ struct Entry: Codable {
     /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
     var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
 
-    /// WatchConnectivity leaves this phone. Device-only is an explicit
-    /// privacy promise; localOrigin alone is not a propagation restriction.
-    var isWatchSummaryEligible: Bool { isContentExposable && isSyncable }
-
-    /// A duplicate live ID may retain an older, less protected copy. Unlike
-    /// the display archive, do not pick one ambiguous version for the Watch.
-    static func watchSummaryEntries(in primaryRows: [Entry], blockedIds: Set<String>) -> [Entry] {
-        let byId = Dictionary(grouping: primaryRows.filter { $0.id?.isEmpty == false }, by: { $0.id ?? "" })
-        return primaryRows.filter { entry in
-            guard let id = entry.id, !id.isEmpty, !blockedIds.contains(id),
-                  byId[id]?.count == 1 else { return false }
-            return entry.isWatchSummaryEligible
-        }.sorted { a, b in
-            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
-            return (a.id ?? "") > (b.id ?? "")
-        }
-    }
-
-    /// Watch is an exposure surface, not the phone's aggregate statistics.
-    /// Even a count must use the same visible population as its snapshot.
-    static func watchWeekCount(in entries: [Entry], dayKeys: Set<String>) -> Int {
-        entries.filter { entry in
-            guard entry.isWatchSummaryEligible, entry.isCountable,
-                  let ms = entry.createdAt,
-                  let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }
-            return dayKeys.contains(key)
-        }.count
-    }
     /// 系统搜索（Spotlight）可进（2026-12-20 D11，Li 定 opt-in）：
     /// 内容可露档（暗格、上锁、占位、示例全排除）之外，只排除
     /// 用户亲手定的只留本机（deviceOnly）；localOrigin 是同步
     /// 收尾的本地保留标记、不是传播限制，索引不出设备，游客/
-    /// 未同步用户的本地新篇照常可进（专家 F16-2，与手表摘要
-    /// isWatchSummaryEligible 同口径）。进索引的也只写标题与
+    /// 未同步用户的本地新篇照常可进（专家 F16-2）。进索引的也只写标题与
     /// 日期（见 BearySpotlightIndex）。
     var isSpotlightIndexable: Bool {
         guard let id = id, !id.isEmpty else { return false }
