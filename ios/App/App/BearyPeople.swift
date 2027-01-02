@@ -16,6 +16,7 @@ extension Notification.Name {
 }
 
 enum BearyPeopleStore {
+    static let verifiedExposurePublicationKey = "beary.people.verifiedExposurePublication"
     private static let peopleKey = "beary.people.v1"
     private static let dismissedKey = "beary.people.dismissed.v1"
     private static let queue = DispatchQueue(label: "beary.people.store")
@@ -190,7 +191,9 @@ enum BearyPeopleStore {
                       SessionManager.shared.currentUser != nil || SessionManager.shared.isConfirmedLocalGuest
                 else { requestExposure(); return }
                 cachedExposure = projection
-                BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
+                let info: [AnyHashable: Any]? = projection.sourceVerified
+                    ? [verifiedExposurePublicationKey: true] : nil
+                BearyBroadcast.post(name: .bearyPeopleExposureDidChange, userInfo: info)
             }
         }
     }

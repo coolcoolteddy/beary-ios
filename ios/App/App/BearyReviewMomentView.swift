@@ -7,6 +7,10 @@ final class BearyReviewPrints: UIView {
     private(set) var ids: [BearyProfilePhotoID] = []
     private(set) var presented = BearyReviewPrintState<BearyProfilePhotoID>()
     private let subscriptions = BearyReviewPrintSubscriptions()
+    private weak var boundSource: BearyProfilePhotoSource?
+    private var boundScope: BearyPeopleStore.ExposureScope?
+    private var boundReviewRevision: Int?
+    private var boundWidth: CGFloat = 0
     private var revision: Int { presented.generation }
 
     override init(frame: CGRect) {
@@ -55,6 +59,10 @@ final class BearyReviewPrints: UIView {
     func clear() {
         presented.reset()
         subscriptions.cancelAll()
+        boundSource = nil
+        boundScope = nil
+        boundReviewRevision = nil
+        boundWidth = 0
         ids.removeAll()
         for button in prints {
             button.layer.removeAllAnimations()
@@ -69,11 +77,31 @@ final class BearyReviewPrints: UIView {
         isHidden = true
     }
 
-    func bind(_ photos: [BearyProfilePhotoID], owner: BearyProfileViewController) {
+    func bind(_ photos: [BearyProfilePhotoID], owner: BearyProfileViewController, preserveMatching: Bool = false) {
+        guard owner.photoSourceIsCurrent, let original = owner.photoSource,
+              let scope = owner.currentReviewExposure()?.scope, !photos.isEmpty else {
+            clear()
+            return
+        }
+        let nextIDs = Array(photos.prefix(prints.count))
+        let requestedWidth = max(1, owner.headerWidthValue) * traitCollection.displayScale
+        // Returning to the same authorized paper is not a new image request.
+        // Keep in-flight subscriptions and the deduplication footprint of
+        // already visible photos. Explicit retry still rebinds.
+        if preserveMatching, !isHidden, ids == nextIDs,
+           boundSource === original, boundScope == scope,
+           boundReviewRevision == owner.reviewPhotoRevision, boundWidth == requestedWidth {
+            return
+        }
         clear()
-        guard let source = owner.photoSource?.ticketOnly, source.isCurrent, !photos.isEmpty else { return }
+        let source = original.ticketOnly
+        guard source.isCurrent else { return }
         let request = revision, epoch = owner.reviewPhotoRevision
-        ids = Array(photos.prefix(prints.count))
+        boundSource = original
+        boundScope = scope
+        boundReviewRevision = epoch
+        boundWidth = requestedWidth
+        ids = nextIDs
         isHidden = false
         setNeedsLayout()
         for (i, id) in ids.enumerated() {
@@ -89,7 +117,7 @@ final class BearyReviewPrints: UIView {
                 button.accessibilityLabel = button.currentTitle
                 continue
             }
-            let width = max(1, owner.headerWidthValue) * traitCollection.displayScale * (i == 0 ? 1 : 0.32)
+            let width = requestedWidth * (i == 0 ? 1 : 0.32)
             let task = BearyImageLoader.shared.load(url: url, downsampleToWidth: width) { [weak self, weak button, weak owner] image in
                 guard let self, request == self.revision else { return }
                 self.subscriptions.finish(slot: i)
@@ -494,7 +522,6 @@ final class BearyReviewMomentView: UIStackView {
         moment.alpha = 1
         if !animate { releasePeekHold() }
         clearText()
-        photos.clear()
         marker.clearBinding()
         isHidden = false
         weekLine.isHidden = entry == nil
@@ -503,10 +530,11 @@ final class BearyReviewMomentView: UIStackView {
         read.isHidden = entry == nil
         more.isHidden = selected.ids.count < 2
         guard let entry else {
+            photos.clear()
             empty.text = selected.label + "\n" + NSLocalizedString("profile.heatmap.no_entries", comment: "")
             return
         }
-        if !selected.photos.isEmpty { photos.bind(selected.photos, owner: owner) }
+        photos.bind(selected.photos, owner: owner, preserveMatching: !animate)
         let time = entry.createdAt.map {
             BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: $0), timeZone: entry.diaryCalendar.timeZone)
         }

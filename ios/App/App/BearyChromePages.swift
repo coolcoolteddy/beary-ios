@@ -117,7 +117,21 @@ import UIKit
         movingSlots.removeAll()
     }
 
-    @objc private func revokeInk(_ notification: Notification) { finish() }
+    @objc private func revokeInk(_ notification: Notification) {
+        // A verified background exposure publication is not a withdrawal.
+        // Keep the Review page clock, never an outdated private-derived ink.
+        if notification.name == .bearyPeopleExposureDidChange,
+           notification.userInfo?[BearyPeopleStore.verifiedExposurePublicationKey] as? Bool == true,
+           let chrome = superview?.next as? BearyChromeViewController,
+           chrome.viewIfLoaded === superview, chrome.currentPage == .me,
+           UIApplication.shared.applicationState == .active,
+           !BearyAppLockManager.shared.isLocked,
+           BearyPeopleStore.currentExposure()?.sourceVerified == true {
+            if valid?() == false { releaseInk() }
+            return
+        }
+        finish()
+    }
 
     func finish() {
         NotificationCenter.default.removeObserver(self)
