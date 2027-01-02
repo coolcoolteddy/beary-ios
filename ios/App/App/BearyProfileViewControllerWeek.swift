@@ -90,11 +90,13 @@ extension BearyProfileViewController {
                 self.reviewWeekPendingRequest = nil
                 guard self.reviewPhotoRevision == generation, ticket.isCurrent,
                       self.reviewExposure()?.scope == exposure.scope else {
+                    self.reviewInactiveSource = nil
                     self.withdrawReviewWeek()
                     self.refreshFooter()
                     return
                 }
                 guard let result else {
+                    self.reviewInactiveSource = nil
                     self.withdrawReviewWeek()
                     self.refreshFooter()
                     self.sprout.apply(plant, to: self)
@@ -103,6 +105,7 @@ extension BearyProfileViewController {
                 guard let end = result.days.last, !BearyReviewMidnight.changed(from: end.date, to: Date(), calendar: end.calendar)
                 else { self.refreshReviewWeek(); return }
                 self.reviewWeek = result
+                self.reviewInactiveSource = nil
                 self.sprout.apply(plant, to: self)
                 self.scheduleReviewMidnight()
                 let retained = self.reviewRetainedOwner == ticket.owner ? self.reviewRetainedDate : nil

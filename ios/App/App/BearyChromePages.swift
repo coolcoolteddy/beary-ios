@@ -270,18 +270,21 @@ import UIKit
                 to: NSValue(cgPoint: endDrop.center))
         }
         add(stamp.layer, keyPath: "transform.scale", from: startDrop.size / 39, to: endDrop.size / 39)
-        let fromHeight: CGFloat
-        let toHeight: CGFloat
-        if rail != nil {
-            let numberPose = toRail ? primary.from : primary.to
-            let numberCircle = toRail ? startDrop : endDrop
-            fromHeight = numberPose.size * startDrop.size / max(1, numberCircle.size)
-            toHeight = numberPose.size * endDrop.size / max(1, numberCircle.size)
-        } else {
-            fromHeight = primary.from.size
-            toHeight = primary.to.size
-        }
-        add(primary.glyph.layer, keyPath: "transform.scale", from: fromHeight / 32, to: toHeight / 32)
+        let heights = numberHeights(primary)
+        add(primary.glyph.layer, keyPath: "transform.scale", from: heights.from / 32, to: heights.to / 32)
+    }
+
+    private func numberHeights(_ primary: Track) -> (from: CGFloat, to: CGFloat) {
+        guard rail != nil else { return (primary.from.size, primary.to.size) }
+        let numberPose = toRail ? primary.from : primary.to
+        let numberCircle = toRail ? startDrop : endDrop
+        // A rapid third tab can have a different date-to-circle ratio from
+        // the one now on screen. Carry the already presented date size, not
+        // a freshly derived starting size from the new destination.
+        let carriedHeight = prior?.key == primary.key ? prior?.digits[primary.key]?.size : nil
+        let fromHeight = carriedHeight ?? numberPose.size * startDrop.size / max(1, numberCircle.size)
+        let toHeight = numberPose.size * endDrop.size / max(1, numberCircle.size)
+        return (fromHeight, toHeight)
     }
 
     private func render(_ t: CGFloat) {
@@ -311,14 +314,8 @@ import UIKit
         }
         // Date and stamp are both centered on the *same* public day circle.
         // The review day number outside the circle stays part of its rail.
-        let q: Pose
-        if rail != nil {
-            let numberPose = toRail ? primary.from : primary.to
-            let numberCircle = toRail ? startDrop : endDrop
-            q = Pose(center: pose.center, size: numberPose.size * side / max(1, numberCircle.size))
-        } else {
-            q = Pose(center: pose.center, size: primary.from.toward(primary.to, p).size)
-        }
+        let heights = numberHeights(primary)
+        let q = Pose(center: pose.center, size: heights.from + (heights.to - heights.from) * p)
         primary.glyph.center = q.center
         primary.glyph.transform = CGAffineTransform(scaleX: q.size / 32, y: q.size / 32)
         let positions = [primary.key: q]

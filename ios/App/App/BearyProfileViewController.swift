@@ -1044,7 +1044,9 @@ class BearyProfileViewController: UIViewController {
     @objc private func reviewDidBecomeActive() {
         guard UIApplication.shared.applicationState == .active, !reviewActivationHandled else { return }
         reviewActivationHandled = true
-        reviewInactiveSource = nil
+        // Keep the exact departing source until the resumed week settles.
+        // It is a layout identity only; all reads still require current proof.
+        // retireReviewProjection clears it immediately on any source replacement.
         let deferred = reviewForegroundLayoutDeferred
         reviewForegroundLayoutDeferred = false
         #if DEBUG
