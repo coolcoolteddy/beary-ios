@@ -14,6 +14,7 @@
 import Foundation
 import RevenueCat
 import StoreKit
+import UIKit
 
 /// Plus 套餐（自 BearyPlusStore.swift 原样搬移，零行为变化）。
 enum BearyPlusProduct: String, CaseIterable {
@@ -192,6 +193,11 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     @MainActor private lazy var lane = BearyRevenueCatLane()
     private var isConfigured = false
     @MainActor private var delegateRead: Ticket?
+
+    private var localReceipt: LocalReceipt?
+    @MainActor private var localRenewal: Task<Void, Never>?
+    @MainActor private var localObserver: Task<Void, Never>?
+    @MainActor private var localRestoreGeneration = UUID()
 
     private var cachedProducts: [String: StoreProduct] = [:]
     private var cachedSKProducts: [String: Product] = [:]
@@ -615,5 +621,273 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         for await _ in StoreKit.Transaction.currentEntitlements { return true }
         for await _ in StoreKit.Transaction.unfinished { return true }
         return false
+    }
+}
+
+extension BearyRevenueCat {
+    private static let linkedMembershipKey = "beary.membership.resolved.v1"
+
+    // The current service integration is sandbox-only. A regular App Store
+    // install, simulator, sideload or debug never transmits this new proof.
+    static var canRestoreLocalMembership: Bool {
+        #if DEBUG || targetEnvironment(simulator) || BEARY_INTERNAL_MCP_DEVICE
+        return false
+        #else
+        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current) &&
+            BearyDistributionChannel.isCurrentTestFlight &&
+            Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" &&
+            Bundle.main.bundleIdentifier == "com.teddyhn.beary"
+        #endif
+    }
+
+    enum LocalResult: Equatable { case success, cancelled, pending, failed, unconfirmed }
+
+    private struct LocalProof: Equatable {
+        let id: UInt64
+        let originalID: UInt64
+        let plan: BearyPlusProduct
+        let expiry: Date?
+    }
+
+    // No raw Apple transaction, JWS, or authorization persists.
+    private struct LocalReceipt {
+        let stamp: UUID
+        let owner: BearyRevenueOwner
+        let uid: String
+        let plan: BearyPlusProduct
+        let proofs: [LocalProof]
+        let expiry: Date
+        let deadline: ContinuousClock.Instant
+    }
+
+    private var currentLocalReceipt: LocalReceipt? {
+        let value = publicationLock.withLock { localReceipt }
+        guard let value, Self.canRestoreLocalMembership,
+              value.owner == .current,
+              SessionManager.shared.isConfirmedLocalGuest,
+              !SessionManager.shared.authUnknown, !SessionManager.shared.cloudSessionExpired,
+              !BearyPaths.restoreAdmission.blocked,
+              value.expiry > Date(), value.deadline > ContinuousClock.now,
+              UserDefaults.standard.string(forKey: Self.linkedMembershipKey) == value.uid else { return nil }
+        return value
+    }
+
+    var localMembershipUID: String? { currentLocalReceipt?.uid }
+    var hasVerifiedLocalMembership: Bool { currentLocalReceipt != nil }
+    // The product identifies the verified Apple purchase type only; a TF
+    // sandbox non-consumable is not a permanent Plus award.
+    var localPlan: BearyPlusProduct? { currentLocalReceipt?.plan }
+    var localSubscriptionExpiry: Date? {
+        currentLocalReceipt?.proofs.first(where: { $0.plan != .lifetime })?.expiry
+    }
+    var localLifetimeHasSubscription: Bool {
+        currentLocalReceipt?.plan == .lifetime && localSubscriptionExpiry.map { $0 > Date() } == true
+    }
+
+    @MainActor private func localContext(_ owner: BearyRevenueOwner) -> Bool {
+        let session = SessionManager.shared
+        return Self.canRestoreLocalMembership && owner.accountId == nil && owner.isCurrent &&
+            session.isConfirmedLocalGuest && !session.authUnknown && !session.cloudSessionExpired &&
+            !BearyPaths.restoreAdmission.blocked && UIApplication.shared.isProtectedDataAvailable &&
+            UIApplication.shared.applicationState != .background
+    }
+
+    @MainActor private func localProofs() async -> [(LocalProof, String)]? {
+        var proofs: [(LocalProof, String)] = []
+        for await item in StoreKit.Transaction.currentEntitlements {
+            guard !Task.isCancelled, case .verified(let tx) = item else { return nil }
+            guard let plan = BearyPlusProduct.allCases.first(where: { $0.productID == tx.productID }) else { continue }
+            guard tx.environment == .sandbox, tx.ownershipType == .purchased,
+                  tx.revocationDate == nil, !tx.isUpgraded, tx.purchaseDate <= Date(),
+                  tx.id > 0, tx.originalID > 0 else { return nil }
+            if plan == .lifetime {
+                guard tx.productType == .nonConsumable, tx.expirationDate == nil else { return nil }
+            } else {
+                guard tx.productType == .autoRenewable, let expiry = tx.expirationDate, expiry > Date() else { return nil }
+            }
+            proofs.append((LocalProof(id: tx.id, originalID: tx.originalID, plan: plan, expiry: tx.expirationDate),
+                           item.jwsRepresentation))
+        }
+        guard proofs.count <= 2,
+              proofs.count != 2 || proofs.filter({ $0.0.plan == .lifetime }).count == 1 else { return nil }
+        return proofs.sorted { left, right in
+            if left.0.plan == .lifetime { return right.0.plan != .lifetime }
+            if right.0.plan == .lifetime { return false }
+            return left.0.id < right.0.id
+        }
+    }
+
+    @MainActor private func setLocalReceipt(_ receipt: LocalReceipt?) {
+        let previous = publicationLock.withLock { () -> LocalReceipt? in
+            let old = localReceipt
+            localReceipt = receipt
+            return old
+        }
+        localRenewal?.cancel()
+        localRenewal = nil
+        if let receipt { scheduleLocalRenewal(receipt) }
+        if previous != nil || receipt != nil {
+            BearyBroadcast.post(name: Self.entitlementSnapshotDidUpdateNotification, object: nil)
+            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil,
+                userInfo: ["isPlus": SessionManager.shared.isPlus])
+        }
+    }
+
+    @MainActor private func observeLocalRestore() {
+        guard localObserver == nil else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(localRestoreIdentityChanged),
+            name: BearyAPI.authEpochDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(localRestoreForeground),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+        localObserver = Task { @MainActor [weak self] in
+            for await update in StoreKit.Transaction.updates {
+                guard let self, let receipt = self.currentLocalReceipt,
+                      Self.productIDs.contains(update.unsafePayloadValue.productID) else { continue }
+                if case .verified(let tx) = update, tx.revocationDate == nil, !tx.isUpgraded,
+                   receipt.proofs.contains(where: { $0.id == tx.id && $0.expiry == tx.expirationDate }) { continue }
+                // A changed/revoked/unverified purchase must stop authorizing
+                // immediately. Only real foreground renewal can revalidate.
+                self.setLocalReceipt(nil)
+                if case .verified(let tx) = update, tx.revocationDate == nil, !tx.isUpgraded,
+                   UIApplication.shared.applicationState == .active {
+                    self.renewLocalMembership(receipt, replacingRetired: true)
+                }
+            }
+        }
+    }
+
+    @MainActor @objc private func localRestoreIdentityChanged() {
+        let previous = publicationLock.withLock { localReceipt }
+        if let previous, !localContext(previous.owner) { setLocalReceipt(nil) }
+    }
+
+    @MainActor @objc private func localRestoreForeground() {
+        guard let receipt = currentLocalReceipt else {
+            if publicationLock.withLock({ localReceipt != nil }) { setLocalReceipt(nil) }
+            return
+        }
+        renewLocalMembership(receipt)
+    }
+
+    @MainActor private func scheduleLocalRenewal(_ receipt: LocalReceipt) {
+        localRenewal = Task { @MainActor [weak self] in
+            // A very short server lease must not cause immediate repeated renewal.
+            if receipt.expiry.timeIntervalSinceNow > 45 {
+                do { try await Task.sleep(until: receipt.deadline.advanced(by: .seconds(-30)), clock: .continuous) }
+                catch { return }
+                guard let self, self.currentLocalReceipt?.stamp == receipt.stamp else { return }
+                if UIApplication.shared.applicationState == .active {
+                    self.renewLocalMembership(receipt)
+                }
+            }
+            do { try await Task.sleep(until: receipt.deadline, clock: .continuous) }
+            catch { return }
+            guard let self else { return }
+            if self.publicationLock.withLock({ self.localReceipt?.stamp == receipt.stamp }) {
+                self.setLocalReceipt(nil)
+            }
+        }
+    }
+
+    @MainActor private func renewLocalMembership(_ previous: LocalReceipt, replacingRetired: Bool = false) {
+        guard localContext(previous.owner), UIApplication.shared.applicationState == .active,
+              previous.expiry > Date(), previous.deadline > ContinuousClock.now,
+              UserDefaults.standard.string(forKey: Self.linkedMembershipKey) == previous.uid else { return }
+        let currentStamp = publicationLock.withLock { localReceipt?.stamp }
+        guard replacingRetired ? currentStamp == nil : currentStamp == previous.stamp else { return }
+        let generation = localRestoreGeneration
+        // The previous lease only authorizes renewal of the same member. It
+        // is not itself a proof after expiration, identity change or restart.
+        _ = lane.trade { [self] in
+            guard localRestoreGeneration == generation, localContext(previous.owner),
+                  UIApplication.shared.applicationState == .active else { return }
+            let current = publicationLock.withLock { localReceipt?.stamp }
+            guard replacingRetired ? current == nil : current == previous.stamp else { return }
+            let outcome = await verifyLocalMembership(owner: previous.owner, expectedUID: previous.uid, visible: {
+                self.localRestoreGeneration == generation &&
+                    UIApplication.shared.applicationState == .active &&
+                    previous.deadline > ContinuousClock.now &&
+                    self.publicationLock.withLock { replacingRetired ? self.localReceipt == nil : self.localReceipt?.stamp == previous.stamp }
+            })
+            if localRestoreGeneration == generation, outcome != .success,
+               publicationLock.withLock({ localReceipt?.stamp == previous.stamp }) {
+                setLocalReceipt(nil)
+            }
+        }
+    }
+
+    // Explicit restore only: no purchase, SDK transfer or change to old
+    // account binding. The system restore sheet may temporarily deactivate
+    // the app; the same local owner/visible page is checked again afterward.
+    @MainActor func localCommerce(owner: BearyRevenueOwner, purchase: BearyPlusProduct?,
+                                  visible: @escaping @MainActor () -> Bool,
+                                  completion: @escaping @MainActor (LocalResult) -> Void) {
+        guard purchase == nil, localContext(owner), visible(),
+              UIApplication.shared.applicationState == .active else { completion(.failed); return }
+        // A new explicit restore supersedes the old lease and all renewal
+        // callbacks, even if the FIFO is temporarily busy or the user cancels.
+        localRestoreGeneration = UUID()
+        let generation = localRestoreGeneration
+        setLocalReceipt(nil)
+        observeLocalRestore()
+        guard lane.trade({ [self] in
+            guard localRestoreGeneration == generation, localContext(owner), visible() else { completion(.failed); return }
+            do {
+                try await StoreKit.AppStore.sync()
+                guard localRestoreGeneration == generation, localContext(owner), visible(),
+                      UIApplication.shared.applicationState == .active else {
+                    completion(.unconfirmed); return
+                }
+                let result = await verifyLocalMembership(owner: owner, expectedUID: nil, visible: {
+                    self.localRestoreGeneration == generation && visible()
+                })
+                completion(result)
+            } catch StoreKitError.userCancelled {
+                completion(.cancelled)
+            } catch {
+                completion(.unconfirmed)
+            }
+        }) else { completion(.failed); return }
+    }
+
+    @MainActor private func verifyLocalMembership(owner: BearyRevenueOwner, expectedUID: String?,
+                                                  visible: @escaping @MainActor () -> Bool) async -> LocalResult {
+        guard localContext(owner), visible(), UIApplication.shared.applicationState == .active,
+              let proofs = await localProofs(), let selected = proofs.first,
+              localContext(owner), visible(), UIApplication.shared.applicationState == .active else { return .unconfirmed }
+
+        let savedUID = UserDefaults.standard.string(forKey: Self.linkedMembershipKey)
+        // Installation IDs (including local- identifiers) are never compared
+        // to a server UID. Only a previously verified member binding may veto.
+        guard expectedUID == nil || savedUID == expectedUID else { return .unconfirmed }
+        var uid: String?
+        var expiry = Date.distantFuture
+        do {
+            for (proof, signed) in proofs {
+                guard localContext(owner), visible(), UIApplication.shared.applicationState == .active else { return .unconfirmed }
+                let reply = try await BearyVerifiedPurchaseResolver.resolve(signed)
+                guard localContext(owner), visible(), UIApplication.shared.applicationState == .active,
+                      uid == nil || uid == reply.uid,
+                      savedUID == nil || savedUID == reply.uid,
+                      expectedUID == nil || expectedUID == reply.uid else { return .unconfirmed }
+                uid = reply.uid
+                expiry = min(expiry, Date(timeIntervalSince1970: Double(reply.expiresAt) / 1000),
+                             proof.expiry ?? .distantFuture)
+            }
+        } catch { return .unconfirmed }
+
+        guard let uid, let fresh = await localProofs(), fresh.map({ $0.0 }) == proofs.map({ $0.0 }),
+              localContext(owner), visible(), UIApplication.shared.applicationState == .active,
+              expiry > Date(), UserDefaults.standard.string(forKey: Self.linkedMembershipKey) == savedUID else {
+            return .unconfirmed
+        }
+        // Persist only the server-verified UID for identity consistency, not
+        // proof or grant. A different legitimate UID never silently replaces it.
+        UserDefaults.standard.set(uid, forKey: Self.linkedMembershipKey)
+        let receipt = LocalReceipt(stamp: UUID(), owner: owner, uid: uid, plan: selected.0.plan,
+            proofs: fresh.map { $0.0 }, expiry: expiry,
+            deadline: ContinuousClock.now.advanced(by: .seconds(min(600, expiry.timeIntervalSinceNow))))
+        setLocalReceipt(receipt)
+        return .success
     }
 }
