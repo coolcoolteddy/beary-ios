@@ -161,15 +161,13 @@ extension BearyProfileViewController {
         reviewTitleHeightConstraint?.isActive = false
         let columnWidth = max(footerWidth - 2 * reviewSectionInset, 0)
         let columnX = (footerWidth - columnWidth) / 2
-        let textWidth = max(0, columnWidth - 52)
+        let textWidth = columnWidth
         let titleHeight = reviewTitleLabel.systemLayoutSizeFitting(
             CGSize(width: textWidth, height: 0),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
         retain(reviewTitleLabel)
-        retain(sprout.button)
-        sprout.button.frame = CGRect(x: columnX + columnWidth - 44, y: 8 + max(0, (titleHeight - 44) / 2), width: 44, height: 44)
         reviewTitleTopConstraint = reviewTitleLabel.topAnchor.constraint(equalTo: moduleContentView.topAnchor, constant: 8)
         reviewTitleLeadingConstraint = reviewTitleLabel.leadingAnchor.constraint(equalTo: moduleContentView.leadingAnchor, constant: columnX)
         reviewTitleWidthConstraint = reviewTitleLabel.widthAnchor.constraint(equalToConstant: textWidth)

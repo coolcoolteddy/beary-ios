@@ -203,7 +203,6 @@ class BearyProfileViewController: UIViewController {
     #if DEBUG
     var reviewForegroundProbe: BearyReviewForegroundProbe? { reviewTitleLabel as? BearyReviewForegroundProbe }
     #endif
-    let sprout = BearySprout()
     let reviewTitleLabel: UILabel = {
         #if DEBUG
         let labelValue: UILabel = BearyScreenshotSeed.isReviewForegroundProbe ? BearyReviewForegroundProbe() : UILabel()
@@ -308,7 +307,7 @@ class BearyProfileViewController: UIViewController {
         cachedPhotosFooterSignature = nil
         cachedPhotoIDs = []
         cachedPreviewIDs = []
-        if reviewWeek != nil || !sprout.button.isHidden { withdrawReviewWeek() }
+        if reviewWeek != nil || reviewWeekPendingRequest != nil { withdrawReviewWeek() }
     }
 
     var profilePhotoEntries: [Entry] {
@@ -1111,7 +1110,7 @@ class BearyProfileViewController: UIViewController {
         yearReviewPageActive = true
         refreshRandomPersonMemory()
         startPeopleRecognitionIfNeeded()
-        if sprout.button.isHidden { refreshReviewWeek() }
+        refreshReviewWeek()
         mapSource.requestIfNeeded()
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
@@ -1134,7 +1133,7 @@ class BearyProfileViewController: UIViewController {
         yearReviewPageActive = false
         clearRandomPersonMemory()
         resetPeopleRecognitionVisit()
-        retireSproutVisit()
+        retireReviewVisit()
         cancelYearReviewBoundary()
         cancelReviewStatsMidnight()
     }
