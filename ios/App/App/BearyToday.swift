@@ -212,7 +212,8 @@ final class BearyToday: UITableViewController {
             self?.retirePortrait()
             self?.refreshPortrait()
         }
-        for name in [BearyAppLockManager.privateReadsRetired, BearyAppLockManager.privateReadsActivated] {
+        for name in [BearyAppLockManager.privateReadsRetired, BearyAppLockManager.privateReadsActivated,
+                     BearyAppLockManager.didInstallLock] {
             NotificationCenter.default.addObserver(self, selector: #selector(change(_:)), name: name,
                                                    object: BearyAppLockManager.shared)
         }
@@ -236,6 +237,7 @@ final class BearyToday: UITableViewController {
         super.viewDidLayoutSubviews()
         let viewportHeight = view.window?.bounds.height ?? tableView.bounds.height
         if lastWidth != tableView.bounds.width || lastViewportHeight != viewportHeight {
+            if parkedGeometry != nil { withdraw() }
             if departing { leave() }
             emptyCompose = nil
             firstPaperPending = false
@@ -361,12 +363,14 @@ final class BearyToday: UITableViewController {
     }
 
     func leave() {
+        let geometry = captureVisibilityGeometry() ?? parkedGeometry
         departing = false
         batchSelect?.leavePapers()
         selected = false
         paper.setSceneVisible(false)
         tableView.scrollsToTop = false
         withdraw()
+        parkedGeometry = geometry
     }
 
     @objc private nonisolated func change(_ notification: Notification) {
@@ -448,6 +452,25 @@ final class BearyToday: UITableViewController {
     }
 
     private func receive(_ name: Notification.Name) {
+        let visibilityEvent = name == UIApplication.willResignActiveNotification
+            || name == UIApplication.didBecomeActiveNotification
+            || name == BearyAppLockManager.privateReadsRetired
+            || name == BearyAppLockManager.privateReadsActivated
+            || name == BearyProfileAssetsStore.changedName
+        if !visibilityEvent || BearyAppLockSettings.isEnabled || BearyAppLockManager.shared.isLocked {
+            rowGeometryCurrent = nil
+            if parkedGeometry != nil {
+                if selected { withdraw() } else { parkedGeometry = nil }
+            }
+        }
+        if name == BearyAppLockManager.didInstallLock { return }
+        if name == BearyAppLockManager.privateReadsRetired, let geometry = parkedGeometry,
+           !shells.isEmpty || paper.isHoldingEmptyAppearance {
+            // Never leave parked geometry in the view hierarchy after a permit retires.
+            withdraw()
+            parkedGeometry = geometry
+            parkedReadRetired = true
+        }
         if departing {
             // All ordinary invalidation notifications must retire the
             // departing projection immediately, including lock and focus.
@@ -466,6 +489,9 @@ final class BearyToday: UITableViewController {
         if name == BearyAppLockManager.privateReadsActivated {
             retirePortrait()
             refreshPortrait()
+            if parkedGeometry != nil, foreground {
+                if parkedReadRetired { refresh() } else { restoreVisibilityGeometry() }
+            }
             return
         }
         if name == BearyProfileAssetsStore.changedName {
@@ -477,7 +503,14 @@ final class BearyToday: UITableViewController {
             name == BearyAPI.authEpochDidChange { // local-first: allow Observe local auth invalidation only.
             batchSelect?.leavePapers()
         }
-        if name == UIApplication.willResignActiveNotification { foreground = false }
+        if name == UIApplication.willResignActiveNotification {
+            let geometry = captureVisibilityGeometry() ?? parkedGeometry
+            foreground = false
+            updateSceneVisibility()
+            withdraw()
+            parkedGeometry = geometry
+            return
+        }
         if name == UIApplication.didBecomeActiveNotification {
             foreground = true
             paper.update(Date(), animateScene: false)
@@ -485,6 +518,10 @@ final class BearyToday: UITableViewController {
         updateSceneVisibility()
         if name == UIApplication.didBecomeActiveNotification, valid?() == true {
             refreshPortrait()
+            return
+        }
+        if name == UIApplication.didBecomeActiveNotification, parkedGeometry != nil {
+            refresh()
             return
         }
         let ordinary = (name == .bearyLocalEntriesDidChange || name == .bearyPeoplePrivacySourcesDidChange)
@@ -525,6 +562,58 @@ final class BearyToday: UITableViewController {
     private var shells: [CGFloat] = []
     private var readEpoch = 0
 
+    private struct ParkedGeometry {
+        let window: ObjectIdentifier
+        let viewport: CGSize
+        let heights: [CGFloat]
+        let empty: Bool
+        let current: () -> Bool
+    }
+    private var parkedGeometry: ParkedGeometry?
+    private var rowGeometryCurrent: (() -> Bool)?
+    private var parkedReadRetired = false
+
+    private func captureVisibilityGeometry() -> ParkedGeometry? {
+        guard !BearyAppLockSettings.isEnabled, !BearyAppLockManager.shared.isLocked,
+              valid?() == true, let current = rowGeometryCurrent, current(),
+              batchSelect?.isActive != true, emptyCompose == nil,
+              let window = tableView.window else { return nil }
+        let heights = rows.indices.map { tableView.rectForRow(at: IndexPath(row: $0, section: 0)).height }
+        guard !heights.isEmpty || paper.isConfirmedEmpty else { return nil }
+        return ParkedGeometry(window: ObjectIdentifier(window), viewport: tableView.bounds.size, heights: heights,
+                              empty: paper.isConfirmedEmpty, current: current)
+    }
+
+    private func restoreVisibilityGeometry() {
+        guard let geometry = parkedGeometry else { return }
+        guard !BearyAppLockSettings.isEnabled, !BearyAppLockManager.shared.isLocked,
+              geometry.current(), let window = tableView.window,
+              ObjectIdentifier(window) == geometry.window,
+              tableView.bounds.size == geometry.viewport else {
+            parkedGeometry = nil
+            if !shells.isEmpty || paper.isHoldingEmptyAppearance { withdraw() }
+            return
+        }
+        guard selected, foreground, !departing, rows.isEmpty,
+              valid?() != true, shells.isEmpty, !paper.isHoldingEmptyAppearance else { return }
+        let session = SessionManager.shared
+        guard let account = session.handoffLocalOwner(),
+              let permit = BearyAppLockManager.shared.capturePrivateRead(on: window,
+                  owner: BearyAppLockOwner(id: account, generation: session.currentSessionGeneration)),
+              permit.isCurrent, geometry.current() else { return }
+        shells = geometry.heights
+        if geometry.empty { paper.holdEmptyAppearance() }
+        tableView.reloadData()
+        fit()
+        tableView.layoutIfNeeded()
+        if let offset {
+            let top = -tableView.adjustedContentInset.top
+            let bottom = max(top, tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
+            tableView.setContentOffset(CGPoint(x: tableView.contentOffset.x, y: min(bottom, max(top, offset))), animated: false)
+        }
+        guard permit.isCurrent, geometry.current() else { withdraw(); return }
+    }
+
     private func clearPin() {
         pinIntent = nil
         pinReady = nil
@@ -553,6 +642,9 @@ final class BearyToday: UITableViewController {
     }
 
     private func withdraw(keepingShell: Bool = false) {
+        parkedGeometry = nil
+        rowGeometryCurrent = nil
+        parkedReadRetired = false
         if !keepingShell { emptyCompose = nil }
         firstPaperPending = false
         firstPaperOrigin = nil
@@ -588,11 +680,13 @@ final class BearyToday: UITableViewController {
 
     private func refresh() {
         guard selected, foreground, !departing else { return }
+        parkedReadRetired = false
         refreshPortrait()
         let now = Date()
         let day = BearyBeijingDay.dayKey(for: now, calendar: BearyBeijingDay.deviceCalendar)
         let owner = BearyBookmarkStore.currentOwner()
         if lastOwner != owner || lastDay != day {
+            if parkedGeometry != nil { withdraw() }
             resetArrangement()
             cancelEmptyReturn()
             batchSelect?.leavePapers()
@@ -613,12 +707,16 @@ final class BearyToday: UITableViewController {
         lockMenu = lockMenu.bound(to: owner)
         lastOwner = owner
         lastDay = day
-        if rows.isEmpty && shells.isEmpty && !firstPaperPending { paper.showEntries(nil) }
+        restoreVisibilityGeometry()
+        if rows.isEmpty && shells.isEmpty && !firstPaperPending && !paper.isHoldingEmptyAppearance {
+            paper.showEntries(nil)
+        }
         paper.update(now)
         fit()
         guard let day, let ticket = BearyLocalClearDurableState.captureLocalMutation(),
               let proof = BearyEntrySyncStore.RowSnapshot.capture() else {
-            if !shells.isEmpty && pinReady != nil { withdraw() }
+            if parkedGeometry != nil { withdraw() }
+            else if !shells.isEmpty && pinReady != nil { withdraw() }
             else if firstPaperPending { cancelEmptyReturn() }
             return
         }
@@ -626,18 +724,21 @@ final class BearyToday: UITableViewController {
         let epoch = readEpoch
         let run = generation + 1
         let account = BearyBookmarkStore.accountId
-        let current: () -> Bool = { [weak self] in
-            guard let self else { return false }
-            return self.generation == run && self.selected && self.foreground &&
-                BearyBookmarkStore.currentOwner() == owner && proof.current() &&
+        let sourceCurrent: () -> Bool = {
+            BearyBookmarkStore.currentOwner() == owner && proof.current() &&
                 BearyLocalClearDurableState.acceptsLocalMutation(ticket) &&
                 BearyBeijingDay.dayKey(for: Date(), calendar: BearyBeijingDay.deviceCalendar) == day
+        }
+        let current: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.generation == run && self.selected && self.foreground && sourceCurrent()
         }
         queue.async { [weak self] in
             guard let source = BearyTagStats.strictProjection(accountId: account, proof: proof) else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.readEpoch == epoch else { return }
                     guard proof.current() else {
+                        if self.parkedGeometry != nil { self.withdraw(); return }
                         if self.firstPaperPending { self.cancelEmptyReturn() }
                         return
                     }
@@ -689,6 +790,8 @@ final class BearyToday: UITableViewController {
                 // from a stale paper. An empty complete read can still await
                 // the bound job's eventual receipt without blocking writing.
                 if !entries.isEmpty || !source.complete { self.emptyCompose = nil }
+                self.parkedGeometry = nil
+                self.rowGeometryCurrent = source.complete ? sourceCurrent : nil
                 self.shells.removeAll()
                 self.valid = current
                 self.rows = entries
