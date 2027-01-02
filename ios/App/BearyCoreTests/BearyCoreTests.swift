@@ -3343,6 +3343,28 @@ final class BearyMentionIndexTests: XCTestCase {
         XCTAssertEqual(index.byName["禾禾"]?.entries.compactMap(\.id), ["new", "old"])
     }
 
+    func testOnlyNewestVersionMustBeUnambiguousForPhone() {
+        let old = row("one", "old", date: 1)
+        var other = old
+        other.faceLocked = 1
+        let new = row("one", "new", date: 2)
+        var locked = new
+        locked.faceLocked = 1
+        for rows in [[old, other, new], [new, old, other], [other, new, old]] {
+            XCTAssertEqual(BearyPeopleExposurePolicy.visibleEntries(rows).compactMap(\.content), ["new"])
+            XCTAssertTrue(Entry.mapEntries(in: rows, blockedIds: []).isEmpty)
+            XCTAssertTrue(BearyPeopleExposurePolicy.visibleEntries(rows, blockedIds: ["one"]).isEmpty)
+            XCTAssertTrue(BearyPeopleExposurePolicy.visibleEntries(rows + [locked]).isEmpty)
+        }
+        XCTAssertTrue(BearyPeopleExposurePolicy.visibleEntries([locked, old]).isEmpty)
+        var unstamped = old
+        unstamped.updatedAt = nil
+        var zeroStamp = old
+        zeroStamp.updatedAt = 0
+        XCTAssertTrue(BearyPeopleExposurePolicy.visibleEntries([unstamped, zeroStamp]).isEmpty)
+        XCTAssertEqual(BearyPeopleExposurePolicy.visibleEntries([unstamped, zeroStamp, new]).compactMap(\.content), ["new"])
+    }
+
     func testLatestLockTiesTrashForeignAndLostEvidence() {
         var locked = row("a", "@Locked", date: 2)
         locked.faceLocked = 1

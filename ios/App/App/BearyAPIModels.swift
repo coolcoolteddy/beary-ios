@@ -993,13 +993,30 @@ enum BearyPeopleExposurePolicy {
     /// Raw primary rows may contain duplicate IDs after a date move.
     /// A tie is not proof of current visibility; omit that ambiguous ID.
     static func visibleEntries(_ raw: [Entry], blockedIds: Set<String> = []) -> [Entry] {
-        let byId = Dictionary(grouping: raw.filter { $0.id?.isEmpty == false }, by: { $0.id ?? "" })
-        return byId.compactMap { id, rows -> Entry? in
-            guard !blockedIds.contains(id), let latest = rows.max(by: { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }),
-                  rows.filter({ ($0.updatedAt ?? 0) == (latest.updatedAt ?? 0) }).count == 1,
-                  latest.isContentExposable else { return nil }
-            return latest
-        }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        // Compare all versions before checking visibility. A newer row supersedes
+        // an older tie, but a tie at the newest timestamp hides the entire ID.
+        var latestByID: [String: (index: Int, tied: Bool)] = [:]
+        for index in raw.indices {
+            guard let id = raw[index].id, !id.isEmpty, !blockedIds.contains(id) else { continue }
+            if let previous = latestByID[id] {
+                let stamp = raw[index].updatedAt ?? 0
+                let best = raw[previous.index].updatedAt ?? 0
+                if stamp < best { continue }
+                if stamp == best {
+                    latestByID[id] = (previous.index, true)
+                    continue
+                }
+            }
+            latestByID[id] = (index, false)
+        }
+        // Sort offsets, keeping the full diary rows in their original buffer.
+        let indices = latestByID.values.compactMap { candidate -> Int? in
+            guard !candidate.tied else { return nil }
+            let latest = raw[candidate.index]
+            guard latest.isContentExposable else { return nil }
+            return candidate.index
+        }
+        return indices.sorted { (raw[$0].createdAt ?? 0) > (raw[$1].createdAt ?? 0) }.map { raw[$0] }
     }
 
     static func allowedRefs(entries: [Entry]) -> Set<BearyFacePhotoRef> {
