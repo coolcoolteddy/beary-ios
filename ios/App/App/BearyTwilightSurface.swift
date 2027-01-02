@@ -582,7 +582,7 @@ enum BearyTwilightCopy {
         }
     }
 
-    private func details(stacked: Bool) -> some View {
+    private func details() -> some View {
         VStack(spacing: 0) {
             Text(verbatim: s.disclosure.text)
                 .font(.system(size: labelSize, weight: s.disclosure.definite ? .semibold : .regular))
@@ -591,16 +591,31 @@ enum BearyTwilightCopy {
                 Text(verbatim: note).font(.footnote).foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
             }
-            legalLinks(stacked: stacked)
+            legalLinks()
         }
     }
 
-    private func legalLinks(stacked: Bool) -> some View {
-        let links = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return links {
-            if !s.member { link("plus.restore", .restore).disabled(s.busy).frame(maxWidth: .infinity) }
-            link("plus.paywall.terms", .terms).frame(maxWidth: .infinity).layoutPriority(stacked ? 0 : 1)
-            link("plus.legal_privacy", .privacy).frame(maxWidth: .infinity)
+    // Match the approved centered link rows: measure the complete natural
+    // row before choosing it, never allocate competing flexible widths to
+    // individual localized labels. A narrow row uses whole buttons instead.
+    private func footerLinkGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: BearySpace.lg) {
+                content()
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 0) {
+                content()
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func legalLinks() -> some View {
+        footerLinkGroup {
+            if !s.member { link("plus.restore", .restore).disabled(s.busy) }
+            link("plus.paywall.terms", .terms)
+            link("plus.legal_privacy", .privacy)
         }
     }
 
@@ -617,7 +632,7 @@ enum BearyTwilightCopy {
         VStack(spacing: 0) {
             if !layout.inline { measured(.plans, planSection(layout)) }
             measured(.action, cta)
-            if !layout.inline { measured(.disclosure, details(stacked: false)) }
+            if !layout.inline { measured(.disclosure, details()) }
         }.padding(.top, layout.inline ? 0 : 8)
             .padding(.horizontal, compact ? 16 : 25).frame(maxWidth: columnMax).frame(maxWidth: .infinity).background(paper)
     }
@@ -639,10 +654,8 @@ enum BearyTwilightCopy {
         }
     }
 
-    private func managementLinks(_ layout: Layout) -> some View {
-        let links = layout.stacked || layout.narrow ? AnyLayout(VStackLayout(spacing: 0))
-                                                   : AnyLayout(HStackLayout(spacing: Metrics.gap))
-        return links {
+    private func managementLinks() -> some View {
+        footerLinkGroup {
             link("plus.manage_subscription", .manage)
             link("plus.refund.title", .refund)
         }.disabled(s.busy)
@@ -687,11 +700,11 @@ enum BearyTwilightCopy {
             if !s.lifetimeActive && layout.inline {
                 measured(.plans, planSection(layout))
                 if layout.scrollCTA { measured(.action, cta) }
-                measured(.disclosure, details(stacked: layout.stacked || layout.narrow))
+                measured(.disclosure, details())
             }
-            managementLinks(layout)
+            managementLinks()
             if s.lifetimeActive {
-                legalLinks(stacked: layout.stacked || layout.narrow)
+                legalLinks()
             }
         }.padding(.horizontal, compact ? 16 : 25).padding(.bottom, 6).background(paper)
     }
