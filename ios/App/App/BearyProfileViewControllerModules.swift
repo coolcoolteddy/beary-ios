@@ -335,7 +335,9 @@ extension BearyProfileViewController {
         top.axis = putStatsOnSeparateRows ? .vertical : .horizontal
         top.alignment = putStatsOnSeparateRows ? .leading : .firstBaseline
         footer.axis = putLegendBelow ? .vertical : .horizontal
-        footer.alignment = putLegendBelow ? .leading : .center
+        // On narrow screens let the legend/expand group use the full second
+        // line, with its internal spacer keeping the action at the trailing edge.
+        footer.alignment = putLegendBelow ? .fill : .center
         footer.arrangedSubviews[1].isHidden = putLegendBelow
         for (group, groupWidth) in zip(groups, widths) {
             let wrap = available > 0 && groupWidth > available

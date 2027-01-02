@@ -49,8 +49,8 @@ extension BearyProfileViewController {
     /// The paper footer gives both counts the same weight as the legend.
     func styleReviewMetrics() {
         for label in [statsTotalValueLabel, statsStreakValueLabel] {
-            label.font = BearyDynamicType.captionFont()
-            label.textColor = BearyColors.gray
+            label.font = BearyDynamicType.titleBoldFont()
+            label.textColor = BearyColors.ink
             label.numberOfLines = 0
         }
     }
