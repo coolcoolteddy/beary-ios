@@ -20,9 +20,6 @@ enum BearyBookmarkStore {
         SessionManager.shared.currentUser?.id ?? -1
     }
 
-    private static func key(accountId: Int) -> String {
-        BearyBookmarkSyncStore.key(accountId: accountId)
-    }
 
     /// 该账号的收藏表（entryId -> 收藏时间毫秒）。
     static func bookmarks(accountId: Int? = nil) -> [String: Int] {
@@ -33,14 +30,6 @@ enum BearyBookmarkStore {
         BearyBookmarkProjection.contains(entryId, in: bookmarks(accountId: accountId))
     }
 
-    /// 切收藏态（已收藏则取消，未收藏则收藏），返回切后是否已收藏。
-    /// 取消时在墓碑表记一条（取消时间毫秒）：对端若还留着旧的收藏，
-    /// 墓碑的 LWW 能把它压下去；重新收藏时清墓碑。
-    @discardableResult
-    static func toggle(entryId: String, accountId: Int? = nil) -> Bool {
-        guard !entryId.isEmpty else { return false }
-        return BearyBookmarkSyncStore.toggle(entryId: entryId, accountId: accountId ?? Self.accountId)
-    }
 
     static func currentOwner() -> BearyBookmarkProjection.Owner {
         BearyBookmarkProjection.Owner(
@@ -251,10 +240,6 @@ enum BearyBookmarkStore {
         }
     }
 
-    /// 按收藏时间倒序的 entryId 列表（收藏列表用）。
-    static func bookmarkedEntryIds(accountId: Int? = nil) -> [String] {
-        BearyBookmarkProjection.orderedEntryIds(in: bookmarks(accountId: accountId))
-    }
 
     /// 三处 ••• 菜单共用的收藏项：标题按当前态取「收藏」／「取消收藏」，
     /// 图标书签空心／实心；点按切 store、按结果 toast。

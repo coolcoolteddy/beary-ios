@@ -181,7 +181,6 @@ enum AnnualReportMetrics {
     /// v5 新页：每月全览小柱状图（区高 190、最高 135、最小 6、条宽 15，同 P6 结构）。
     static let miniBarAreaHeight: CGFloat = 190
     static let miniBarMaxHeight: CGFloat = 135
-    static let miniBarMinHeight: CGFloat = 6
     static let miniBarWidth: CGFloat = 15
     static let moodFaceSize: CGFloat = 64
     static let moodStarSize: CGFloat = 16
@@ -221,8 +220,6 @@ enum AnnualReportMetrics {
     static let tagTrackHeight: CGFloat = 8
     static let tagTrackRadius: CGFloat = 4
     static let sectionDotRadius: CGFloat = 3.5
-    static let edgeCardRadius: CGFloat = BearyCorners.groupedCard
-    static let edgeCardPadding: CGFloat = 20
     static let coverBearWidth: CGFloat = 148
     static let coverYearTop: CGFloat = 16
     static let coverSquiggleWidth: CGFloat = 190
@@ -326,7 +323,6 @@ enum AnnualReportMetrics {
     static let fillRowGap: CGFloat = 10
     static let fillTopGap: CGFloat = 24
     static let fillMonthColWidth: CGFloat = 52
-    static let fillCountColWidth: CGFloat = 56
     /// 趣味句小橙点直径（与节标题橙点同尺寸语言，略大一号贴句首）。
     static let fillFunDotSize: CGFloat = 7
 }

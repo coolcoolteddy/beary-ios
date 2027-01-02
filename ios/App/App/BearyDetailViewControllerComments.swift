@@ -190,7 +190,6 @@ private final class BearyCommentRowView: UIStackView {
     var swipeWasRevealed = false
     var swipeTextWidthConstraint: NSLayoutConstraint?
     var commentImageView: UIImageView?
-    var commentTimeLabel: UILabel?
     var commentContentLabel: UILabel?
 }
 
@@ -999,12 +998,10 @@ extension BearyDetailViewController {
                 BearyLabelFade.fadeIn(row, duration: BearyMotion.normal)
             }
         }
-        // 删除钮／配图 tag 回填当前下标（复用行位置可能已变）。
+        // 配图 tag 回填当前下标（复用行位置可能已变）。
         for (index, view) in desired.enumerated() {
             guard let row = view as? BearyCommentRowView else { continue }
-            row.deleteButton?.tag = index
             row.commentImageView?.tag = index
-            row.commentTimeLabel?.tag = index
         }
         BearyMotion.setHidden(items.isEmpty, on: commentsListStack, animated: immediateCommentKey == nil)
         // 全部是段下批注时文末无行：不显评论空态误读，
@@ -1163,7 +1160,6 @@ extension BearyDetailViewController {
         deleteButton.accessibilityLabel = commentSummary.isEmpty
             ? NSLocalizedString("detail.comments.delete", comment: "")
             : String(format: NSLocalizedString("detail.comments.delete_accessibility_label", comment: ""), String(commentSummary.prefix(30)))
-        deleteButton.tag = index
         deleteButton.addTarget(self, action: #selector(commentDeleteButtonTapped(_:)), for: .touchUpInside)
         deleteButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
@@ -1200,8 +1196,6 @@ extension BearyDetailViewController {
                 return true
             }
         ]
-        timeLabel.tag = index
-        row.commentTimeLabel = timeLabel
         row.commentContentLabel = contentLabel
         return row
     }
@@ -1919,12 +1913,6 @@ extension BearyDetailViewController {
     // 回复条跟键盘走（编辑资料页同款口径：只算键盘与滚动区底边的实际遮挡）：
     // 条底约束上抬遮挡高；滚动区底内边距 = 遮挡 + 条高 + 16，滑到底最后一行
     // 评论不被条盖住；键盘弹起时滚到底，让最新一条评论露在条上方。
-    @objc func commentKeyboardWillShow(_ note: Notification) {
-        guard commentInputTextView.isFirstResponder,
-              let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
-        applyCommentKeyboard(note: note, keyboardFrame: view.convert(value.cgRectValue, from: nil))
-    }
-
     @objc func commentKeyboardWillChangeFrame(_ note: Notification) {
         guard commentInputTextView.isFirstResponder,
               let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }

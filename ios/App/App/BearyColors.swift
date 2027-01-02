@@ -79,7 +79,6 @@ enum BearyColors {
     /// BearyChromeTopBar 缝线视图）：暖砂灰底线／橙墨／暖石字／橙点／砖红失败。
     static var seamBase: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 58.0/255.0, green: 56.0/255.0, blue: 54.0/255.0, alpha: 1) : UIColor(red: 216.0/255.0, green: 211.0/255.0, blue: 205.0/255.0, alpha: 1) } }
     static var seamInk: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 224.0/255.0, green: 109.0/255.0, blue: 47.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 122.0/255.0, blue: 58.0/255.0, alpha: 1) } }
-    static var seamLabel: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 138.0/255.0, blue: 133.0/255.0, alpha: 1) : UIColor(red: 140.0/255.0, green: 134.0/255.0, blue: 128.0/255.0, alpha: 1) } }
     static var seamDot: UIColor { UIColor(red: 242.0/255.0, green: 122.0/255.0, blue: 58.0/255.0, alpha: 1) }
     static var seamFail: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 229.0/255.0, green: 90.0/255.0, blue: 64.0/255.0, alpha: 1) : UIColor(red: 217.0/255.0, green: 78.0/255.0, blue: 52.0/255.0, alpha: 1) } }
     /// 语义红：网页 --red #e5484d，浅深同值（失败徽标／横幅底等非文字语义红
@@ -105,9 +104,6 @@ enum BearyColors {
     /// 语义红仍走 red，收藏点亮走 bookmarkGold（2026-11-21 v12），不动）。
     /// 刻意不用 .systemRed：深色 systemRed 为 #FF453A，与本值 #FF3B30 不同（M2 审计：与网页同值，故留字面量）。
     static var likeRed: UIColor { UIColor(red: 1.0, green: 59.0/255.0, blue: 48.0/255.0, alpha: 1) }
-    /// 已开通／禁用 CTA 置灰色（Plus 页已开通态与景深页禁用态共用，v32 定版：浅 #ECECEC 底＋#616161 字／深 #2C2C30 底＋#A1A1A6 字；2026-12-05 三套审查 L1：浅色 #9A9A9A 白底仅 2.38:1、深色 #8E8E93 仅 4.27:1，均未达 4.5:1）。
-    static var disabledCTAButtonBackground: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 44.0/255.0, green: 44.0/255.0, blue: 48.0/255.0, alpha: 1) : UIColor(red: 236.0/255.0, green: 236.0/255.0, blue: 236.0/255.0, alpha: 1) } }
-    static var disabledCTAButtonText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 161.0/255.0, green: 161.0/255.0, blue: 166.0/255.0, alpha: 1) : UIColor(red: 97.0/255.0, green: 97.0/255.0, blue: 97.0/255.0, alpha: 1) } }
     /// 图片上的深色衬底：固定黑色半透明（与 ink 不同——深色下 ink 是近白，白字会看不清）。
     /// 与 sheetScrim 分角色同源本文件：图片衬底恒 0.6，弹窗遮罩浅 0.32／深 0.45，
     /// 两者不取同值（衬底要压住图片、遮罩要透出背后页面）。
@@ -202,21 +198,6 @@ enum BearyColors {
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 32.0/255.0, green: 30.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 246.0/255.0, green: 241.0/255.0, blue: 234.0/255.0, alpha: 1)
     } }
-    /// 上锁日记码墨色（2026-12-17 三方打磨定版，暖墨／暖白不用纯黑白）：
-    /// 锁屏美术专用例外 token，色值与原字面量逐一相同。
-    static func lockMaskInk(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 243.0 / 255.0, green: 238.0 / 255.0, blue: 230.0 / 255.0, alpha: 1)
-             : UIColor(red: 42.0 / 255.0, green: 38.0 / 255.0, blue: 34.0 / 255.0, alpha: 1)
-    }
-    /// 上锁日记图片码降饱和暖色板（锁屏美术专用例外 token，色值不变）。
-    static var lockMaskPalette: [UIColor] { [
-        UIColor(red: 196.0 / 255.0, green: 150.0 / 255.0, blue: 128.0 / 255.0, alpha: 1),
-        UIColor(red: 152.0 / 255.0, green: 164.0 / 255.0, blue: 146.0 / 255.0, alpha: 1),
-        UIColor(red: 146.0 / 255.0, green: 160.0 / 255.0, blue: 176.0 / 255.0, alpha: 1),
-        UIColor(red: 203.0 / 255.0, green: 182.0 / 255.0, blue: 148.0 / 255.0, alpha: 1),
-        UIColor(red: 176.0 / 255.0, green: 152.0 / 255.0, blue: 164.0 / 255.0, alpha: 1),
-        UIColor(red: 160.0 / 255.0, green: 156.0 / 255.0, blue: 150.0 / 255.0, alpha: 1),
-    ] }
     static var surface2: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
             return t.userInterfaceStyle == .dark ? UIColor(red: 50.0/255.0, green: 50.0/255.0, blue: 57.0/255.0, alpha: 1) : UIColor(red: 212.0/255.0, green: 212.0/255.0, blue: 212.0/255.0, alpha: 1)

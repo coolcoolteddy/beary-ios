@@ -234,19 +234,6 @@ class BearyButton: BearyHit44Button {
         return button
     }
 
-    // audit batch3 H: hero primary (onboarding/welcome spec, unchanged values)
-    static func heroButton() -> BearyHit44Button {
-        let button = BearyHit44Button(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.backgroundColor = BearyColors.ink
-        button.setTitleColor(BearyColors.bg, for: .normal)
-        button.setTitleColor(BearyColors.bg, for: .highlighted)
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.layer.cornerRadius = BearyCorners.single
-        button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
-        button.bearyApplyUnifiedButtonRules(minimumHeight: BearyButtonStyle.heroInk.height)
-        return button
-    }
 
     /// 紧凑清除钮：与主搜索清除钮同款 26 圆 surface2 底＋icon_close 13 灰，
     /// 热区由 BearyHit44Button 扩到 44。调用方须给 26×26 视觉框。
@@ -261,13 +248,8 @@ class BearyButton: BearyHit44Button {
         return button
     }
 
-    /// 整页重试：与既有 retryPill() 同一规格；retryPill() 保留供时间线/个人主页等
-    /// 既有调用方，新写与本次收敛的搜索页走本名，档名即语义。
+    /// 整页重试：共享 retryPageStyle。
     static func retryPage() -> BearyButton {
-        return BearyButton(style: retryPageStyle)
-    }
-
-    static func retryPill() -> BearyButton {
         return BearyButton(style: retryPageStyle)
     }
 
@@ -517,47 +499,10 @@ enum BearyPillButton {
         button.contentEdgeInsets = BearySpace.chipInsets
     }
 
-    /// 可移除文本 chip（时间线速写原规格：secondaryFont、墨字、surface2 底、
-    /// 全圆随高、横内边距 10、视觉高至少 24，热区由 Hit44 扩到 44）。
-    static func makeRemovable(title: String) -> UIButton {
-        let chip = BearyHit44Button(type: .system)
-        chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.setTitle(title, for: .normal)
-        chip.titleLabel?.font = BearyDynamicType.secondaryFont()
-        chip.titleLabel?.adjustsFontForContentSizeCategory = true
-        chip.setTitleColor(BearyColors.ink, for: .normal)
-        chip.backgroundColor = BearyColors.surface2
-        applyHalfHeightRadius(chip)
-        chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow（速写 chip 原值）
-        chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
-        return chip
-    }
 }
 
-/// 审查批3-37：导航／列表行共享构造器（两种现行规格各保原样）：
-/// 图标＋标题行（时间线抽屉原规格）与图标＋标题＋副题行（模板选择
-/// 原规格）。合集／日记本的封面行形态不同，不在本入口管辖内。
+/// 导航／列表图标、标题及副题行共享构造器。
 enum BearyNavRow {
-    static func makeIconTitleRow(iconName: String, title: String, height: CGFloat) -> BearyHit44Button {
-        let button = BearyHit44Button(type: .system)
-        button.setImage(BearyIconImages.image(named: iconName, pointSize: 24), for: .normal)
-        button.imageView?.contentMode = .scaleAspectFit
-        button.tintColor = BearyColors.ink
-        button.imageEdgeInsets = UIEdgeInsets.zero
-        button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: 0)
-        button.contentHorizontalAlignment = .left
-        button.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
-        button.setTitle(title, for: .normal)
-        button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.secondaryFont()
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.accessibilityLabel = title
-        button.bearyAddPressFeedback()
-        button.translatesAutoresizingMaskIntoConstraints = false
-        // height 是最小高不是定高：大字号／长标题行自适应长高。
-        button.bearyApplyUnifiedButtonRules(minimumHeight: height)
-        return button
-    }
 
     static func makeIconSubtitleRow(iconName: String, title: String, subtitle: String?, showsMore: Bool) -> BearyHit44Button {
         let button = BearyHit44Button(type: .system)
@@ -683,14 +628,6 @@ final class BearyPillSegmentedControl: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 整组禁用／启用（购买在途切档守卫的视觉侧，调用方 applyBusyState 驱动）。
-    /// 禁用同步降透明：整控件（含 surface1 轨道）dim 到 0.6，与 Plus 页
-    /// applyBusyState 其余 7 钮的忙碌 dim 口径一致，看得出不可点；
-    /// animateAlpha 自带同值守卫，忙碌态频繁重入不重播动画。
-    func setButtonsEnabled(_ enabled: Bool) {
-        for button in segmentButtons { button.isEnabled = enabled }
-        BearyMotion.animateAlpha(self, to: enabled ? 1 : 0.6)
-    }
 
     /// 深浅切换重刷选中影：影色是 CGColor 不随动态色自动跟随，
     /// 切换后按新 trait 重 apply（与 BearyButton.refreshChrome 同口径）。

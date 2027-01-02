@@ -39,7 +39,6 @@ enum BearyFirstScreenImagePredecode {
             lock.lock()
             if token == generation {
                 images = decoded
-                trimLocked()
             }
             lock.unlock()
         }
@@ -80,10 +79,4 @@ enum BearyFirstScreenImagePredecode {
         lock.unlock()
     }
 
-    private static func trimLocked() {
-        if images.count > maxCachedImages {
-            let extra = Array(images.keys.sorted().dropFirst(maxCachedImages))
-            for key in extra { images.removeValue(forKey: key) }
-        }
-    }
 }

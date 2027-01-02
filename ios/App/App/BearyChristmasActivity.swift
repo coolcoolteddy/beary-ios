@@ -50,7 +50,6 @@ final class BearyChristmasActivityViewController: UIViewController {
     private var opening = false
     private var openingGeneration = 0
     private var flyView: UIView?
-    private var pendingOpenMessage: String?
     private let giftBox = BearyChristmasGiftBoxView()
     private weak var scrollView: UIScrollView?
 
@@ -314,7 +313,6 @@ final class BearyChristmasActivityViewController: UIViewController {
         opening = false
         flyView?.removeFromSuperview()
         flyView = nil
-        pendingOpenMessage = nil
         giftBox.transform = .identity
         giftBox.setLidOpen(false)
         refresh()
@@ -464,7 +462,6 @@ final class BearyChristmasActivityViewController: UIViewController {
         opening = true
         openingGeneration += 1
         let generation = openingGeneration
-        pendingOpenMessage = message
         // 扣币即时诚实显示，收集格等表情落位再点亮。
         coinLabel.text = String(
             format: NSLocalizedString("christmas.coin_balance", comment: ""), state.coins)
@@ -474,7 +471,6 @@ final class BearyChristmasActivityViewController: UIViewController {
             guard let self, self.opening, generation == self.openingGeneration else { return }
             self.opening = false
             self.flyView = nil
-            self.pendingOpenMessage = nil
             self.refresh()
             BearyToast.show(in: self.view, message: message)
         }

@@ -407,7 +407,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate, B
         Self.activeActivation = selectionGeneration
         let activation = selectionGeneration
         selected.removeAll()
-        if let entryId = entryId, !entryId.isEmpty {
+        if let entryId {
             selected.insert(entryId)
         }
         lastAllSelected = nil

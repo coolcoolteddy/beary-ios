@@ -25,8 +25,6 @@ enum BearyDetailCache {
         var lastViewedAt: TimeInterval? = nil
         var entry: Entry
 
-        /// 有效确认时间（旧文件 confirmedAt 缺失时取 savedAt）。
-        var effectiveConfirmedAt: TimeInterval { confirmedAt ?? savedAt }
         /// 有效上次浏览（旧文件 lastViewedAt 缺失时取 savedAt）。
         var effectiveLastViewedAt: TimeInterval { lastViewedAt ?? savedAt }
     }

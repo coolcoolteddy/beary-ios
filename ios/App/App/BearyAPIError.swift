@@ -42,18 +42,6 @@ extension APIError {
         }
     }
 
-    /// 档位不允许（私信横幅分支，非会话关闭）：仅 dm_not_allowed。
-    /// .http 沿旧口径看原始片段含码；.server 看业务码精确相等（码已是精确字段，不再含码子串）。
-    var isDMNotAllowed: Bool {
-        switch self {
-        case .http(let status, let snippet):
-            return status == 403 && snippet?.contains("dm_not_allowed") == true
-        case .server(let code, _):
-            return code.trimmed.lowercased() == "dm_not_allowed"
-        default:
-            return false
-        }
-    }
 
     /// 超时／结果未知：底层 URLError 为超时或连接中途丢失时，请求是否
     /// 已落库无法从客户端确认，调用方不得按“肯定没发出去”处理，也不得
