@@ -14,7 +14,7 @@
 #            正路：BearySpace（xs 4/sm 8/md 12/lg 16/xxl 24/xxxl 32）。
 #   corner   裸圆角：cornerRadius = <数字>（layer.cornerRadius 同）。正路：
 #            BearyCorners（small 8/single 12/groupedCard 16），
-#            底 sheet 悬浮圆角走 BearySheetChrome（上 28／下同心）。放行：0、1、2
+#            底 sheet 悬浮圆角走 BearySheetChrome（上角 37 封顶、28 下限／下角同心）。放行：0、1、2
 #            （微元素小角，规范 §1 例外）、999（全圆）；半高药丸写 height/2 表达式，
 #            不写字面量。
 #   duration 裸时长：withDuration: <数字>、animate/Animator 行的 duration: <数字>。

@@ -1,11 +1,13 @@
 # Beary CloudKit Schema 清单
 
 容器 `iCloud.com.teddyhn.beary`，私有数据库，自定义 zone `BearySync`。
-依据：main 的 `ios/App/App/BearyCloudKitMapping.swift`（下称 Mapping）与
+历史依据：当时 main 的 `ios/App/App/BearyCloudKitMapping.swift`（下称 Mapping）与
 `ios/App/App/BearyCloudKitSync.swift`（下称 Sync），2026-12-18 经 gh api 读取核对。
 导入文件：同目录 `schema.ckdb`（先导入 Development，再在 Dashboard 部署到 Production）。
 2026-12-20 专家审计 22 N4：本清单与 schema.ckdb 入仓（docs/cloudkit/），
 生产部署后在此登记日期／变更／回读验证，仓外副本不再作事实源。
+
+当前核对（2027-01-02）：按仓内 `schema.ckdb` 实数统计，当前 12 类型、137 字段。下列表格中 Mapping／Sync 数字行号为 2026-12 历史快照索引，不是现行行号；现行按各节新增符号定位。
 
 ## 2027-01-01 配乐元数据
 
@@ -13,26 +15,26 @@
 
 ## 通用口径
 
-- `encPayload BYTES`：12 个类型都有。Mapping:45 定义字段名，Mapping:61 起 `writeFields`
+- `encPayload BYTES`：12 个类型都有。Mapping 的 `encryptedPayloadField` 定义字段名，`writeFields`
   新写一律逐字段明文并清 encPayload（2026-12-23 云端 E2E 已去）；encPayload 只供
   存量旧密文双读＋一次性迁移重写为明文，不再有新密文写入。明文字段与 encPayload
   都必须建（旧记录解密迁移靠 encPayload 在位）。
-- `writeFields` 只认 String / [String] / Int64 / Double 四种值，
-  经它写的字段类型由此定；身份/时间戳字段在各 `record(for:)` 里直接赋值。
+- `writeFields` 处理 String / [String] / NSNumber / Int64 / Double，
+  经它写的字段类型由此定；身份/时间戳在各 `record(for:)` 等函数直接赋值；`songMetadata` 由 Sync 单独 JSON 编码为 Data 写入已核对的主记录副本。
 - 机器对账：`scripts/check-cloudkit-schema.py` 解析 schema.ckdb 字段集，与
   Mapping/Sync 写面字段字面量逐类型对账（image/live 索引展开上限 12，动态字段
   allowlist 见脚本头），代码写了 ckdb 没有的字段即红；经 tools/beary-lint.sh
   链式调用进 CI，不再只靠人工规矩。
 - 索引：**无**。代码不直接 CKQuery，读走 CKSyncEngine zone 变更 + 内存镜像
-  （Sync:16 注释明说），全仓无 NSPredicate/CKQuery/sortDescriptors 用于 CloudKit，
+  （Sync 使用 CKSyncEngine 变更），
   故不加 QUERYABLE/SORTABLE/SEARCHABLE。系统字段（___recordID 等）隐式存在，不写。
 - 权限：不写 GRANT。GRANT 只管 PUBLIC 数据库；Beary 只用私有库，
   照官方示例加 `GRANT READ TO "_world"` 反而会把类型暴露到公共库。
 - 测试里的 `imageAsset`（BearyCloudKitSpikeTests）是探针、生产代码不写，不建。
 
-## DiaryEntry（64 字段）
+## DiaryEntry（65 字段）
 
-身份字段 Mapping:225-228；敏感字段整包 Mapping:232-269；asset 由 Sync `attachAssets` 挂（Sync:2038-2055）。
+现行定位：Mapping `writeEntryFields`、`songVersion`（版本化 songMetadata 解码）；Sync `attachAssets`（媒体），`cloudSongs` 及对应 songMetadata 写入与回读逻辑。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
@@ -66,30 +68,36 @@ check-cloudkit-schema.py 展开 image0…11/live0…11 对账并拦超限绑定�
 
 ## Draft（9 字段）
 
+现行定位：Mapping `record(forDraft:)`、`record(forDraftRecord:)`、`update(_:withDraftRecord:)`。
+
 | 字段 | 类型 | 依据 |
 |---|---|---|
 | draftId | STRING | Mapping:345 |
 | updatedAt | INT64 | Mapping:346，updatedAtMs |
-| deleted | INT64 | Mapping:347，恒 0 |
+| deleted | INT64 | 普通草稿记录初建为 0，`update(_:withDraftRecord:)` 可写删除墓碑 |
 | content / payload / title | STRING | payload 为 JSON 字符串 |
 | mediaHashes | LIST<STRING> | 2026-12-22 补，明文身份供引擎判定挂接 |
 | mediaAssets | LIST<ASSET> | 2026-12-22 补，与 mediaHashes 平行列表同序同长 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 
-## DiaryBook（12 字段，含 2026-12-20 补封面四字段）Mapping:375-391
+## DiaryBook（12 字段，含 2026-12-20 补封面四字段）
+
+现行定位：Mapping `record(for:)`（BearyDiaryBook）、`record(forBookRecord:)`、`update(_:withBookRecord:)`；Sync `attachCoverAsset`。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
 | bookId | STRING | Mapping:380 |
 | updatedAt | INT64 | Mapping:381 |
-| deleted | INT64 | Mapping:382，恒 0 |
+| deleted | INT64 | 普通本记录初建为 0，`update(_:withBookRecord:)` 可写删除墓碑 |
 | name / coverTheme / coverFont | STRING | Mapping:386-390 |
 | sortOrder | INT64 | Mapping:388，Int64(book.sortOrder) |
 | coverImageKey / coverColorHex / coverHash | STRING | 2026-12-20 补封面字段 |
 | coverAsset | ASSET | 2026-12-20 补，Sync attachCoverAsset 挂接 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 
-## BookAssignment（5 字段）Mapping:412-426
+## BookAssignment（5 字段）
+
+现行定位：Mapping `record(forAssignmentRecord:)`、`update(_:withAssignmentRecord:)`、`record(forAssignment:)`。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
@@ -99,7 +107,9 @@ check-cloudkit-schema.py 展开 image0…11/live0…11 对账并拦超限绑定�
 | bookId | STRING | Mapping:423，解绑时省略 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 
-## Setting（4 字段）Mapping:443-460
+## Setting（4 字段，历史兼容定义）
+
+现行设备偏好保存在本机；`BearySettingsSync` 版本记录仅用于明确的全量备份和恢复。原协议键名、Mapping 的字段定义及兼容解析继续保留（`BearySettingsSyncMerge.swift`），不能据此认为仍同步设置。schema 继续保留，不改名、不删字段。下表为历史字段依据。现行定位：Mapping `record(for:)`（BearySettingsSyncEntry）、`setting(from:)`；Sync `isDevicePreference`、`enqueueSave`、`handleAuthorizedEvent`。普通 Setting 在保存和下载路径被过滤；仅历史 `__e2e__` 协议标记可读并在旧加密迁移中清理，不是偏好同步例外。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
@@ -108,7 +118,9 @@ check-cloudkit-schema.py 展开 image0…11/live0…11 对账并拦超限绑定�
 | value | STRING | Mapping:450，读侧 string() Mapping:466 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 
-## Bookmark（4 字段）Mapping:475-492
+## Bookmark（4 字段）
+
+现行定位：Mapping `record(forBookmark:)`、`update(_:with:)`（BearyBookmarkSyncRecord）。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
@@ -117,7 +129,9 @@ check-cloudkit-schema.py 展开 image0…11/live0…11 对账并拦超限绑定�
 | deleted | INT64 | Mapping:483，Int64(bookmark.deleted) |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 
-## TrashEntry（4 字段）Mapping:510-535
+## TrashEntry（4 字段）
+
+现行定位：Mapping `record(forTrash:)`、`update(_:withTrash:)`。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
@@ -126,13 +140,15 @@ check-cloudkit-schema.py 展开 image0…11/live0…11 对账并拦超限绑定�
 | payload | STRING | Mapping:523，TrashItem JSON 字符串 |
 | encPayload | BYTES | Mapping:45，旧密文双读迁移 |
 
-## ProfileAssets（9 字段）Mapping:553-582，asset 挂接 Sync:1540-1595
+## ProfileAssets（9 字段，现行评论同步与历史兼容字段）
+
+现行 `BearyEntrySyncProfileAssets` 及 `BearyCloudKitSync.pushThenPullProfileAssets` 采用 `diaryOnly`，只同步符合日记准入规则的评论及评论图，回填也只处理评论。头像、昵称均在本机处理（`BearyEditProfileViewControllerSave.swift`），不随日记同步；`replaceComments` 保留旧 payload 中头像及未知字段，不写新头像 CKAsset。新记录仍可能含空头像结构/零版本作为旧协议兼容字段；已有旧头像字段并非当前头像同步，不能据此清除旧副本或迁移历史数据。自定义表情已退役，现行评论挂接路径清理旧 `emojiHashes`/`emojiAssets`。下表仍保留已建字段的历史定义、字段类型及当时依据，不代表现行写面。
 
 | 字段 | 类型 | 依据 |
 |---|---|---|
 | payload | STRING | Mapping:562，全集 JSON 字符串 |
 | avatarHash | STRING | Mapping:564 |
-| avatarUpdatedAt | INT64 | Mapping:565 直接赋值；全仓时间戳均为 Int64 毫秒，读侧身份白名单 Mapping:54。未逐字核到结构体声明（GitHub search 限流），按 INT64 建，导入前可再核一眼 |
+| avatarUpdatedAt | INT64 | 历史兼容字段；Mapping `record(forProfileAssets:)` 直接赋值，`plaintextIdentityFields` 允许旧身份字段读取 |
 | emojiHashes / commentHashes | LIST<STRING> | Mapping:566-570，[String] |
 | avatarAsset | ASSET | Sync:1549 CKAsset |
 | emojiAssets / commentAssets | LIST<ASSET> | Sync:1593 [CKAsset]，与 hashes 平行列表 |
@@ -140,16 +156,14 @@ check-cloudkit-schema.py 展开 image0…11/live0…11 对账并拦超限绑定�
 
 ## 自检
 
-- 12 个类型齐（DiaryEntry/Draft/DiaryBook/BookAssignment/Setting/Bookmark/TrashEntry/
-  ProfileAssets/EntryPurge/EntryAttachment/DiaryTemplate 与 Mapping RecordType
-  一一对应，另 PastSelfMessage 已退役保留定义、客户端停写停读）。
+- 当前 12 个 schema 类型：Mapping `RecordType` 保留其中 11 个定义（含 Setting 历史兼容，不再常规同步）；额外 PastSelfMessage 已退役，仅保留 schema 定义并按旧记录清理规则处理。不把 schema 存在当作当前功能开放。
 - 每类型含 encPayload BYTES（旧密文双读迁移）；无重复字段。
   写面字段 ⊆ ckdb 字段集由 scripts/check-cloudkit-schema.py 机器对账。
 - ckdb 语法对照 Apple 官方《Integrating a Text-Based Schema into Your Workflow》grammar：
   DEFINE SCHEMA + RECORD TYPE name ( field TYPE, ... ); 列表型 LIST<STRING>/LIST<ASSET>，
   注释 //。与官方示例的差别只有两处且有意：不写系统字段（官方说隐式存在、非必需）、
   不写 GRANT（私有库，见上）。
-- 字段总数 136：DiaryEntry 64、Draft 9、DiaryBook 12、BookAssignment 5、Setting 4、
+- 字段总数 137：DiaryEntry 65、Draft 9、DiaryBook 12、BookAssignment 5、Setting 4、
   Bookmark 4、TrashEntry 4、ProfileAssets 9、EntryPurge 4、EntryAttachment 11、
   PastSelfMessage 5、DiaryTemplate 5（以 schema.ckdb 实数为准）。
 
