@@ -39,17 +39,7 @@ enum MCPDevicePilot {
     #else
 
     private static var isGenuineTestFlight: Bool {
-        #if DEBUG || targetEnvironment(simulator)
-        return false
-        #else
-        return BearyDistributionChannel.isAppStore(
-            channel: BearyDistributionChannel.current
-        ) &&
-        BearyDistributionChannel.isCurrentTestFlight &&
-        Bundle.main.appStoreReceiptURL?.lastPathComponent
-            == "sandboxReceipt" &&
-        Bundle.main.bundleIdentifier == "com.teddyhn.beary"
-        #endif
+        BearyDistributionChannel.isCurrentMainAppTestFlight
     }
 
     static var enabled: Bool {
@@ -75,8 +65,7 @@ enum MCPDevicePilot {
     }
     @MainActor static var local: Bool {
         sandbox != nil && Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" &&
-            SessionManager.shared.isConfirmedLocalGuest &&
-            !SessionManager.shared.authUnknown && !SessionManager.shared.cloudSessionExpired
+            SessionManager.shared.isConfirmedLocalGuestForServices
     }
 }
 

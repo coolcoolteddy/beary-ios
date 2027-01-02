@@ -263,9 +263,7 @@ final class BearyMCPSettingsViewController: UIViewController, BearySystemSheetSi
         return false
         #else
         return canPairHere && device.canEnrollDevice &&
-            BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current) &&
-            BearyDistributionChannel.isCurrentTestFlight &&
-            Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+            BearyDistributionChannel.isCurrentStoreTestFlight
         #endif
     }
     private var pendingRevocation: String?

@@ -533,8 +533,7 @@ enum BearyWebDAV {
         #if DEBUG
         return (Bundle.main.object(forInfoDictionaryKey: "BearyDAVDeviceTrial") as? String) == "YES"
         #elseif !targetEnvironment(simulator)
-        return BearyDistributionChannel.isAppStore(channel: BearyDistributionChannel.current)
-            && BearyDistributionChannel.isCurrentTestFlight
+        return BearyDistributionChannel.isCurrentStoreTestFlight
         #else
         return false
         #endif

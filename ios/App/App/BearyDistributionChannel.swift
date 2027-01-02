@@ -34,6 +34,32 @@ enum BearyDistributionChannel {
         channel == "appstore"
     }
 
+    /// 商店分发链路中的 TestFlight，不含显式 beta 本地包。
+    static func isStoreTestFlight(channel: String?, receiptFileName: String?) -> Bool {
+        isAppStore(channel: channel) && isTestFlight(channel: channel, receiptFileName: receiptFileName)
+    }
+
+    /// 当前包的商店分发收据必须明确是 TestFlight。
+    static var isCurrentStoreTestFlight: Bool {
+        isStoreTestFlight(channel: current,
+                          receiptFileName: Bundle.main.appStoreReceiptURL?.lastPathComponent)
+    }
+
+    /// 需要真机主应用的服务入口额外检查编译类型及 bundle ID。
+    /// 服务自己的内部试用开关、签名资格和身份授权仍由调用方负责。
+    static var isCurrentMainAppTestFlight: Bool {
+        #if DEBUG || targetEnvironment(simulator)
+        return false
+        #else
+        return isCurrentStoreTestFlight && Bundle.main.bundleIdentifier == "com.teddyhn.beary"
+        #endif
+    }
+
+    /// 已确认的正式商店安装，与测试版及渠道未知分开。
+    static func isStoreInstallation(channel: String?, receiptFileName: String?) -> Bool {
+        isAppStore(channel: channel) && receiptFileName == "receipt"
+    }
+
     /// 当前包的渠道原值（缺失回 nil）。
     static var current: String? {
         Bundle.main.object(forInfoDictionaryKey: infoPlistKey) as? String
@@ -51,7 +77,7 @@ enum BearyDistributionChannel {
     static let appStoreURLString = "https://apps.apple.com/app/id6838536458"
 
     static func publicAppURLString(channel: String?, receiptFileName: String?) -> String {
-        channel == "appstore" && receiptFileName == "receipt"
+        isStoreInstallation(channel: channel, receiptFileName: receiptFileName)
             ? appStoreURLString : testFlightURLString
     }
 

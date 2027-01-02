@@ -66,8 +66,7 @@ enum BearyReviewPrompt {
         channel: String? = BearyDistributionChannel.current,
         receiptName: String? = Bundle.main.appStoreReceiptURL?.lastPathComponent
     ) -> Bool {
-        BearyDistributionChannel.isAppStore(channel: channel)
-            && receiptName == "receipt"
+        BearyDistributionChannel.isStoreInstallation(channel: channel, receiptFileName: receiptName)
     }
 
     /// 本地自然日键（yyyy-MM-dd，Calendar.current 时区）。
