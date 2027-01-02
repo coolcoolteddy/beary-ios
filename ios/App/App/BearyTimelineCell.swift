@@ -160,6 +160,26 @@ final class BearyTimelineCell: UITableViewCell {
     private var timelinePaper = false
     private var sheet: UIView?
     private var sheetClock: UILabel?
+
+    func paperMarkBox(_ source: BearySharedHeroSource, matching detail: Entry) -> BearyWeakViewBox? {
+        guard paperFace != nil, let entry = currentEntry,
+              entry.id == detail.id, entry.updatedAt == detail.updatedAt,
+              entry.createdAt == detail.createdAt, entry.diaryTimeZone == detail.diaryTimeZone,
+              entry.weather == detail.weather,
+              let box = source.hideViews.first, let view = box.view else { return nil }
+        if source.key == "time" {
+            guard sheet == nil ? view === timeLabel : view === sheetClock else { return nil }
+            return box
+        }
+        guard source.key == "weather" else { return nil }
+        if sheet != nil { return view === sheetSky ? box : nil }
+        guard view === metaWeatherStack, metaWeatherIconView.isDescendant(of: metaWeatherStack) else { return nil }
+        let revision = heroBinding
+        return BearyWeakViewBox(metaWeatherIconView) { [weak self] box in
+            guard let self, self.heroBinding == revision, let icon = box.view else { return }
+            self.hiddenHeroViews[ObjectIdentifier(icon)] = box
+        }
+    }
     private var sheetSky: UIImageView?
 
     private var paperMarks: PaperMarks?
