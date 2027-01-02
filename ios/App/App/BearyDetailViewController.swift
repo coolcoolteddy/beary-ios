@@ -967,13 +967,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         if !columnSwitched { imageCarousel.syncLayout() }
         // 横列档首显偏移待落位：renderImages 时内容尺寸未落位留下的
         // pending，在此内容尺寸就绪后钳制落位一次（消费后清）。
-        if !imageCarousel.isActive, inlineGridView.isHidden,
-           let pendingOffset = pendingInitialImageStripOffset,
-           imagesScrollView.bounds.width > 0, imagesScrollView.contentSize.width > 0 {
-            pendingInitialImageStripOffset = nil
-            pendingInitialImagePage = nil
-            let maxOffset = max(0, imagesScrollView.contentSize.width - imagesScrollView.bounds.width)
-            imagesScrollView.setContentOffset(CGPoint(x: max(0, min(maxOffset, pendingOffset)), y: 0), animated: false)
+        if !imageCarousel.isActive, inlineGridView.isHidden {
+            consumePendingInitialImageStripOffsetIfReady()
         }
         // 单图完整显示档无轮播控制器：条宽变时槽宽／统一高同公式跟走。
         if !columnSwitched, imageStripFitDisplay, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {

@@ -1220,20 +1220,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             files = []; duration = seconds; reference = EntryVideo(key: key, posterKey: posterKey, duration: seconds)
         case .unresolved: return nil
         }
-        if draftClientReq == nil {
-            draftClientReq = BearyDraftStore.newClientReq()
-        }
-        // P0-2：快照同时记下提交时的草稿 id——saveDraftNow 复用同一 id 落盘，
-        // 成功回包只删这一篇，不按回包时刻的现值删。
-        if currentDraftId == nil {
-            currentDraftId = BearyDraftStore.newDraftId()
-            clearedCurrentDraftId = nil
-            // 日记时区：未经过保存直发时在此取一次（见 saveDraftNow 同款口径）——
-            // 正常路径保存已取过，这里不再重复取；编辑模式取原日记的时区（编辑不改时区）。
-            if draftTimeZoneName == nil {
-                draftTimeZoneName = editingEntry?.tzName ?? TimeZone.current.identifier
-            }
-        }
+        // P0-2：快照与 saveDraftNow 共用本篇幂等键、草稿 id 和首次时区；
+        // 成功回包仍只清提交时的那一篇。
+        ensureCurrentDraftPublicationIdentity()
         guard let req = draftClientReq else { return nil }
         // 快照账号归一（片1）：游客 origin=nil、accountId=-1
         // 显式、localBucket=true；登录态原样。发布中心 origin

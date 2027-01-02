@@ -146,7 +146,12 @@ enum BearyDraftImageStore {
     /// 捕获账号版（实况同裁后台落盘用）：路径只由入队时捕获的
     /// 账号决定，不读全局当前账号，与 videoData 捕获版同口径。
     static func saveVideo(data: Data, forStill fullName: String, accountId: Int?) -> String? {
-        let name = videoFileName(for: fullName)
+        saveNamedDraftMedia(data, name: videoFileName(for: fullName), accountId: accountId)
+    }
+
+    /// Keep atomic writes and failure cleanup identical for the original photo
+    /// bytes and the Live Photo video. Callers still choose their own filename.
+    private static func saveNamedDraftMedia(_ data: Data, name: String, accountId: Int?) -> String? {
         guard let url = fileURL(for: name, accountId: accountId) else { return nil }
         do {
             try data.writeAtomically(to: url)
@@ -176,8 +181,7 @@ enum BearyDraftImageStore {
 
     /// 捕获账号版（后台删图专用）：路径只由入队时捕获的账号决定。
     static func deleteVideo(_ name: String, accountId: Int?) {
-        guard let url = fileURL(for: name, accountId: accountId) else { return }
-        try? FileManager.default.removeItem(at: url)
+        delete(name, accountId: accountId)
     }
 
     /// 视频日记压缩产物落盘：mp4 与首帧封面 JPEG 一起落盘（原子写；
@@ -385,9 +389,7 @@ enum BearyDraftImageStore {
 
     /// 读回落盘的视频日记 mp4（空文件按缺失计，调用方按“视频已丢”处理）。
     static func diaryVideoData(for name: String, accountId: Int?) -> Data? {
-        guard let url = fileURL(for: name, accountId: accountId),
-              let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        return data
+        videoData(for: name, accountId: accountId)
     }
 
     /// 读回落盘的视频日记封面图（恢复视频行预览用）。
@@ -439,15 +441,7 @@ enum BearyDraftImageStore {
 
     /// 捕获账号版（裁剪后台落盘专用）：.orig 与静图落进同一账号桶。
     static func saveOriginal(data: Data, forStill fullName: String, accountId: Int?) -> String? {
-        let name = originalFileName(for: fullName)
-        guard let url = fileURL(for: name, accountId: accountId) else { return nil }
-        do {
-            try data.writeAtomically(to: url)
-            return name
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            return nil
-        }
+        saveNamedDraftMedia(data, name: originalFileName(for: fullName), accountId: accountId)
     }
 
     /// 读回落盘的原图原始字节（文件不存在返 nil）。
@@ -469,8 +463,7 @@ enum BearyDraftImageStore {
 
     /// 捕获账号版（后台删图专用）：路径只由入队时捕获的账号决定。
     static func deleteOriginal(_ name: String, accountId: Int?) {
-        guard let url = fileURL(for: name, accountId: accountId) else { return }
-        try? FileManager.default.removeItem(at: url)
+        delete(name, accountId: accountId)
     }
 
     static func newFileName() -> String {
